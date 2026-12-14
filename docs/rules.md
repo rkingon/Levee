@@ -4265,3 +4265,21 @@ with no tables may be referenced from the root alone.
 <!-- Right: in the Adapter project that declares the app's context -->
 <PackageReference Include="Levee.<YourModule>" />
 ```
+
+## LEVEE235: An invitation's acceptance is composed with Levee's invitations
+
+A person joins a partition, or a parent, by accepting an invitation in their own write (`Joins = Join.Invited`): Levee's
+core decides the join as the write's unit of work opens, and Levee's invitations, a module of Levee's own, hold the
+invitations it's decided against, their tables and the functions that accept one. An app composing such an operation
+without the module would refuse every call to it, at run time, so a composition root whose catalog holds one and that
+doesn't compose Levee.Invitations fails the build. The module is referenced where every module of Levee's own with tables
+is, from the Adapter project that declares the app's context, and the Tool installs it with
+`LeveeSchema.Modules(LeveeComposition.Modules)` before the grants
+([LEVEE210](#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)).
+
+```xml
+<!-- Wrong: an operation declares Joins = Join.Invited, and nothing composes Levee's invitations (LEVEE235) -->
+
+<!-- Right: in the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.Invitations" />
+```

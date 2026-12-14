@@ -3,6 +3,7 @@ using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -71,9 +72,12 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
     private static async Task<string> OrgMembersAsync(Database db, string parent) =>
         (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
 
+    private static Logs Logged { get; } = new();
+
     private static IHost Build(Database db)
     {
         var builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(Logged);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
@@ -395,6 +399,34 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         Assert.Equal(LeveeErrors.Internal, ungranted.Error?.Code);
         Assert.True(regranted.IsSuccess, regranted.Error?.Message);
         Assert.Equal(LeveeErrors.Internal, missing.Error?.Code);
+    }
+
+    /// <summary>
+    /// A named parent's invitations are Levee.Invitations' calls: taken back from the app's role under a running Host (an earlier
+    /// release's grants rerun), they're refused with the module's fix while the parent's membership is still administered, and
+    /// answer again once the grants run.
+    /// </summary>
+    [Fact]
+    public async Task A_named_parents_invitations_ungranted_are_refused_with_the_modules_fix_and_its_membership_still_answers()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var granted = await dispatcher.SendAsync(new PlatformOrgInvitations(Acme), staff, Ct);
+        await OwnerAsync(db.Owner, $"revoke execute on function {Levee.Invitations.InvitationsSchema.NamedParent("public")[^1]} from app");
+        var ungranted = await dispatcher.SendAsync(new PlatformOrgInvitations(Acme), staff, Ct);
+        var members = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var regranted = await dispatcher.SendAsync(new PlatformOrgInvitations(Acme), staff, Ct);
+
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, ungranted.Error?.Code);
+        Assert.Contains(Logged.Entries, e => e.Exception?.Message is { } m && m.Contains($"the parent {Acme}, and public's Levee schema doesn't hold Levee's invitations", StringComparison.Ordinal)
+            && m.Contains("run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants", StringComparison.Ordinal));
+        Assert.True(members.IsSuccess, members.Error?.Message);
+        Assert.True(regranted.IsSuccess, regranted.Error?.Message);
     }
 
     private static async Task AppAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)

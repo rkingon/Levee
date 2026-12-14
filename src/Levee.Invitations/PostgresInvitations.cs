@@ -1,19 +1,23 @@
 using System.Runtime.CompilerServices;
+using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Levee.EntityFrameworkCore;
+namespace Levee.Invitations;
 
 /// <summary>
-/// Invitations through Levee's functions, in the operation's own transaction: a partition's write invites and revokes, a
+/// Invitations through the module's functions, in the operation's own transaction: a partition's write invites and revokes, a
 /// partition's operation lists them, a person reads and declines their own by their verified addresses, and the runtime role
 /// reaches the table not at all.
 /// </summary>
-internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog,
+internal sealed class PostgresInvitations(DbContext db, CurrentOperation current, LeveeOptions options, InvitationOptions invitations, OperationCatalog catalog,
     IServiceProvider services) : IInvitations
-    where TContext : DbContext
 {
     private string Schema => db.LeveeSchemaName();
+
+    // A named parent's invitations need the module's own calls granted too, asked on every call as core's are.
+    private (IReadOnlyList<string>, Func<string, string>) Named(string what, string parent) => (InvitationsSchema.NamedParent(Schema),
+        schema => InvitationChecks.NamedParentNotInstalled.Format(Running(what).Descriptor.Name, nameof(IInvitations), what, parent, schema));
 
     public Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct)
     {
@@ -27,14 +31,14 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         ArgumentNullException.ThrowIfNull(address);
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
-        var context = await ParentAdministration.OpenAsync(db, Running("invite"), nameof(IInvitations), "invite to", parent, write: true, ct);
+        var context = await ParentAdministration.OpenAsync(db, Running("invite"), nameof(IInvitations), "invite to", parent, write: true, ct, Named("invite to", parent));
         return await InviteAsync(context, parent, address, role, expiresAt, ct);
     }
 
     public async Task<bool> RevokeAsync(string parent, Guid id, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
-        var context = await ParentAdministration.OpenAsync(db, Running("revoke an invitation"), nameof(IInvitations), "revoke an invitation to", parent, write: true, ct);
+        var context = await ParentAdministration.OpenAsync(db, Running("revoke an invitation"), nameof(IInvitations), "revoke an invitation to", parent, write: true, ct, Named("revoke an invitation to", parent));
         context.HoldsParentTurn = true;
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select {Schema}.levee_parent_invitation_admin_revoke({{0}}, {{1}}) as \"Value\"", parent, id)).SingleAsync(ct);
@@ -43,7 +47,7 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
     public async Task<IReadOnlyList<Invitation>> ListAsync(string parent, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
-        var context = await ParentAdministration.OpenAsync(db, Running("list invitations"), nameof(IInvitations), "list the invitations to", parent, write: false, ct);
+        var context = await ParentAdministration.OpenAsync(db, Running("list invitations"), nameof(IInvitations), "list the invitations to", parent, write: false, ct, Named("list the invitations to", parent));
         // An invitation expires with no write, so no generation covers what this answers, however many reads up.
         context.ReadsBeyondEveryPartition();
         return Listed(await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
@@ -96,9 +100,9 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         var trimmed = address.Trim();
         // Before the row: a delivery the queue refuses leaves no invitation it would have announced. A parent's is delivered
         // only through the delivery declared for parents, never as a partition's.
-        if ((parent is null ? options.Roles.Delivery : options.Roles.ParentDelivery) is { } delivery)
+        if ((parent is null ? invitations.Delivery : invitations.ParentDelivery) is { } delivery)
         {
-            var jobs = services.GetService<IPlatformJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name));
+            var jobs = services.GetService<IPlatformJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name, parent is null ? nameof(InvitationOptions.Deliver) : nameof(InvitationOptions.DeliverToParents)));
             // As the platform: the inviter's membership, or their account, may be gone by the time it's sent.
             var enqueued = await jobs.EnqueueAsAsync(InvitationSender.Principal,
                 delivery.Make(new InvitationDelivery(id, trimmed, parent ?? context.Scope.Partition!, role, expiresAt, context.Principal.Subject)

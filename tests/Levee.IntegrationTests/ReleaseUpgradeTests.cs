@@ -35,14 +35,15 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     [InlineData("0.14.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
-        var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
+        // Composing Levee's invitations, as every release before had them, so their tables and functions are on both sides.
+        var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         var upgraded = await InstalledAsync("upgraded",
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         await OwnerAsync(upgraded, LeveeSchema.Upgrade());
         await OwnerAsync(upgraded, LeveeSchema.Upgrade());
-        await OwnerAsync(upgraded, PostgresFixture.Grants);
+        await OwnerAsync(upgraded, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         var made = await CatalogAsync(fresh);
         var brought = await CatalogAsync(upgraded);
@@ -223,6 +224,8 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         // The upgrade's own grants reach the platform's calls before anyone reruns the runtime role's.
         Assert.Equal("ada:owner,bo:reader", await AppStepsAsync(app, Platform,
             "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+        // A parent's invitations, named by the platform, are Levee.Invitations': installed, and granted, as the Tool does both.
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await AppStepsAsync(app, Platform,
             "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', 'owner', now() + interval '1 day')");
         Assert.Equal("owner", await AppStepsAsync(app,
@@ -237,9 +240,12 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         await OwnerAsync(owner, grants);
         Assert.Equal(false, await AppStepsAsync(app, Platform,
             $"select has_function_privilege('{LeveeSchema.ParentAdminFunctions("public")[0]}', 'execute')"));
+        Assert.Equal(false, await AppStepsAsync(app, Platform,
+            $"select has_function_privilege('{Levee.Invitations.InvitationsSchema.NamedParent("public")[0]}', 'execute')"));
         await OwnerAsync(owner, PostgresFixture.Grants);
         Assert.Equal(true, await AppStepsAsync(app, Platform,
-            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", LeveeSchema.ParentAdminFunctions("public"))}']) f"));
+            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", [.. LeveeSchema.ParentAdminFunctions("public"),
+                .. Levee.Invitations.InvitationsSchema.NamedParent("public")])}']) f"));
     }
 
     /// <summary>Runs <paramref name="settings"/>, then <paramref name="sql"/>, in one transaction of the runtime role, answering the last.</summary>
@@ -365,7 +371,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
               values (gen_random_uuid(), 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['integration'], 'ada');
             """);
         await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
         Assert.Equal("lvk_", await OwnerScalarAsync(owner, "select lead from levee_api_key"));
 
@@ -500,7 +506,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         var before = await ProblemsAsync();
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await OwnerAsync(owner, LeveeSchema.PartitionReadOnly("kept_plans", "tenant") + PostgresFixture.Grants);
         var after = await ProblemsAsync();
 
@@ -612,7 +618,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         var moved = await OwnerScalarAsync(owner, Generation);
         await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.NotEqual(before, moved);
         Assert.Equal(moved, await OwnerScalarAsync(owner, Generation));

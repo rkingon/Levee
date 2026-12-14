@@ -9,7 +9,7 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new <YourSendInvitation>(...))).",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...))), with the Levee.Invitations package referenced where the app's context is.",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 public interface IInvitations
@@ -52,7 +52,7 @@ public interface IInvitations
     /// Invites <paramref name="address"/> to <paramref name="parent"/> as <paramref name="role"/> until <paramref name="expiresAt"/>:
     /// from a platform write, never one sent from inside another operation, refused as <see cref="InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>
     /// refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it
-    /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>ParentInvitations</c>, its
+    /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>DeliverToParents</c>, its
     /// inviter the platform's caller.
     /// </summary>
     Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
@@ -100,7 +100,7 @@ public enum InvitationState
 public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy)
 {
     /// <summary>
-    /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>ParentInvitations</c>, its
+    /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>DeliverToParents</c>, its
     /// <see cref="Partition"/> the parent's key.
     /// </summary>
     public ScopeLevel Level { get; init; }
@@ -189,74 +189,12 @@ internal static class VerifiedAddresses
     }
 }
 
-/// <summary>
-/// An invitation's delivery, held as the Host starts: the app's operation in the catalog and handled, internal and of no one's
-/// scope, the address it's made with carried to it and kept out of the audit, and jobs to enqueue it with.
-/// </summary>
-internal sealed class InvitationDeliveryAtStart : ILeveeStartCheck
-{
-    public static InvitationDeliveryAtStart Instance { get; } = new();
-
-    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
-    {
-        List<string> problems = [];
-        var roles = (services.GetService(typeof(LeveeOptions)) as LeveeOptions)?.Roles;
-        foreach (var (delivery, declared) in new[] { (roles?.Delivery, "Invitations"), (roles?.ParentDelivery, "ParentInvitations") })
-        {
-            if (delivery is null)
-            {
-                continue;
-            }
-            var name = delivery.Operation.Name;
-            var descriptor = (services.GetService(typeof(OperationCatalog)) as OperationCatalog)?.Find(delivery.Operation);
-            var known = services.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as Microsoft.Extensions.DependencyInjection.IServiceProviderIsService;
-            if (descriptor is null || (known is not null && !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit)))))
-            {
-                problems.Add(InvitationChecks.DeliveryUnknown.Format(name, declared));
-            }
-            else if (!descriptor.Internal || !descriptor.Unscoped || descriptor.Platform)
-            {
-                problems.Add(InvitationChecks.DeliveryMisdeclared.Format(name, declared));
-            }
-            else if (Unmarked(delivery, declared == "ParentInvitations" ? ScopeLevel.Parent : ScopeLevel.Partition) is { } why)
-            {
-                problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why, declared));
-            }
-            if (services.GetService(typeof(IPlatformJobs)) is null)
-            {
-                problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Membership", name));
-            }
-        }
-        return Task.FromResult<IReadOnlyList<string>>(problems);
-    }
-
-    /// <summary>Why the operation made for an invitation doesn't carry its address to the handler, or keeps it in the audit; null when it holds.</summary>
-    internal static string? Unmarked(MembershipRoles.InvitationSender delivery, ScopeLevel level = ScopeLevel.Partition)
-    {
-        const string first = "first@example.test", second = "second@example.test";
-        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
-        if (made.GetType() != delivery.Operation)
-        {
-            return $"is made as {made.GetType().Name}, not the declared {delivery.Operation.Name}";
-        }
-        if (!System.Text.Json.JsonSerializer.Serialize(made, delivery.Operation, LeveeJson.Options).Contains(first, StringComparison.Ordinal))
-        {
-            return "is made without the invitation's address, so it would be sent to no one";
-        }
-        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
-        var redacted = LeveeJson.Redact(made, delivery.Operation);
-        return redacted.Contains(first, StringComparison.Ordinal) || redacted != LeveeJson.Redact(other, delivery.Operation)
-            ? "keeps the address in a member the audit records whole"
-            : null;
-    }
-}
-
 internal static class InvitationChecks
 {
     private const string Area = "Security";
 
     public static readonly StartupCheck DeliveryUnknown = new(Area,
-        "{0}, named by LeveeOptions.Membership's {1}, isn't an operation of the catalog with a handler, so no invitation is delivered. "
+        "{0}, named by LeveeOptions.Invitations' {1}, isn't an operation of the catalog with a handler, so no invitation is delivered. "
         + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.");
 
     public static readonly RunTimeCheck InvitationByJoin = new(Area,
@@ -264,17 +202,17 @@ internal static class InvitationChecks
         + "Fix: {1} from a member's own write, whose role there grants it.");
 
     public static readonly StartupCheck DeliveryMisdeclared = new(Area,
-        "{0}, named by LeveeOptions.Membership's {1}, isn't declared as an invitation's delivery is sent. "
+        "{0}, named by LeveeOptions.Invitations' {1}, isn't declared as an invitation's delivery is sent. "
         + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
         + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
 
     public static readonly StartupCheck DeliveryUnmarked = new(Area,
-        "{0}, named by LeveeOptions.Membership's {2}, {1}. "
+        "{0}, named by LeveeOptions.Invitations' {2}, {1}. "
         + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.");
 
     public static readonly StartupCheck DeliveryWithoutJobs = new(Area,
         "{0} declares {1} to deliver each invitation, and no jobs are registered to enqueue it with the invitation. "
-        + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take Invitations(...) out and let invitees find theirs (IInvitations.MineAsync).");
+        + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take {2}(...) out and let invitees find theirs (IInvitations.MineAsync).");
 
     public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
         "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
@@ -298,6 +236,16 @@ internal static class InvitationChecks
     public static readonly RunTimeCheck InvitedUntilPast = new(Area,
         "{0} invited until {1}, which isn't after the operation's time, so no one could accept it. "
         + "Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).");
+
+    public static readonly RunTimeCheck Uncomposed = new(Area,
+        "{0} {1}, and the app doesn't compose Levee's invitations, so there are none to reach. "
+        + "Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include=\"Levee.Invitations\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
+
+    public static readonly RunTimeCheck NamedParentNotInstalled = new(Area,
+        "{0} asked {1} to {2} the parent {3}, and {4}'s Levee schema doesn't hold Levee's invitations (the module isn't installed, or from before "
+        + "0.12.0), or the runtime role isn't granted their functions (an earlier release's grants rerun since), so nothing is changed. Fix: as the "
+        + "schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
 
     public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
         "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "

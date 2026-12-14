@@ -1304,6 +1304,14 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()
+    {
+        Assert.Contains("reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Invitations\" />)",
+            Fix("LEVEE235"), StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", Fix("LEVEE235"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_Host_parts_unmapped_part_is_mapped_by_the_line_its_fix_shows()
     {
         var part = await HostPartTests.PartAsync();

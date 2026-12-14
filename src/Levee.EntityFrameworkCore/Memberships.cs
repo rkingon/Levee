@@ -162,8 +162,9 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
 /// </summary>
 internal static class ParentAdministration
 {
+    /// <param name="module">A module's own functions the call needs beside core's, and its refusal, by the schema, where they aren't granted.</param>
     public static async Task<OperationContext> OpenAsync(DbContext db, OperationContext context, string service, string what, string parent, bool write,
-        CancellationToken ct)
+        CancellationToken ct, (IReadOnlyList<string> Functions, Func<string, string> Refused)? module = null)
     {
         if (!context.Scope.Platform || (write && context.Scope.ReadOnly))
         {
@@ -181,8 +182,9 @@ internal static class ParentAdministration
         var schema = db.LeveeSchemaName();
         var installed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select bool_and(coalesce(has_function_privilege(to_regprocedure(f), 'execute'), false)) as \"Value\" from unnest({{0}}::text[]) f",
-            (object)LeveeSchema.ParentAdminFunctions(schema))).SingleAsync(ct);
-        return installed ? context : throw new InvalidOperationException(PostgresChecks.ParentAdminNotInstalled.Format(context.Descriptor.Name, service, what, parent, schema));
+            (object)LeveeSchema.ParentAdminFunctions(schema).Concat(module?.Functions ?? []).ToArray())).SingleAsync(ct);
+        return installed ? context : throw new InvalidOperationException(module?.Refused(schema)
+            ?? PostgresChecks.ParentAdminNotInstalled.Format(context.Descriptor.Name, service, what, parent, schema));
     }
 
     /// <summary>A membership as <paramref name="role"/> reaches what the caller's credential doesn't: refused as an invitation is.</summary>
@@ -203,7 +205,7 @@ internal static class ParentMembership
 }
 
 /// <summary>A person's own partitions, in their unscoped unit, through Levee's function: for Levee.Identity's consent page.</summary>
-internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberPartitions
+internal sealed class PostgresMemberPartitions<TContext>(TContext db, IInvitationStanding? invitations = null) : IMemberPartitions
     where TContext : DbContext
 {
     public async Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct) =>
@@ -216,16 +218,14 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberP
         var schema = db.LeveeSchemaName();
         var parents = await ParentMembership.InstalledAsync(db, schema, ct);
         // One statement, so one snapshot (each function is stable): an acceptance committing between two reads would leave
-        // neither its invitation nor the membership it became.
+        // neither its invitation nor the membership it became. Without invitations composed, the memberships alone.
         var sql = $$"""
             select false as "Parent", null::uuid as "Id", partition as "Partition", role as "Role", null::timestamptz as "ExpiresAt" from {{schema}}.levee_membership_mine()
-            union all select false, id, partition, role, expires_at from {{schema}}.levee_invitation_mine({0})
             """ + (parents ? $$"""
 
             union all select true, null, parent, role, null from {{schema}}.levee_parent_membership_mine()
-            union all select true, id, parent, role, expires_at from {{schema}}.levee_parent_invitation_mine({0})
-            """ : "");
-        var rows = await db.Database.SqlQuery<Standing>(FormattableStringFactory.Create(sql, (object)addresses.ToArray())).ToListAsync(ct);
+            """ : "") + (invitations is null ? "" : "\n" + invitations.Arms(schema, parents));
+        var rows = await db.Database.SqlQuery<Standing>(invitations is null ? FormattableStringFactory.Create(sql) : FormattableStringFactory.Create(sql, (object)addresses.ToArray())).ToListAsync(ct);
         return new(
             [.. rows.Where(r => r.Id is null).Select(r => new Membership(r.Partition, r.Role) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })],
             [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, r.Role, r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);

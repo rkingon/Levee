@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Levee;
 
 /// <summary>
@@ -9,10 +7,9 @@ namespace Levee;
 /// </summary>
 internal sealed record CodeBearingOperation(Type Operation);
 
-internal sealed class CodeBearingOperations(IEnumerable<CodeBearingOperation> declared, IServiceProvider services)
+internal sealed class CodeBearingOperations(IEnumerable<CodeBearingOperation> declared)
 {
     private readonly HashSet<Type> _declared = [.. declared.Select(d => d.Operation)];
-    private readonly LeveeOptions? _levee = services.GetService<LeveeOptions>();
 
-    public bool Bears(Type? operation) => operation is not null && (_declared.Contains(operation) || _levee?.Roles.Delivers(operation) == true);
+    public bool Bears(Type? operation) => operation is not null && _declared.Contains(operation);
 }

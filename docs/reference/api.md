@@ -433,7 +433,7 @@ there to write it with.
 
 - `DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Declines the invitation `id` to one of the calling person's verified addresses: from an unscoped write a member sends. False when none of theirs is pending by that id.
 - `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write, or to the parent from a member's write at its level. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the platform (`InvitationSender.Subject`), its inviter named in its input.
-- `InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to `parent` as `role` until `expiresAt`: from a platform write, never one sent from inside another operation, refused as `IInvitations.InviteAsync` refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it (`Joins = Join.Invited` at the parent's level) makes them its owner. Delivered through `ParentInvitations`, its inviter the platform's caller.
+- `InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to `parent` as `role` until `expiresAt`: from a platform write, never one sent from inside another operation, refused as `IInvitations.InviteAsync` refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it (`Joins = Join.Invited` at the parent's level) makes them its owner. Delivered through `DeliverToParents`, its inviter the platform's caller.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: The partition's invitations, each with its state, from an operation in the partition, never a [Cached] one; at a parent's level the parent's, from a member's operation there.
 - `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: `parent`'s invitations, each with its state: from a platform operation (`Platform = true`), read or write, whoever the access policy lets send it (staff, the platform's client, the system).
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!`: The invitations pending for the calling person's verified addresses, across every partition and parent, each with its `PendingInvitation.Level`: from an unscoped read a member (`IMemberPrincipal`) sends, never a [Cached] one.
@@ -734,7 +734,7 @@ there to write it with.
 - `Id { get; init; } -> System.Guid`
 - `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void`
 - `InvitedBy { get; init; } -> string!`
-- `Level { get; init; } -> Levee.ScopeLevel`: `ScopeLevel.Parent` for an invitation to a parent, delivered through `ParentInvitations`, its `InvitationDelivery.Partition` the parent's key.
+- `Level { get; init; } -> Levee.ScopeLevel`: `ScopeLevel.Parent` for an invitation to a parent, delivered through `DeliverToParents`, its `InvitationDelivery.Partition` the parent's key.
 - `Partition { get; init; } -> string!`
 - `Role { get; init; } -> string!`
 
@@ -1065,9 +1065,7 @@ there to write it with.
 
 **`Levee.MembershipRoles`**: The roles a partition's members hold, each with the access words it grants, declared once (`LeveeOptions.Membership`). The first declared is the top role: no change leaves a partition without a holder.
 
-- `Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!`
 - `MembershipRoles() -> void`
-- `ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
 
 **`Levee.OAuthGrant`**: A user's consent at a vendor (OAuth 2.0's authorization code, and the refresh token it's exchanged for), kept by Levee for the connection it's on: a value of the app's connection aggregate, made once as the connection is with `OAuthGrant.New`, its column a UUID and its tokens sealed in Levee's own store, never on the row. An adapter consents to it, sends with it and disconnects it in the operation that loaded the connection. A connection made again, or given another `OAuthGrant.New`, starts with no consent.
@@ -1730,6 +1728,22 @@ there to write it with.
 
 - `Library { get; } -> string!`
 - `SeparateContextAttribute(string! library) -> void`
+
+## Levee.Invitations
+
+**`Levee.InvitationOptions`**: How Levee's invitations are delivered, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Invitations(i => i.Deliver(...)))`). Without a delivery, an invitee finds theirs once signed in (`IInvitations.MineAsync`).
+
+- `Deliver<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.InvitationOptions!`
+- `DeliverToParents<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.InvitationOptions!`
+- `InvitationOptions() -> void`
+
+**`Levee.InvitationOptionsExtensions`**
+
+- `static Invitations(this Levee.LeveeOptions! options, System.Action<Levee.InvitationOptions!>! configure) -> Levee.LeveeOptions!`: Configures Levee's invitations, a module of Levee's own the app composes by referencing Levee.Invitations.
+
+**`Levee.Invitations.InvitationsModule`**: Invitations by address, a module of Levee's own: `IInvitations` on its tables, an invitation's acceptance by the invitee's joining write (`Joins = Join.Invited`, decided by Levee's core), what's pending to a person beside their memberships, and each invitation's delivery through the app's own operation, enqueued as the platform.
+
+- `InvitationsModule() -> void`
 
 ## Levee.AspNetCore
 

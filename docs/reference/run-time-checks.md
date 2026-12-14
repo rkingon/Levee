@@ -1273,6 +1273,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 … asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
 ```
 
+### Named parent not installed
+
+```text wrap
+… asked … to … the parent …, and …'s Levee schema doesn't hold Levee's invitations (the module isn't installed, or from before 0.12.0), or the runtime role isn't granted their functions (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### No address
 
 ```text wrap
@@ -1421,6 +1427,12 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 
 ```text wrap
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
+```
+
+### Uncomposed
+
+```text wrap
+… …, and the app doesn't compose Levee's invitations, so there are none to reach. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ### Undeclared

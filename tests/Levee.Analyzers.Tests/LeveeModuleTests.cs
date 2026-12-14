@@ -126,6 +126,32 @@ public sealed class LeveeModuleTests
     }
 
     [Fact]
+    public async Task An_invitations_acceptance_is_composed_with_levees_invitations_and_refused_without_them()
+    {
+        var invitations = await Compile("", "Levee.Invitations", """
+            [assembly: LeveeModule(typeof(Levee.Invitations.InvitationsModule), "invitations", 1)]
+            namespace Levee.Invitations;
+            public sealed class InvitationsModule : LeveeModule { }
+            """);
+        var contracts = await Compile("Contracts", "Acme.Contracts", """
+            namespace Acme.Contracts;
+            [Operation("workspaces.accept", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+            public sealed record AcceptInvitation(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            [Operation("workspaces.create", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+            public sealed record FoundWorkspace(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            """);
+        var adapters = await Compile("Adapter", "Acme.Adapters", Context, invitations.Reference());
+
+        var without = await Compile("Composition", "Acme.Composition", Root, contracts.Reference());
+        var with = await Compile("Composition", "Acme.Composition", Root, contracts.Reference(), invitations.Reference(), adapters.Reference());
+
+        var refused = Assert.Single(without.Errors, d => d.Id == "LEVEE235");
+        Assert.StartsWith("Acme.Composition composes Acme.Contracts.AcceptInvitation, which joins its caller by an invitation (Joins = Join.Invited)",
+            refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain("LEVEE235", with.Ids);
+    }
+
+    [Fact]
     public async Task A_module_without_tables_may_be_composed_from_the_root_alone()
     {
         var composition = await Compile("Composition", "Acme.Composition", Root, await Package(schema: 0), (await Compile("Adapter", "Acme.Adapters", Context)).Reference());

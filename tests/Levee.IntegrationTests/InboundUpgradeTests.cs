@@ -82,6 +82,7 @@ public sealed class InboundUpgradeTests
             var before = await StartAsync();
             // The upgrade grants the inbox's functions to the runtime role it already names; the grants run again after, as ever.
             await AsOwner(LeveeSchema.Upgrade());
+            await AsOwner(PostgresFixture.ModulesAlone);
             var upgraded = await StartAsync();
             await AsOwner(PostgresFixture.Grants);
 
@@ -182,6 +183,7 @@ public sealed class InboundUpgradeTests
             var before = await StartAsync();
             await AsOwner(LeveeSchema.Upgrade());
             await AsOwner(LeveeSchema.Upgrade());
+            await AsOwner(PostgresFixture.ModulesAlone);
             var upgraded = await StartAsync();
             await AsOwner(PostgresFixture.Grants);
 

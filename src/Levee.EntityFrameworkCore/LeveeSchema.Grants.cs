@@ -163,9 +163,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then
                 execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
               end if;
-              -- An installation from before invitations joins no one to a partition until the owner upgrades it.
+              -- An installation from before 0.8.0 founds no partition until the owner upgrades it; an invitation's acceptance is
+              -- Levee.Invitations', granted below with its module's functions.
               if to_regprocedure('{schema}.levee_membership_found(text)') is not null then
-                execute 'grant execute on function {string.Join(", ", JoinFunctions(schema))} to {role}';
+                execute 'grant execute on function {string.Join(", ", FoundingFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it.
               if to_regprocedure('{schema}.levee_parent_membership_pin(text)') is not null then

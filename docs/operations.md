@@ -51,9 +51,9 @@ registration takes what the generator wrote:
 <!-- snippet: composition -->
 ```csharp
 services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
-        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
-            SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member")) // who belongs to a tenant, and what each role grants
+    .Invitations(i => i.Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
+        SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry (Levee.Invitations)
     .Staff() // the platform's staff, granted by address or domain (IStaff)
     .CredentialLeads(Leads)); // the prefixes of the credentials it hands out, the same its owner's migration writes
 services.AddLeveePostgres<AppDbContext>();                  // the unit of work
