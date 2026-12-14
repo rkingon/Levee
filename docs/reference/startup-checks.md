@@ -493,6 +493,12 @@ The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations
 …'s discard … …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] in …'s scope kind, as LEVEE123 says.
 ```
 
+### Drain hold
+
+```text wrap
+The drain …'s data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode, and this process works the drain's queue: a run holds the drain by a session lock across the transactions it commits, and the pooler hands the backend to another client between them, the lock still held on it. Fix: reach Postgres itself for the drain's login, the same database: o.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDrainLogin>"), its Host and Port Postgres's own, not the pooler's, with no PoolMode.
+```
+
 ### Guard holds no operation
 
 ```text wrap
@@ -503,6 +509,12 @@ The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations
 
 ```text wrap
 Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotnet levee db jobs-guard prints (an install from before 0.0.1-alpha.5), then what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Jobs listen
+
+```text wrap
+Oxbow works the queue on the … login's data source, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: Oxbow listens on it for new jobs, and the pooler hands the backend, the LISTEN with it, to another client between transactions. Fix: reach Postgres itself for the jobs login, the same database: Postgres:Logins:…:Host and :Port Postgres's own, not the pooler's, with no PoolMode; or, to keep it behind the pooler, poll only: AddLeveeOxbow(<yourJobsDataSource>, o => o.PollOnly = true).
 ```
 
 ### Jobs role reach
@@ -611,6 +623,18 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child scope compared
+
+```text wrap
+…, where …'s … are kept, is keyed to … by an equality of the app's own on the scope (…), which can take two spellings as one where the policies see two: a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. The equality is the operator class of the index the key rests on (…), which a column's collation changed since leaves as it is. Fix: in a migration, drop the key … (…) and every other key resting on that index, drop the index, make it again over the same columns with their own operator classes, then add each key back as it was.
+```
+
+### Child scope loose
+
+```text wrap
+…, where …'s … are kept, is keyed to … over a scope column its key compares as one value where the policies see two (…): a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column of both tables text or varchar under a deterministic collation (alter table "…" alter column "<YourScopeColumn>" type text collate "default", and …'s alike), or a uuid or an integer.
+```
+
 ### Child unkeyed
 
 ```text wrap
@@ -621,6 +645,24 @@ The quota … is declared differently by the operations that share it (…), so 
 
 ```text wrap
 … is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
+```
+
+### Credential leads differ
+
+```text wrap
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
+```
+
+### Credential leads not installed
+
+```text wrap
+…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Credential leads unlisted
+
+```text wrap
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with (o.CredentialLeads(<YourApp>Credentials.Leads)), public static CredentialLeads Leads { get; } = …, and as the schema's owner write the same after migrating: the Tool, from that declaration, or, where the app's migrations write the leads, a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
 ```
 
 ### Declared isolation missing
@@ -645,6 +687,24 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### Key column not a key
+
+```text wrap
+Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made it before, so a new database replaying that one doesn't refuse the column before this moves it.
+```
+
+### Keys inexact
+
+```text wrap
+Levee's isolation on what the app's role reaches doesn't compare its key exactly: …. One installed before 0.15.0 casts the key to its column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that migration, which takes its place: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>") (or EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).
+```
+
+### Keys not installed
+
+```text wrap
+…'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### No connection
@@ -800,7 +860,7 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients it needs … at least: one its sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld
@@ -854,6 +914,12 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 ```
 
 ## Security
+
+### Cant stand in
+
+```text wrap
+Under dotnet levee dev, Levee's dev provider stands in for every external scheme, and …'s handler (…) is neither OAuth 2.0 nor OpenID Connect, so it can't, and nothing is guessed. Fix: sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }, with its own settings; or add it as an OAuth or OpenID Connect handler.
+```
 
 ### Certificate outlived
 
@@ -999,6 +1065,18 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Outside development
+
+```text wrap
+The Host is handed dotnet levee dev's collector (…) in …, outside Development: it would send what each call did, who made it and its SQL to whatever listens there. Fix: unset LEVEE_DEV_COLLECTOR and LEVEE_DEV_TOKEN in this environment; only dotnet levee dev sets them, for a Host it runs in Development.
+```
+
+### Overlapping
+
+```text wrap
+The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
+```
+
 ### Provisions unsupplied
 
 ```text wrap
@@ -1015,6 +1093,12 @@ AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and t
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Undeclared at start
+
+```text wrap
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
 ```
 
 ### Undescribed word
@@ -1035,10 +1119,22 @@ The resource … is marked for '…', which no operation declares, so a client c
 AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
 ```
 
+### Unshaped
+
+```text wrap
+The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_', a letter first and '_' last, so it's written into a URL, a header and a secret scanner's pattern as it is. Fix: new("<your-lead>_"), as acme_ is.
+```
+
 ### Untaken
 
 ```text wrap
 The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
+```
+
+### Unusable
+
+```text wrap
+The Host is handed dotnet levee dev's collector as …, …. Fix: run the Host with dotnet levee dev, which sets LEVEE_DEV_COLLECTOR (http://127.0.0.1:<port>/) and LEVEE_DEV_TOKEN together, or unset both.
 ```
 
 ### Vouch unoffered
@@ -1072,6 +1168,28 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 ```text wrap
 The app's settings aren't what their records declare:…
 Each is read by its key, or by the environment variable after it (… for …). Fix: set each, in appsettings.json if it isn't a secret; a [Secret] one in the environment or the secret store the configuration reads (Key Vault, Secrets Manager), in Development with dotnet user-secrets set … <YourValue>, never in a committed appsettings file. One the app can do without is nullable in its record, or has a default.
+```
+
+## Sign-in
+
+### Pooled
+
+```text wrap
+Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
+```
+
+## Subscriptions
+
+### Pool under two
+
+```text wrap
+The data source AddLeveePostgres<…> was handed to listen on pools … connection, and the LISTEN holds it for as long as the Host runs, so readiness's probe of it waits for one that never comes. Fix: leave its pool at two or more: LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>") without a Maximum Pool Size, or o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2.
+```
+
+### Pooled
+
+```text wrap
+Signals are listened for on …, the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: it hands the backend to another client between transactions, and the LISTEN goes with it, so no subscription hears a change. Fix: listen on a login reached at Postgres itself, the same database: AddLeveePostgres<…>(listen: _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>")), its settings under Postgres:Logins:<YourDirectLogin> with no PoolMode and its Host and Port Postgres's own, not the pooler's.
 ```
 
 ## Vendor calls
@@ -1196,6 +1314,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
+### Outside development
+
+```text wrap
+The Host is handed … in …, outside Development: a provider would be answered by a stand-in, or not sent at all, where its vendor is meant. Fix: unset LEVEE_DEV_PROVIDERS and LEVEE_DEV_RECORDINGS in this environment; only dotnet levee dev sets them, for a Host it runs in Development.
+```
+
 ### Overgranted
 
 ```text wrap
@@ -1256,6 +1380,18 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
 ```
 
+### Stand in missing
+
+```text wrap
+… is answered by a stand-in in Development (Dev = DevUses.StandIn), and … has none. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).
+```
+
+### Unknown scenario
+
+```text wrap
+The run chooses the scenario '…' for …, and … declares …. Fix: dotnet levee dev --scenario …=<one of those>, or declare it: [StandIn(typeof(…), Scenario = "…")].
+```
+
 ### Unmade
 
 ```text wrap
@@ -1266,6 +1402,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 …'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
+```
+
+### Unreadable
+
+```text wrap
+The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
 ```
 
 ## Webs

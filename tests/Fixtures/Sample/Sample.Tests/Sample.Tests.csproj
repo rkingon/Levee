@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>PipelineTest</LeveeRole>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../../../src/Levee.Testing/Levee.Testing.csproj" />

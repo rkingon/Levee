@@ -11,6 +11,10 @@ opens with its own.
 This project uses Levee but … Fix: set <LeveeRole> in the project file to the layer it is, one of: …
 ```
 
+```text wrap
+This project's role is Test, which is split by what a test needs, each a project of its own. Fix: set <LeveeRole> to UnitTest for pure code run before every commit (no container, database, Host or browser), PipelineTest for operations sent through the Dispatcher on Postgres as the app's role, or BrowserTest for the app's pages in a browser
+```
+
 ## LEVEE002: A role references only what it may
 
 ```text wrap
@@ -18,7 +22,7 @@ A … project may not reference … (…); it may reference only …. Fix: move 
 ```
 
 ```text wrap
-A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it
+A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a pipeline or browser test project (<LeveeRole>PipelineTest</LeveeRole>, <LeveeRole>BrowserTest</LeveeRole>) or what several share (TestSupport) takes it
 ```
 
 ```text wrap
@@ -207,6 +211,10 @@ This Tool project builds a library, but a Tool is a process, run as the database
 
 ```text wrap
 … binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the sealed record [Settings("<YourSection>")] and let its project's generated registration bind it; whatever needs it takes it by constructor
+```
+
+```text wrap
+… registers a stand-in by hand, where nothing holds it to answering every action of its provider's, or to the provider it names. Fix: declare it beside the provider, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action, and let its project's generated registration add it
 ```
 
 ```text wrap
@@ -1043,6 +1051,24 @@ AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters t
 … types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
 ```
 
+## LEVEE189: An isolation's schema is named
+
+```text wrap
+… is given … third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. Fix: drop it, …("<your_table>", "<YourScopeColumn>"); a schema of Levee's own is named, …("<your_table>", "<YourScopeColumn>", schema: "<your_schema>"). Where the column is of a type no key is (numeric), it moves first: take the call out of this migration, and in a new one drop Levee's policy on the table if one exists, alter the column to bigint where every owner is a whole number in its range, else to text, one spelling per owner, then the call, so a new database replaying this one never installs on the old type
+```
+
+## LEVEE193: A unit test reaches no database, container, Host or browser
+
+```text wrap
+A UnitTest project references ……: a unit test runs before every commit, so it starts no container, opens no database, hosts no app and drives no browser, and a faked database (EF Core's in-memory or SQLite provider) runs no row-level security, so a test on one proves nothing of isolation. Fix: …; a fake several unit tests share goes in a TestSupport project that references none of these
+```
+
+## LEVEE194: A pipeline test drives no browser
+
+```text wrap
+A PipelineTest project references ……: a pipeline test sends operations through the Dispatcher, and a browser's run needs its own install and its own CI job. Fix: move the test to the BrowserTest project (<LeveeRole>BrowserTest</LeveeRole>), which drives the app's pages with Playwright
+```
+
 ## LEVEE196: A Host maps each Host part it references
 
 ```text wrap
@@ -1059,4 +1085,34 @@ AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters t
 
 ```text wrap
 … references …, a Host part sending …'s operations, and …, where it composes, serves none of …: the module isn't composed, so each is refused operation.unknown as it's sent. Fix: compose the module by one reference to its Adapters, <ProjectReference Include="<YourModuleAdapters>" />, from the Adapter project that declares the app's context where the module has tables, else from …
+```
+
+## LEVEE205: A provider declares what it uses in dev
+
+```text wrap
+… ([Provider("…")]) …, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
+```
+
+## LEVEE206: Drop is for a provider that answers nothing
+
+```text wrap
+… is dropped in Development (Dev = DevUses.Drop), and its action … …: dropped, it answers its caller as sent with nothing the caller can read, where Off would have failed it. Fix: answer it with a stand-in instead, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn; or fail every action as the vendor down, Dev = DevUses.Off
+```
+
+## LEVEE207: Development reaching the real vendor says why
+
+```text wrap
+… reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. Fix: [Provider("…", Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>")]
+```
+
+## LEVEE208: A delivery's capture names a delivery
+
+```text wrap
+AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [Delivers]: nothing is captured for it under dotnet levee dev, and the Host refuses it as it registers. Fix: mark the action [Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction], or name the action that delivers: nameof(….<YourAction>)
+```
+
+## LEVEE209: A delivery is a provider action
+
+```text wrap
+….… is marked [Delivers] and isn't one of …'s actions: a delivery is something the vendor is sent, declared by what it does there. Fix: beside it, [ProviderAction("<your-action>", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, or [ProviderAction("<your-action>", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action
 ```

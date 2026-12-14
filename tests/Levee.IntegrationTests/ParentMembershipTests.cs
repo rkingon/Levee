@@ -87,7 +87,8 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
             .Role("owner", "org.read", "org.admin", "project.read", "project.write", "project.billing", "member.read")
             .Role("billing", "org.read", "project.billing")
             .Role("developer", "project.read", "project.write")
-            .Role("reader", "org.read", "project.read")));
+            .Role("reader", "org.read", "project.read"))
+            .CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         builder.Services.AddDbContext<OrgDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<OrgDb>();
         builder.Services.AddSingleton<IAccessPolicy, OrgAccess>();
@@ -382,6 +383,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
     public async Task A_client_registered_in_a_project_is_bounded_by_what_its_issuer_holds_there_an_organizations_role_included()
     {
         var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 

@@ -21,6 +21,27 @@ internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
 internal sealed record AcmeRate(string Zip3, decimal Cost);
 // end-snippet
 
+// begin-snippet: provider-standin
+// Acme in Development: each action answered as Acme would answer it, back through the provider's pipeline (its retries,
+// records and logs), so no handler asks which environment it's in.
+[StandIn(typeof(AcmeApi))]
+internal sealed class AcmeStandIn : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => request.Path switch
+    {
+        "rates/000" => Vendor.NotFound(),
+        var path => new AcmeRate(path["rates/".Length..], 4.95m),
+    };
+}
+
+// Another answer a run chooses, with no code changed: dotnet levee dev --scenario acme=rate_limited.
+[StandIn(typeof(AcmeApi), Scenario = "rate_limited")]
+internal sealed class AcmeRateLimited : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => Vendor.RateLimited(TimeSpan.FromSeconds(30));
+}
+// end-snippet
+
 // begin-snippet: provider-adapter
 // The anti-corruption layer: the app's value in, the vendor's record mapped into the app's own type.
 [Adapter("acme")]
@@ -84,7 +105,7 @@ internal sealed class AcmePartsApi(ProviderClient<AcmePartsApi> acme)
     // end-snippet
 }
 
-[Provider("acme_quotes", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_quotes", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeQuotesApi(ProviderClient<AcmeQuotesApi> acme)
 {
     // begin-snippet: provider-billed
@@ -105,7 +126,21 @@ internal sealed record AcmePart(string Number, string Name);
 
 internal sealed record AcmeRefusal(string Code);
 
-[Provider("acme_pay", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+// begin-snippet: provider-standin-wire
+// An action read by its own read is answered as the wire carries it, a status and its record, and that read takes it.
+[StandIn(typeof(AcmePartsApi))]
+internal sealed class AcmePartsStandIn : IAcmePartsApiStandIn
+{
+    public StandInAnswer Find(StandInRequest request) => request.Path switch
+    {
+        "parts/OLD-1" => Vendor.Refuses(HttpStatusCode.UnprocessableEntity, new AcmeRefusal("discontinued")),
+        "parts/NONE" => Vendor.NotFound(),
+        var path => StandInAnswer.Json(HttpStatusCode.OK, new AcmePart(path["parts/".Length..], "Gasket")),
+    };
+}
+// end-snippet
+
+[Provider("acme_pay", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
 {
     // begin-snippet: key-send

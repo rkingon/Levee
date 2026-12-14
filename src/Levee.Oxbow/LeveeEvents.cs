@@ -122,6 +122,7 @@ public static class LeveeEventsOxbowBuilderExtensions
                 sp.GetRequiredService<LeveeOptions>().AppVersion));
         }
         services.AddSingleton(registration);
+        StartChecks.Add(services, new DrainHoldAtStart());
         HeldConnection.Add(services, new HeldConnection($"drain:{drain}", $"the drain {drain}'s data source",
             sp => sp.GetRequiredService<DrainSources>()[drain] is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),

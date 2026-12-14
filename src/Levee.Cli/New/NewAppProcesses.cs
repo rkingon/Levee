@@ -103,7 +103,7 @@ internal static partial class NewApp
                 """;
             // The Host makes the principals the policy here reads; Composition exposes nothing else (LEVEE014).
             files[$"src/{name}.Composition/{name}.Composition.csproj"] = Project("Composition", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.Tests"]);
+                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.PipelineTests"]);
             var composition = Registration(name, shape);
             files[$"src/{name}.Composition/{register[3..]}Composition.cs"] = $$"""
                 {{Usings(name, composition.Usings)}}
@@ -143,10 +143,10 @@ internal static partial class NewApp
                 """;
         }
 
-        files[$"tests/{name}.Tests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs);
+        files[$"tests/{name}.PipelineTests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs);
         if (shape.Jobs)
         {
-            files[$"tests/{name}.Tests/JobPrincipalsTests.cs"] = JobPrincipalsTests(name, composes);
+            files[$"tests/{name}.PipelineTests/JobPrincipalsTests.cs"] = JobPrincipalsTests(name, composes);
         }
 
         if (shape.Tool)
@@ -160,10 +160,12 @@ internal static partial class NewApp
                 </Project>
                 """, StringComparison.Ordinal);
             files[$"src/{name}.Tool/Program.cs"] = $$"""
+                using Levee;
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.Hosting;
                 using {{name}}.Adapters;
+                using {{name}}.Contracts;
 
                 // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
                 // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
@@ -171,8 +173,16 @@ internal static partial class NewApp
                 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
                 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 
-                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
-                await db.Database.MigrateAsync();
+                await using (var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options))
+                {
+                    await db.Database.MigrateAsync();
+                }
+                // The prefixes of the credentials the app hands out, from the declaration the Host composes with, every run: moving a
+                // lead is an edit there alone, and the Host doesn't start where the database's differ.
+                await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Credentials(name)}}.Leads)))
+                {
+                    await leads.ExecuteNonQueryAsync();
+                }
                 Console.WriteLine("Migrated.");
 
                 """;
@@ -191,6 +201,7 @@ internal static partial class NewApp
             "Npgsql",
             .. shape.Jobs ? ["Oxbow"] : Array.Empty<string>(),
             $"{name}.Adapters",
+            $"{name}.Contracts",
         ],
         (services, configuration, environment, indent) => string.Join("\n", ((string[])
         [
@@ -201,8 +212,10 @@ internal static partial class NewApp
             $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
-            "// words it grants, the first the top one, which no change leaves a tenant without.",
-            $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));",
+            "// words it grants, the first the top one, which no change leaves a tenant without. The prefixes of the credentials it",
+            $"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
+            $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
+            $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",
@@ -274,7 +287,7 @@ internal static partial class NewApp
         using Levee.Testing;
         using {{name}}.{{composes}};
 
-        namespace {{name}}.Tests;
+        namespace {{name}}.PipelineTests;
 
         /// <summary>
         /// The access policy is the app's, so no rule of Levee's knows what a caller may do: these do. A grant the policy gains
@@ -334,7 +347,7 @@ internal static partial class NewApp
         using Levee;
         using {{name}}.{{composes}};
 
-        namespace {{name}}.Tests;
+        namespace {{name}}.PipelineTests;
 
         public sealed class JobPrincipalsTests
         {

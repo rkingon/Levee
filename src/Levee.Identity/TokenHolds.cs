@@ -24,12 +24,15 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         || token.GetClaim(StaffUnit.Claim) is not null
         || token.GetClaim(LeveeClaims.SessionId) is not null;
 
-    /// <summary>Why <paramref name="token"/> no longer holds, or null while it does.</summary>
-    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct)
+    /// <summary>
+    /// Why <paramref name="token"/> no longer holds, or null while it does. With <paramref name="pendingGuestHolds"/>, a guest
+    /// whose merge is decided and not finished holds here, for a caller that answers it as not yet, never as gone.
+    /// </summary>
+    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct, bool pendingGuestHolds = false)
     {
         var subject = token.GetClaim(Claims.Subject);
         if (token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
-            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true, Member: null }))
+            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true } guest || guest.Member is not null && !pendingGuestHolds))
         {
             return "The guest this token was issued to isn't a guest any more.";
         }

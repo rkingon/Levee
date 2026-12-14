@@ -23,7 +23,7 @@ public sealed class ProviderTests
 
             public sealed record Quote(string Part);
 
-            [Provider("vendor")]
+            [Provider("vendor", Dev = DevUses.Sandbox)]
             public sealed class Vendor(ProviderClient<Vendor> vendor)
             {
                 [ProviderAction("lookup", Acts.Reads)]
@@ -72,7 +72,7 @@ public sealed class ProviderTests
     [InlineData("Composition", true)]
     [InlineData("Host", true)]
     [InlineData("Tool", true)]
-    [InlineData("Test", false)]
+    [InlineData("PipelineTest", false)]
     [InlineData("TestSupport", false)]
     public async Task Only_a_test_references_Levee_Testing(string role, bool refused)
     {
@@ -125,7 +125,7 @@ public sealed class ProviderTests
     [Theory]
     [InlineData("Composition")]
     [InlineData("Host")]
-    [InlineData("Test")]
+    [InlineData("PipelineTest")]
     public async Task What_composes_may_hold_a_client_of_its_own(string role)
     {
         var output = await Compile(role, "public sealed class Typed(HttpClient http) { public object Go() => new HttpClient(); public Uri? At => http.BaseAddress; }");
@@ -180,7 +180,7 @@ public sealed class ProviderTests
     public async Task A_typed_client_sends_from_its_actions_wherever_in_them()
     {
         var output = await Compile("Adapter", """
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("later", Acts.Reads)]
@@ -201,14 +201,14 @@ public sealed class ProviderTests
 
     [Theory]
     [InlineData("""
-        [Provider("other")]
+        [Provider("other", Dev = DevUses.Sandbox)]
         public sealed class Other(ProviderClient<Other> other)
         {
             public Task<Result<Quote>> PlainAsync(CancellationToken ct) => other.SendAsync<Quote>(ProviderRequest.Get("q"), ct);
         }
         """, "Other.PlainAsync sends through ProviderClient<Other>")]
     [InlineData("""
-        [Provider("other")]
+        [Provider("other", Dev = DevUses.Sandbox)]
         public sealed class Other(ProviderClient<Other> other)
         {
             [ProviderAction("pretend", Acts.Reads)]
@@ -267,7 +267,7 @@ public sealed class ProviderTests
         var output = await Compile("Adapter", $$"""
             {{types}}
 
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("token", Acts.Reads)]
@@ -284,7 +284,7 @@ public sealed class ProviderTests
     public async Task A_read_that_answers_a_vendors_refusal_as_transient_is_refused(string arm)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("quote", Acts.Reads, Billed = true)]
@@ -325,7 +325,7 @@ public sealed class ProviderTests
     public async Task A_read_handed_over_as_a_local_or_a_method_group_is_held_the_same(string action, string named)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("quote", Acts.Reads, Billed = true)]
@@ -340,7 +340,7 @@ public sealed class ProviderTests
     public async Task A_read_that_answers_the_wait_the_vendor_names_or_a_refusal_for_good_and_an_adapter_unavailable_outside_it_are_held()
     {
         var output = await Compile("Adapter", """
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("quote", Acts.Reads, Billed = true)]
@@ -421,7 +421,7 @@ public sealed class ProviderTests
                     public override void Write(System.Text.Json.Utf8JsonWriter writer, Coded value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
                 }
 
-                [Provider("other")]
+                [Provider("other", Dev = DevUses.Sandbox)]
                 public sealed class Other(ProviderClient<Other> other)
                 {
                     {{action}}
@@ -443,7 +443,7 @@ public sealed class ProviderTests
                 public System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement>? Rest { get; init; }
             }
 
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("order", Acts.Reads)]
@@ -734,7 +734,7 @@ public sealed class ProviderTests
     public async Task A_keyed_action_sends_its_key_written_in_the_send_of_what_it_was_handed_and_no_other_action_sends_one(string action, string named)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 {{action}}
@@ -756,7 +756,7 @@ public sealed class ProviderTests
             }
             """, "Kernel")).Reference();
         var output = await Compile("Adapter", """
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("charge", Acts.ByKey)]
@@ -778,7 +778,7 @@ public sealed class ProviderTests
             public sealed record Order(string Id, uint Attempt);
             public sealed record Ticket { public required string Id { get; init; } public readonly string Note = ""; public Guid Batch { get; } }
 
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 private const string Prefix = "order-";
@@ -843,7 +843,7 @@ public sealed class ProviderTests
     public async Task Each_action_has_a_method_and_a_name_of_its_own(string actions, string twice, bool refused)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 {{actions}}
@@ -863,7 +863,7 @@ public sealed class ProviderTests
     public async Task A_key_goes_in_one_place(string places, string? twice)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("charge", Acts.ByKey, {{places}})]
@@ -886,7 +886,7 @@ public sealed class ProviderTests
     public async Task A_streamed_answers_events_are_the_vendors_records_where_they_are_read_and_mapped_values_are_the_adapters()
     {
         var output = await Compile("Adapter", """
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("tokens", Acts.Reads)]
@@ -927,7 +927,7 @@ public sealed class ProviderTests
     public async Task An_events_read_that_answers_transient_is_refused_and_one_its_vendor_broke_off_isnt(string events, string? named)
     {
         var output = await Compile("Adapter", $$"""
-            [Provider("other")]
+            [Provider("other", Dev = DevUses.Sandbox)]
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("tokens", Acts.Reads)]
@@ -1005,7 +1005,7 @@ public sealed class ProviderTests
         using Levee;
         using Levee.Http;
 
-        [Provider("vendor")]
+        [Provider("vendor", Dev = DevUses.Sandbox)]
         public sealed class Vendor(ProviderClient<Vendor> vendor)
         {
         {{members}}

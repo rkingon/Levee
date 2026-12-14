@@ -56,7 +56,7 @@ public sealed partial class RuleTests
     [InlineData("Contracts", "Domain", true)]
     [InlineData("Application", "Adapter", true)]
     [InlineData("Client", "Application", true)]
-    [InlineData("Host", "Test", true)]
+    [InlineData("Host", "PipelineTest", true)]
     [InlineData("Adapter", "Adapter", true)]
     [InlineData("Kernel", "Contracts", true)]
     [InlineData("Domain", "Kernel", false)]
@@ -70,8 +70,8 @@ public sealed partial class RuleTests
     [InlineData("Application", "Domain", false)]
     [InlineData("Adapter", "Application", false)]
     [InlineData("Host", "Adapter", false)]
-    [InlineData("Test", "Host", false)]
-    [InlineData("Test", "TestSupport", false)]
+    [InlineData("PipelineTest", "Host", false)]
+    [InlineData("PipelineTest", "TestSupport", false)]
     [InlineData("TestSupport", "Adapter", false)]
     [InlineData("Host", "TestSupport", true)]
     [InlineData("Composition", "TestSupport", true)]
@@ -128,7 +128,7 @@ public sealed partial class RuleTests
     [InlineData("Composition", "TimeProvider.System.GetUtcNow()", false)]
     [InlineData("Kernel", "DateTime.UtcNow", true)]
     [InlineData("Host", "DateTime.Now", true)]
-    [InlineData("Test", "DateTime.Now", false)]
+    [InlineData("PipelineTest", "DateTime.Now", false)]
     public async Task Time_comes_from_TimeProvider(string role, string expression, bool refused)
     {
         var output = await Compile(role, $"public static class Clock {{ public static object Now() => {expression}; }}");
@@ -151,7 +151,7 @@ public sealed partial class RuleTests
     [InlineData("Application", "db.Database.BeginTransaction();", true)]
     [InlineData("Host", "db.SaveChanges();", true)]
     [InlineData("Application", "db.Database.CurrentTransaction!.Commit();", true)]
-    [InlineData("Test", "db.SaveChanges();", false)]
+    [InlineData("PipelineTest", "db.SaveChanges();", false)]
     public async Task Only_the_dispatcher_saves_or_controls_transactions(string role, string statement, bool refused)
     {
         var output = await Compile(role, Persistence + $"public static class Store {{ public static void Go(AppDb db) {{ {statement} }} }}");

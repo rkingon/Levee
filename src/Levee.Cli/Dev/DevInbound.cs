@@ -1,0 +1,214 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// A vendor's webhook replayed through a Host's own route: <c>POST /inbound/replay</c>, sent once to the one Development Host
+/// it's for, at the URL dev gave it, after the Host proved it holds the run's token. Signed there for the route's connection,
+/// or sent with the headers a fixture carries; either way the route, its root and its connection run as a vendor's POST would.
+/// </summary>
+internal static partial class DevInbound
+{
+    internal sealed record Replay(string? Host, string Route, string Body, IReadOnlyList<Header>? Headers);
+
+    internal sealed record Header(string Name, string Value);
+
+    internal sealed record Replayed(string Host, string Route, int Status, string? Webhook, string? Signed, string? Message);
+
+    private const int MaxHeaders = 32;
+
+    // What a fixture can't set: how the request is framed and addressed, and the replay's own mark.
+    private static readonly HashSet<string> Framing = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Expect", "Cookie", "Authorization", "Proxy-Authorization",
+    };
+
+    public static void Map(IEndpointRouteBuilder routes, DevCollector collector) =>
+        routes.MapPost("/inbound/replay", async (HttpContext http) =>
+        {
+            Replay? replay;
+            try
+            {
+                replay = await http.Request.ReadFromJsonAsync<Replay>(DevJson.Served, http.RequestAborted);
+            }
+            catch (JsonException)
+            {
+                replay = null;
+            }
+            if (replay is null)
+            {
+                return Refused(StatusCodes.Status400BadRequest, "A replay names its route and its body: {\"route\": \"/webhooks/<your-vendor>/<your-connection>\", \"body\": \"<base64>\"}.");
+            }
+            using var handler = Handler();
+            var (status, message, replayed) = await ReplayAsync(replay, collector.Run.Launches(), collector.Token, handler, TimeProvider.System, http.RequestAborted);
+            return replayed is not null ? Results.Json(replayed, DevJson.Served) : Refused(status, message!);
+        });
+
+    /// <summary>Never through a proxy nor after a redirect: a replay goes to the Host dev listed, or nowhere.</summary>
+    internal static SocketsHttpHandler Handler() => new() { UseProxy = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(2) };
+
+    internal static async Task<(int Status, string? Message, Replayed? Replayed)> ReplayAsync(Replay replay, IReadOnlyList<DevLaunch> launches, string token,
+        HttpMessageHandler handler, TimeProvider time, CancellationToken ct)
+    {
+        if (Unroutable(replay.Route) is { } route)
+        {
+            return (StatusCodes.Status400BadRequest, route, null);
+        }
+        byte[] body;
+        try
+        {
+            body = Convert.FromBase64String(replay.Body ?? "");
+        }
+        catch (FormatException)
+        {
+            return (StatusCodes.Status400BadRequest, "A replay's body is base64.", null);
+        }
+        if (body.Length > DevReplay.MaxBody)
+        {
+            return (StatusCodes.Status413PayloadTooLarge, $"A replay's body is at most {DevReplay.MaxBody} bytes.", null);
+        }
+        var headers = replay.Headers ?? [];
+        if (Unsendable(headers) is { } header)
+        {
+            return (StatusCodes.Status400BadRequest, header, null);
+        }
+        var hosts = launches.SelectMany(l => l.Runnables).Where(r => !r.Web && r.Listens && r.Development && r.Url is not null)
+            .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+        var named = replay.Host is { } wanted ? hosts.Where(h => string.Equals(h.Name, wanted, StringComparison.OrdinalIgnoreCase)).ToList() : hosts;
+        if (named.Count == 0)
+        {
+            return (StatusCodes.Status404NotFound, replay.Host is null
+                ? "No Host dotnet levee dev runs in Development listens, so none has a webhook route to replay through. Fix: run the Host with dotnet levee dev."
+                : $"{replay.Host} isn't a Host dotnet levee dev runs in Development that listens{Listed(hosts)}. Fix: --host {(hosts.Count > 0 ? hosts[0].Name : "<your-host>")}.", null);
+        }
+        if (named.Count > 1)
+        {
+            return (StatusCodes.Status409Conflict, $"Several Hosts dotnet levee dev runs listen{Listed(hosts)}: a replay goes to one. Fix: --host {named[0].Name}.", null);
+        }
+        var host = named[0];
+        if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !Loopback(at))
+        {
+            return (StatusCodes.Status400BadRequest, $"{host.Name} is listed at {host.Url}, which isn't on this machine's loopback: nothing is sent there.", null);
+        }
+        using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+        if (await HelloAsync(http, at, token, host.Name, ct) is { } unproven)
+        {
+            return (StatusCodes.Status502BadGateway, unproven, null);
+        }
+        var target = new Uri(at, replay.Route);
+        var fixture = headers.Count > 0;
+        using var request = new HttpRequestMessage(HttpMethod.Post, target) { Content = new ByteArrayContent(body) };
+        foreach (var (name, value) in headers)
+        {
+            if (!request.Headers.TryAddWithoutValidation(name, value))
+            {
+                request.Content.Headers.TryAddWithoutValidation(name, value);
+            }
+        }
+        if (request.Content.Headers.ContentType is null)
+        {
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+        if (fixture)
+        {
+            request.Headers.TryAddWithoutValidation(DevReplay.FixtureHeaders, string.Join(',', headers.Select(h => h.Name)));
+        }
+        request.Headers.TryAddWithoutValidation(DevReplay.Header,
+            DevReplay.Mark(token, time.GetUtcNow(), DevReplay.Nonce(), at.Authority, target.PathAndQuery, fixture, body, headers.Select(h => KeyValuePair.Create(h.Name, h.Value))));
+        using var response = await http.SendAsync(request, ct);
+        var webhook = Value(response, DevReplay.WebhookAnswer);
+        return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
+            webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, ct) : null));
+    }
+
+    private static async Task<string?> HelloAsync(HttpClient http, Uri at, string token, string name, CancellationToken ct)
+    {
+        var challenge = DevReplay.Nonce();
+        HttpResponseMessage hello;
+        try
+        {
+            hello = await http.GetAsync(new Uri(at, $"{DevReplay.HelloPath}?c={challenge}"), ct);
+        }
+        catch (HttpRequestException)
+        {
+            return $"{name} isn't answering at {at}: nothing was sent. Fix: dotnet levee dev, with {name} up, then this again.";
+        }
+        using (hello)
+        {
+            if (hello.StatusCode == HttpStatusCode.NotFound)
+            {
+                return $"{name} at {at} has no webhook route a replay reaches: nothing was sent. Fix: map the route on the app, app.MapLeveeWebhook<<YourSource>>(\"/webhooks/<your-vendor>/{{connection}}\"), "
+                    + "not only in a route group, and run the Host with dotnet levee dev in Development.";
+            }
+            string? proof = null;
+            try
+            {
+                proof = hello.IsSuccessStatusCode ? JsonDocument.Parse(await hello.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("proof").GetString() : null;
+            }
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+            }
+            return DevReplay.Same(DevReplay.Hello(token, challenge, at.Authority), proof) ? null
+                : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the run's token): nothing was sent. Fix: restart dotnet levee dev.";
+        }
+    }
+
+    private static string? Unroutable(string? route) =>
+        route is null || route.Length is 0 or > 2048 || route[0] != '/' || route.StartsWith("//", StringComparison.Ordinal) || route.Contains('\\', StringComparison.Ordinal)
+        || route.Contains('#', StringComparison.Ordinal) || route.Split('?')[0].Split('/').Any(s => s is ".." or ".") || route.Any(char.IsControl)
+        || !Uri.TryCreate(route, UriKind.Relative, out _)
+            ? $"A replay's route is the path the vendor posts to, on the Host: /webhooks/<your-vendor>/<your-connection>, not {(route is null ? "nothing" : $"'{route}'")}."
+            : null;
+
+    private static string? Unsendable(IReadOnlyList<Header> headers)
+    {
+        if (headers.Count > MaxHeaders)
+        {
+            return $"A fixture carries at most {MaxHeaders} headers.";
+        }
+        foreach (var header in headers)
+        {
+            if (header.Name is null || !Token().IsMatch(header.Name) || header.Value is null || header.Value.Any(c => c is '\r' or '\n' or '\0'))
+            {
+                return $"--header \"{header.Name}: ...\" isn't a header: \"<Name>: <value>\" on one line.";
+            }
+            if (Framing.Contains(header.Name) || header.Name.StartsWith("Levee-Dev-", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"--header {header.Name} isn't a fixture's to set: the replay sets how it's sent. Fix: carry the headers the vendor signed, and leave {header.Name} out.";
+            }
+        }
+        return null;
+    }
+
+    private static bool Loopback(Uri at) =>
+        string.Equals(at.Host, "localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(at.Host, out var address) && IPAddress.IsLoopback(address));
+
+    private static string Listed(List<DevRunnable> hosts) => hosts.Count == 0 ? "" : $" ({string.Join(", ", hosts.Select(h => h.Name))})";
+
+    private static string? Value(HttpResponseMessage response, string header) =>
+        response.Headers.TryGetValues(header, out var values) ? string.Join(",", values) : null;
+
+    private static async Task<string?> MessageAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.TryGetProperty("message", out var message) ? message.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);
+
+    [GeneratedRegex("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")]
+    private static partial Regex Token();
+}

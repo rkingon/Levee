@@ -1,0 +1,207 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// The dev provider's page, where a challenge it stands in for lands: who signs in (typed, or one picked lately), or, armed
+/// by <c>dotnet levee dev signin</c>, no page at all. Mapped beside Identity's own pages, and only where the dev provider is
+/// composed, so a Host deployed as it always is has no such route.
+/// </summary>
+internal static class DevSignInPages
+{
+    public static void Map(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet(DevSignIn.Path + "/refused", (HttpContext http, string? why) =>
+            Page(http, StatusCodes.Status400BadRequest, "Not signed in", Enum.TryParse<DevSignIn.Refused>(why, out var refused) ? Said(refused) : Said(DevSignIn.Refused.Unmarked)))
+            .AllowAnonymous().ExcludeFromDescription();
+        endpoints.MapGet(DevSignIn.Path + "/{handle}", ShowAsync).AllowAnonymous().ExcludeFromDescription();
+        endpoints.MapPost(DevSignIn.Path + "/{handle}", PickedAsync).AllowAnonymous().ExcludeFromDescription().DisableAntiforgery();
+    }
+
+    private static async Task<IResult> ShowAsync(HttpContext http, string handle, DevSignIn provider, DevSignInCollector collector, ExternalSchemes schemes)
+    {
+        if (!DevSignIn.LocalHost(http.Request.Host))
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
+        }
+        var (pending, why) = provider.Find(http, handle);
+        if (pending is null)
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
+        }
+        // A login being added to an account is the person's to name, never a command's.
+        if (!pending.Link && await collector.TakeAsync(new DevSignInTake(pending.Scheme, SchemeName.PartitionOf(pending.Scheme), pending.WebClient), http.RequestAborted) is { } armed
+            && provider.Answer(handle, pending, DevIdentity.Of(armed.As)) is { } back)
+        {
+            return Results.Redirect(back);
+        }
+        return await FormAsync(http, provider.Offering(handle, pending), schemes, null, null);
+    }
+
+    private static async Task<IResult> PickedAsync(HttpContext http, string handle, DevSignIn provider, ExternalSchemes schemes)
+    {
+        var request = http.Request;
+        if (!DevSignIn.LocalHost(request.Host))
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
+        }
+        if (request.Headers.Origin.ToString() != request.Scheme + Uri.SchemeDelimiter + request.Host)
+        {
+            return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Said(DevSignIn.Refused.Origin));
+        }
+        var (pending, why) = provider.Find(http, handle);
+        if (pending is null)
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
+        }
+        var form = await request.ReadFormAsync(http.RequestAborted);
+        var (who, problem) = form["pick"].ToString() is { Length: > 0 } pick
+            ? int.TryParse(pick, NumberStyles.None, CultureInfo.InvariantCulture, out var at) && at < pending.Recent.Count
+                ? (pending.Recent[at], null)
+                : (null, "That identity isn't among those offered: type one.")
+            : Typed(form["email"], form["subject"], form["name"], form["claims"]);
+        if (who is null)
+        {
+            return await FormAsync(http, pending, schemes, problem, form);
+        }
+        if (provider.Answer(handle, pending, who) is not { } back)
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Expired));
+        }
+        http.Response.Cookies.Delete(DevSignIn.BindingCookie(handle), new CookieOptions { Path = PickerOf(http) + "/" + handle });
+        return Results.Redirect(back);
+    }
+
+    /// <summary>Who the form names: an email or a subject at least, the subject the email lower-cased where it's left empty.</summary>
+    internal static (DevIdentity? Who, string? Problem) Typed(string? email, string? subject, string? name, string? claims)
+    {
+        email = Trimmed(email);
+        subject = Trimmed(subject) ?? email?.ToLowerInvariant();
+        if (subject is null)
+        {
+            return (null, "Name who signs in: an email, or a subject.");
+        }
+        if (new[] { email, subject, Trimmed(name) }.Any(v => v?.Length > DevSignIn.Longest || v?.Any(char.IsControl) == true))
+        {
+            return (null, $"An email, subject or name is one line of {DevSignIn.Longest} characters at most.");
+        }
+        if (email is not null && (email.IndexOf('@', StringComparison.Ordinal) is var at && (at <= 0 || at == email.Length - 1)))
+        {
+            return (null, $"{email} isn't an email: name@domain, or leave it empty and give a subject.");
+        }
+        List<KeyValuePair<string, string>> said = [];
+        foreach (var line in (claims ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        {
+            var equals = line.IndexOf('=', StringComparison.Ordinal);
+            var (type, value) = equals > 0 ? (line[..equals].Trim(), line[(equals + 1)..].Trim()) : ("", "");
+            if (type.Length == 0 || type.Length > DevSignIn.Longest || type.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || value.Length > DevSignIn.LongestValue
+                || value.Any(char.IsControl))
+            {
+                return (null, $"\"{line}\" isn't a claim: one type=value a line, the type without spaces, the value {DevSignIn.LongestValue} characters at most.");
+            }
+            if (DevSignIn.Reserved.Contains(type))
+            {
+                return (null, $"{type} is the provider's to say, or a field's above: {string.Join(", ", DevSignIn.Reserved.Order(StringComparer.Ordinal))} can't be claims here.");
+            }
+            said.Add(new(type, value));
+        }
+        if (said.Count > DevSignIn.MostClaims)
+        {
+            return (null, $"{DevSignIn.MostClaims} claims at most.");
+        }
+        var named = Trimmed(name) ?? (email is null ? subject : email[..email.IndexOf('@', StringComparison.Ordinal)]);
+        return (new DevIdentity(subject, email, named, said), null);
+    }
+
+    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static async Task<IResult> FormAsync(HttpContext http, DevPending pending, ExternalSchemes schemes, string? problem, IFormCollection? given)
+    {
+        var offered = await schemes.FindAsync(pending.Scheme, http.RequestAborted);
+        var shown = offered?.DisplayName ?? pending.Scheme;
+        var e = HtmlEncoder.Default;
+        var body = new StringBuilder();
+        body.Append(CultureInfo.InvariantCulture, $"<h1>Sign in with {e.Encode(shown)}</h1>");
+        body.Append(CultureInfo.InvariantCulture,
+            $"<p>Levee's dev provider stands in for {e.Encode(shown)} under <code>dotnet levee dev</code>: whoever you name here signs in through the app's own callback, "
+            + $"and nothing is sent to {e.Encode(shown)}. To sign in with the real one, name it in <code>Identity:Dev:Real</code>.</p>");
+        if (offered?.Supplied is { } supplied)
+        {
+            body.Append(CultureInfo.InvariantCulture, $"<p class=quiet>Issuer {e.Encode(supplied.Authority.OriginalString)}");
+            if (SchemeName.PartitionOf(pending.Scheme) is { } tenant)
+            {
+                body.Append(CultureInfo.InvariantCulture, $", the tenant {e.Encode(tenant)}'s");
+            }
+            body.Append("</p>");
+        }
+        if (pending.Link)
+        {
+            body.Append("<p class=quiet>This adds a login to the account signed in.</p>");
+        }
+        if (problem is not null)
+        {
+            body.Append(CultureInfo.InvariantCulture, $"<p class=problem role=alert>{e.Encode(problem)}</p>");
+        }
+        body.Append("<form method=post>");
+        if (pending.Recent.Count > 0)
+        {
+            body.Append("<p>Lately:</p><p>");
+            for (var i = 0; i < pending.Recent.Count; i++)
+            {
+                body.Append(CultureInfo.InvariantCulture, $"<button name=pick value={i}>{e.Encode(pending.Recent[i].Shown)}</button> ");
+            }
+            body.Append("</p><p>Or someone else:</p>");
+        }
+        string Given(string field) => e.Encode(given?[field].ToString() ?? "");
+        body.Append(CultureInfo.InvariantCulture, $"<label>Email <input name=email type=email autocomplete=off value=\"{Given("email")}\"></label>");
+        body.Append(CultureInfo.InvariantCulture, $"<label>Subject <input name=subject autocomplete=off placeholder=\"the email, lower-cased\" value=\"{Given("subject")}\"></label>");
+        body.Append(CultureInfo.InvariantCulture, $"<label>Name <input name=name autocomplete=off value=\"{Given("name")}\"></label>");
+        body.Append(CultureInfo.InvariantCulture,
+            $"<label>Claims, one type=value a line <textarea name=claims rows=4 placeholder=\"hd=acme.com&#10;email_verified=false\">{Given("claims")}</textarea></label>");
+        body.Append("<p><button type=submit>Sign in</button></p></form>");
+        return Page(http, problem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, $"Sign in with {shown}", body.ToString(), raw: true);
+    }
+
+    internal static string Said(DevSignIn.Refused why) => why switch
+    {
+        DevSignIn.Refused.Expired => "This sign-in has expired, or was answered already. Start again from the app.",
+        DevSignIn.Refused.Unbound => "This sign-in began in another browser, or its cookie is gone. Start again from the app, in this browser.",
+        DevSignIn.Refused.Origin => "This form was sent from another page than its own. Start again from the app.",
+        DevSignIn.Refused.Host => "The dev provider answers only at localhost, a name under it, or a loopback address. Fix: open the app at http://localhost:<your-port>.",
+        DevSignIn.Refused.Client => "The challenge named another client than its scheme's, so it isn't answered. Fix: leave the client id to the scheme's options; an event that changes it can't be stood in for.",
+        DevSignIn.Refused.Callback => "The challenge named another callback than its scheme's on this origin, so it isn't answered. Fix: leave redirect_uri to the handler; an event that changes it can't be stood in for.",
+        DevSignIn.Refused.Flow => "The challenge asked for another flow than the code, sent back by a GET, so it isn't answered. Fix: leave the response type and mode to Levee under dotnet levee dev.",
+        DevSignIn.Refused.Scheme => "The challenge was for another scheme than the one it was sent to. Start again from the app.",
+        _ => "This redirect to Levee's dev provider isn't a challenge Levee made, so it isn't answered. Start again from the app.",
+    };
+
+    private static string PickerOf(HttpContext http) => (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + DevSignIn.Path;
+
+    /// <summary>A page of the provider's: nothing cached, sent on, framed or run; styled only by its own sheet.</summary>
+    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false)
+    {
+        var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16));
+        var headers = http.Response.Headers;
+        headers.CacheControl = "no-store";
+        headers["Referrer-Policy"] = "no-referrer";
+        headers["X-Frame-Options"] = "DENY";
+        headers["X-Content-Type-Options"] = "nosniff";
+        headers.ContentSecurityPolicy = $"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        var e = HtmlEncoder.Default;
+        var html = $$"""
+            <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+            <title>{{e.Encode(title)}} (dev)</title>
+            <style nonce="{{nonce}}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f}label{display:block;margin:.75rem 0}input,textarea{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .9rem;margin:.2rem 0}.quiet{color:#5c5c66}.problem{color:#a3141a}code{font-size:.9em}</style>
+            <main>{{(raw ? body : $"<h1>{e.Encode(title)}</h1><p>{e.Encode(body)}</p>")}}</main>
+            """;
+        return Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8, status);
+    }
+}

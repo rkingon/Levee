@@ -15,9 +15,9 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TRecord">The vendor's payload, read tolerantly: a member the vendor adds still reaches the hook.</typeparam>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...). Never a signature checked in the operation, or operations sent from the request.",
+    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...)) where the app composes, mapped in the Host by MapLeveeWebhook<TSource>. Never a signature checked in the operation, or operations sent from the request.",
     Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`",
-    Doc = "docs/inbound.md")]
+    Doc = "docs/inbound.md#You write")]
 public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
     where TRecord : class
 {
@@ -724,8 +724,8 @@ internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Fu
 
 [Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
     Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)); a key in settings: o.Connect = (services, connection, ct) => an InboundConnection. Never a key opened by hand in Connect.",
-    Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
-    Doc = "docs/inbound.md")]
+    Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...))` where the app composes",
+    Doc = "docs/inbound.md#Processed as the connection")]
 public static class LeveeInboundServiceCollectionExtensions
 {
     /// <summary>

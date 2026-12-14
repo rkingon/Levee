@@ -40,6 +40,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             () => sp.GetService<JobEndsUsed>()?.Discarding ?? []));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());
+        StartChecks.Add(services, new JobsListenAtStart());
         if (jobs is not null)
         {
             services.AddHealthChecks();
@@ -398,10 +399,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             // A crash ends an attempt Levee didn't decide: the margin lets the next run decide the end, past the app's attempts.
             MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
-            Metadata = JobTarget.Of(context.Scope),
+            Metadata = Traced(JobTarget.Of(context.Scope), out var traced),
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
         var trace = EnqueuedBy.Current();
+        var inserting = traced is null ? 0 : DevCapture.Mark();
         var result = secret is null && !jobs.SealSecrets
             ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal), options?.Timeout,
                 Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal), ending,
@@ -409,7 +411,35 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal),
                 options?.Timeout, Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal),
                 ending, DeliveryBound.Of(context.Principal)), insert, ct);
+        Enqueued(traced, inserting, "process", type: typeof(TInput).Name, result.UniqueSkippedAsDuplicate);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
+    }
+
+    /// <summary>
+    /// A job's metadata, naming the call that enqueues it where one is captured (<see cref="OxbowSql.Call"/>): what each of its
+    /// attempts is linked to. A duplicate skipped keeps its first enqueuer's.
+    /// </summary>
+    private static System.Text.Json.Nodes.JsonObject Traced(System.Text.Json.Nodes.JsonObject metadata, out DevCapture? traced)
+    {
+        traced = DevCapture.Current;
+        if (traced is not null)
+        {
+            metadata[OxbowSql.Call] = traced.CallId;
+        }
+        return metadata;
+    }
+
+    private static void Enqueued(DevCapture? traced, long since, string kind, string type, bool duplicate)
+    {
+        if (traced is null)
+        {
+            return;
+        }
+        traced.Step(DevStepName.Enqueue, since, duplicate ? $"{type}: a live job already, kept as it was" : type);
+        if (!duplicate)
+        {
+            traced.Enqueued(kind, type);
+        }
     }
 
     /// <summary>
@@ -511,9 +541,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
             // Where it was authorized, which for an operation scoped by its input (or the platform's, enqueued from a tenant's
             // write) isn't the scope of whoever enqueued it.
-            Metadata = JobTarget.Of(authorized.Value),
+            Metadata = Traced(JobTarget.Of(authorized.Value), out var traced),
         };
         var trace = EnqueuedBy.Current();
+        var inserting = traced is null ? 0 : DevCapture.Mark();
         var result = secret is null
             ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending,
                 options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller), DeliveryBound.Of(caller)),
@@ -521,6 +552,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline,
                 ending, options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller),
                 DeliveryBound.Of(caller)), insert, ct);
+        Enqueued(traced, inserting, "job", descriptor.Name, result.UniqueSkippedAsDuplicate);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -597,8 +629,9 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
     : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
-            jobs, table, job.Id, log, cancellationToken);
+        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+            Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
+                jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -608,8 +641,9 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
-            jobs, table, job.Id, log, cancellationToken);
+        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+            Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
+                jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -670,12 +704,13 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
-            job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
-            job.Args.Bound, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
-            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
-            cancellationToken), jobs, table, job.Id, log, cancellationToken);
+        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+            Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
+                job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
+                job.Args.Bound, job.Attempt,
+                new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
+                EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
+                cancellationToken, dev, traced), jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -688,13 +723,14 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     private const string Kept = "levee_process_sealed.kept";
 
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
-            job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
-            job.Args.Bound, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
-                new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
-            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken),
-            jobs, table, job.Id, log, cancellationToken);
+        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+            Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
+                job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
+                job.Args.Bound, job.Attempt,
+                new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
+                    new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
+                EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken, dev, traced),
+                jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -776,7 +812,55 @@ internal static partial class Run
     /// was fetched never ran (JobTarget.Cancelled), so a mark there now is this attempt's, whenever its write began. A stop of
     /// any other cause (the node shutting down, a timeout) is Oxbow's as it was.
     /// </summary>
-    internal static async Task UnlessCancelledAsync(Func<Task> run, NpgsqlDataSource jobs, JobTable table, long id, ILogger log, CancellationToken ct)
+    /// <summary>
+    /// A job's or a process's attempt, under a dev capture one call of its own: from the worker's first look at it to what Oxbow
+    /// is told, a cancel's translation included, linked to the call that enqueued it. Who it runs as is told once it's restored,
+    /// so an envelope that can't be restored is recorded too. An operation's attempt that dispatches is that call's record.
+    /// </summary>
+    /// <param name="name">The operation's name, or a process's as its job stores it (<paramref name="process"/>), read only under a capture.</param>
+    internal static async Task TracedAsync(Dispatcher dispatcher, JsonElement metadata, string name, bool process, string? scope,
+        Func<DevAttempt?, DevCapture?, Task> run, CancellationToken ct)
+    {
+        var dev = DevAttempts.Of(dispatcher, metadata);
+        var traced = dev is null ? null : DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
+            principal: null, scope, DateTimeOffset.UtcNow, dev.LinkedCall, dev.CallId);
+        if (dev is null || traced is null)
+        {
+            await run(null, null);
+            return;
+        }
+        Exception? ending = null;
+        try
+        {
+            using (DevCapture.Enter(traced))
+            {
+                await run(dev, traced);
+            }
+        }
+        catch (Exception e)
+        {
+            ending = e;
+            throw;
+        }
+        finally
+        {
+            if (dev.Dispatched)
+            {
+                traced.Invalidate();
+            }
+            else
+            {
+                // A cancel taking effect (its mark read, before the run or once its token stopped it) or the worker's token
+                // stopping it (a shutdown): failed with code cancelled, as a dispatched call its token stops ends. A snooze is ok.
+                traced.EndRun((ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)
+                    ? new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null)
+                    : DevAttempts.Outcome(ending, dev.Code));
+            }
+        }
+    }
+
+    internal static async Task UnlessCancelledAsync(Func<Task> run, NpgsqlDataSource jobs, JobTable table, long id, ILogger log, CancellationToken ct,
+        DevAttempt? dev = null)
     {
         try
         {
@@ -789,6 +873,7 @@ internal static partial class Run
                 throw;
             }
             LogCancelled(log, id);
+            dev?.Cancelled = true;
             throw JobTarget.Unrun;
         }
     }
@@ -865,10 +950,12 @@ internal static partial class Run
             : throw new JobCancelException(JobChecks.MemberUnrestored.Format(asked, principal.GetType().Name));
     }
 
+    /// <param name="dev">Under a dev capture, the attempt (<see cref="TracedAsync"/>): what it's linked to.</param>
+    /// <param name="traced">Its record: told who it runs as, and its run as a step.</param>
     public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log,
         NpgsqlDataSource jobs, long id, JsonElement metadata, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, CredentialKind? credential,
         SubjectKind? kind, bool member, string[]? access, bool guest, DeliveryBound? bound, int attempt, Attempt current, ActivityContext startedBy, ProcessEnd end,
-        CancellationToken ct)
+        CancellationToken ct, DevAttempt? dev = null, DevCapture? traced = null)
     {
         if (Forged(id, metadata, subject, system, scope, unscoped) is { } forged)
         {
@@ -882,6 +969,7 @@ internal static partial class Run
         }
         if (JobTarget.Cancelled(metadata))
         {
+            dev?.Cancelled = true;
             throw JobTarget.Unrun;
         }
         // A process started before stamps names its caller to Postgres from here, as its envelope (read here, sealed or not)
@@ -901,6 +989,7 @@ internal static partial class Run
                 async Task<Exception?> RunAs(Principal restored)
                 {
                     var principal = restored with { };
+                    traced?.As(principal);
                     CredentialLimits.Keep(principal, CredentialLimits.Read(access), scope);
                     // Established as whoever started it was, whatever it's restored as.
                     Dispatcher.Credit(principal, credential);
@@ -945,9 +1034,19 @@ internal static partial class Run
                     try
                     {
                         // A Composition service the run calls that sends as its own is refused, as one a delivery's hook calls is.
-                        using (bound is null ? null : (AmbientOperation.HookRestore?)AmbientOperation.Deliver(principal, type.Name))
+                        var running = traced is null ? 0 : DevCapture.Mark();
+                        var returned = false;
+                        try
                         {
-                            await inputs.RunOf(process)(services, value, context, ct);
+                            using (bound is null ? null : (AmbientOperation.HookRestore?)AmbientOperation.Deliver(principal, type.Name))
+                            {
+                                await inputs.RunOf(process)(services, value, context, ct);
+                            }
+                            returned = true;
+                        }
+                        finally
+                        {
+                            traced?.Step(DevStepName.Handler, running, returned ? type.Name : $"{type.Name} threw");
                         }
                         return null;
                     }
@@ -963,7 +1062,7 @@ internal static partial class Run
                     if (JobDiscards.Of(type) is [var discard] && dispatcher.Catalog.Find(discard)?.Name == ending.Discard)
                     {
                         return await end.Endings.ProcessAsync(services, type, input, new JobEndCaller(subject, system, scope, credential, kind, member, access, guest, bound),
-                            ending, discard, end.Attempt, startedBy, RunAs, ct);
+                            ending, discard, end.Attempt, startedBy, RunAs, dev?.LinkedCall, ct);
                     }
                     if (await end.Endings.EndedAsync(end.Attempt, ct))
                     {
@@ -1005,8 +1104,10 @@ internal static partial class Run
             ? new JobCancelException(JobsRoleChecks.ForgedEnqueuer.Format(id, $"{subject} (system: {system}, scope: {scope ?? "none"})", enqueuer))
             : null;
 
+    /// <param name="dev">Under a dev capture, the attempt (<see cref="TracedAsync"/>): the call it dispatches takes its id.</param>
+    /// <param name="traced">Its record while nothing is dispatched: told who it runs as once that's known.</param>
     public static Task OperationAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time, ILogger log, JobAttempt attempt,
-        OperationEnvelope job, CancellationToken ct)
+        OperationEnvelope job, CancellationToken ct, DevAttempt? dev = null, DevCapture? traced = null)
     {
         if (Forged(attempt.Id, attempt.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is { } forged)
         {
@@ -1014,6 +1115,7 @@ internal static partial class Run
         }
         if (JobTarget.Cancelled(attempt.Metadata))
         {
+            dev?.Cancelled = true;
             return Task.FromException(JobTarget.Unrun);
         }
         var enqueuedBy = EnqueuedBy.Read(job.TraceParent);
@@ -1030,7 +1132,7 @@ internal static partial class Run
             {
                 if (now is not null && JobDiscards.StillDeclared(dispatcher.Catalog, now, ending.Discard) is { } discard)
                 {
-                    return await endings.RunAsync(services, job, ending, now, discard, attempt, enqueuedBy, ct);
+                    return await endings.RunAsync(services, job, ending, now, discard, attempt, enqueuedBy, dev, ct);
                 }
                 // Its declaration gone or changed since it was queued: an end recorded is still the job's, never run past.
                 if (await endings.EndedAsync(attempt, ct))
@@ -1040,11 +1142,13 @@ internal static partial class Run
             }
             if (job.Deadline is { } due && time.GetUtcNow() > due)
             {
+                dev?.Code = LeveeErrors.JobDeadlinePassed;
                 return Ending(Error.Conflict(LeveeErrors.JobDeadlinePassed, "The job's deadline passed before it ran."));
             }
             // A copy of its own, established as whoever enqueued it was, whatever it's restored as: one IJobPrincipals hands
             // several runs alike can't carry another's.
             var principal = await RestoreAsync(services, job.Subject, job.System, job.Scope, "enqueued", ct, job.Member, job.Access, job.Guest) with { };
+            traced?.As(principal);
             CredentialLimits.Keep(principal, CredentialLimits.Read(job.Access), job.Scope);
             Dispatcher.Credit(principal, job.Credential);
             Dispatcher.RecordAs(principal, job.Kind);
@@ -1052,7 +1156,7 @@ internal static partial class Run
             job.Bound?.Hold(principal);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
             var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy,
-                new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata) }, ct);
+                new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata), Attempt = dev }, ct);
             return result.IsSuccess ? null : Ending(result.Error);
         });
     }
@@ -1065,7 +1169,7 @@ internal static partial class Run
     /// </summary>
     internal static Exception Ending(Error error)
     {
-        var refusal = error.Trace is { } trace ? $"{error.Code} (trace {trace})" : error.Code;
+        var refusal = JobFailures.Told(error.Code, error.Trace);
         return error switch
         {
             { Transient: false } => new JobCancelException(refusal),

@@ -247,17 +247,22 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         Assert.StartsWith("access.unknown ", (await GetAsync(web, "/whoami/acme")).Body, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task A_sign_in_with_nothing_given_is_the_form_again_and_a_return_elsewhere_goes_home()
+    [Theory]
+    [InlineData("//evil.example/")]
+    [InlineData("/\\evil.example/")]
+    [InlineData("/\t/evil.example/")]
+    public async Task A_sign_in_with_nothing_given_is_the_form_again_and_a_return_elsewhere_goes_home(string elsewhere)
     {
         var web = (await WebAsync(await HostAsync(SubjectAndTenant), Scaffold)).GetTestClient();
 
-        using var nobody = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([new("sub", " "), new("tenant", "")]), Ct);
+        using var nobody = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([new("sub", " "), new("tenant", ""), new("returnUrl", elsewhere)]), Ct);
         using var away = await web.PostAsync("/_levee/sign-in",
-            new FormUrlEncodedContent([new("sub", "ada"), new("tenant", "acme"), new("returnUrl", "//evil.example/")]), Ct);
+            new FormUrlEncodedContent([new("sub", "ada"), new("tenant", "acme"), new("returnUrl", elsewhere)]), Ct);
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, nobody.StatusCode);
-        Assert.Contains("role=\"alert\"", await nobody.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        var form = await nobody.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("role=\"alert\"", form, StringComparison.Ordinal);
+        Assert.Contains("name=\"returnUrl\" value=\"/\"", form, StringComparison.Ordinal);
         Assert.Equal("/", away.Headers.Location?.OriginalString);
     }
 

@@ -78,6 +78,9 @@ so it reads its own settings.
 
 ## The release
 
+Old and new run side by side through a rollout, except where a release's upgrade says otherwise: 0.14 to 0.15 stops
+every 0.14 process before its Tool runs ([From 0.14 to 0.15](#from-014-to-015)).
+
 1. **The Tool, before the Hosts roll.** A one-off task of the release (a job, a pre-deploy hook), run as the owner
    (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
    Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
@@ -111,7 +114,8 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
    on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
    <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
    `dotnet levee dev` runs the Tool and the grants.
-6. **Then the Hosts**, as [the release](#the-release) rolls them.
+6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
+   the Tool is done, the old release stopped before it ran.
 
 ### From 0.11.0 to 0.12
 
@@ -143,6 +147,41 @@ does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds
 Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
 ([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
 
+### From 0.14 to 0.15
+
+0.15.0 upgrades Levee's schema, and a 0.15 Host doesn't start on one that isn't, naming the fix. Its build first: each
+isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScopePartitionIsolation`,
+`EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
+column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
+none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
+installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
+under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
+place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
+Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
+`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
+it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
+new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
+the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
+is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
+rows: `Guid.ToString()`, an integer's digits, text as stored.
+
+This release doesn't roll beside the one before it. A 0.14 process proves a table's isolation again as it works (a sealed
+row handed to a step, an inbound root, an OAuth grant), and its proof refuses the policy the upgrade writes, so it fails
+from the moment the Tool commits. In order:
+
+1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
+   (the orchestrator scaled to zero, or the old deployment deleted).
+2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
+   leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
+   processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
+   which the upgrade lists nowhere: the leads keep each retired behind the app's own,
+   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
+   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
+   under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
@@ -167,6 +206,54 @@ Host runs beside the new ones. A login of the database's own that read an isolat
   ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` on `AddLeveeIdentity`).
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
+
+## Behind a pooler
+
+A pooler in transaction mode (PgBouncer's `pool_mode = transaction`, Supavisor's transaction port) hands a backend to
+another client between transactions. An operation is one transaction, with its scope set local to it, so the app's
+operations go through it. What holds a session doesn't: a `LISTEN` goes with the backend, and a session lock is left
+held on a backend another client is handed. So the app's login goes through the pooler, and what holds a session
+reaches Postgres itself:
+
+```sh
+Postgres__Host=db.internal                          # Postgres itself: every login not said otherwise
+Postgres__Logins__app__Host=pgbouncer.internal      # the operations, through the pooler
+Postgres__Logins__app__Port=6432
+Postgres__Logins__app__PoolMode=Transaction
+Postgres__Logins__listen__Username=app              # the signal listener: the app's role, at Postgres itself
+Postgres__Logins__listen__Password=...
+```
+
+<!-- snippet: behind-a-pooler -->
+```csharp
+public static IServiceCollection AddPostgresBehindAPooler(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+{
+    // The operations through the pooler: Postgres:Logins:app:Host, :Port and :PoolMode=Transaction.
+    services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+    services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+    // The signals listened for at Postgres itself: Postgres:Logins:listen, the app's role on the server's own Host and Port.
+    services.AddLeveePostgres<AppDbContext>(listen: _ => LeveeDataSource.Create(configuration, environment, "listen"));
+    return services;
+}
+```
+<!-- end-snippet -->
+
+- **The operations' login:** `PoolMode=Transaction` declares the pooler, so Levee knows it; its two pools leave
+  Npgsql's reset on close (`DISCARD ALL`) to the pooler, whose backends they'd otherwise reset outside any transaction.
+- **The signal listener:** `listen:` hands it a data source of its own, the same database, reached directly. Signals
+  are still sent in each operation's transaction, through the pooler, so one that rolls back is never heard. Its own
+  login in the settings is held to its own ceiling, judged for TLS on its own and probed for readiness as
+  `<Context>'s signal listener`.
+- **The jobs, the drains and sign-in reach Postgres itself:** Oxbow listens on the jobs login for new jobs
+  (`o.PollOnly = true` keeps it behind the pooler, polling instead), a drain's run holds it by a session lock across the
+  transactions it commits, and sign-in's sweep and a consent's turn hold one on the identity login. Leave each at
+  `Postgres:Host`, or give it a Host and Port of its own that reach Postgres.
+
+A Host refuses to start where it would hold a session on a declared transaction pool: its signals listened for on it
+(where it declares a subscription), Oxbow working a queue on it without `PollOnly`, a drain on it where its queue is
+worked, sign-in on it. So is a login that takes a declared pool's route (its host, port, database and user) without
+declaring it. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
+`LeveeDataSource.Create` didn't make: say so in `PoolMode`.
 
 ## A Host's health
 
@@ -223,6 +310,12 @@ Kept off the public address, the probes are served on a port of their own that t
 listening on it, `RequireHost("*:8081")` on what `MapLeveeHealth` answers). `RequireHost` alone matches only the request's
 `Host` header, which a caller sets.
 
+**Held:** Levee's checks register themselves with their packages, each role's reach judged as an operation's connection
+is, the queue's producers as Oxbow reports them, each Unhealthy past 5 seconds; the answer names no check, role or row.
+Nothing refuses a hand-mapped `MapHealthChecks` or an app's check that reads a tenant's rows, except the app's context,
+which refuses every query but its probe outside an operation. **You decide:** where the probes answer and who reaches
+them, and the app's own checks, for what Levee doesn't reach.
+
 ## A start check of the app's own
 
 A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
@@ -254,6 +347,11 @@ Levee's checks that gate the rest (the connection's verified TLS) and beside its
 so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
 that's built but never started (a test resolving the dispatcher).
 
+**Held:** a module's check its registration can't name, which would never run, fails the build
+([LEVEE197](rules.md#levee197-a-grant-or-start-check-its-registration-can-name)); a `StartProblem` without what's wrong
+or its fix throws as it's made, and every problem refuses the start in one refusal, before any hosted service runs.
+**You decide:** what the part can't work without, and the fix each problem names.
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
@@ -261,6 +359,8 @@ that's built but never started (a test resolving the dispatcher).
 - The Host's start: no `Postgres:Host` or login, a connection that isn't verified TLS outside Development, a role
   row-level security doesn't bind, or a sealed credential without a key ring that seals and opens refuses to start,
   naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
+  Behind a pooler in transaction mode, a session held on it (a signal listener, Oxbow's LISTEN, a drain's or sign-in's
+  lock) refuses to start too ([behind a pooler](#behind-a-pooler)).
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).
@@ -270,7 +370,7 @@ that's built but never started (a test resolving the dispatcher).
 The base image, the registry, the orchestrator and how the release task runs; where the key ring is kept and what
 protects its keys; where the settings and secrets come from. Where the probes answer (`MapLeveeHealth("/<your-prefix>")`)
 and who reaches them (`.AllowAnonymous()` for an orchestrator, `.RequireAuthorization()`, a port of their own); the
-app's own checks.
+app's own checks. Whether the operations go through a pooler, and which logins it fronts (`PoolMode`).
 
 ## Not here
 

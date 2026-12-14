@@ -121,7 +121,7 @@ public sealed class GenerateFormTests : IDisposable
         Assert.StartsWith("@page \"/notes/{tenant}\"\n", page, StringComparison.Ordinal);
         Assert.Contains("    <NewNoteForm Tenant=\"@Tenant\" />\n", page, StringComparison.Ordinal);
 
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "NewNoteFormTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NewNoteFormTests.cs");
         Assert.Contains("new HttpRequestMessage(HttpMethod.Post, \"/notes/acme/new-note\")", test, StringComparison.Ordinal);
         Assert.Contains("[new(\"id\", \"00000000-0000-0000-0000-000000000001\"), new(\"text\", \"\"\"Text 1\"\"\"), new(\"priority\", \"1\"), new(\"state\", \"Open\")",
             test, StringComparison.Ordinal);
@@ -131,7 +131,7 @@ public sealed class GenerateFormTests : IDisposable
         Assert.Contains("[InlineData(\"$.text\", \"new-note-text\")]", test, StringComparison.Ordinal);
         Assert.Contains("var page = await client.GetStringAsync(\"/notes/acme\", Ct);\n        Assert.Contains(\"hx-post=\\\"/notes/acme/new-note\\\"\", page", test, StringComparison.Ordinal);
         Assert.Contains("\"\\\"new-note-sent\\\":\"", test, StringComparison.Ordinal);
-        Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.NewNoteFormTests", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet test --filter Acme.Billing.BrowserTests.Site.NewNoteFormTests", output, StringComparison.Ordinal);
         Assert.Contains("this.on(document, 'new-note-sent'", output, StringComparison.Ordinal);
     }
 
@@ -155,7 +155,7 @@ public sealed class GenerateFormTests : IDisposable
         Assert.Contains("new CreateNote(id, Tenant, Text ?? \"\", priority, NoteState.Done, due,", fragment, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"state\"", Read("src", "Acme.Billing.Site", "Components", "NewNoteForm.razor"), StringComparison.Ordinal);
         // The page reads the platform as it renders, so the test takes its token from one that doesn't.
-        Assert.Contains("GetStringAsync(\"/\", Ct)", Read("tests", "Acme.Billing.Tests", "Site", "NewNoteFormTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("GetStringAsync(\"/\", Ct)", Read("tests", "Acme.Billing.BrowserTests", "Site", "NewNoteFormTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -256,10 +256,10 @@ public sealed class GenerateFormTests : IDisposable
         Assert.Contains("<input id=\"new-note-owner\" name=\"owner\" type=\"text\" inputmode=\"email\" autocomplete=\"email\" autocapitalize=\"off\" spellcheck=\"false\"", form,
             StringComparison.Ordinal);
         Assert.DoesNotContain("type=\"email\"", form, StringComparison.Ordinal);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "NewNoteFormTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NewNoteFormTests.cs");
         Assert.Contains("new(\"code\", NewNoteCode())", test, StringComparison.Ordinal);
         Assert.Contains("private static string NewNoteCode() => throw new NotImplementedException(", test, StringComparison.Ordinal);
-        Assert.Contains("Its test has no value of CreateNote.Code: Serial is held to a pattern, which the test can't make text of. Fix: write NewNoteCode in tests/Acme.Billing.Tests/Site/NewNoteFormTests.cs",
+        Assert.Contains("Its test has no value of CreateNote.Code: Serial is held to a pattern, which the test can't make text of. Fix: write NewNoteCode in tests/Acme.Billing.BrowserTests/Site/NewNoteFormTests.cs",
             output, StringComparison.Ordinal);
     }
 

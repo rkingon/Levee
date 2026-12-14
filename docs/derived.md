@@ -327,6 +327,21 @@ names columns of its child rows, each row by its key, ordered by key, so a step 
 refuses a member that isn't a mapped column of the row (its version, a navigation, a value inside a complex type), a
 collection that isn't the root's child rows, and one name declared twice on a root.
 
+The repository answers the fingerprint of the inputs the model names, by the name it declared them under:
+
+<!-- snippet: derived-inputs-of -->
+```csharp
+internal sealed class EfCampaigns(AppDbContext db) : ICampaigns
+{
+    public void Add(Campaign campaign) => db.Set<Campaign>().Add(campaign);
+
+    public Task<Campaign?> FindAsync(CampaignId id, CancellationToken ct) => db.Set<Campaign>().SingleOrDefaultAsync(p => p.Id == id, ct);
+
+    public Task<string> InputsOfAsync(Campaign campaign, CancellationToken ct) => db.InputsOfAsync(campaign, CampaignModel.EstimateInputs, ct);
+}
+```
+<!-- end-snippet -->
+
 - **The fingerprint** (`InputsOfAsync(root, name, ct)`) is taken in one statement with the root's version and its child
   rows' keys and versions: a root that moved since it loaded is `store.stale`; child rows other than the ones tracked under
   it (a filtered include) are a bug, `internal`. It's of the values as stored, rendered alike whatever the session: a number

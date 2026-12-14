@@ -1,0 +1,118 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Levee.AspNetCore;
+using Levee.Generated;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// The operations' hello, which dev ui's playground asks before a credential goes to a Host: mapped with the operations,
+/// in their group, only where dotnet levee dev handed the Host its collector, answered with the run's token for that
+/// challenge and authority, apart from a webhook route's, and reached whatever the app puts on the group or beside it.
+/// </summary>
+public sealed class OperationsHelloTests : IAsyncDisposable
+{
+    private const string Token = "run-token";
+
+    private readonly List<WebApplication> _apps = [];
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var app in _apps)
+        {
+            await app.DisposeAsync();
+        }
+    }
+
+    private async Task<HttpClient> HostAsync(bool handed, Action<WebApplication> map)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, SignedInAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration);
+        builder.Services.AddAuthentication().AddLeveeDevelopment();
+        builder.Services.AddAuthorization();
+        if (handed)
+        {
+            builder.Services.AddSingleton(new DevHandoff(new Uri("http://127.0.0.1:1/"), Token));
+        }
+        var app = builder.Build();
+        _apps.Add(app);
+        app.UseAuthentication();
+        app.UseAuthorization();
+        map(app);
+        await app.StartAsync(Ct);
+        return app.GetTestClient();
+    }
+
+    private static Principal? Anyone(HttpContext http) => new AnonymousPrincipal();
+
+    private static async Task<string?> ProofAsync(HttpClient client, string challenge = "ch4llenge")
+    {
+        var answer = await client.GetAsync($"/ops/_levee/dev/hello?c={challenge}", Ct);
+        if (!answer.IsSuccessStatusCode || answer.Content.Headers.ContentType?.MediaType != "application/json")
+        {
+            return null;
+        }
+        return JsonNode.Parse(await answer.Content.ReadAsStringAsync(Ct))?["proof"]?.GetValue<string>();
+    }
+
+    [Fact]
+    public async Task A_Host_dev_handed_its_collector_proves_it_holds_the_runs_token_apart_from_a_webhooks_hello()
+    {
+        var client = await HostAsync(handed: true, app => app.MapLeveeOperations(Anyone));
+
+        var proof = await ProofAsync(client);
+
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost"), proof);
+        Assert.NotEqual(DevReplay.Hello(Token, "ch4llenge", "localhost"), proof);
+        Assert.NotEqual(DevReplay.OperationsHello("another", "ch4llenge", "localhost"), proof);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/ops/_levee/dev/hello", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_Host_deployed_as_it_always_is_has_none()
+    {
+        var client = await HostAsync(handed: false, app => app.MapLeveeOperations(Anyone));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ops/_levee/dev/hello?c=x", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task It_answers_in_a_group_the_app_holds_to_its_authorization_and_beside_a_fallback()
+    {
+        var client = await HostAsync(handed: true, app =>
+        {
+            app.MapGroup("").MapLeveeOperations(Anyone).RequireAuthorization();
+            app.MapFallback(() => Results.Text("the app's"));
+        });
+
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost"), await ProofAsync(client));
+        // The group's own routes are held to what the app put on it.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ops", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Operations_at_another_prefix_answer_there_and_not_at_ops()
+    {
+        var client = await HostAsync(handed: true, app =>
+        {
+            app.MapLeveeOperations(Anyone, "/api/ops");
+            app.MapGet("/ops/{**rest}", () => Results.Text("the app's own"));
+        });
+
+        Assert.Null(await ProofAsync(client));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/ops/_levee/dev/hello?c=x", Ct)).StatusCode);
+    }
+}

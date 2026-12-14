@@ -204,6 +204,15 @@ internal static class AcmeArchiveCredential
 ```
 <!-- end-snippet -->
 
+**Held:** a credential record is a sealed partial record of text with a secret, printed without it
+([LEVEE125](rules.md#levee125-a-sealed-credential-is-a-record-of-secrets)), and a read answers no `[Secret]`
+([LEVEE116](rules.md#levee116-a-read-answers-no-secret)); the column holds ciphertext alone, bound to its row and column;
+a credential is opened only from a row loaded in the operation that sends it, once committed, to its provider's https
+origin ([run-time checks](reference/run-time-checks.md#connections)); no key ring that seals and opens, no start
+([startup checks](reference/startup-checks.md#connections)). **You decide:** the connection's aggregate (its owner,
+whether it's on, which one a call uses), the credential's members and where each goes on the wire, and what's kept of
+each opening ([Who opened it](#who-opened-it)).
+
 ## A tenant's own OAuth client
 
 A vendor that authenticates each tenant's own client (client credentials, RFC 6749 §4.4) is registered once with the
@@ -214,7 +223,7 @@ deployment's token endpoint and which of the credential's members are the client
 ```csharp
 // Acme's ledger, through each tenant's own client there: the token endpoint is the deployment's, which members are the
 // client's is declared once, and Levee has each connection's token, keeps it for that connection, and has it again.
-[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeTenantLedgerApi(ProviderClient<AcmeTenantLedgerApi> ledger)
 {
     [ProviderAction("balances.find", Acts.Reads)]
@@ -347,7 +356,7 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
 <!-- snippet: consent-client -->
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
-[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
 internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
@@ -479,6 +488,15 @@ nothing, a set-based write, another trigger) retires the grant in that write's t
 operation that loaded the row before consents to nothing with that handle (`provider.consent_superseded`, its code spent)
 and sends nothing (`provider.consent_required`, or `provider.consent_superseded` for a call already holding the consent).
 
+**Held:** a refresh token or a code exchanged by hand fails the build
+([LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee),
+[LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); a grant sent or consented to outside the
+operation that loaded it or in the one that made it, a consent outside an External operation, or a grant replaced or
+removed without its disconnect is refused as it runs ([run-time checks](reference/run-time-checks.md#vendor-calls)); a
+row removed or given another grant by any write retires its grant in that write's transaction. **You decide:** the
+authorization request (its URL, scopes, `state`, PKCE), the connection and whose it is, and what
+`provider.consent_required` tells the member.
+
 ## A tenant's endpoint
 
 The mirror of [inbound from a connection](inbound.md#from-a-connection): the platform sends to a URL the tenant gives (its
@@ -576,7 +594,7 @@ it is the tenant's, which the app's published contract says.
 ```csharp
 // Tenants' endpoints, sent the app's events: no address of its own, each send to the endpoint it's handed, signed by the secrets
 // held to it, its webhook-id the send id the tenant deduplicates on.
-[Provider("tenant_webhooks")]
+[Provider("tenant_webhooks", Dev = DevUses.Drop)]
 internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
 {
     [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]
@@ -651,6 +669,13 @@ public async Task An_event_reaches_the_webhooks_endpoint_signed_by_its_secret()
 `services.AddLeveeEndpointResolver().Resolves(host, address)` beside the faked wire: each send's host is resolved and
 judged as production's connection would, so `Resolves(host, "10.0.0.7")` is refused there too.
 
+**Held:** the URL judged by its syntax as `TenantEndpoint.Of` makes it, and every address its host resolves to as each
+connection is made (`provider.destination_refused`); a credential on the row held to the endpoint's origin; two
+endpoints on one entity, a token on its client, or loopback outside Development refused at start; one sent from no row,
+outside the operation that loaded it, or with a credential not held to it, refused as it runs
+([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** which capabilities a tenant may point
+elsewhere, the action and envelope it's sent as, and what's done with an endpoint that keeps failing.
+
 ## Where it's opened
 
 A sealed credential opens only as it's sent: before the billed send's record, any exchange or the wire, and only
@@ -724,6 +749,12 @@ longer opens. `provider.credential_refused` stays the vendor's answer to a crede
 
 The send's answer is the judgement: there's no way to open a credential to see whether it would, which would be a read
 of the plaintext by the app's code ([held](decisions/a-sealed-credential-judged-before-its-send.md)).
+
+**Held:** a credential opened only from a row, in the operation that loaded it, once committed, to its provider's https
+origin ([run-time checks](reference/run-time-checks.md#connections)); a primary `HttpClientHandler` refused before
+anything is sent, so a stand-in's trust goes in the provider's own `SocketsHttpHandler`; a webhook key opened by hand in
+`Connect` fails the build ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)).
+**You decide:** the development CA and the stand-in's https address, named in `appsettings.Development.json` alone.
 
 ## Who opened it
 
@@ -893,6 +924,15 @@ internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExport
 }
 ```
 <!-- end-snippet -->
+
+**Held:** `ICredentialHandover` taken only by an adapter marked `[Adapter(TakesCredentials = true)]`, handing to itself
+([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it)); what's handed never kept,
+returned or put in an error ([LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); an adapter not
+the step's own, one asked outside a running step or an `External` operation, or a long step's result carrying what was
+handed refused as it runs ([run-time checks](reference/run-time-checks.md#connections),
+[a long step's](reference/run-time-checks.md#long-step-handed)). **You decide:** the members the
+adapter selects, what it does with them in its call, and whether the work is a long step's (minutes) or an `External`
+operation's (seconds).
 
 ## The key ring
 

@@ -187,6 +187,48 @@ public sealed partial class ChildRowTests
     }
 
     /// <summary>
+    /// A root that is its scope, its child keyed to it by an equality of the app's own on the id: the id is the scope's own
+    /// pair, so the key could hold a child under another tenant's firm, and the start refuses it.
+    /// </summary>
+    [Fact]
+    public async Task A_child_keyed_to_a_root_that_is_its_scope_by_an_equality_of_the_apps_own_is_refused()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = $1", "compared_firms") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create function compared_uuid_eq(uuid, uuid) returns boolean language sql immutable as $$ select $1 = $2 $$;
+                create function compared_uuid_lt(uuid, uuid) returns boolean language sql immutable as $$ select $1 < $2 $$;
+                create function compared_uuid_le(uuid, uuid) returns boolean language sql immutable as $$ select $1 <= $2 $$;
+                create function compared_uuid_gt(uuid, uuid) returns boolean language sql immutable as $$ select $1 > $2 $$;
+                create function compared_uuid_ge(uuid, uuid) returns boolean language sql immutable as $$ select $1 >= $2 $$;
+                create operator public.=^= (leftarg = uuid, rightarg = uuid, function = compared_uuid_eq);
+                create operator public.<^< (leftarg = uuid, rightarg = uuid, function = compared_uuid_lt);
+                create operator public.<=^ (leftarg = uuid, rightarg = uuid, function = compared_uuid_le);
+                create operator public.>^> (leftarg = uuid, rightarg = uuid, function = compared_uuid_gt);
+                create operator public.>=^ (leftarg = uuid, rightarg = uuid, function = compared_uuid_ge);
+                create operator class compared_uuid_ops for type uuid using btree as
+                  operator 1 <^<, operator 2 <=^, operator 3 =^=, operator 4 >=^, operator 5 >^>, function 1 uuid_cmp(uuid, uuid);
+                create table compared_firms (id uuid not null, name text not null);
+                create unique index compared_firms_id on compared_firms (id compared_uuid_ops);
+                {LeveeSchema.Isolation("compared_firms", "id")}
+                create table compared_firm_staff (id uuid primary key, firm_id uuid not null references compared_firms (id) on delete cascade, email text not null);
+                {LeveeSchema.Isolation("compared_firm_staff", "firm_id")}
+                """);
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<ComparedFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<ComparedFirmsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        Assert.Contains("compared_firm_staff, where Firm's Staff are kept, is keyed to compared_firms by an equality of the app's own on the scope (=^=(uuid,uuid))",
+            failure?.Message ?? "", StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A root that is its scope (a firm, whose id is the tenant's): its child is isolated on its own key to the root, which is
     /// the root's scope column, so no copy of the scope is kept and the key holds the child to it.
     /// </summary>
@@ -200,9 +242,9 @@ public sealed partial class ChildRowTests
         {
             await postgres.ExecuteAsync($"""
                 create table {firms} (id uuid primary key, name text not null);
-                {LeveeSchema.Isolation(firms, "id", "uuid")}
+                {LeveeSchema.Isolation(firms, "id")}
                 create table {staff} (id uuid primary key, firm_id uuid not null references {firms} (id) on delete cascade, email text not null);
-                {LeveeSchema.Isolation(staff, childScope, "uuid")}
+                {LeveeSchema.Isolation(staff, childScope)}
                 """);
         }
         var builder = Host.CreateApplicationBuilder();
@@ -415,6 +457,9 @@ internal abstract class FirmsBase(DbContextOptions options, string firms, string
 
 /// <summary>Its staff isolated on their key to the firm, the firm's own scope.</summary>
 internal sealed class FirmsDb(DbContextOptions<FirmsDb> options) : FirmsBase(options, "firms", "firm_staff");
+
+/// <summary>Its staff keyed to the firm by an equality of the app's own on the firm's id, which is its scope.</summary>
+internal sealed class ComparedFirmsDb(DbContextOptions<ComparedFirmsDb> options) : FirmsBase(options, "compared_firms", "compared_firm_staff");
 
 /// <summary>Its staff isolated on their own ids, which name no firm.</summary>
 internal sealed class OwnFirmsDb(DbContextOptions<OwnFirmsDb> options) : FirmsBase(options, "own_firms", "own_firm_staff");

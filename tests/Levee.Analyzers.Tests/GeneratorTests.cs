@@ -50,6 +50,9 @@ public sealed partial class GeneratorTests
     private static Task<Probe.Output> CompileNamedByRole(string role, string code, string assembly = "App", params MetadataReference[] more) =>
         Probe.CompileAsync(role, code, assembly + "." + role, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
 
+    /// <summary>A pipeline project held to no declared outcome (LEVEE127): what these prove is its composition.</summary>
+    private static readonly Dictionary<string, string> Secondary = new() { ["LeveeSecondaryTests"] = "true" };
+
     private static Task<Probe.Output> CompileWithTasks(string role, string source, string assembly, params MetadataReference[] more) =>
         Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\n" + source,
             assembly, [Levee, Di, Configuration, .. more]);
@@ -113,7 +116,7 @@ public sealed partial class GeneratorTests
         var composition = await Probe.CompileAsync("Composition", "public static class Wiring;", "App.Composition", Levee, Di, Configuration,
             contracts.Reference(), application.Reference());
         var tool = await Probe.CompileAsync(new Probe.Settings("Tool", Exe: true), ToolSeenByItsTests, "App.Tool", Levee, Di, Configuration, contracts.Reference(), application.Reference());
-        var tests = await Probe.CompileAsync(new Probe.Settings("Test", WarningsAsErrors: true), """
+        var tests = await Probe.CompileAsync(new Probe.Settings("PipelineTest", Secondary, WarningsAsErrors: true), """
             using Levee.Generated;
             namespace App.Tests;
             public static class Calls
@@ -136,7 +139,7 @@ public sealed partial class GeneratorTests
         var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, Di, contracts.Reference());
         var host = await Probe.CompileAsync("Host", ToolSeenByItsTests.Replace("App.Tool", "App.Host", StringComparison.Ordinal), "App.Host", Levee, Di, Configuration,
             contracts.Reference(), application.Reference());
-        var tests = await Probe.CompileAsync(new Probe.Settings("Test", WarningsAsErrors: true), """
+        var tests = await Probe.CompileAsync(new Probe.Settings("PipelineTest", Secondary, WarningsAsErrors: true), """
             using Levee.Generated;
             namespace App.Tests;
             public static class Calls
@@ -155,7 +158,7 @@ public sealed partial class GeneratorTests
     [Fact]
     public async Task Internal_operations_and_the_apps_metadata_are_cataloged()
     {
-        var output = await Probe.CompileAsync("Test", """
+        var output = await Probe.CompileAsync("PipelineTest", """
             using Levee;
             namespace App;
             public enum Reach { Inside, Outside }
@@ -203,7 +206,7 @@ public sealed partial class GeneratorTests
             [Operation("notes.create", "member", Platform = true)]
             public sealed record CreateAnother : IOperation<NoteView>;
             """;
-        var host = await Probe.CompileAsync("Test", source, "App.Tests", Levee, Di, Configuration);
+        var host = await Probe.CompileAsync("PipelineTest", source, "App.Tests", Levee, Di, Configuration);
 
         Assert.Contains("LEVEE103", host.Ids);
     }
@@ -427,7 +430,7 @@ public sealed partial class GeneratorTests
         var composition = await CompileNamedByRole("Composition", "internal static class Wiring;", "App", application.Reference());
         Assert.Empty(composition.Errors);
 
-        var test = await CompileNamedByRole("Test", Processes + "internal sealed class Fake : Processor<int>; internal sealed class Own : Processor<long>;", "App",
+        var test = await CompileNamedByRole("PipelineTest", Processes + "internal sealed class Fake : Processor<int>; internal sealed class Own : Processor<long>;", "App",
             application.Reference(), composition.Reference());
 
         var error = Assert.Single(test.Errors, e => e.Id == "LEVEE112");
@@ -448,14 +451,14 @@ public sealed partial class GeneratorTests
     {
         var application = await CompileWithTasks("Application", Operation, "App.Application");
         var composition = await CompileWithTasks("Composition", "public static class Nothing;", "App.Composition", application.Reference());
-        var test = await CompileWithTasks("Test", """
+        var test = await Probe.CompileAsync(new Probe.Settings("PipelineTest", Secondary), "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\n" + """
             namespace App.Tests;
             [Operation("test.pay", "member", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record Pay : IOperation<int>;
             internal sealed class PayHandler : IOperationHandler<Pay, int>
             {
                 public Task<Result<int>> HandleAsync(Pay operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
             }
-            """, "App.Tests", application.Reference(), composition.Reference());
+            """, "App.Tests", Levee, Di, Configuration, application.Reference(), composition.Reference());
 
         Assert.Empty(test.Errors);
         var part = test.Generated("Levee.TestComposition.g.cs");
@@ -494,7 +497,7 @@ public sealed partial class GeneratorTests
     [Fact]
     public async Task A_result_may_be_nullable()
     {
-        var output = await CompileWithCollections("Test", """
+        var output = await CompileWithCollections("PipelineTest", """
             namespace App;
             public sealed record View(string Text);
             [Operation("views.find", "member", Platform = true)] public sealed record Find : IOperation<View?>;

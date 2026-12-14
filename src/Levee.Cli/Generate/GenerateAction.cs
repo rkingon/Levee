@@ -40,7 +40,7 @@ internal static partial class GenerateAction
         {
             output.WriteLine($"  {(change.Before is null ? "create" : "update")}  {plan.Display(change.Path)}");
         }
-        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{name}ActionTests   # it sends, the push renders the row again, a stale version answers the row as it is";
+        var tests = $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{name}ActionTests   # it sends, the push renders the row again, a stale version answers the row as it is";
         output.WriteLine($"""
 
             {name} is written: each row of {page.List} sends {operation.Name}, answering the list read again. Next:
@@ -272,34 +272,29 @@ internal static partial class GenerateAction
             var list = Files.Lf(File.ReadAllText(_page.ListFile));
             var button = Button(list);
             string? stub = null;
-            if (_app.Tests is not null)
+            stub = Path.Combine(Path.GetDirectoryName(_app.Tests)!, "Webs", "StubPlatform.cs");
+            if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Refuse(", StringComparison.Ordinal))
             {
-                stub = Path.Combine(Path.GetDirectoryName(_app.Tests)!, "Webs", "StubPlatform.cs");
-                if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Refuse(", StringComparison.Ordinal))
-                {
-                    throw new CliException($"{Relative(_app, stub)} refuses nothing and keeps no input, which the action's test needs; nothing was written. Fix: move it aside and run this again, "
-                        + "which writes it as generate web does now (Answer, Stream and Sent as they were, and Refuse(operation, error) and Inputs), or add them by hand.");
-                }
-                TestFile = Path.Combine(Path.GetDirectoryName(_app.Tests)!, _web.Short, $"{_name}ActionTests.cs");
-                if (File.Exists(TestFile))
-                {
-                    throw new CliException($"{Relative(_app, TestFile)} is already there; nothing was written. Fix: name the action another way, or move it aside first.");
-                }
+                throw new CliException($"{Relative(_app, stub)} refuses nothing and keeps no input, which the action's test needs; nothing was written. Fix: move it aside and run this again, "
+                    + "which writes it as generate web does now (Answer, Stream and Sent as they were, and Refuse(operation, error) and Inputs), or add them by hand.");
+            }
+            TestFile = Path.Combine(Path.GetDirectoryName(_app.Tests)!, _web.Short, $"{_name}ActionTests.cs");
+            if (File.Exists(TestFile))
+            {
+                throw new CliException($"{Relative(_app, TestFile)} is already there; nothing was written. Fix: name the action another way, or move it aside first.");
             }
 
             plan.Create(file, Fragment(GenerateLive.Imports(components)));
             plan.Edit(_page.ListFile, _ => button);
-            if (_app.Tests is not null)
+            GenerateWeb.BrowserTests(plan, _app, signsIn: false);
+            if (!File.Exists(stub))
             {
-                if (!File.Exists(stub))
-                {
-                    plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(_app.Tests)));
-                }
-                var reference = Path.GetRelativePath(Path.GetDirectoryName(_app.Tests)!, _web.Csproj).Replace(Path.DirectorySeparatorChar, '/');
-                plan.Edit(_app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
-                    : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
-                plan.Create(TestFile, Test(Files.RootNamespace(_app.Tests)));
+                plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(_app.Tests)));
             }
+            var reference = Path.GetRelativePath(Path.GetDirectoryName(_app.Tests)!, _web.Csproj).Replace(Path.DirectorySeparatorChar, '/');
+            plan.Edit(_app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
+                : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
+            plan.Create(TestFile, Test(Files.RootNamespace(_app.Tests)));
         }
 
         /// <summary>The list with the button at the end of each row: before the last tag its foreach's body closes.</summary>

@@ -29,7 +29,7 @@ public sealed class ErrorTests
     [InlineData("", """Error.Conflict("conflict", "Twice.")""", null)]
     public async Task A_handler_fails_only_with_what_its_operation_declares(string errors, string fails, string? expected)
     {
-        var output = await Probe.CompileAsync("Test", App(errors.Length == 0 ? "" : ", " + errors, fails), "App.Tests", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
+        var output = await Probe.CompileAsync("PipelineTest", App(errors.Length == 0 ? "" : ", " + errors, fails), "App.Tests", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
 
         Assert.Equal(expected is null ? [] : new[] { expected }, output.Ids.Distinct());
     }

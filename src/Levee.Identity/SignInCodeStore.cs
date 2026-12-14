@@ -66,12 +66,15 @@ internal sealed partial class SignInCodeStore(
     /// A new code for <paramref name="address"/>, or null when the address or the client has had its hour's codes: the caller
     /// answers the same either way, and the operator reads which in the log.
     /// </summary>
-    public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
+    public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct,
+        GuestTurn? within = null)
     {
         var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
-        await using var connection = await identity.OpenConnectionAsync(ct);
+        // In a guest's turn, on the turn's own connection: one taken from the pool while the turn holds another could wait on it.
+        await using var own = within is null ? await identity.OpenConnectionAsync(ct) : null;
+        var connection = own ?? within!.Connection;
         await using var transaction = await connection.BeginTransactionAsync(ct);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
         foreach (var held in client is null ? [address] : new[] { address, "client:" + client }.Order(StringComparer.Ordinal).ToArray())
@@ -124,11 +127,15 @@ internal sealed partial class SignInCodeStore(
 
     /// <summary>
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
-    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit.
+    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit. On <paramref name="within"/>'s
+    /// connection, in that turn.
     /// </summary>
-    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
+    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
+        GuestTurn? within = null)
     {
-        await using var connection = await identity.OpenConnectionAsync(ct);
+        // In a guest's turn, on the turn's own connection, as an issue is.
+        await using var own = within is null ? await identity.OpenConnectionAsync(ct) : null;
+        var connection = own ?? within!.Connection;
         Guid id;
         byte[] key, hash;
         await using (var attempt = new NpgsqlCommand($"""

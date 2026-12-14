@@ -132,12 +132,58 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>Whether <paramref name="claim"/> was committed in <paramref name="scope"/>: asked in a transaction that commits nothing.</summary>
-    private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct)
+    private Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct) =>
+        ClaimedAsync(scope, principal, claim.Key(principal), ct);
+
+    private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, IdempotencyKey key, CancellationToken ct)
     {
         await using var services = OwnedScope.Of(scopes, log, OnceSent.Operation);
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
-        return await unit.ClaimAsync(claim.Key(principal), ct) is not IdempotencyClaim.Claimed;
+        return await unit.ClaimAsync(key, ct) is not IdempotencyClaim.Claimed;
+    }
+
+    /// <summary>
+    /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, string?, CancellationToken)"/> under <paramref name="key"/>,
+    /// a write in <paramref name="partition"/>, and whether nothing committed for it, known rather than guessed: this send
+    /// refused for a reason that won't pass, its own transaction rolled back or never opened, no write its handler sent (each
+    /// commits on its own) and no external effect its handler ran, and no earlier send under the key committed, its claim taken fresh here or, refused before its
+    /// claim was read (an admission that reads what a first send made), none found under it.
+    /// </summary>
+    internal async Task<(Result<TResult> Answer, bool NothingCommitted)> SendKeyedAsync<TResult>(IOperation<TResult> operation, Principal principal, string key,
+        string partition, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentException.ThrowIfNullOrEmpty(partition);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return (Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."), true);
+        }
+        if (descriptor.ReadOnly)
+        {
+            throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent keyed for what it committed.");
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        // Held to the partition as the operation reads back from its wire, which is what runs: the caller judged the one it made.
+        observed.Within = partition;
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key, observed, ct);
+        if (result.IsSuccess)
+        {
+            return ((TResult)result.Value!, false);
+        }
+        // What an external effect did, its rollback doesn't undo.
+        var nothing = !result.Error.Transient && observed.Transaction is null or TransactionOutcome.RolledBack && observed.Keyed?.SentAny != true
+            && !(observed.HandlerRan && descriptor.Effects.HasFlag(Effects.External))
+            && observed.Claim switch
+            {
+                IdempotencyClaim.Claimed => true,
+                null => !await ClaimedAsync(new WorkScope(partition, ReadOnly: false), principal,
+                    new IdempotencyKey(principal.Subject, descriptor.Name, key, [], options.IdempotencyKeyLifetime, Replayable: false), ct),
+                _ => false,
+            };
+        return (result.Error, nothing);
     }
 
     /// <summary>
@@ -194,7 +240,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// handler, a check, a process's run, or else the app's own code.
     /// </summary>
     private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, Entry? entry, ActivityContext enqueuedBy = default,
-        HttpArrival? http = null)
+        HttpArrival? http = null, JobRun? job = null)
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
@@ -202,8 +248,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var caller = AmbientOperation.Caller;
         var inCall = AmbientOperation.InCall;
         var admitting = AmbientOperation.CheckedFor;
+        var attempt = job?.Attempt is { Dispatched: false } running ? running : null;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
-            enqueuedBy);
+            enqueuedBy, Dev, attempt?.CallId);
+        // A job's attempt is the call it dispatches, linked to the one that enqueued it.
+        if (observed.Dev is { } capture)
+        {
+            attempt?.Dispatched = true;
+            capture.LinkedCallId = attempt?.LinkedCall ?? job?.LinkedCall;
+        }
         observed.SentBy = sentBy;
         observed.ReadFrom = readFrom;
         observed.Caller = caller;
@@ -273,6 +326,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>Where observed product events go, when the app drains them (<c>AddLeveeEvents</c>); null when it doesn't.</summary>
     internal ObservedEvents? Events { get; set; }
+
+    /// <summary>Where what each call did goes under <c>dotnet levee dev</c>; null in every other Host, which then captures nothing.</summary>
+    internal DevSink? Dev { get; set; }
 
     /// <summary>Whether an <see cref="IOperationOutcome"/> is told results: a read's is redacted for it only then.</summary>
     internal bool KeepsResults { get; set; }
@@ -399,7 +455,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy, http);
+        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy, http, job);
         var operation = ReadInput(descriptor, input, observed);
         if (!operation.IsSuccess)
         {
@@ -571,6 +627,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 : scoped;
         }
         var scoped = Scope();
+        if (!scoped.IsSuccess)
+        {
+            observed.Dev?.Step(DevStepName.Scope, DevCapture.Mark(), $"refused: {Telemetry.Bounded(scoped.Error.Code, descriptor, catalog)}");
+        }
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
@@ -629,6 +689,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it. One a
             // keyed write's handler sends is that write's child, kept by its place below, whoever it's sent as.
             var parent = observed.SentBy?.Keyed;
+            if (!descriptor.ReadOnly)
+            {
+                parent?.Sending();
+            }
             if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && parent is null && run is not null && ProcessStep.Current is { } current
                 && ReferenceEquals(current.Run, run))
             {
@@ -671,6 +735,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e)
         {
             // Rolled back already: the unit of work was disposed on the way out.
+            observed.Dev?.Threw(e);
             result = Unexpected(e, descriptor);
         }
         finally
@@ -838,7 +903,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
-                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
+                if (await AdmitObservedAsync(admission, operation, context, observed, ct) is { } refused)
                 {
                     observed.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
@@ -933,7 +998,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // What its handler sends that commits on its own is kept under keys of this one's, so a retry finds each.
             if (claimed is not null)
             {
-                context.Keyed = new KeyedSend(claimed, scope, seal);
+                context.Keyed = observed.Keyed = new KeyedSend(claimed, scope, seal);
             }
             // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
             if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
@@ -961,17 +1026,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
-            Result<object?> result;
+            Result<object?> result = Error.Uninitialized;
+            var handling = observed.Dev is null ? 0 : DevCapture.Mark();
+            var handled = false;
             using (AmbientOperation.Enter(context, caller))
             {
                 try
                 {
                     result = await handle(operation, context, ct);
+                    handled = true;
                 }
                 // A failure no result could carry (a vendor's stream that broke off as the handler read it): held as one returned.
                 catch (OperationFailedException e)
                 {
                     result = e.Error;
+                    handled = true;
+                }
+                finally
+                {
+                    observed.Dev?.Step(DevStepName.Handler, handling, !handled ? "threw"
+                        : result.IsSuccess ? null : $"failed: {Telemetry.Bounded(result.Error.Code, descriptor, catalog)}");
                 }
             }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
@@ -1009,6 +1083,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (descriptor.Audited)
             {
+                observed.Dev?.Step(DevStepName.Audit, DevCapture.Mark(), "written with the commit");
                 observed.Result = unmarked ?? RedactResult(descriptor, typed);
                 unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
                 {
@@ -1217,6 +1292,13 @@ internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);
 internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultSeal? seal)
 {
     private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
+
+    private volatile bool _sentAny;
+
+    /// <summary>Whether its handler sent any write, under a key of this one's or one of its own: each commits on its own.</summary>
+    public bool SentAny => _sentAny;
+
+    public void Sending() => _sentAny = true;
 
     /// <summary>
     /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's

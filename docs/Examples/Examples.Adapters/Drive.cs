@@ -32,7 +32,7 @@ internal sealed class EfDriveConnections(AppDbContext db) : IDriveConnections
 
 // begin-snippet: consent-client
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
-[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
 internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]

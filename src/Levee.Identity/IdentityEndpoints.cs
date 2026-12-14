@@ -77,6 +77,7 @@ public static class IdentityEndpoints
         endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
         endpoints.MapPost("/" + GuestProof, (Delegate)GuestProofAsync);
         endpoints.MapPost("/" + GuestMerges.Path, (Delegate)GuestMerges.MergeAsync);
+        endpoints.MapPost("/" + GuestMerges.EndPath, (Delegate)GuestMerges.EndAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
         if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
         {
@@ -85,6 +86,11 @@ public static class IdentityEndpoints
             {
                 endpoints.MapPost("/" + ThirdParty.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
             }
+        }
+        // Only where dotnet levee dev handed the Host its collector, in Development: never a route of a Host deployed as it always is.
+        if (endpoints.ServiceProvider.GetService<DevSignIn>() is not null)
+        {
+            DevSignInPages.Map(endpoints);
         }
         endpoints.MapGet(SignInPages.GuestReturn + ".js", (SignInMethods methods) => methods.Guest is null
             ? Results.NotFound()
@@ -237,7 +243,7 @@ public static class IdentityEndpoints
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
         IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions,
         IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, LeveeIdentityOptions options, RegisteredClientUnit registered,
-        ClientAdmissions admissions, TokenHolds holds)
+        ClientAdmissions admissions, TokenHolds holds, Accounts accounts)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         if (request.IsClientCredentialsGrantType())
@@ -263,11 +269,11 @@ public static class IdentityEndpoints
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone.
-            if (await holds.RefusedAsync(issued, http.RequestAborted) is not null)
+            // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
+            // merge is decided and not finished may yet be refused it and stay the guest: answered below, never ended.
+            if (await holds.RefusedAsync(issued, http.RequestAborted, pendingGuestHolds: true) is not null)
             {
-                await EndAsync(authorizations, tokens, issued, http.RequestAborted);
-                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
             // A delegate's token and a third-party client go together, or neither is honored.
             var application = request.ClientId is { } clientId ? await applications.FindByClientIdAsync(clientId, http.RequestAborted) : null;
@@ -298,9 +304,13 @@ public static class IdentityEndpoints
             }
             // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
             var row = await guests.FindAsync(subject, http.RequestAborted);
+            if (row is { Live: true, Member: not null })
+            {
+                return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+            }
             var guest = row is { Live: true, Member: null };
             var kind = LeveeClaims.Parse(issued.GetClaim(LeveeClaims.Caller));
-            if (row is { Live: true, Member: not null } || kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
+            if (kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
                 || !guest && !await signIn.CanSignInAsync(user))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
@@ -316,13 +326,31 @@ public static class IdentityEndpoints
             if (decided.Kind != kind)
             {
                 // Ended for good: a refresh token kept and presented once the app answers otherwise again is no one's.
-                await EndAsync(authorizations, tokens, issued, http.RequestAborted);
-                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
             // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
             return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
+    }
+
+    /// <summary>
+    /// The grant refused for good, its session revoked; a guest's kept, asked to be asked again, while its merge is decided and
+    /// unresolved, since the app refusing the merge gives the guest back to this grant. A web's guest's session is the web's
+    /// alone, so it's ended in the guest's turn, as a web ending it does; any other guest's is its browser's too, so only waited on.
+    /// </summary>
+    private static async Task<IResult> EndedAsync(Accounts accounts, GuestStore guests, IOpenIddictAuthorizationManager authorizations,
+        IOpenIddictTokenManager tokens, ClaimsPrincipal issued, CancellationToken ct)
+    {
+        if (issued.GetClaim(Claims.Subject) is { } subject && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+            && !(await guests.FindAsync(subject, ct) is { Web: not null }
+                ? await accounts.EndSessionAsync(subject, Proof.Of(issued, guest: true).Session, ct) != SessionEnd.Pending
+                : await accounts.UndecidedAsync(subject, ct)))
+        {
+            return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+        }
+        await EndAsync(authorizations, tokens, issued, ct);
+        return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
     }
 
     /// <summary>The session <paramref name="issued"/> keeps going revoked, and every token under it.</summary>
@@ -535,7 +563,7 @@ public static class IdentityEndpoints
                 return refusal;
             }
             return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row && Narrowed(bound.Access, request) is { } granted
-                ? ClientToken(StoredClient.Subject(id), ClientCaller.Bound(bound.Binding), granted, bound.Id, request)
+                ? ClientToken(StoredClient.Subject(id, bound.Adopted), ClientCaller.Bound(bound.Binding), granted, bound.Id, request)
                 : Refused(Errors.InvalidClient, "The client isn't registered.");
         }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
@@ -631,6 +659,11 @@ public static class IdentityEndpoints
             }
             if (matched && session is { Length: > 0 })
             {
+                // A guest whose merge is unresolved stays this browser's: refused, it's the guest's again.
+                if (await http.RequestServices.GetRequiredService<Accounts>().EndSessionAsync(who, session, http.RequestAborted) == SessionEnd.Pending)
+                {
+                    return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+                }
                 await sessions.SignedOutAsync(who, session, http.RequestAborted);
             }
             if (matched && cookie.Principal is not null)

@@ -495,7 +495,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
     Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`",
-    Doc = "docs/events.md")]
+    Doc = "docs/events.md#Product analytics")]
 public interface IEventDrain
 {
     Task DeliverAsync(EventBatch batch, CancellationToken ct);
@@ -513,7 +513,7 @@ public interface IEventDrain
 [Brief("A fact no operation says (a trial converted, a quota crossed)",
     Shape = "A [ProductEvent] record in Contracts, tracked from the handler, context.Track(new TrialConverted(...)), committing with the write. Only what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), a first, or a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
-    Doc = "LEVEE119")]
+    Doc = "docs/events.md#A fact no operation says")]
 public sealed class ProductEventAttribute : Attribute
 {
     public ProductEventAttribute()

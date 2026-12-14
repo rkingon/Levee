@@ -39,7 +39,9 @@ internal sealed class Generated : IDisposable
     {
         foreach (var dll in Brought.Where(dll => !File.Exists(Path.Combine(Directory, dll))))
         {
-            File.Copy(Path.Combine(AppContext.BaseDirectory, dll), Path.Combine(Directory, dll));
+            // The tool references ASP.NET Core's shared framework, which then serves Microsoft.Extensions.* instead of the output.
+            var from = Path.Combine(AppContext.BaseDirectory, dll);
+            File.Copy(File.Exists(from) ? from : System.Reflection.Assembly.Load(Path.GetFileNameWithoutExtension(dll)).Location, Path.Combine(Directory, dll));
         }
         return [.. Brought.Select(dll => MetadataReference.CreateFromFile(Path.Combine(Directory, dll)))];
     }

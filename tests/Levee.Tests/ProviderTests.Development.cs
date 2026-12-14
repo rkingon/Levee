@@ -1,0 +1,358 @@
+using System.Net;
+using Levee.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using VendorAnswers = Levee.Http.Vendor;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// What a provider's sends reach in Development: answered at the transport's edge, so the pipeline above runs as it does
+/// for the vendor, and only where the container's host environment is Development.
+/// </summary>
+public sealed partial class ProviderTests
+{
+    private sealed class HostIn(string environment) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environment;
+        public string ApplicationName { get; set; } = "Levee.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    /// <summary>The test vendor's stand-in, as its generated interface's dispatch registers it: a test project's provider has none generated.</summary>
+    private static void StandIn(IServiceCollection services, Func<string, StandInRequest, StandInAnswer?> answer, string? scenario = null) =>
+        StandInRegistry.Add<Vendor>(services, scenario is null ? typeof(VendorStandIn) : typeof(VendorScenario), scenario, (_, action, request) => answer(action, request));
+
+    private sealed class VendorStandIn;
+
+    private sealed class VendorScenario;
+
+    /// <param name="environment">The host environment, or null for a container with none (a unit test's).</param>
+    /// <param name="variables">What the process's environment hands the Host.</param>
+    private Vendor Developing(string? environment = "Development", Action<IServiceCollection>? more = null, Action<ProviderOptions>? options = null,
+        IReadOnlyDictionary<string, string>? variables = null) =>
+        Services(options, more: services =>
+        {
+            if (environment is not null)
+            {
+                services.AddSingleton<IHostEnvironment>(new HostIn(environment));
+            }
+            services.AddSingleton(new DevProviderVariables(name => variables?.GetValueOrDefault(name)));
+            more?.Invoke(services);
+        }).GetRequiredService<Vendor>();
+
+    [Fact]
+    public async Task A_stand_ins_answer_is_read_by_the_actions_own_read_and_nothing_reaches_the_transport()
+    {
+        var vendor = Developing(more: s => StandIn(s, (action, request) => action == "lookup"
+            ? (StandInAnswer)(StandInAnswer<Quote>)new Quote(request.Path["parts/".Length..], 4.5m)
+            : null));
+
+        var quote = await vendor.LookupAsync("p-1", Ct);
+
+        Assert.Equal(new Quote("p-1", 4.5m), quote.Value);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_stand_ins_vendor_failure_is_the_actions_read_to_make_sense_of()
+    {
+        var vendor = Developing(more: s => StandIn(s, (_, _) => VendorAnswers.NotFound()));
+
+        var found = await vendor.FindAsync("gone", Ct);
+
+        Assert.True(found.IsSuccess);
+        Assert.Null(found.Value);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_a_stand_in_answers_is_the_callers_to_keep_with_its_wait()
+    {
+        var vendor = Developing(more: s => StandIn(s, (_, _) => VendorAnswers.RateLimited(TimeSpan.FromSeconds(30))));
+
+        var quote = await vendor.LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderRateLimited, quote.Error!.Code);
+        Assert.Equal(TimeSpan.FromSeconds(30), quote.Error.RetryAfter);
+    }
+
+    [Fact]
+    public async Task A_stand_in_that_never_answers_times_out_each_attempt_and_is_tried_again()
+    {
+        var asked = 0;
+        var vendor = Developing(more: s => StandIn(s, (_, _) =>
+        {
+            Interlocked.Increment(ref asked);
+            return VendorAnswers.Timeout();
+        }), options: o =>
+        {
+            o.Retries = 1;
+            o.AttemptTimeout = TimeSpan.FromMilliseconds(50);
+        });
+
+        var quote = await vendor.LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
+        Assert.Equal(2, asked);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_run_that_turns_a_provider_off_fails_every_attempt_as_the_vendor_down_and_records_the_billed_send()
+    {
+        var vendor = Developing(options: o => o.Retries = 2, variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=off" });
+
+        var price = await Charging(() => vendor.PriceAsync("p", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, price.Error!.Code);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task Outside_development_a_stand_in_is_never_asked()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var vendor = Developing(environment: "Production", more: s => StandIn(s, (_, _) => throw new InvalidOperationException("asked")));
+        var quote = await vendor.LookupAsync("p", Ct);
+
+        Assert.Equal(2m, quote.Value.Price);
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_container_with_no_host_environment_sends_to_the_vendor()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Developing(environment: null, more: s => StandIn(s, (_, _) => throw new InvalidOperationException("asked"))).LookupAsync("p", Ct);
+
+        Assert.Equal(2m, quote.Value.Price);
+    }
+
+    [Fact]
+    public async Task A_provider_a_test_fakes_meets_nothing_of_developments()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Developing(more: s =>
+        {
+            StandIn(s, (_, _) => throw new InvalidOperationException("asked"));
+            s.AddSingleton(new FakedWire("vendor"));
+        }).LookupAsync("p", Ct);
+
+        Assert.Equal(2m, quote.Value.Price);
+    }
+
+    [Fact]
+    public async Task A_scenario_the_run_chooses_answers_in_the_stand_ins_place()
+    {
+        var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor:scenario=slow" }, more: s =>
+        {
+            StandIn(s, (_, _) => (StandInAnswer)(StandInAnswer<Quote>)new Quote("p", 1m));
+            StandIn(s, (_, request) => (StandInAnswer)(StandInAnswer<Quote>)new Quote(request.Scenario!, 9m), scenario: "slow");
+        });
+
+        var quote = await vendor.LookupAsync("p", Ct);
+
+        Assert.Equal(new Quote("slow", 9m), quote.Value);
+    }
+
+    [Fact]
+    public async Task A_stand_in_answering_what_was_recorded_with_nothing_recorded_is_refused_with_how_to_record_it()
+    {
+        var vendor = Developing(more: s => StandIn(s, (_, _) => VendorAnswers.Recorded()));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.LookupAsync("p", Ct));
+
+        Assert.Contains("dotnet levee dev --record vendor", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_recorded_answer_is_kept_without_its_credential_and_replayed_without_sending_again()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+            var recording = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings },
+                more: s => StandIn(s, (_, _) => VendorAnswers.Recorded()), options: _ => { });
+
+            Assert.Equal(2m, (await recording.LookupAsync("p", Ct)).Value.Price);
+            Assert.Equal(2m, (await recording.LookupAsync("p", Ct)).Value.Price);
+            Assert.Single(_transport.Sent);
+
+            var kept = Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories);
+            Assert.DoesNotContain(kept, f => File.ReadAllText(f).Contains("Bearer", StringComparison.Ordinal));
+            Assert.Equal("*\n", File.ReadAllText(Path.Combine(recordings, ".gitignore")));
+
+            var replaying = Developing(variables: new Dictionary<string, string> { [DevProviders.RecordingsVariable] = recordings },
+                more: s => StandIn(s, (_, _) => VendorAnswers.Recorded()));
+            Assert.Equal(2m, (await replaying.LookupAsync("p", Ct)).Value.Price);
+            Assert.Single(_transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recorded_answer_keeps_only_the_record_its_action_reads()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            // A member the record doesn't name (a vendor's session token, added without notice) is never written back.
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2,"session_token":"live-secret"}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            await vendor.LookupAsync("p", Ct);
+
+            var kept = Assert.Single(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(kept));
+            var body = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(saved.RootElement.GetProperty("body").GetString()!));
+            Assert.Contains("\"price\"", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("live-secret", body, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_read_by_the_actions_own_read_is_passed_through_and_not_kept()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.Equal(2m, (await vendor.FindAsync("p", Ct)).Value!.Price);
+            Assert.Empty(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            Assert.Contains(_logs.Written, w => w.Contains("wasn't recorded", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_run_choosing_its_providers_outside_development_refuses_the_start()
+    {
+        var services = Services(more: s =>
+        {
+            s.AddSingleton<IHostEnvironment>(new HostIn("Production"));
+            s.AddSingleton(new DevProviderVariables(name => name == DevProviders.Variable ? "vendor=off" : null));
+        });
+
+        var problems = await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct);
+
+        Assert.Contains(problems, p => p.Contains("outside Development", StringComparison.Ordinal) && p.Contains(DevProviders.Variable, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_scenario_its_provider_doesnt_declare_refuses_the_start_naming_those_it_does()
+    {
+        var services = Services(more: s =>
+        {
+            s.AddSingleton<IHostEnvironment>(new HostIn("Development"));
+            s.AddSingleton(new DevProviderVariables(name => name == DevProviders.Variable ? "vendor:scenario=slwo" : null));
+            StandIn(s, (_, _) => null);
+            StandIn(s, (_, _) => null, scenario: "slow");
+        });
+
+        var problems = await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct);
+
+        Assert.Contains(problems, p => p.Contains("'slwo'", StringComparison.Ordinal) && p.Contains("'slow'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("vendor=real;acme=off;geo=record;vendor:scenario=slow")]
+    [InlineData("")]
+    public void A_runs_choices_read_back_as_written(string written)
+    {
+        var (read, problem) = DevProviders.Parse(written);
+
+        Assert.Null(problem);
+        Assert.Equal(written.Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal),
+            read!.Written().Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("vendor=drop", "isn't one of")]
+    [InlineData("vendor=off;vendor=real", "a second way")]
+    [InlineData("vendor", "isn't <provider>=<way>")]
+    public void A_runs_choices_Levee_didnt_write_are_refused(string written, string why)
+    {
+        var (read, problem) = DevProviders.Parse(written);
+
+        Assert.Null(read);
+        Assert.Contains(why, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_drop_log_shows_what_would_have_been_sent_with_its_secrets_left_out()
+    {
+        var redacted = System.Text.Encoding.UTF8.GetString(ProviderDev.Redacted("""{"to":"ada@example.com","api_key":"k-1","nested":{"session":"s"}}"""u8.ToArray())!);
+
+        Assert.Contains("ada@example.com", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("k-1", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"s\"", redacted, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>A pixel's beacon, dropped in Development: a Unit action whose read takes only a 204, which a drop answers as sent all the same.</summary>
+[Provider("beacon", Dev = DevUses.Drop)]
+internal sealed class Beacon(ProviderClient<Beacon> beacon)
+{
+    [ProviderAction("visits.track", Acts.Idempotently)]
+    public Task<Result<Unit>> TrackAsync(BeaconVisit visit, CancellationToken ct) =>
+        beacon.SendAsync(ProviderRequest.Put($"visits/{visit.Page}", visit),
+            (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
+}
+
+internal sealed record BeaconVisit(string Page, [property: Secret] string Visitor);
+
+public sealed class DroppedProviderTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_dropped_unit_action_succeeds_whatever_its_read_takes_sends_nothing_and_logs_what_it_would_have_sent_without_its_secrets()
+    {
+        var logs = new Logs();
+        var transport = new Transport();
+        var services = new ServiceCollection().AddLogging(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        services.AddSingleton<IHostEnvironment>(new Development());
+        services.AddLeveeProvider<Beacon>(http => http.BaseAddress = new Uri("https://beacon.test/")).ConfigurePrimaryHttpMessageHandler(() => transport);
+        using var built = services.BuildServiceProvider();
+
+        Result<Unit> tracked;
+        using (AmbientOperation.Enter(new OperationContext(new Member("ada", "acme"), Levee.Generated.LeveeComposition.Catalog.Find("probe.charge")!,
+            new WorkScope("acme", ReadOnly: false), DateTimeOffset.UnixEpoch)))
+        {
+            tracked = await built.GetRequiredService<Beacon>().TrackAsync(new BeaconVisit("home", "visitor-42"), Ct);
+        }
+
+        Assert.True(tracked.IsSuccess);
+        Assert.Empty(transport.Sent);
+        var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
+        Assert.Contains("home", dropped, StringComparison.Ordinal);
+        Assert.DoesNotContain("visitor-42", dropped, StringComparison.Ordinal);
+    }
+
+    private sealed class Development : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "Levee.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+}

@@ -49,27 +49,24 @@ public sealed record NotifyFollowers(Guid NoteId, string Tenant, string SendId) 
 <!-- end-snippet -->
 
 Where the app composes, Oxbow joins the operation's transaction and `IJobs` goes on top, and some process works every
-queue the app's jobs name (`mail` here):
-
-<!-- snippet: queues -->
-```csharp
-// The API: works no queue, so it only enqueues, as the app's role; it holds no jobs role at all.
-public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
-    services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
-
-// The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
-public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
-    services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
-        {
-            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
-            o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
-            o.WorkEstimates();
-        })
-        .AddLeveeJobs();
-```
-<!-- end-snippet -->
+queue the app's jobs name ([Which process works which queue](#which-process-works-which-queue)).
 
 ## Committed together
+
+The handler enqueues before it returns, in its operation's transaction, and answers the access policy's refusal as its
+own:
+
+<!-- snippet: job-enqueue -->
+```csharp
+// Queued in this transaction: if the note rolls back, so does the job. The send id is made here, where the mail is
+// decided: followers hear of a note once, so the note names it.
+var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant, SendId: $"note-posted:{note.Id}"), new JobOptions(Queue: "mail"), ct);
+if (!queued.IsSuccess)
+{
+    return queued.Error;
+}
+```
+<!-- end-snippet -->
 
 The note and its job commit together. If the transaction rolls back, neither is saved; if the process dies right after
 the commit, the job is already in Postgres for a worker to take. The commit guarantees the job is durably queued; its run,
@@ -85,6 +82,13 @@ changes any tenant's jobs as the jobs role, so holding it fails the build (LEVEE
 the app's own job kinds. An app's own Oxbow job kind is a periodic one Oxbow's elected node enqueues, and its worker is
 Oxbow's, not an operation: running it gets no authorization, scope or audit, and it reaches the app only by sending an
 operation as a principal it makes, as [the nightly run's worker](#scheduled-work) does.
+
+**Held:** Oxbow's client in app code fails the build
+([LEVEE018](rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work)), and so does `IJobs` in a check
+([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)); an enqueue outside a running handler, or of an operation
+declaring `Idempotency.None`, is thrown ([Run-time checks](reference/run-time-checks.md#jobs)); Postgres inserts the row
+in the operation's transaction, held to its caller and scope. **You decide:** the operation the job runs, and its
+`JobOptions`: `RunAt`, `Queue`, `MaxAttempts`, `Unique`.
 
 ## An operation as a job
 
@@ -160,6 +164,14 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
   rolling deploy, upgrade every process that works a queue before any producer writes a new member into an operation's
   input, even one with a default.
 
+**Held:** a job runs as its enqueuer restored now and is authorized and admitted again; one whose member isn't restored as
+a member, or whose row names another enqueuer, isn't run ([Run-time checks](reference/run-time-checks.md#jobs)); an
+`Effects.External` operation is `Idempotent`
+([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)), and what a job keeps is in the
+contract language ([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)). **You decide:** the
+`IJobPrincipals` turning a stored subject into the app's principal, whether jobs seal their inputs, and each vendor
+send's key.
+
 ### Work across workers
 
 A batch is one job per item, never a worker claiming rows (`for update skip locked`): each item is its own operation and
@@ -207,6 +219,10 @@ internal sealed class ScheduleReminderHandler(IReminders reminders, IJobs jobs) 
 a process's steps each commit on their own, so `IJobs.StartAsync` with a deadline is refused. It isn't part of what
 `Unique` compares: an equal job still to run keeps its own. A worker from before 0.0.1-alpha.6.6 ignores a deadline,
 so every process that works a queue is upgraded before any producer sets one.
+
+**Held:** past the deadline the job isn't run and `Levee.Http` sends nothing that changes the vendor
+(`job.deadline_passed`, never transient); a process started with one is thrown
+([Run-time checks](reference/run-time-checks.md#jobs)). **You decide:** when the send stops being worth making.
 
 ## A job's timeout
 
@@ -300,6 +316,11 @@ internal sealed class ReviewTheYear : IProcess<YearDue>
 A worker from before 0.0.1-alpha.6.8 ignores a timeout and holds the job to the node's: upgrade every process that works
 a queue, and every one that may lead maintenance, before a producer sets one.
 
+**Held:** a timeout that isn't a millisecond up to `JobOptions.MaxTimeout` is thrown as it's asked
+([Run-time checks](reference/run-time-checks.md#jobs)); the run's token is signalled at it, and a rescued run's writes are
+refused. Nothing refuses the node's `JobTimeout` raised for every job instead. **You decide:** each job's or process's
+timeout, and where a step that sends nothing heartbeats.
+
 ## A job cancelled by a write
 
 A write that makes a job pointless (a newer request superseding it, an undo, a stop) cancels it in its own transaction:
@@ -343,6 +364,11 @@ internal sealed class CallOffReminderHandler(IReminders reminders, IJobs jobs) :
 
 A worker from before 0.11.0 can run again a job a rescue let go before its cancel committed: upgrade every process that
 works a queue before a write cancels.
+
+**Held:** a cancel outside a running handler, or from an operation that declares no write, is thrown
+([Run-time checks](reference/run-time-checks.md#jobs)); Postgres commits it with the write and holds it to the jobs of
+the write's scope. Nothing refuses an id taken from the caller: the scope bounds it. **You decide:** which write makes the
+job pointless, and where it keeps the id its enqueue answered.
 
 ## A job that ends unfinished
 
@@ -466,6 +492,12 @@ stops such a Host as it starts until it's upgraded. A worker from
 before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
 that works a queue is upgraded before any producer enqueues one.
 
+**Held:** a discard is an internal write of its job's scope kind
+([LEVEE123](rules.md#levee123-a-jobs-discard-is-an-internal-write-of-its-jobs-scope)), checked again as the Host starts
+([Startup checks](reference/startup-checks.md#jobs)); a discard that sends a write is thrown
+([Run-time checks](reference/run-time-checks.md#jobs)); Postgres records each end once, through Levee's functions alone.
+**You decide:** whether a job's operation or a process's input declares a discard, and what its write records.
+
 ## An effect done once
 
 A job runs at least once, so what it does outside the platform runs again after a crash or a lost answer. A vendor's
@@ -502,6 +534,11 @@ answers `effect.may_have_acted`, never retried. Its way out is one of two: the j
 (`SettleAsync(marker, landed, ct)`, from a platform write, so it's audited), and the next run does nothing or acts.
 The act runs under a token cancelled at its lease, five minutes; it's refused from a discard and past the job's
 deadline. A marker ended is kept 30 days, then swept with the expired keys, once its job's end is recorded.
+
+**Held:** `OnceAsync` outside an External operation's handler, from a discard, or from a marker's read is thrown, and so
+is a marker settled outside a platform write ([Run-time checks](reference/run-time-checks.md#jobs)); the marker commits
+before the act runs. **You decide:** the effect's name, the send id the deciding operation makes, and the read that says
+whether it landed.
 
 ## Long-running work
 
@@ -591,6 +628,14 @@ completed, so a failure never falls through: an unavailable store or vendor snoo
 bug) throws, failing the run, which is retried until its attempts (`MaxAttempts`) run out. A snooze isn't an attempt, so
 snoozing on a failure that won't pass (a caller who lost access) would come back forever; and `context.Attempt` doesn't
 say where a process is: its steps and what its operations committed do.
+
+**Held:** each process input has one process
+([LEVEE112](rules.md#levee112-every-process-input-has-one-process)), in the contract language
+([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)); a process with none registered, one started
+from a read, and one sending what may not run again are thrown ([Run-time checks](reference/run-time-checks.md#jobs),
+[a process's send](reference/run-time-checks.md#process-sends-unrepeatable));
+a superseded run's writes are refused under its attempt's lock. **You decide:** the steps and their names, the guard a
+rerun stops at, and which failure snoozes.
 
 ### Steps
 
@@ -748,6 +793,13 @@ internal sealed class CliBuilds : IBuilds
   to the process ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)), and a result that carries it is
   refused before it's recorded.
 
+**Held:** a port that runs long is called only from a long step, with its token
+([LEVEE142](rules.md#levee142-a-port-that-runs-long-is-called-only-from-a-long-step)), through an adapter of the step's
+own ([LEVEE143](rules.md#levee143-a-long-step-calls-a-port-marked-to-run-long-through-an-adapter-of-its-own)), and answers
+no secret ([LEVEE144](rules.md#levee144-a-long-steps-result-carries-no-secret)); one started inside an operation's call,
+or calling a port not marked, is thrown ([Run-time checks](reference/run-time-checks.md#jobs)). **You decide:** what the
+port does, keyed or harmless to do twice, and a run's timeout that outlasts it.
+
 #### A billed send from a long step
 
 A vendor call that runs for minutes and bills (a model's loop, a render) is what a long step is for, and its adapter
@@ -842,6 +894,11 @@ its digest recorded for that tenant and day, stops it there.
 
 It lists tenants, which an operation reads at once. A run over every row of a large table (every note, every
 campaign) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
+
+**Held:** the worker's principal is made where the app composes
+([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)), and Oxbow's elected node
+enqueues each named run once. Nothing refuses a `BackgroundService` loop, which runs on every node. **You decide:** the
+schedule and its name, the operation the worker sends, and its `SystemPrincipal`.
 
 ## A backfill, a page at a time
 
@@ -979,11 +1036,33 @@ public static void WorkEstimates(this OxbowOptions o)
 [A value derived from an aggregate](derived.md) puts the backfill together with a job's timeout and a write held to the
 root it read.
 
+**Held:** each page is a step, so a rerun queues no page's jobs twice; a page that isn't done and doesn't move its
+cursor is thrown before it's read again ([Run-time checks](reference/run-time-checks.md#jobs)). **You decide:** the
+page's size and order, the queue it fills and that queue's rate, and the walk's timeout and attempts.
+
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A process
 that works no queue only enqueues, and may enqueue kinds other processes work: its jobs run where a process works their
-queue, as the API's do above.
+queue. Here the API only enqueues, and the worker works `default`, `mail` and the estimates' queues:
+
+<!-- snippet: queues -->
+```csharp
+// The API: works no queue, so it only enqueues, as the app's role; it holds no jobs role at all.
+public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
+    services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
+
+// The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
+public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
+    services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
+            o.WorkEstimates();
+        })
+        .AddLeveeJobs();
+```
+<!-- end-snippet -->
 
 An app with one process works `default` and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
@@ -992,6 +1071,11 @@ A process that works no queue and no periodic job holds no jobs role: `AddLeveeO
 stronger split is a worker of its own: the Host that serves requests enqueues only, holding no credential that reaches
 the queue, and the Host that works the queues holds the jobs role's. Product events' drains are registered on both: the Host that serves requests
 sends the reads, refusals and streams it observes, and the worker drains what committed ([Drains](events.md#drains)).
+
+**Held:** a process that works queues with no jobs role, Oxbow working as the app's role, a jobs role that reaches an
+app's table, and an app's role granted more than enqueuing stop the Host as it starts
+([Startup checks](reference/startup-checks.md#jobs)). Nothing checks that some process works every queue a job names.
+**You decide:** which process works which queues, and each queue's workers and rate.
 
 ## The jobs role
 

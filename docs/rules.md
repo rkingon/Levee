@@ -17,7 +17,12 @@ The role decides what a project may reference and which rules apply to its code.
 Kernel holds ids and values every layer shares; Contracts, the operations and views clients see; Domain, aggregates;
 Application, handlers and ports; Adapter, ports' implementations; Infrastructure, plumbing adapters share; Composition, the wiring hosts share; Host, a process;
 Client, a consumer over the wire; Web, a process serving pages, which reaches the platform through `Levee.Client`; Tool, a process run as the database's owner (migrations, role bootstrap); Projection, the app's own public API (typed routes, a webhook), which maps HTTP onto
-operations and sends them through the `Dispatcher`; Test, tests.
+operations and sends them through the `Dispatcher`; UnitTest, PipelineTest and BrowserTest, tests, each a project of its
+own by what it needs (pure code, an operation on Postgres, a page in a browser: LEVEE193, LEVEE194); TestSupport, what
+several test projects share.
+
+A project still declaring the one `Test` role it had before 0.15.0 is told what it was split into, before its build
+compiles, where a `Levee.Testing` reference would otherwise be refused first.
 
 ## LEVEE002: A role references only what it may
 
@@ -36,7 +41,8 @@ the convention, not the rule: LEVEE002 holds what the Tool's own code names, and
 Projection on the Tool's behalf (a `MapApp` the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
 Two of Levee's packages are held by role too: `Levee.Http` only where a vendor is reached or composed (an Adapter,
-Infrastructure, what composes them, tests), and `Levee.Testing` only in a test (`Test`, `TestSupport`), since it runs
+Infrastructure, what composes them, tests), and `Levee.Testing` only in a pipeline or browser test or what tests share
+(`PipelineTest`, `BrowserTest`, `TestSupport`; a unit test is LEVEE193's), since it runs
 code as an operation's handler would without the pipeline that holds one (`AdapterOperation`).
 
 An Adapter may reference a module's Adapters, one that declares a model (`[ModuleModel]`, LEVEE185): the app's context
@@ -103,7 +109,7 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 ## LEVEE004: Only the dispatcher saves and commits
 
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
-of your own commits half an operation, or commits what the audit never saw. A Test project is exempt: its SQL sets
+of your own commits half an operation, or commits what the audit never saw. A test project is exempt: its SQL sets
 what row-level security trusts to prove a policy holds, as the app's role.
 
 Wrong:
@@ -208,7 +214,8 @@ closes it.
 `NoWarn`, rulesets, `.editorconfig` or global config severities (per rule, for Levee's category, or for every analyzer at
 once), assembly-wide `[SuppressMessage]`, a bare `#pragma warning disable`, turning analyzers off (`RunAnalyzers`,
 `RunAnalyzersDuringBuild`), a global config setting what the analyzers read from MSBuild (`build_property.LeveeRole`), and
-a Test role on a project that doesn't set `IsTestProject` and reference a test framework are refused. So is a
+a test role (UnitTest, PipelineTest, BrowserTest) on a project that doesn't set `IsTestProject` and reference a test
+framework are refused. So is a
 TestSupport role on a test project or an executable: TestSupport is held to no code rule because only tests reference it,
 and nothing references a process, so it's a library (a fixture library references `xunit.v3.extensibility.core`, not
 `xunit.v3`, which makes an executable). `dotnet levee check` compiles once without analyzers, recognised by a token it
@@ -645,7 +652,9 @@ And so does writing what the generator writes on an assembly (`[assembly: LeveeH
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same
 way: `SettingsBinding.Add`, `new SettingsRecord` and `[assembly: LeveeSettings]` are the generated registration's, and
 by hand they're refused with a fix of their own, a `[Settings]` record
-([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)).
+([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)). So are stand-ins: `StandInRegistry.Add` is the
+generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
+actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
 
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
 with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s
@@ -2850,8 +2859,8 @@ public static IServiceCollection AddTextsInbox(this IServiceCollection services)
 ## LEVEE127: What the catalog declares, a test asserts
 
 Strictness holds an operation's shape; only a test holds what it does, and a test can be deleted, by an agent clearing a
-red build as readily as by anyone. So what must be tested follows from what's declared, and a Test project that
-references Levee.Testing is held to it: each operation the projects it references declare and handle (internal ones too)
+red build as readily as by anyone. So what must be tested follows from what's declared, and the app's PipelineTest
+project is held to it, whether it references Levee.Testing or not: each operation the projects it references declare and handle (internal ones too)
 sent through the dispatcher, each code an operation declares (`Errors = [...]`) asserted on that operation's send, and each
 status a vendor action of a referenced adapter reads its answer by (`HttpStatusCode.NotFound => ...`) answered on that
 vendor's wire. Each one no test asserts is named, with its Fix.
@@ -2878,7 +2887,6 @@ Right: each declared outcome asserted where a test sends it.
 
 <!-- snippet: pipeline-test -->
 ```csharp
-[Collection(PipelineFixture.Name)]
 public sealed class CreateNoteTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -2932,12 +2940,13 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 <!-- end-snippet -->
 
 A test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
-Host reads every Test project of the app, and `levee diff` fails when an outcome a test asserted, still declared, is
+Host reads every test project of the app (unit, pipeline and browser), and `levee diff` fails when an outcome a test asserted, still declared, is
 asserted by none ([What strands whom](clients.md#what-strands-whom)).
 
-A test project beside the app's own (its domain's unit tests, Levee's own suites over a sample) sets
-`<LeveeSecondaryTests>true</LeveeSecondaryTests>`: held to nothing, since the app's pipeline tests hold its outcomes, and
-read for the catalog all the same, so setting it on the only Test project hides nothing from `diff`.
+A unit or browser test is held to nothing: what an operation does is the pipeline project's to prove. A PipelineTest
+project beside the app's own (Levee's own suites over a sample) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
+held to nothing, since the app's pipeline tests hold its outcomes, and read for the catalog all the same, so setting it
+on the only pipeline project hides nothing from `diff`.
 
 ## LEVEE128: A code is asserted on the send that answered it
 
@@ -3360,7 +3369,7 @@ Right: the provider registered with the users' grants, and the action sending th
 <!-- snippet: consent-client -->
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
-[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
 internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
@@ -3857,6 +3866,108 @@ Only what's provably short is judged: a web referencing one catalog sends all of
 `AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
 is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.
 
+## LEVEE189: An isolation's schema is named
+
+Every isolation compares its key with the owner column's own text, byte for byte, whatever the column's type: cast to
+the type, or compared under the column's collation, `01` and `1`, a uuid upper case or in braces, or text a
+case-insensitive collation takes as one would each reach the same tenant's rows. So the installers take no column type
+any more, and the place it had, third, is the schema Levee's functions are in. A call written before 0.15.0 still
+compiles, and names a schema that isn't Levee's: its migration fails as it runs, or, replayed on a database where such a
+schema exists, reads another installation's functions. So a schema given to `EnableScopeIsolation`,
+`EnableScopePartitionIsolation`, `EnableScopePartitionReadOnly`, `EnableScopeParentIsolation` or the `LeveeSchema`
+methods they print is given by name.
+
+Wrong:
+
+<!-- snippet: levee189-wrong -->
+```csharp
+// The column's type, as it was written before 0.15.0: the third place is now the schema Levee's functions are in.
+migrationBuilder.EnableScopeIsolation("invoices", "TenantId", "uuid");
+```
+<!-- end-snippet -->
+
+Right, a uuid's column or a string's alike:
+
+<!-- snippet: scope-isolation -->
+```csharp
+migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+```
+<!-- end-snippet -->
+
+A schema of Levee's own is named, `EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`. The
+column itself is a key's: text or varchar, a uuid, or an integer; the installer refuses another type, whose text isn't
+one spelling of each value ([Postgres & RLS](postgres.md#setup-as-the-owner)).
+
+A call written before 0.15.0 on a column of another type (`"numeric"`) can't just lose the argument: replayed on a new
+database, the migration that made the column would install on it and be refused, before the later migration the Host's
+start names moves the column. So the call comes out of that migration, and the later one makes it after the move: Levee's
+policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else `text`,
+one spelling per owner), then the installer, as the start prints it. The database that ran the old migration is
+unchanged by the edit.
+
+## LEVEE193: A unit test reaches no database, container, Host or browser
+
+A unit test runs before every commit, so it has to be fast: no Docker, no SQL, no Host, no browser. Kept in a project
+of its own (`<LeveeRole>UnitTest</LeveeRole>`), that's a build guarantee rather than a trait convention that drifts. A
+faked database is refused on purpose: EF Core's in-memory provider runs no row-level security, and SQLite none of
+Postgres's, so a test that passes on one proves nothing about isolation. Anything that touches persistence belongs in
+the pipeline project, which runs it on Postgres as the app's role.
+
+So a UnitTest project that references `Levee.Testing`, Testcontainers, Npgsql, EF Core (any provider, in-memory and
+SQLite included), another database client (`Microsoft.Data.SqlClient`, `Microsoft.Data.Sqlite`, `System.Data.*`,
+MySqlConnector, MySql.Data, Oracle's, MongoDB's, Dapper), Oxbow, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`, the app's Host composed whole) or Playwright
+fails the build, whether the project names it or a project it references brings it: a TestSupport project carrying a
+`PipelineFixture` can't be a unit test's, and an Adapter project whose `DbContext` brings EF Core is the pipeline test's
+to reference. A package a referenced project keeps out of the compile (`PrivateAssets="compile"`) is judged by what the
+test's run loads. A UnitTest project also references no Host, Composition or Tool (LEVEE002): what composes the app is
+the pipeline test's, and a unit test composes nothing.
+
+```xml
+<!-- Wrong: a unit test of a repository, on EF Core's in-memory provider (LEVEE193) -->
+<PropertyGroup>
+  <LeveeRole>UnitTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../../src/Acme.Adapters/Acme.Adapters.csproj" />
+  <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+</ItemGroup>
+```
+
+Right: the domain's rules, a handler's logic or a contract's shape in the unit project, referencing Application (and
+what it references); the repository's test in the pipeline project, sent through the `Dispatcher` on the
+`PipelineFixture` ([Testing](testing.md#three-test-projects)):
+
+```xml
+<PropertyGroup>
+  <LeveeRole>UnitTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../../src/Acme.Application/Acme.Application.csproj" />
+</ItemGroup>
+```
+
+A fake several unit tests share (a clock, a port's in-memory stand-in) goes in a TestSupport project that references
+none of these, which a unit test may reference.
+
+## LEVEE194: A pipeline test drives no browser
+
+The pipeline project runs in CI as a job of its own, on one container and one Host, and a browser needs its own install
+(Playwright's engines) and its own job. A Playwright test in the pipeline project joins that job to a browser's, so a
+PipelineTest project that references Playwright fails the build.
+
+```xml
+<!-- Wrong (LEVEE194) -->
+<PropertyGroup>
+  <LeveeRole>PipelineTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Microsoft.Playwright" />
+</ItemGroup>
+```
+
+Right: the test in the BrowserTest project (`<LeveeRole>BrowserTest</LeveeRole>`), beside the web's page tests, where
+Playwright drives the web served on a port ([Testing](testing.md#three-test-projects)).
+
 ## LEVEE196: A Host maps each Host part it references
 
 A module's Host part holds what only a Host may serve: its pages, the callbacks a provider or a browser comes back to,
@@ -3909,3 +4020,208 @@ operation of each Contracts project a Host part sends is one the Host's root ser
 <!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
 <ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
 ```
+
+## LEVEE205: A provider declares what it uses in dev
+
+Every app ends up needing its vendors answered on a developer's machine, and the shape it converges on without a rule is
+a branch in the handler (`if (IsDevelopment())`, an `enabled` flag) that production never runs and a reader has to find.
+So a provider says on its declaration what its sends reach in Development: a stand-in its adapter declares beside it, the
+default, whose interface Levee generates from the actions (an action without an answer doesn't build); or one of five
+other ways, each seen where the provider is declared and by the architecture model
+([In development](providers.md#in-development)).
+
+The rule reads each `[Provider]` of a project that ships: with `Dev` unset (or `DevUses.StandIn`), the project declares
+a `[StandIn(typeof(TheProvider))]` class with no scenario. A provider whose every action is a declared delivery is
+answered by its captures, and needs none.
+
+Wrong: nothing says what answers it in Development.
+
+<!-- snippet: levee205-wrong -->
+```csharp
+// Wrong: nothing says what answers it in Development, so a handler grows an if (IsDevelopment()) around it.
+[Provider("zip_lookup")]
+internal sealed class ZipApi(ProviderClient<ZipApi> zips)
+{
+    [ProviderAction("zips.find", Acts.Reads)]
+    public Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct) =>
+        zips.SendAsync<ZipPlace>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: a stand-in beside it, each action answered as the vendor would answer it.
+
+<!-- snippet: provider-standin -->
+```csharp
+// Acme in Development: each action answered as Acme would answer it, back through the provider's pipeline (its retries,
+// records and logs), so no handler asks which environment it's in.
+[StandIn(typeof(AcmeApi))]
+internal sealed class AcmeStandIn : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => request.Path switch
+    {
+        "rates/000" => Vendor.NotFound(),
+        var path => new AcmeRate(path["rates/".Length..], 4.95m),
+    };
+}
+
+// Another answer a run chooses, with no code changed: dotnet levee dev --scenario acme=rate_limited.
+[StandIn(typeof(AcmeApi), Scenario = "rate_limited")]
+internal sealed class AcmeRateLimited : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => Vendor.RateLimited(TimeSpan.FromSeconds(30));
+}
+```
+<!-- end-snippet -->
+
+## LEVEE206: Drop is for a provider that answers nothing
+
+`DevUses.Drop` answers every action as sent and sends nothing: right for a pixel or a beacon, whose caller reads nothing
+back. An action that answers a record would hand its caller a success with nothing in it, which is neither what the
+vendor does nor what an outage does; and an SDK reads its answer itself, so no answer Levee makes up is one it's held to.
+`DevUses.Off` and `Drop` promise opposite things to the caller (one fails, one succeeds), so which one a provider takes
+is its declaration's to say, and `Drop` only where nothing is read.
+
+The rule reads every action of a provider declaring `Dev = DevUses.Drop`: each answers `Unit`, and none is sent through
+its vendor's SDK.
+
+Wrong: a dropped provider with an action that answers a count.
+
+<!-- snippet: levee206-wrong -->
+```csharp
+// Wrong: dropped, the count answers its caller as sent, with no count to read.
+[Provider("acme_pixel", Dev = DevUses.Drop)]
+internal sealed class AcmePixelApi(ProviderClient<AcmePixelApi> pixel)
+{
+    [ProviderAction("visits.track", Acts.Idempotently)]
+    public Task<Result<Unit>> TrackAsync(AcmeVisit visit, CancellationToken ct) =>
+        pixel.SendAsync<Unit>(ProviderRequest.Put($"visits/{Uri.EscapeDataString(visit.Id)}", visit), ct);
+
+    [ProviderAction("visits.count", Acts.Reads)]
+    public Task<Result<AcmeVisits>> CountAsync(CancellationToken ct) =>
+        pixel.SendAsync<AcmeVisits>(ProviderRequest.Get("visits/count"), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the reads answered by a stand-in ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)), or every action
+failed as the vendor down, `Dev = DevUses.Off`.
+
+## LEVEE207: Development reaching the real vendor says why
+
+Development stands in for what the app doesn't own; reaching the vendor itself with a developer's credential is the
+exception (a valuation no sandbox models, a lookup a recording can't cover), and an exception nobody explained is one
+nobody can judge or retire. So `DevUses.Real` carries its reason, seen where the provider is declared, in the model and
+in a PR's diff.
+
+Wrong: Development reaches the vendor itself, and nothing says why.
+
+<!-- snippet: levee207-wrong -->
+```csharp
+// Wrong: Development reaches the vendor itself, and nothing says why no stand-in, sandbox or emulator would do.
+[Provider("acme_values", Dev = DevUses.Real)]
+internal sealed class AcmeValuesApi(ProviderClient<AcmeValuesApi> values)
+{
+    [ProviderAction("values.estimate", Acts.Reads)]
+    public Task<Result<AcmeEstimate>> EstimateAsync(string address, CancellationToken ct) =>
+        values.SendAsync<AcmeEstimate>(ProviderRequest.Get("estimates").WithQuery("address", address), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the reason beside it.
+
+```csharp
+[Provider("acme_values", Dev = DevUses.Real, Because = "Acme's sandbox values every address the same, and a valuation is what's being tried")]
+```
+
+## LEVEE208: A delivery's capture names a delivery
+
+Under `dotnet levee dev` a provider action marked `[Delivers]` is captured into the inbox instead of sent, answered with
+what its capture (`AddLeveeDelivery`) declares. A capture is only ever for a declared delivery: nothing is taken for one
+by its name, its vendor or its body. A capture naming an action that isn't marked would capture nothing, and the Host
+refuses it as it registers; the rule says so where it's written, for a client named by its type and an action by
+`nameof` or a constant.
+
+Wrong: a capture for an action nothing declares a delivery.
+
+<!-- snippet: levee208-wrong -->
+```csharp
+// A capture for an action that isn't declared a delivery: nothing says SendAsync delivers, so nothing is captured.
+public static void AddAcmeTexts(IServiceCollection services) =>
+    services.AddLeveeDelivery<AcmeTextsApi, AcmeText>(nameof(AcmeTextsApi.SendAsync), text => new DevDelivery([text.To]) { Text = text.Body });
+```
+<!-- end-snippet -->
+
+Right: the action declares what it is, and its capture names it.
+
+<!-- snippet: mail-capture -->
+```csharp
+// What the inbox shows of each message, read from the body the action sends; it reads no answer, so none is declared.
+services.AddLeveeDelivery<AcmeMailApi, AcmeMessage>(nameof(AcmeMailApi.SendAsync),
+    message => new DevDelivery([message.To ?? message.Account]) { Subject = message.Subject, Text = message.Text });
+```
+<!-- end-snippet -->
+
+<!-- snippet: mail-provider -->
+```csharp
+// A message is one act at the vendor, held to the key it's sent with, and a delivery: under dotnet levee dev, captured.
+[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
+{
+    [ProviderAction("messages.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
+}
+
+internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+[Adapter("acme")]
+internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
+        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE209: A delivery is a provider action
+
+`[Delivers]` says an action of the vendor's delivers to someone; what it does at the vendor, and so how a repeat is held
+to one send, is its `[ProviderAction]`. On a method that isn't an action, nothing sends it through the provider's
+pipeline, so there's nothing to capture. Which `Acts` is the vendor's to say: `ByKey` where it holds a send to the
+idempotency key it carries, `Once` (with its landed read) where it holds it to none.
+
+Wrong: a delivery that isn't an action.
+
+<!-- snippet: levee209-wrong -->
+```csharp
+// Marked a delivery, and not an action: nothing says what it does at the vendor, so nothing sends it.
+[Delivers(DeliveryChannel.Push)]
+public Task<Result<Unit>> NotifyAsync(AcmePush push, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+```
+<!-- end-snippet -->
+
+Right:
+
+<!-- snippet: mail-provider -->
+```csharp
+// A message is one act at the vendor, held to the key it's sent with, and a delivery: under dotnet levee dev, captured.
+[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
+{
+    [ProviderAction("messages.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
+}
+
+internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+[Adapter("acme")]
+internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
+        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
+}
+```
+<!-- end-snippet -->

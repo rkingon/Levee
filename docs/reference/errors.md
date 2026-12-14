@@ -73,6 +73,7 @@ A `Levee.Web` web's own answers to a browser, never an operation's: no catalog l
 | `guest.too_many` | Unavailable | 429 | yes | The visitor's address started its hour's guests already (the provider's `GuestsPerAddressPerHour`): try again after `RetryAfter`. 429 over HTTP: the visitor's own rate, not the provider down. |
 | `guest.unavailable` | Unavailable | 503 | yes | The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again. |
 | `live.caller_changed` | Unauthenticated | 401 | no | A live page's stream ended: the browser's caller changed (signed out, or in as another). The page loads again as whoever is signed in. |
+| `session.unavailable` | Unavailable | 503 | yes | The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge undecided): the session is kept until its own end, and the next request asks again. |
 
 ## A device's sign-in
 

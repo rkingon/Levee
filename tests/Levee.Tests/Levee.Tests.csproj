@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Composes the pipeline in memory and serves it over TestServer: what a pipeline test does, on no database. -->
+    <LeveeRole>PipelineTest</LeveeRole>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Levee/Levee.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
@@ -8,6 +12,8 @@
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
+    <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
+    <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
@@ -19,5 +25,9 @@
     <PackageReference Include="AWSSDK.S3" />
     <!-- Wycheproof's Ed25519 corpus (Apache-2.0), C2SP/wycheproof at a3d5d1423f2592d6646836a45a21a1b209da9f4d. -->
     <None Include="Vectors/wycheproof-ed25519.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The dev records' wire, fixed: the Host's writer and the collector's reader are each held to it, not to each other. -->
+    <None Include="../Fixtures/Dev/*.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

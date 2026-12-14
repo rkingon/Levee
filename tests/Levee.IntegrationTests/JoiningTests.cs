@@ -139,9 +139,9 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
             create table mode_notes (id uuid primary key, scope text not null);
             {LeveeSchema.Isolation("mode_notes", "scope")}
             create table varying_notes (id uuid primary key, scope varchar(200) not null);
-            {LeveeSchema.Isolation("varying_notes", "scope", "varchar")}
+            {LeveeSchema.Isolation("varying_notes", "scope")}
             create table typed_notes (id uuid primary key, tenant uuid not null);
-            {LeveeSchema.Isolation("typed_notes", "tenant", "uuid")}
+            {LeveeSchema.Isolation("typed_notes", "tenant")}
             """);
         // The platform's write across every workspace: audited with no scope, so it counts no generation of the workspace.
         Assert.True((await dispatcher.SendAsync(new SeedAcross(platform, "seeded"), new SystemPrincipal("seeding"), Ct)).IsSuccess);
@@ -192,6 +192,40 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         Assert.Equal([LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken], founded);
         Assert.True(clean.IsSuccess, clean.Error?.Message);
         Assert.Equal("zed:owner", await MembersAsync(db, typed));
+    }
+
+    /// <summary>
+    /// A partition is founded by its key as it's spelled, as every policy compares it: rows of workspace 1 and the parent above
+    /// workspace 2 take those two, never 01 or 02, which Postgres reads as the same integers and the policies don't.
+    /// </summary>
+    [Fact]
+    public async Task A_partition_is_taken_by_its_key_as_spelled_not_by_another_spelling_of_one_value()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            create table numbered_notes (id uuid primary key, workspace integer not null);
+            {LeveeSchema.PartitionIsolation("numbered_notes", "workspace")}
+            create table numbered_workspaces (id integer primary key, org text not null);
+            {LeveeSchema.Shared("numbered_workspaces")}
+            {LeveeSchema.ScopeParents("numbered_workspaces", "id", "org")}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into numbered_notes values (gen_random_uuid(), 1);
+            insert into numbered_workspaces values (2, 'initech');
+            """);
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var founded = new List<string?>();
+        foreach (var workspace in new[] { "1", "2", "01", "02" })
+        {
+            founded.Add((await dispatcher.SendAsync(new FoundWorkspace(workspace, "mine now"), new Person("zed"), Ct)).Error?.Code);
+        }
+
+        Assert.Equal([LeveeErrors.Taken, LeveeErrors.Taken, null, null], founded);
+        Assert.Equal("zed:owner", await MembersAsync(db, "01"));
+        Assert.Equal("zed:owner", await MembersAsync(db, "02"));
+        Assert.Equal("", await MembersAsync(db, "1"));
     }
 
     [Fact]

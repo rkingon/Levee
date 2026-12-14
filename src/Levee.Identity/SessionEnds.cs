@@ -19,13 +19,6 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
     /// <summary>The key the app's sign-out operation is sent under: one send per session, whoever asks again.</summary>
     public static string Key(string session) => "levee.signed-out:" + session;
 
-    /// <summary><paramref name="session"/> ended for every client, whatever ended it; a no-op once it has.</summary>
-    public Task EndAsync(string subject, string session, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync($"""
-            insert into identity.levee_ended_sessions (session, subject, ended_at) values ({session}, {subject}, {time.GetUtcNow()})
-            on conflict (session) do nothing
-            """, ct);
-
     public async Task<bool> EndedAsync(string session, CancellationToken ct) =>
         await db.Database.SqlQuery<bool>($"select exists (select from identity.levee_ended_sessions where session = {session}) as \"Value\"").SingleAsync(ct);
 

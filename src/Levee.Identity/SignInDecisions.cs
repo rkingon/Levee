@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
@@ -54,7 +56,7 @@ internal static class SignInEvidence
 /// a person signs in as a person and a guest as a guest.
 /// </summary>
 internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, IServiceProvider services, LeveeOptions levee, StaffUnit staff,
-    ILogger<SignInDecisions> log)
+    [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, ILogger<SignInDecisions> log)
 {
     public bool Declared => methods.Decider is not null;
 
@@ -109,21 +111,24 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
     /// Whether the app admits <paramref name="attempt"/> to the client its sign-in is for, asked before a guest's work moves
     /// into the person, as the authorization request the sign-in returns to asks it: that request's client, found through
     /// the return addresses the provider's pages carry one inside another. A sign-in on the provider's own pages is for no
-    /// client, so nothing's asked; one for a client that isn't registered is refused, since no client could take it.
+    /// client, so nothing's asked; one for a client that isn't registered (removed meanwhile, or none read) is refused, since
+    /// no client could take it, whether or not the app declares a decision.
     /// </summary>
     public async Task<Admission> AdmitsAsync(HttpContext http, string returnUrl, SignInAttempt attempt, CancellationToken ct)
     {
-        if (methods.Decider is null || ClientOf(http.Request.PathBase, returnUrl) is not { } client)
+        if (ClientOf(http.Request.PathBase, returnUrl) is not { } client)
         {
             return Admission.Admitted;
         }
-        var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
-        if (client.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application)
+        if (client.Length == 0 || await ThirdPartyAsync(client, ct) is not { } thirdParty)
         {
             return Admission.Refused;
         }
+        if (methods.Decider is null)
+        {
+            return Admission.Admitted;
+        }
         // As the authorization request asks a third-party client's: a delegate's tokens carry no session, and only a person consents.
-        var thirdParty = ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null;
         var decided = await DecideAsync(attempt with { Client = client, ThirdParty = thirdParty, Session = thirdParty ? null : attempt.Session }, ct);
         return decided switch
         {
@@ -137,7 +142,8 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
     /// <summary>
     /// The client of the authorization request <paramref name="returnUrl"/> is, or that a page of the provider's own it goes
     /// on to returns to in turn (Register's passkey, through Code, then Passkeys); "" for an authorization request naming
-    /// no one client, null for an address that's neither.
+    /// no one client, or a chain of the provider's pages longer than it's followed or naming two returns, whose client can't be
+    /// read; null for an address that's neither.
     /// </summary>
     internal static string? ClientOf(PathString pathBase, string? returnUrl)
     {
@@ -155,9 +161,40 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
             {
                 return null;
             }
-            returnUrl = query.TryGetValue("returnUrl", out var next) && next is [{ } inner] ? inner : null;
+            if (!query.TryGetValue("returnUrl", out var next) || next.Count == 0)
+            {
+                return null;
+            }
+            // Two, and which the page goes on to is the page's binding's to say: none that can be read here.
+            if (next is not [{ } inner])
+            {
+                return "";
+            }
+            returnUrl = inner;
         }
-        return null;
+        return returnUrl is { Length: > 0 } ? "" : null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="client"/> is a third party's, read from its row as it is now; null when none is registered. Never
+    /// OpenIddict's entity cache, which a removal by another replica or the Tool doesn't reach.
+    /// </summary>
+    private async Task<bool?> ThirdPartyAsync(string client, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("""select "Properties" from identity."OpenIddictApplications" where "ClientId" = $1""");
+        command.Parameters.Add(new() { Value = client });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+        if (reader.IsDBNull(0))
+        {
+            return false;
+        }
+        using var properties = JsonDocument.Parse(reader.GetString(0));
+        return properties.RootElement.ValueKind == JsonValueKind.Object && properties.RootElement.TryGetProperty(ThirdParty.Property, out var kind)
+            && kind.ValueKind == JsonValueKind.String;
     }
 
     private static readonly Uri Here = new("https://levee.invalid/");

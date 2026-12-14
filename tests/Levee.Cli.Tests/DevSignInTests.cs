@@ -1,0 +1,195 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// <c>dotnet levee dev signin</c>'s side of the dev provider: the collector's one armed identity, which the CLI (or the UI's
+/// session) arms and only a Host's bearer takes, once, while it fits and is live; and the web and client the verb names.
+/// </summary>
+public sealed class DevSignInTests : IAsyncLifetime
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("levee-signin-").FullName;
+    private DevCollector _collector = null!;
+    private HttpClient _http = null!;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        _collector = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
+        _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = _collector.Url };
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _http.Dispose();
+        await _collector.DisposeAsync();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private async Task<HttpResponseMessage> PostAsync(string path, object body, bool bearer = true, string? origin = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body, DevJson.Wire), Encoding.UTF8, "application/json"),
+        };
+        if (bearer)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+        }
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+        return await _http.SendAsync(request, Ct);
+    }
+
+    private async Task<string?> TakenAsync(string scheme, string? partition = null, string? client = null)
+    {
+        using var taken = await PostAsync(DevShapes.SignInTake, new DevSignInTake(scheme, partition, client));
+        return taken.StatusCode == HttpStatusCode.OK ? JsonNode.Parse(await taken.Content.ReadAsStringAsync(Ct))!["as"]!.GetValue<string>() : null;
+    }
+
+    [Fact]
+    public async Task An_armed_identity_is_taken_once_by_the_first_ask_it_fits()
+    {
+        using var armed = await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", "google", null, null));
+
+        Assert.Equal(HttpStatusCode.OK, armed.StatusCode);
+        Assert.Null(await TakenAsync("acme-sso"));
+        Assert.Equal("ada@example.com", await TakenAsync("google"));
+        Assert.Null(await TakenAsync("google"));
+    }
+
+    [Fact]
+    public async Task An_arm_held_to_a_tenant_or_a_client_fits_only_its_own()
+    {
+        using var _ = await PostAsync(DevShapes.SignInArm, new DevSignInArm("grace", null, "acme", "console"));
+
+        Assert.Null(await TakenAsync("sso", "globex", "console"));
+        Assert.Null(await TakenAsync("sso", "acme", "admin"));
+        Assert.Null(await TakenAsync("sso", "acme", null));
+        Assert.Equal("grace", await TakenAsync("sso", "acme", "console"));
+    }
+
+    [Fact]
+    public async Task The_latest_arm_replaces_the_one_before_and_one_disarmed_is_taken_by_none()
+    {
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("grace@example.com", null, null, null)))
+        {
+            Assert.Equal("grace@example.com", await TakenAsync("google"));
+        }
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, DevShapes.SignInArm.TrimStart('/'));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+            Assert.Equal(HttpStatusCode.NoContent, (await _http.SendAsync(request, Ct)).StatusCode);
+        }
+
+        Assert.Null(await TakenAsync("google"));
+    }
+
+    [Fact]
+    public void An_arm_past_its_two_minutes_fits_nothing()
+    {
+        var time = new Shifted();
+        var arming = new DevSignInArming(time);
+        arming.Arm(new DevSignInArm("ada@example.com", null, null, null));
+
+        time.Shift = DevSignInArming.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.Null(arming.Take(new DevSignInTake("google", null, null)));
+        Assert.Null(arming.Armed());
+    }
+
+    [Theory]
+    [InlineData("""{"v":1,"as":""}""")]
+    [InlineData("""{"v":1,"as":"ada\nexample"}""")]
+    [InlineData("""{"as":"ada@example.com"}""")]
+    [InlineData("""{"v":1}""")]
+    public async Task An_arm_naming_no_one_on_one_line_or_of_no_version_is_refused(string body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, DevShapes.SignInArm.TrimStart('/')) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.SendAsync(request, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_take_from_a_browsers_session_is_refused_and_takes_nothing()
+    {
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
+        {
+        }
+        var launch = new Uri(JsonNode.Parse(await (await PostAsync("/launch", new { })).Content.ReadAsStringAsync(Ct))!["url"]!.GetValue<string>());
+        using var redeem = new HttpRequestMessage(HttpMethod.Get, launch.AbsolutePath.TrimStart('/'));
+        redeem.Headers.Host = $"{_collector.BrowserHost}:{_collector.Port}";
+        var cookie = (await _http.SendAsync(redeem, Ct)).Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        using var take = new HttpRequestMessage(HttpMethod.Post, DevShapes.SignInTake.TrimStart('/'))
+        {
+            Content = new StringContent("""{"v":1,"scheme":"google"}""", Encoding.UTF8, "application/json"),
+        };
+        take.Headers.Host = $"{_collector.BrowserHost}:{_collector.Port}";
+        take.Headers.Add("Cookie", cookie);
+        take.Headers.Add("Origin", _collector.BrowserOrigin);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.SendAsync(take, Ct)).StatusCode);
+        Assert.Equal("ada@example.com", await TakenAsync("google"));
+    }
+
+    [Fact]
+    public void The_web_is_the_one_named_or_the_only_one_and_a_name_it_doesnt_run_lists_those_it_does()
+    {
+        var run = JsonDocument.Parse("""
+            {"launches":[{"runnables":[
+              {"name":"Api","project":"/app/Api/Api.csproj","web":false,"url":"http://localhost:5100"},
+              {"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101"},
+              {"name":"Admin","project":"/app/Admin/Admin.csproj","web":true}]}]}
+            """).RootElement;
+        var alone = JsonDocument.Parse("""{"launches":[{"runnables":[{"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101"}]}]}""").RootElement;
+
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", true), DevVerbs.Web(run, "site"));
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", false), DevVerbs.Web(alone, null));
+        Assert.Contains("runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, null)).Message, StringComparison.Ordinal);
+        Assert.Contains("runs no web Api: it runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Api")).Message, StringComparison.Ordinal);
+        Assert.Contains("Admin isn't listening yet", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Admin")).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_webs_client_is_its_development_settings_then_its_own_and_none_where_neither_names_one()
+    {
+        var web = Directory.CreateTempSubdirectory("levee-web-").FullName;
+        try
+        {
+            var project = Path.Combine(web, "Site.csproj");
+            Assert.Null(DevVerbs.ClientOf(project));
+            File.WriteAllText(Path.Combine(web, "appsettings.json"), """{ "identity": { "clientId": "site" } }""");
+            Assert.Equal("site", DevVerbs.ClientOf(project));
+            File.WriteAllText(Path.Combine(web, "appsettings.Development.json"), """
+                {
+                  // As dev's Identity Host registers it.
+                  "Identity": { "ClientId": "site-dev", },
+                }
+                """);
+            Assert.Equal("site-dev", DevVerbs.ClientOf(project));
+            File.WriteAllText(Path.Combine(web, "appsettings.Development.json"), "{ not json");
+            Assert.Equal("site", DevVerbs.ClientOf(project));
+        }
+        finally
+        {
+            Directory.Delete(web, recursive: true);
+        }
+    }
+
+    private sealed class Shifted : TimeProvider
+    {
+        public TimeSpan Shift { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
+    }
+}

@@ -8,7 +8,7 @@ namespace Levee;
 [Brief("A webhook written once across an organization's projects, its conversation kept where it began",
     Shape = "IPartitionClaims in the partition's write an IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, \"event:<connection>:<id>\") not Acquired, a duplicate; ClaimAsync(ClaimKind.Route, \"conversation:<line>:<phone>\") held by another partition fails the write. FindAsync(key) in the parent's read.",
     Index = "`IPartitionClaims` in the partition's write, `FindAsync` in the parent's read",
-    Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
+    Doc = "docs/security.md#Written once across the parent, kept where it began")]
 public interface IPartitionClaims
 {
     /// <summary>

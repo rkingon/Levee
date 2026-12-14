@@ -145,6 +145,15 @@ writes its URL, `NoteList.For(tenant)`, typed as the parameters its route names,
 What a page shows, the platform answered: the web holds no state of the app's, and whatever it renders, the operation
 authorized, scoped and audited.
 
+**Held:** a web references Kernel, Contracts, Client and other webs alone
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), the packages serving pages takes
+([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)), and does no I/O of its own but
+the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)); its client sends every Contracts
+catalog it references ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)); it
+renders statically ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)) and shows an image through its
+member ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)). **You decide:** the pages and
+the layout, the platform's address (`Levee:Platform`), and the handler that forwards the browser's credentials.
+
 ## The stack, and why
 
 - **Razor components, rendered on the server, statically.** One page model, server-side state the platform already
@@ -201,6 +210,35 @@ once never sees. `Fragment<TData>` renders only once the load has ended, and the
   component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
   any component rendered statically; `Fragment<TData>` has it as `Http`.
 
+The list the page above shows, as a fragment:
+
+<!-- snippet: web-fragment -->
+```razor
+@attribute [Fragment("/{tenant}/notes/list")]
+@inherits Fragment<IReadOnlyList<NoteView>>
+@inject LeveeClient Platform
+
+<ul class="flex flex-col gap-2">
+    @foreach (var note in Data)
+    {
+        @* Its id is the note's, which a push's morph matches the row by. *@
+        <li id="@($"note-{note.Id}")" class="rounded-card bg-card p-4 text-card-foreground shadow-card">
+            <p>@note.Text</p>
+            <NoteTime At="@note.CreatedAt" />
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public string Tenant { get; set; } = "";
+
+    // Sent as the page's caller before the list renders: the markup reads Data, loaded; a failure is answered as the browser should see it.
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) =>
+        Platform.SendAsync(new ListNotes(Tenant), ct);
+}
+```
+<!-- end-snippet -->
+
 Levee.Web's components wire htmx to a fragment and to the page's stream, and own the target, the trigger and the swap:
 
 | Component | Writes | For |
@@ -218,6 +256,13 @@ Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target`, `h
 to render, and the build refuses the attribute first
 ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
 is `hx-target="this"` and `hx-target="closest x-tag"` naming an element of the web's.
+
+**Held:** htmx is wired only by Levee.Web's components, to a fragment's typed URL
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)); a component loads what it
+shows before it renders ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders)); a post's other
+parameters are its form's fields ([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)); and a
+route value no parameter binds refuses the start ([startup checks](reference/startup-checks.md#webs)).
+**You decide:** the fragment's route, the operation it loads, and its markup.
 
 ### What a region shows first
 
@@ -349,12 +394,18 @@ export default class XSaved extends LeveeElement {
   check, once the compile has written the events, so `event.detail.titel` for a record's `Title` fails `dotnet build`,
   `dotnet levee check` and `dotnet publish` ([Scripts as elements](#scripts-as-elements)).
 
+**Held:** a detail is a record of what TypeScript reads, and an event's name a constant
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)); a listener is typed by the
+record, checked by `tsc` in the web's build. **You decide:** each event's name and detail, and which elements listen.
+
 ## Several webs, and the shared Web project
 
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
 `dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
-and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
+and its tests in the app's BrowserTest project (`tests/<Name>.BrowserTests`, made with the first web), one rendering them
+against the platform stubbed on the wire and one opening the home page in Chromium
+([Three test projects](testing.md#three-test-projects)); `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
 `generate action` a button on a live list's rows, and `generate form` a form sending an operation
 ([Failures and 422](#failures-and-422)).
 
@@ -620,6 +671,17 @@ scaffold's `tsconfig.json` extends `.levee/tsconfig.base.json`, which is `strict
 `exactOptionalPropertyTypes`), and an event's detail is typed member by member, so a misspelled member is an error, not
 an `any`.
 
+**Held:** by the web's build and Levee's Vite plugin: a tag and its file
+([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)), a module that only
+declares ([LEVEE028](rules.md#levee028-a-webs-module-only-declares)), the loader alone defining
+([LEVEE029](rules.md#levee029-elements-are-defined-only-by-levees-loader)), a file shaped as its tag
+([LEVEE030](rules.md#levee030-an-element-file-default-exports-its-element-named-for-its-tag)), no HTML of its own
+([LEVEE031](rules.md#levee031-an-element-enhances-markup-never-renders-its-own)), no fetch but htmx's
+([LEVEE032](rules.md#levee032-an-element-fetches-only-through-htmx)), a global listener ended with its connection
+([LEVEE033](rules.md#levee033-a-global-listener-ends-with-its-connection)), and, bundled, a page's budget
+([LEVEE034](rules.md#levee034-a-pages-script-stays-within-its-budget)); `tsc` checks each against the build's types.
+**You decide:** the elements, their prefix, what each owns, and the budget.
+
 ## Libraries in an element
 
 A library that runs in the browser (a chart, a sortable list, a date picker) is an element's: imported by its file,
@@ -804,6 +866,11 @@ A component's styles are Tailwind's classes in its markup; what a class can't sa
 (`Component.razor.css`) is refused, since Tailwind never sees it
 ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). An element is inline, as the browser
 makes it, until its tag or `main.css` says otherwise (`<x-ago class="block">`).
+
+**Held:** a role left out doesn't compile; scoped CSS and a stylesheet imported from a script fail the build
+([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). A class the theme doesn't produce renders
+nothing, unchecked ([held](decisions/web-design-system-class-check.md)). **You decide:** each web's `LeveeTheme`, and a
+role of the app's own in `Colors`.
 
 ## A component's images
 
@@ -1003,7 +1070,7 @@ dotnet levee generate live Notes --from WatchNotes          # --web Site when th
   pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
 - **The page,** `/notes/{tenant}`: the list its first paint, rendered with the page by an `<HxRegion Push Rendered>`
   inside the page's `<HxLive>`.
-- **A test** in the app's tests: the page renders the list; its stream, opened as the page wrote it, sends nothing when
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): the page renders the list; its stream, opened as the page wrote it, sends nothing when
   nothing changed, pushes the list again for a change the stubbed platform streams, and for a write between the page's
   render and the stream's opening.
   Its fixtures are each item as the platform writes it, a value for every member the contract language allows (a
@@ -1081,7 +1148,8 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   request refreshes the session, and the page is brought up to date. A recheck the browser answers
   (`LeveeWebOptions.LiveRecheck`) says who is signed in, never which token is current: the same person answering, their
   cookie holding a token since refreshed, doesn't extend the stream past it. A stream opened while the provider can't be
-  asked holds while its token does, as any request does: until that token's expiry. A push its own `each`
+  asked holds while its token does, as any request does: until that token's expiry, after which it isn't opened until
+  the provider answers. A push its own `each`
   makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
   HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
   as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
@@ -1094,6 +1162,12 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   takes one expression, so the id is an interpolated string, never `notes-@item.Id`. `generate live`, `generate action`
   and `generate form` write each, from the row's `Id` (or the first member named for one), and their tests check a push
   keeps them.
+
+**Held:** the stream opens and pushes as the page's caller, rechecked by the platform and by the browser
+(`live.caller_changed`), never with a token due a refresh; the regions are wired by Levee.Web's components
+([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)); a page opening a second stream
+is said in the console in development. **You decide:** the subscription and the read a page shows, whether a region is
+pushed or fetched again on a signal, and `LeveeWebOptions`' coalescing and rechecks.
 
 ### Actions on a live list's rows
 
@@ -1127,13 +1201,17 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
   list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
   returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
   with the platform's message, as `Http.Refuse` answers a form. Any other failure is the page's `<levee-failure>`.
-- **A test** in the app's tests: the button sends the row's identity and version and is answered with the list read
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): the button sends the row's identity and version and is answered with the list read
   again, the change it makes is pushed with the button at the row's new version, a stale version answers the row as it
   is now, and a refusal what the platform said. Its `StubPlatform` refuses an operation (`Refuse(operation, error)`) and
   keeps what each was sent (`Inputs`).
 
 A button whose operation takes what no row has (a filter, a text the reader types) is a form instead
 ([Failures and 422](#failures-and-422)), which `generate form` writes.
+
+**Held:** `generate action` refuses an input member it can't fill from the route, the row or a `--set`, and a version no
+row carries; a stale version is `store.stale`, changing nothing, answered with the row as it is. **You decide:** the
+operation, each `--set`, the `--confirm` text, and the markup of the button.
 
 ## Failures and 422
 
@@ -1164,7 +1242,7 @@ dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web S
   `this.on(document, 'new-note-sent', ...)`, typed by the build ([Events a response raises](#events-a-response-raises)).
 - **On the page** `--on` names: after an existing page's heading, or a new page whose route carries the operation's
   scope (`/notes/{tenant}`). Without `--on` it's placed nowhere, and the command says what to put where.
-- **A test** in the app's tests: a valid submit sends the operation, each field by its key, and raises the event; a
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): a valid submit sends the operation, each field by its key, and raises the event; a
   refused one answers 422 with the error beside its field and what was typed kept; and each key the platform may refuse
   a member by marks its field.
 
@@ -1274,6 +1352,12 @@ else
   form's too, so the same note sent under another key (the page loaded again) is the operation's own conflict. A
   transient failure is the `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
+**Held:** a post's parameters are its form's fields
+([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)), refused at start too; a post carries the
+page's antiforgery token ([Antiforgery](#antiforgery)); a signed-in visitor's form writes once under its own key.
+`generate form` refuses a member no field can take, and an operation held to a version. **You decide:** the fields, the
+web's own refusals and their messages, and what a success raises.
+
 ## Signing in
 
 The web holds its user's session, and the platform decides who they are. The web signs its user in (its own cookie,
@@ -1308,10 +1392,36 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
   for `sub` alone.
 - **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
   anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
-  is. Outside Development the same places hold the app's own: the web's `AddLeveeSignIn` (below, the same
-  `ForwardCredentials` forwarding its access token) and, for an external provider, the Host's `JwtBearer` validating it,
-  with `MapInboundClaims = false` so its claims keep the names the mapping reads (`Microsoft.AspNetCore.Authentication.JwtBearer`,
-  ASP.NET Core's own):
+  is. Outside Development the same places hold the app's own ([In production](#in-production)).
+- **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
+  `Authorization: Bearer <token>`: `dotnet levee token sub=ada` prints one carrying those claims, in order,
+  the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
+  sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
+
+<!-- snippet: development-token -->
+```csharp
+using var http = host.GetTestClient();
+// Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
+http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada")));
+```
+<!-- end-snippet -->
+
+```shell
+curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
+```
+
+**Held:** Development's sign-in, on the web or the Host, refuses to start anywhere but Development
+([startup checks](reference/startup-checks.md#security)): its token is unsigned. A principal is made only where the app
+composes ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)), by the same delegate
+production's token goes through. **You decide:** the fields a web asks for, each a claim named as the identity
+provider's token names it, and the principal the Host makes from them.
+
+### In production
+
+Outside Development the same places hold the app's own: the web's `AddLeveeSignIn` (the same
+`ForwardCredentials` forwarding its access token) and, for an external provider, the Host's `JwtBearer` validating it,
+with `MapInboundClaims = false` so its claims keep the names the mapping reads (`Microsoft.AspNetCore.Authentication.JwtBearer`,
+ASP.NET Core's own):
 
 <!-- snippet: web-sign-in -->
 ```csharp
@@ -1339,7 +1449,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   Tool registers the web with (`LeveeIdentitySetup.WebClientAsync(owner, id, secret, <web>/signin-oidc,
   <web>/signout-callback-oidc, ct)`). Every hop of a sign-in is a redirect the browser follows: the provider answers with
   the code in the address (single use, bound to the challenge by PKCE), never a page of its own that posts itself
-  ([the decision](decisions/every-sign-in-hop-a-redirect.md)). The provider's address is https, or the web doesn't start; in Development alone it
+  ([the decision](decisions/every-sign-in-hop-a-redirect.md)). The provider's address is https, or the web's first sign-in is refused; in Development alone it
   may be http, as `dotnet levee dev` serves the Host, with no code of the app's, and the sign-in's correlation cookies are
   `SameSite=Lax` there, which a browser keeps from `http://localhost`. Under `dev` the web's `Identity:Authority`
   is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
@@ -1364,8 +1474,15 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
   the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
   for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh refused again ends the session, and so do a cookie that no longer holds (its session over) and a
-  session that holds no access token: that request is answered before anything of the app's runs, its cookie cleared, and
+  sessions. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
+  guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
+  first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
+  refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
+  the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
+  GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be answered starts from it, and the
+  page offers it: "Finish signing in", back to the page. A refresh
+  refused again ends the session, and so do a cookie that no longer holds (its session over) and a session that holds no
+  access token: that request is answered before anything of the app's runs, its cookie cleared, and
   the browser sent to sign in again and back to the page it was on, as the page's own request is. A page is sent there
   itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to `/_levee/sign-in?returnUrl=<the page>` (the web's
   sign-in path, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a live page's stream is
@@ -1375,7 +1492,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   failure page's fallback) is `/_levee/sign-in` unless the app names its own, `AddLeveeSignIn(builder.Configuration, o =>
   o.SignInPath = "/login")`, under the web's path base; `MapLeveeSignIn` maps it there, so it's answered by construction,
   and a path the web answers already (the provider's callbacks, Levee's own) is refused as it maps. A person signed in goes
-  straight back; a guest signs in from it, carrying what it made. An app's own route may still challenge itself
+  straight back to its `returnUrl`; a guest signs in from it, carrying what it made. A `returnUrl` that isn't a
+  root-relative path of the web's own (another host, `//`, `/\`, `~/`, a control character) is the web's root, `/`, never
+  refused: it's the caller's input, and a link carrying a bad one still signs in
+  ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)). An app's own route may still challenge itself
   (`Results.Challenge(...)`) ([the decision](decisions/the-apps-sign-in-path.md)).
 - **A guest is made on the web's server.** The first time a visitor does something that needs a caller (the funnel's first
   answer), the endpoint calls `await HttpContext.SignInAsGuestAsync(ct)`: the web asks the provider for a guest with its own
@@ -1409,16 +1529,17 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider 
 
 - **Or a guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
   provider makes a guest on its own page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
-  `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
+  `returnUrl` that isn't a path of the web's own is its root, `/`, as at the sign-in path; someone already signed in stays
+  who they are. An
   endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
   it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
 - **A link's guest has a way back, a link too.** A guest's page links to `GET /_levee/guest/link?returnUrl=/<your-path>`
   (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
-  cookie ([Sign-in](sign-in.md#guests)). Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
+  cookie ([Sign-in](sign-in.md#guests)), and comes back to the path, or to `/` for one that isn't the web's own. Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
   replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
-  as the same person), then back to `returnUrl`, a path of the web's own (else 400); a guest the web made, or no one, goes
+  as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest the web made, or no one, goes
   straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
   antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
   form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
@@ -1482,25 +1603,15 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
   factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
   and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
   `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
-- **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
-  `Authorization: Bearer <token>`: `dotnet levee token sub=ada` prints one carrying those claims, in order,
-  the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
-  sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
-
-<!-- snippet: development-token -->
-```csharp
-using var http = host.GetTestClient();
-// Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
-http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada")));
-```
-<!-- end-snippet -->
-
-```shell
-curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
-```
-
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.
+
+**Held:** an http provider outside Development refuses the first sign-in; its sign-out checks the page's antiforgery
+token, and a `returnUrl` that isn't a path of the web's own is never followed, on any path that takes one: it's `/`; a session whose refresh is refused ends,
+its cookie cleared, before anything of the app's runs. No web decides who anyone is: the Host makes the principal from
+the token ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:**
+the provider and the web's client (`Identity:Authority`, `ClientId`, `ClientSecret`), the sign-in path, whether and
+where a guest is made, and where an endpoint signs its caller out.
 
 ## Antiforgery
 

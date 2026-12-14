@@ -24,6 +24,21 @@ public static partial class LeveeSchema
               last_used_at timestamptz
             );
             create index if not exists {{ApiKeyTable}}_scope on {{schema}}.{{ApiKeyTable}} (scope_key);
+            -- 0.15.0: the lead a key was issued under, which it's read under alone. Made with the column: a row from before was issued
+            -- under 0.14.0's, lvk_.
+            do $levee$
+            begin
+              if not exists (select from pg_catalog.pg_attribute a where a.attrelid = '{{schema}}.{{ApiKeyTable}}'::regclass
+                  and a.attname = 'lead' and not a.attisdropped) then
+                alter table {{schema}}.{{ApiKeyTable}} add column lead text;
+                update {{schema}}.{{ApiKeyTable}} set lead = 'lvk_';
+                alter table {{schema}}.{{ApiKeyTable}} alter column lead set not null;
+                alter table {{schema}}.{{ApiKeyTable}} add constraint {{ApiKeyTable}}_lead check (lead ~ '{{Levee.CredentialLeads.SqlPattern}}');
+              end if;
+            end $levee$;
+            -- 0.14.0's, which read a key by its public id whatever lead it was presented under.
+            drop function if exists {{schema}}.levee_api_key_issue(uuid, text, bytea, text[], timestamptz);
+            drop function if exists {{schema}}.levee_api_key_resolve(text);
             revoke all on table {{schema}}.{{ApiKeyTable}} from public;
             -- The scope a key is issued or revoked in: a write in one scope key, never the platform's across every scope.
             create or replace function {{schema}}.levee_api_key_scope() returns text language plpgsql stable security definer
@@ -38,7 +53,7 @@ public static partial class LeveeSchema
                 end if;
                 return {{schema}}.levee_scope();
               end $$;
-            create or replace function {{schema}}.levee_api_key_issue(p_id uuid, p_prefix text, p_hash bytea, p_access text[], p_expires timestamptz)
+            create or replace function {{schema}}.levee_api_key_issue(p_id uuid, p_lead text, p_prefix text, p_hash bytea, p_access text[], p_expires timestamptz)
               returns void language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -48,8 +63,14 @@ public static partial class LeveeSchema
                 if v_subject = '' then
                   raise exception 'An API key is issued by a caller' using errcode = '42501';
                 end if;
-                insert into {{schema}}.{{ApiKeyTable}} (id, prefix, hash, scope_key, access, issued_by, expires_at)
-                  values (p_id, p_prefix, p_hash, v_scope, p_access, v_subject, p_expires);
+                -- Under the app's issued lead alone, held until this commits so the owner's change of the leads waits for it.
+                perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.issued and l.lead = p_lead for share;
+                if not found then
+                  raise exception 'An API key is issued under the lead the app issues keys under' using errcode = '22023',
+                    hint = 'Fix: the owner writes the app''s leads, LeveeSchema.CredentialLeads, as the Host declares them.';
+                end if;
+                insert into {{schema}}.{{ApiKeyTable}} (id, lead, prefix, hash, scope_key, access, issued_by, expires_at)
+                  values (p_id, p_lead, p_prefix, p_hash, v_scope, p_access, v_subject, p_expires);
               end $$;
             -- A key of the transaction's scope revoked: false when it isn't one, or was revoked already.
             create or replace function {{schema}}.levee_api_key_revoke(p_id uuid) returns boolean language plpgsql volatile security definer
@@ -75,13 +96,14 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_platform() and coalesce(current_setting('levee.system', true), '') = 'on'
                       and coalesce(current_setting('levee.subject', true), '') = '{{ApiKeyText.Resolver}}' $$;
-            -- A live key by its public id: nothing for one revoked, expired or unknown, alike.
-            create or replace function {{schema}}.levee_api_key_resolve(p_prefix text)
+            -- A live key by its public id, presented under the lead it was issued under: nothing for one revoked, expired, unknown or
+            -- under another lead, alike.
+            create or replace function {{schema}}.levee_api_key_resolve(p_lead text, p_prefix text)
               returns table (id uuid, hash bytea, scope_key text, access text[], last_used_at timestamptz)
               language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select k.id, k.hash, k.scope_key, k.access, k.last_used_at from {{schema}}.{{ApiKeyTable}} k
-                    where {{schema}}.levee_api_key_resolver() and k.prefix = p_prefix
+                    where {{schema}}.levee_api_key_resolver() and k.prefix = p_prefix and k.lead = p_lead
                       and k.revoked_at is null and (k.expires_at is null or k.expires_at > now()) $$;
             -- When a key was last used, to the hour: written only when it's that stale, so a busy key writes once an hour.
             create or replace function {{schema}}.levee_api_key_touch(p_id uuid) returns void language plpgsql volatile security definer
@@ -96,10 +118,10 @@ public static partial class LeveeSchema
               end $$;
             revoke all on function {{schema}}.levee_api_key_scope() from public;
             revoke all on function {{schema}}.levee_api_key_resolver() from public;
-            revoke all on function {{schema}}.levee_api_key_issue(uuid, text, bytea, text[], timestamptz) from public;
+            revoke all on function {{schema}}.levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz) from public;
             revoke all on function {{schema}}.levee_api_key_revoke(uuid) from public;
             revoke all on function {{schema}}.levee_api_key_list() from public;
-            revoke all on function {{schema}}.levee_api_key_resolve(text) from public;
+            revoke all on function {{schema}}.levee_api_key_resolve(text, text) from public;
             revoke all on function {{schema}}.levee_api_key_touch(uuid) from public;
             do $levee$
             begin
@@ -112,7 +134,7 @@ public static partial class LeveeSchema
     /// <summary>The functions the runtime role reaches API keys through.</summary>
     internal static string[] ApiKeyFunctions(string schema) =>
     [
-        $"{schema}.levee_api_key_issue(uuid, text, bytea, text[], timestamptz)", $"{schema}.levee_api_key_revoke(uuid)",
-        $"{schema}.levee_api_key_list()", $"{schema}.levee_api_key_resolve(text)", $"{schema}.levee_api_key_touch(uuid)",
+        $"{schema}.levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz)", $"{schema}.levee_api_key_revoke(uuid)",
+        $"{schema}.levee_api_key_list()", $"{schema}.levee_api_key_resolve(text, text)", $"{schema}.levee_api_key_touch(uuid)",
     ];
 }

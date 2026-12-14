@@ -106,7 +106,7 @@ public sealed class CheckTests
             [Port] public interface IUsage { Task<int> UsedAsync(CancellationToken ct); }
             [Port] public interface IQuotes { Task<int> QuoteAsync(CancellationToken ct); }
             internal sealed class Usage(IJobs jobs) : IUsage { public Task<int> UsedAsync(CancellationToken ct) => Task.FromResult(jobs is null ? 0 : 1); }
-            [Provider("vendor")]
+            [Provider("vendor", Dev = DevUses.Sandbox)]
             public sealed class Vendor(ProviderClient<Vendor> vendor) { private readonly ProviderClient<Vendor> _vendor = vendor; }
             internal sealed class Quotes(Vendor vendor) : IQuotes { public Task<int> QuoteAsync(CancellationToken ct) => Task.FromResult(vendor is null ? 0 : 1); }
             """ + "internal sealed class ByUsage(IUsage usage) : IAdmission { " + Admits + " } internal sealed class ByQuotes(IQuotes quotes) : IAdmission { " + Admits + " }");
@@ -134,7 +134,7 @@ public sealed class CheckTests
     public async Task A_check_in_an_adapter_holds_no_vendor_client()
     {
         var output = await Compile("Adapter", """
-            [Provider("vendor")]
+            [Provider("vendor", Dev = DevUses.Sandbox)]
             public sealed class Vendor(ProviderClient<Vendor> vendor) { private readonly ProviderClient<Vendor> _vendor = vendor; }
             internal sealed class ByVendor(Vendor vendor) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }
             internal sealed class ByClient(ProviderClient<Vendor> client) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }
@@ -146,7 +146,7 @@ public sealed class CheckTests
     [Theory]
     [InlineData("Application", "internal sealed class Gate(IMembers members) : IAdmission { public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => await members.HasAsync(context.Principal.Subject, ct) ? null : Error.Forbidden(\"members.none\", \"No.\"); }")]
     // A test's checks are fakes that drive the dispatcher.
-    [InlineData("Test", "internal sealed class Gate(Dispatcher dispatcher, IJobs jobs) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }")]
+    [InlineData("PipelineTest", "internal sealed class Gate(Dispatcher dispatcher, IJobs jobs) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }")]
     // What acts, held by something that isn't a check.
     [InlineData("Application", "internal sealed class Helper(IJobs jobs) { public IJobs Jobs => jobs; }")]
     public async Task A_check_that_decides_from_what_it_reads_is_fine(string role, string check)
@@ -464,7 +464,7 @@ public sealed class CheckTests
     [Fact]
     public async Task A_tests_policy_is_held_to_no_scope()
     {
-        var output = await Probe.CompileAsync("Test", """
+        var output = await Probe.CompileAsync("PipelineTest", """
             using Levee;
             internal sealed class LetAll : IAccessPolicy
             {

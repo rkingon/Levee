@@ -39,13 +39,16 @@ public sealed class ProviderClient<TClient>
     private readonly IJobReach? _reach;
     private readonly ProviderGrants? _grants;
     private readonly IVendorKeyring? _keyring;
+    private readonly ProviderDev? _dev;
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
-        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null, IVendorKeyring? keyring = null)
+        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null, IVendorKeyring? keyring = null,
+        ProviderDev? dev = null)
     {
+        _dev = dev;
         _keyring = keyring;
         _grants = grants;
         _once = once;
@@ -175,6 +178,8 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
         }
+        // Before the SDK builds anything: what Development answers in its place may refuse the call here, before it can leave.
+        _dev?.Hold(_provider, action, body: null, sdk: true);
         var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t), ct);
         Result<T> made;
         using (sdk.Enter())
@@ -256,6 +261,11 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
         }
+        // Once per call, before any claim, record or send; an SDK's request was held as its call began.
+        if (request.Sdk is null)
+        {
+            _dev?.Hold(_provider, action, request.TypedBody, sdk: false);
+        }
         // A long step's billed send ends with the step, whatever token its adapter passed: its wait for a credential, its record,
         // and an answer read after it returns (a stream). Never disposed, since that answer outlives this call: the step's end
         // cancels it, which lets it go.
@@ -263,13 +273,14 @@ public sealed class ProviderClient<TClient>
         {
             ct = CancellationTokenSource.CreateLinkedTokenSource(ct, step.Live).Token;
         }
+        var since = DevProviderSteps.Begin();
         if (request.OnceRun is not { } once)
         {
-            return await RoutedAsync(request, action, read, ct);
+            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
         }
         try
         {
-            return await RoutedAsync(request, action, read, ct);
+            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
         }
         finally
         {
@@ -420,6 +431,10 @@ public sealed class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        if (_dev is { } dev && dev.InProcess(_provider))
+        {
+            throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action.Name, $"DevUses.{dev.Way(_provider)}"));
+        }
         var grants = _grants ?? throw new InvalidOperationException(AuthorizationCodeChecks.GrantUnregistered.Format(_provider.Name, action.Name));
         if (request.Authenticating is not null)
         {
@@ -625,6 +640,7 @@ public sealed class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null, bool rehad = false,
         Sent<TResponse>? retryOf = null, string? marker = null)
     {
+        var since = DevProviderSteps.Mark();
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
         HoldToOperation(action, operation);
@@ -687,6 +703,7 @@ public sealed class ProviderClient<TClient>
                 Once = once,
                 Held = request.Held,
                 Send = retryOf?.Send ?? new(),
+                Reads = ReadBy<TResponse>(read),
                 // A billed send and a once marker already say what they reached; a read reaches nothing that matters to an end.
                 Reach = !action.Billed && action.Acts is Acts.ByKey or Acts.Idempotently && context is { Job: { Attempted: not null } job } && _reach is { } reach
                     ? t => reach.ReachAsync(context, job, t)
@@ -756,6 +773,7 @@ public sealed class ProviderClient<TClient>
                     once.Last = landing ?? Landing(call, credentialRefused: false);
                 }
                 request.Seen?.Saw(call);
+                DevProviderSteps.Sent(call, since);
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, billedFor);
@@ -988,6 +1006,11 @@ public sealed class ProviderClient<TClient>
                 return (call.TooLarge(call.Answer.WholeCap), false, null);
             }
             call.ReadStatus = (int)response.StatusCode;
+            // Answered as sent by Development without sending (DevUses.Drop): a Unit action succeeds, whatever status its read takes.
+            if (typeof(TResponse) == typeof(Unit) && call.Dropped is { } dropped && ReferenceEquals(dropped, response) && response.StatusCode == System.Net.HttpStatusCode.OK)
+            {
+                return ((Result<TResponse>)(object)Result<Unit>.Success(Unit.Value), false, null);
+            }
             return (read(new ProviderReply(call, response, body)), false, null);
         }
         finally
@@ -1051,6 +1074,10 @@ public sealed class ProviderClient<TClient>
         /// <summary>The send it's a call of, which a call after its refused credential goes on: none where nothing was sent.</summary>
         public ProviderSend? Send { get; init; }
     }
+
+    /// <summary>The record a 2xx is read as where <paramref name="read"/> is Levee's own read of it; null for the action's own read.</summary>
+    private static Type? ReadBy<TResponse>(Func<ProviderReply, Result<TResponse>> read) =>
+        read.Target is null && read.Method is { Name: nameof(Succeeded), DeclaringType: var declaring } && declaring == typeof(ProviderClient<TClient>) ? typeof(TResponse) : null;
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)
         where TResponse : notnull =>

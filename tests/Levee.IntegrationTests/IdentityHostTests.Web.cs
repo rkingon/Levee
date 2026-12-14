@@ -66,6 +66,10 @@ public sealed partial class IdentityHostTests
         });
         web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "no one")).RequireAuthorization();
         web.MapGet("/cookie", (HttpContext http) => Results.Text(http.Request.Headers.Cookie.ToString()));
+        // An app's own sign-in, its page challenging whoever isn't a person yet.
+        web.MapGet("/join", (HttpContext http) => http.User.LeveeCaller() == Caller.Person
+            ? Results.LocalRedirect("/caller")
+            : Results.Challenge(new AuthenticationProperties { RedirectUri = "/join" }, [OpenIdConnectDefaults.AuthenticationScheme]));
         web.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
         // A funnel's first write: the visitor made a guest, and the token this same request forwards, as the scaffold's
         // ForwardCredentials reads it.
@@ -112,6 +116,12 @@ public sealed partial class IdentityHostTests
 
         /// <summary>A redirect the browser answers with rather than follows: another client's code, its own to redeem.</summary>
         public Func<Uri, bool>? Stop { get; set; }
+
+        /// <summary>A cookie the browser holds for <paramref name="site"/>, as another tab's response would have set it.</summary>
+        public void Put(Uri site, string cookie) => ((Cookies)InnerHandler!).Put(site, cookie);
+
+        /// <summary>Every cookie the browser holds for <paramref name="site"/> lapsed (the provider's session cookie, say).</summary>
+        public void Drop(Uri site) => ((Cookies)InnerHandler!).Drop(site);
 
         /// <summary>The web's replica the browser's next requests land on, its cookies the same.</summary>
         public WebApplication Web
@@ -390,7 +400,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_is_started_by_a_link_back_to_a_path_of_the_webs_own()
+    public async Task A_guest_is_started_by_a_link_back_to_a_path_of_the_webs_own_or_to_its_root()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -404,8 +414,13 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(HttpStatusCode.Redirect, started.StatusCode);
         Assert.Contains("levee_guest=1", started.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, protocolRelative.StatusCode);
+        // A return address that isn't the web's own starts the guest all the same, back to the web's root.
+        var state = web.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme).StateDataFormat;
+        foreach (var refused in new[] { elsewhere, protocolRelative })
+        {
+            Assert.Contains("levee_guest=1", refused.Headers.Location!.Query, StringComparison.Ordinal);
+            Assert.Equal("/", state.Unprotect(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(refused.Headers.Location.Query)["state"])?.RedirectUri);
+        }
     }
 
     [Fact]

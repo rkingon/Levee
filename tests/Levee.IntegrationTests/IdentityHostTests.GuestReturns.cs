@@ -60,7 +60,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_new_link_ends_the_last_and_a_guest_promoted_or_a_person_signed_in_is_never_taken_by_one()
+    public async Task A_new_link_ends_the_last_and_a_guest_merged_or_a_person_signed_in_is_never_taken_by_one()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Guests);
@@ -79,14 +79,14 @@ public sealed partial class IdentityHostTests
         {
         }
         using var refusedPerson = await ReturnAsync(person, second);
-        // Promoted, the guest is a person: its link opens nothing.
+        // Merged into the person who signed in, the guest is gone: its link opens nothing.
         await CodeSignInAsync(http, Address());
-        using var promoted = Client(app);
-        using var refusedPromoted = await ReturnAsync(promoted, second);
+        using var merged = Client(app);
+        using var refusedMerged = await ReturnAsync(merged, second);
 
         Assert.Contains("open anything any more", await refusedOld.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Contains("signed in on this browser", await refusedPerson.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        Assert.Contains("open anything any more", await refusedPromoted.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("open anything any more", await refusedMerged.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -122,25 +122,31 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_credential_a_lost_or_abandoned_attempt_attached_to_a_guest_signs_no_one_into_the_person_it_became()
+    public async Task A_registration_one_browser_abandoned_never_touches_the_guest_another_merges_into_the_person_it_proves()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.Passwords()));
         using var http = Client(app);
-        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+        var guest = await GuestAsync(http);
+        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
         var link = await GuestLinkAsync(http);
         var (abandoned, proved) = (Address(), Address());
 
-        // This browser sets a password for the guest and never enters its code; another comes back to the guest by its link,
-        // and verifies by a code of its own.
+        // This browser registers a password and never enters its code; another comes back to the guest by its link, and
+        // verifies by a code of its own.
         using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", abandoned), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
+        var untouched = await FindAsync(app, subject);
+        var still = await SendAsync(http, "identity.whoami", new { }, Access(guest));
         using var other = Client(app);
         using var returned = await ReturnAsync(other, link);
         await SendCodeAsync(other, proved);
         using var verified = await VerifyAsync(other, proved);
 
-        var person = await FindAsync(app, subject);
-        Assert.Equal((proved, true), (person!.Email, person.EmailConfirmed));
+        Assert.Null(untouched!.PasswordHash);
+        Assert.Equal(HttpStatusCode.OK, still.Status);
+        var person = (await FindAsync(app, await AccountOfAsync(app, proved)))!;
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{person.Id}"]);
         Assert.Null(person.PasswordHash);
+        Assert.Null(await FindAsync(app, subject));
     }
 }

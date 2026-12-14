@@ -9,7 +9,7 @@ namespace Levee.AspNetCore;
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
     Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
     Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
-    Doc = "docs/inbound.md")]
+    Doc = "docs/inbound.md#You write")]
 [Brief("One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)",
     Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); app.MapLeveeWebhook<TSource>(pattern, \"<your-root>\") per root; InboundDelivery.Root says which. Never a source per table.",
     Index = "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)` per root, `MapLeveeWebhook<TSource>(pattern, \"<root>\")`",
@@ -61,6 +61,7 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 ? WebhookChecks.RootUnnamed.Format(pattern, typeof(TSource).Name, string.Join(", ", keyed.Select(r => r.Name)))
                 : WebhookChecks.RootUnknown.Format(pattern, typeof(TSource).Name, root, string.Join(", ", keyed.Select(r => r.Name))));
         }
+        DevWebhookReplay.Attach(endpoints);
         return endpoints.MapPost(pattern, async (string connection, HttpContext http) =>
         {
             ReadOnlyMemory<byte> body;
@@ -74,6 +75,23 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
             }
             var envelope = new InboundEnvelope(body, http.Request.Method, new Uri(http.Request.GetEncodedUrl()),
                 name => http.Request.Headers.TryGetValue(name, out var values) ? values.ToString() : null);
+            // Set only by the dev replay's check, never by anything a request carries.
+            if (http.Items.TryGetValue(typeof(DevReplayed), out var marked) && marked is DevReplayed replayed)
+            {
+                http.Response.Headers[DevReplay.WebhookAnswer] = typeof(TSource).Name;
+                var scheme = "fixture";
+                if (!replayed.Fixture)
+                {
+                    var signed = await acceptor.DevSignAsync(source, connection, envelope, root, http.RequestAborted);
+                    if (signed is not { Envelope: { } envelopeSigned, Scheme: { } signedBy })
+                    {
+                        return Results.Json(new { message = signed.Refusal }, statusCode: StatusCodes.Status422UnprocessableEntity);
+                    }
+                    envelope = envelopeSigned;
+                    scheme = signedBy;
+                }
+                http.Response.Headers[DevReplay.SignedAnswer] = scheme;
+            }
             // Nothing of why: a vendor's retry is told only whether to retry.
             return await acceptor.AcceptAsync(source, connection, envelope, http.RequestAborted, root) switch
             {
@@ -81,7 +99,7 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 InboundAnswer.Unknown or InboundAnswer.Unverified => Results.StatusCode(StatusCodes.Status401Unauthorized),
                 _ => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
             };
-        }).ExcludeFromDescription();
+        }).ExcludeFromDescription().WithMetadata(new WebhookRoute(typeof(TSource), root));
     }
 }
 

@@ -538,7 +538,7 @@ public sealed partial class GeneratorTests
     [InlineData("""[Operation("activity.watch", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]""", true)]
     public async Task A_subscription_only_reads(string attribute, bool refused)
     {
-        var output = await CompileWithCollections("Test", $$"""
+        var output = await CompileWithCollections("PipelineTest", $$"""
             namespace App;
             public sealed record Signal(string Kind);
             {{attribute}} public sealed record Watch : ISubscription<Signal>;

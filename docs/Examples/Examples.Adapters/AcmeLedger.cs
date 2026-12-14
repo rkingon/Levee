@@ -9,7 +9,7 @@ namespace Examples.Adapters;
 
 // begin-snippet: provider-client-credentials
 // Sent with the token Levee had for the app's client: the action carries no credential of its own.
-[Provider("acme_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Off)]
 internal sealed class AcmeLedgerApi(ProviderClient<AcmeLedgerApi> ledger)
 {
     [ProviderAction("balances.find", Acts.Reads)]

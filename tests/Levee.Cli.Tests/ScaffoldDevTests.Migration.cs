@@ -106,6 +106,12 @@ public sealed partial class ScaffoldDevTests
 
             """, Ct);
 
+        // The app moves off its credential leads as sign-in.md says: an edit of its one declaration, the old ones retired. The Tool
+        // writes what the Host composes with, so the Host starts on them.
+        var stem = Regex.Match(NewApp.Leads(_name), "RegisteredClients = new\\(\"(\\w+)_\"\\)").Groups[1].Value;
+        await Edit(Path.Combine(app, "src", $"{_name}.Contracts", $"{NewApp.Credentials(_name)}.cs"), NewApp.Leads(_name),
+            $"new CredentialLeads {{ RegisteredClients = new(\"moved_\", \"{stem}_\"), ThirdPartyClients = new(\"movedc_\", \"{stem}c_\"), ApiKeys = new(\"movedk_\", \"{stem}k_\") }}");
+
         // As Docker Desktop's delete leaves it: the volume of the same name is no container.
         var removed = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo("docker", ["rm", "--force", Database.Container]), steps.Next("container removed"), Ct);
         Assert.True(removed.Code == 0, removed.Output);
@@ -122,6 +128,8 @@ public sealed partial class ScaffoldDevTests
               || ' ' || has_table_privilege('app', 'public.notes', 'insert')
             """, owner);
         Assert.Equal("20261130000000_Notes 1 true", await read.ExecuteScalarAsync(Ct));
+        await using var leads = new NpgsqlCommand("select string_agg(lead || case when issued then '' else ' retired' end, ', ' order by lead collate \"C\") from public.levee_credential_lead", owner);
+        Assert.Equal($"{stem}_ retired, {stem}c_ retired, {stem}k_ retired, moved_, movedc_, movedk_", await leads.ExecuteScalarAsync(Ct));
     }
 
     /// <summary>dev, run until its processes listen, then stopped: everything it said.</summary>

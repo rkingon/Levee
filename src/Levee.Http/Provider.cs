@@ -11,16 +11,16 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A vendor's API over HTTP",
-    Shape = "In its adapter, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
+    Shape = "In the Adapter project, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 [Brief("A vendor reached only by its SDK (AWS's, one that takes an HttpClient)",
     Shape = "Hand the SDK <client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, <client>.SendAsync<T>(async t => await <sdkCall>(t), ct), keyed SendAsync<T>(async (key, t) => await <sdkCall>(key, t), sendId, ct).",
     Index = "`ProviderClient<T>.Transport()` handed to the SDK, each SDK call in an action",
     Doc = "docs/providers.md#A vendor reached by its SDK")]
-[Brief("A vendor's stand-in on a developer's machine",
+[Brief("A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)",
     Shape = "https, under a development CA the provider's own SocketsHttpHandler trusts (SslOptions.CertificateChainPolicy, CustomRootTrust) where the app's [AdapterSetup] registers it, the CA and the stand-in's address in appsettings.Development.json alone. Never http, nor trust widened beyond the provider's own client.",
-    Index = "a provider's stand-in: https under a development CA its handler trusts",
+    Index = "a provider's local server (`DevUses.Local`): https under a development CA its handler trusts",
     Doc = "docs/connections.md#Where it's opened")]
 public sealed class ProviderAttribute(string name) : Attribute
 {
@@ -28,6 +28,67 @@ public sealed class ProviderAttribute(string name) : Attribute
 
     /// <summary>The vendor's naming of members (snake_case, say) where a record's <c>[JsonPropertyName]</c> doesn't say; camelCase when unset.</summary>
     public JsonKnownNamingPolicy Naming { get; set; }
+
+    /// <summary>
+    /// What its sends reach in Development: unset, the stand-in its adapter declares (<see cref="StandInAttribute"/>), so a
+    /// handler holds no branch on the environment and a reader sees the difference here.
+    /// </summary>
+    public DevUses Dev { get; set; }
+
+    /// <summary>Why Development reaches the real vendor (<see cref="DevUses.Real"/>): what no stand-in, sandbox or emulator gives.</summary>
+    public string? Because { get; set; }
+}
+
+/// <summary>
+/// What a provider's sends reach in Development (<see cref="ProviderAttribute.Dev"/>), and in a test Host run as Development.
+/// Every choice sends through the provider's whole pipeline (its timeouts, retries, once markers, billed records and logs):
+/// only the wire differs. Never anywhere else: outside Development every provider reaches its vendor.
+/// </summary>
+[Brief("What a provider uses in development (no if (IsDevelopment()) in a handler)",
+    Shape = "[Provider(\"name\")] with a stand-in, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, one member per action; or [Provider(\"name\", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = \"<why>\". Per run: dotnet levee dev --real|--off|--record <provider>, --scenario <provider>=<name>.",
+    Index = "`[StandIn(typeof(YourApi))]` implementing the generated `IYourApiStandIn`, or `[Provider(..., Dev = DevUses.X)]`",
+    Doc = "docs/providers.md#In development")]
+public enum DevUses
+{
+    /// <summary>The stand-in its adapter declares (<see cref="StandInAttribute"/>), answering at the wire: what <see cref="ProviderAttribute.Dev"/> unset means.</summary>
+    StandIn = 1,
+
+    /// <summary>The vendor's own test environment, which the app's Development settings point the provider at.</summary>
+    Sandbox,
+
+    /// <summary>An emulator the dev stack runs (MinIO, LocalStack, Azurite), which the app's Development settings point the provider at.</summary>
+    Local,
+
+    /// <summary>The vendor itself, with a developer's credential: said why (<see cref="ProviderAttribute.Because"/>).</summary>
+    Real,
+
+    /// <summary>
+    /// Unavailable: every attempt answered as the vendor down (a 503), so the app's handling of an outage runs, retries
+    /// included. The outage drill a run can choose for any provider (<c>dotnet levee dev --off &lt;provider&gt;</c>).
+    /// </summary>
+    Off,
+
+    /// <summary>
+    /// Fire-and-forget (a marketing pixel): every action answered as sent, nothing sent, and logged as dropped with what it
+    /// would have sent, its secrets left out. For a provider whose every action answers nothing (<c>Unit</c>); unlike
+    /// <see cref="Off"/>, which fails, the caller sees success.
+    /// </summary>
+    Drop,
+}
+
+/// <summary>
+/// On the class that answers for <see cref="Provider"/>'s vendor in Development: it implements the interface Levee generates
+/// beside the provider (<c>I&lt;YourApi&gt;StandIn</c>), one member per action, so an action without an answer doesn't build.
+/// Each answer goes back through the provider's pipeline as the vendor's would. Registered by its project's generated
+/// registration; named by <see cref="Scenario"/>, an alternative a run chooses (<c>dotnet levee dev --scenario &lt;provider&gt;=&lt;name&gt;</c>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
+public sealed class StandInAttribute(Type provider) : Attribute
+{
+    public Type Provider { get; } = provider;
+
+    /// <summary>The scenario it answers as, chosen per run; unset, the provider's stand-in every run uses unless one is chosen.</summary>
+    public string? Scenario { get; set; }
 }
 
 /// <summary>
@@ -39,7 +100,7 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor call that's billed per request, and a record of each for its invoice",
-    Shape = "[ProviderAction(..., Billed = true)] (SendIdHeader = \"...\" for a request id), sent only from a handler. Tests: AddLeveeBilledSendRecorder() (Levee.Testing), its Sends; a pipeline test's AddLeveeVendorWire(\"<provider>\"), LeveePostgres.BilledSendsAsync(tenant). No record or SQL of the app's.",
+    Shape = "[ProviderAction(..., Billed = true)] (SendIdHeader = \"...\" for a request id), sent only from an operation's handler or a process's long step. Tests: AddLeveeBilledSendRecorder() (Levee.Testing), its Sends; a pipeline test's AddLeveeVendorWire(\"<provider>\"), LeveePostgres.BilledSendsAsync(tenant). No record or SQL of the app's.",
     Index = "`[ProviderAction(..., Billed = true)]`, recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]
 [Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",

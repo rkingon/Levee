@@ -3,9 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import DOMPurify from 'dompurify';
 import mermaid from 'mermaid';
 import { manifest, origin, pages as publishedPages, read, rules } from '../src/lib/source.mjs';
 import { leaks, quoted } from './leaks.mjs';
+
+// Node has no DOM for DOMPurify, which a flowchart's parse calls to sanitize its labels; a parse only checks the syntax.
+if (typeof DOMPurify.addHook !== 'function') {
+	Object.assign(DOMPurify, { addHook() {}, removeHook() {}, removeHooks() {}, removeAllHooks() {}, sanitize: (text) => text });
+}
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const failures = [];

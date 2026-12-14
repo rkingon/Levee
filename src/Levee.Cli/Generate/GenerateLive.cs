@@ -36,7 +36,7 @@ internal static partial class GenerateLive
         {
             output.WriteLine($"  {(change.Before is null ? "create" : "update")}  {plan.Display(change.Path)}");
         }
-        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{page}PageTests   # its first paint and a push, against the platform stubbed on the wire";
+        var tests = $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{page}PageTests   # its first paint and a push, against the platform stubbed on the wire";
         output.WriteLine($"""
 
             {page} is written: {live.Where} follows {subscription.Name} in {web.Project}, its list {list.Name}'s. Next:
@@ -341,14 +341,11 @@ internal static partial class GenerateLive
                     + "(app.MapLeveeWeb<App>(), as generate web writes it), then run this again.");
             }
             string? stub = null;
-            if (app.Tests is not null)
+            stub = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(app.Tests)!, "Webs", "StubPlatform.cs");
+            if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Stream(", StringComparison.Ordinal))
             {
-                stub = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(app.Tests)!, "Webs", "StubPlatform.cs");
-                if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Stream(", StringComparison.Ordinal))
-                {
-                    throw new CliException($"{Display(stub)} streams no subscription, which the page's test opens; nothing was written. Fix: move it aside and run this again, "
-                        + "which writes it as generate web does now (Answer and Sent as they were, and Stream(subscription, events)), or add its Stream by hand.");
-                }
+                throw new CliException($"{Display(stub)} streams no subscription, which the page's test opens; nothing was written. Fix: move it aside and run this again, "
+                    + "which writes it as generate web does now (Answer and Sent as they were, and Stream(subscription, events)), or add its Stream by hand.");
             }
 
             var imports = Imports(components);
@@ -356,22 +353,20 @@ internal static partial class GenerateLive
             plan.Create(fragment, Fragment(imports));
             plan.Create(stream, StreamClass());
             plan.Edit(program, MapStream);
-            if (app.Tests is not null)
+            GenerateWeb.BrowserTests(plan, app, signsIn: false);
+            if (!File.Exists(stub))
             {
-                if (!File.Exists(stub))
-                {
-                    plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(app.Tests)));
-                }
-                var reference = System.IO.Path.GetRelativePath(System.IO.Path.GetDirectoryName(app.Tests)!, web.Csproj).Replace(System.IO.Path.DirectorySeparatorChar, '/');
-                plan.Edit(app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
-                    : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
-                TestFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(app.Tests)!, web.Short, $"{page}PageTests.cs");
-                if (File.Exists(TestFile))
-                {
-                    throw new CliException($"{Display(TestFile)} is already there; nothing was written. Fix: name the page another way, or move it aside first.");
-                }
-                plan.Create(TestFile, Test(Files.RootNamespace(app.Tests)));
+                plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(app.Tests)));
             }
+            var reference = System.IO.Path.GetRelativePath(System.IO.Path.GetDirectoryName(app.Tests)!, web.Csproj).Replace(System.IO.Path.DirectorySeparatorChar, '/');
+            plan.Edit(app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
+                : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
+            TestFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(app.Tests)!, web.Short, $"{page}PageTests.cs");
+            if (File.Exists(TestFile))
+            {
+                throw new CliException($"{Display(TestFile)} is already there; nothing was written. Fix: name the page another way, or move it aside first.");
+            }
+            plan.Create(TestFile, Test(Files.RootNamespace(app.Tests)));
         }
 
         private string PageMarkup() => $$"""

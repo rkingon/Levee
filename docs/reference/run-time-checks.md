@@ -380,6 +380,12 @@ The inbound source … has no Connect: nothing reads the connection a delivery n
 ### No connection
 
 ```text wrap
+No connection … of … has the keys its webhook is verified with. Fix: replay to a connection the database holds: dotnet levee dev inbound <your-route-with-its-connection> --file <your-payload.json>.
+```
+
+### No connection
+
+```text wrap
 The webhook … for … names no {connection}: a delivery is verified and kept as the connection its route names. Fix: name it in the route, /webhooks/<vendor>/{connection}.
 ```
 
@@ -531,6 +537,12 @@ The inbound source … (…) is registered twice, by name or by type: a delivery
 
 ```text wrap
 The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+```
+
+### Unsigned
+
+```text wrap
+…'s verifier accepts none of the schemes dotnet levee dev inbound signs with (…); a vendor that signs with a private key (Ed25519) can't be signed for, its connection holding only the public key. Fix: replay a delivery the vendor signed, its headers as it sent them: dotnet levee dev inbound <your-route> --file <your-payload.json> --header "<Your-Signature-Header>: <its-value>".
 ```
 
 ### Webhook unverified
@@ -868,7 +880,7 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transact
 ### Client unadoptable
 
 ```text wrap
-LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
 ```
 
 ### Cursor of another feed
@@ -910,7 +922,7 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 ### Isolation untargeted
 
 ```text wrap
-EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a string: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…"); a Guid's is compared as its text, which only the Designer's model installs.
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping declares: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…").
 ```
 
 ### Membership not installed
@@ -1021,6 +1033,56 @@ The drain …'s role may not run levee_event_replay_take and levee_event_replay_
 
 ```text wrap
 The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; once it's back, run what … prints as the database's owner, and the drain's next run delivers it.
+```
+
+## Providers
+
+### Body unmatched
+
+```text wrap
+… …'s capture reads a …, and the action sent …, so under dotnet levee dev it's refused rather than sent. Fix: register its capture for the body the action sends, services.AddLeveeDelivery<…, …>(nameof(….…), ...).
+```
+
+### Mapped twice
+
+```text wrap
+….…'s capture is registered twice. Fix: register it once, where … is registered.
+```
+
+### Mapping failed
+
+```text wrap
+… …'s capture threw … reading the body it sent, so under dotnet levee dev it's refused rather than sent. Fix: make the capture read every body the action sends; one with nothing to name reads what the vendor would deliver to.
+```
+
+### No recipient
+
+```text wrap
+… …'s capture names … recipients for this send, so under dotnet levee dev it's refused rather than sent. Fix: map one to 16 recipients from what the body says it's sent to: new DevDelivery([body.<YourRecipient>]).
+```
+
+### Not a delivery
+
+```text wrap
+AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Delivers]: only a declared delivery is captured, and nothing else is taken for one. Fix: mark it [Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction], or name the action that delivers: nameof(….<YourAction>).
+```
+
+### Not an action
+
+```text wrap
+….… is marked [Delivers] and isn't one of …'s actions: a delivery is an action the vendor is sent. Fix: mark it [ProviderAction("<your-action>", Acts.ByKey)] where the vendor takes an idempotency key, Acts.Once (with its landed read) where it takes none; or remove [Delivers].
+```
+
+### Sdk unsupported
+
+```text wrap
+… … is a delivery ([Delivers]) made through the vendor's SDK, whose request Levee can't read into the inbox, so under dotnet levee dev it's refused rather than sent. Fix: let … through to its vendor, dotnet levee dev --real …; or send the action as a typed request, ProviderRequest.Post("<your-path>", <yourBody>), and register its capture.
+```
+
+### Unmapped
+
+```text wrap
+… … is a delivery ([Delivers]) with no capture registered, so under dotnet levee dev it's refused rather than sent. Fix: where … is registered, services.AddLeveeDelivery<…, <YourBody>>(nameof(….…), body => new DevDelivery([body.<YourRecipient>]) { Subject = body.<YourSubject>, Text = body.<YourText> }); or let … through to its vendor: dotnet levee dev --real ….
 ```
 
 ## Security
@@ -1364,6 +1426,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Undeclared
 
 ```text wrap
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+```
+
+### Undeclared
+
+```text wrap
 … ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
 ```
 
@@ -1699,6 +1767,12 @@ A request was given …'s credential after …'s: a request is authenticated by 
 …'s grant was disconnected …, and a disconnect is written in the operation's own transaction. Fix: disconnect it from an operation that writes (Effects.Write), the one that replaces the connection's grant or removes the connection.
 ```
 
+### Drop sdk
+
+```text wrap
+… … is sent through its vendor's SDK, and … is dropped in Development (Dev = DevUses.Drop): the SDK reads its answer itself, and no answer Levee makes up is one it's held to read as sent. Fix: answer it with a stand-in, the SDK's answer as its vendor writes it (StandInAnswer.Body), or choose DevUses.Off or DevUses.Local.
+```
+
 ### Elsewhere
 
 ```text wrap
@@ -1807,6 +1881,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … was handed the OAuth grant of … outside the operation that loaded it. Fix: load the connection in the operation that sends, and hand its Grant down the port as it is.
 ```
 
+### Grant stood in
+
+```text wrap
+… … is sent under a connection's OAuth grant, and Development answers … itself (…): the grant's token would be refreshed at the vendor first, spending a real refresh token for a send that never leaves. Fix: say what it uses instead, [Provider("…", Dev = DevUses.Sandbox)], or DevUses.Real with Because = "<why>"; a test fakes its wire, services.AddLeveeVendorWire("…").
+```
+
 ### Grant unregistered
 
 ```text wrap
@@ -1861,10 +1941,22 @@ A billed send's record would be written somewhere else than the operation's own 
 … … acts …, and was sent with an idempotency key, which it has no place for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
 ```
 
+### No answer
+
+```text wrap
+… … has no answer in …: the action is a delivery, answered by its capture, and none answered it. Fix: map the delivery where its provider is registered, or answer the action in the stand-in.
+```
+
 ### No keyring
 
 ```text wrap
 … … is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. Fix: compose the app with its store, AddLeveePostgres<<YourDbContext>>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
+```
+
+### No stand in
+
+```text wrap
+… is answered by a stand-in in Development, and … has none…, nor anything recorded for this request. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or say what it uses instead, [Provider("…", Dev = DevUses.Sandbox)] (Local, Off, Drop, or Real with Because = "<why>").
 ```
 
 ### No unit
@@ -1877,6 +1969,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### Nothing recorded
+
+```text wrap
+… …'s stand-in answers what was recorded (Vendor.Recorded()), and nothing is recorded for this request. Fix: record it once, with a development credential: dotnet levee dev --record …, then send it; or answer it in the stand-in, a value or a Vendor failure.
 ```
 
 ### Once
@@ -2009,6 +2107,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
+```
+
+### Stand in twice
+
+```text wrap
+… has two classes for …: … and another. Fix: keep one; a second answer is a scenario of its own, [StandIn(typeof(…), Scenario = "<your-scenario>")].
 ```
 
 ### Stream dropped

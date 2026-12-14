@@ -1,0 +1,875 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// Under <c>dotnet levee dev</c>, Levee's dev provider in place of every external scheme's provider: composed only where
+/// dev handed the Host its collector and the Host runs in Development, and only for a Host that declares external logins.
+/// Nothing else of sign-in changes: each scheme's own handler runs, its claim mapping, its real callback and everything
+/// after it, only its provider is this process, reached by no network.
+/// </summary>
+internal static class DevSignInComposition
+{
+    /// <summary>The setting naming the schemes that stay the real provider under dev.</summary>
+    public const string RealSetting = "Identity:Dev:Real";
+
+    public static void Add(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, SignInMethods methods,
+        Func<string, string?> variable)
+    {
+        var collector = variable(DevShapes.CollectorVariable);
+        var token = variable(DevShapes.TokenVariable);
+        if (string.IsNullOrEmpty(collector) && string.IsNullOrEmpty(token))
+        {
+            return;
+        }
+        // Handed outside Development, or half handed, the Host refuses to start, whether or not it has a unit of work of its own.
+        DevSinks.Register(services, variable, provider => provider.GetService<IHostEnvironment>()?.EnvironmentName);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, StartChecksHost>());
+        if (!environment.IsDevelopment() || !methods.ExternalDeclared || string.IsNullOrEmpty(token) || !DevShapes.Loopback(collector))
+        {
+            return;
+        }
+        HashSet<string> real = [.. configuration.GetSection(RealSetting).GetChildren().Select(c => c.Value).OfType<string>().Where(v => v.Length > 0)];
+        services.AddSingleton(provider => new DevSignIn(real, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
+        services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
+        services.Replace(ServiceDescriptor.Transient(typeof(IOptionsFactory<>), typeof(DevSchemeOptionsFactory<>)));
+        services.Replace(ServiceDescriptor.Scoped<IAuthenticationService, DevChallenges>());
+        services.AddTransient<IStartupFilter, DevSignInRedirects>();
+        StartChecks.Add(services, DevSignInAtStart.Instance);
+    }
+}
+
+/// <summary>Who a stood-in provider says signed in: the subject its logins are kept by, and what else it says of them.</summary>
+internal sealed record DevIdentity(string Subject, string? Email, string? Name, IReadOnlyList<KeyValuePair<string, string>> Claims)
+{
+    /// <summary>An arm's <c>as</c>: an email (its subject the email, lower-cased), or a subject alone.</summary>
+    public static DevIdentity Of(string given) => given.Contains('@', StringComparison.Ordinal)
+        ? new(given.ToLowerInvariant(), given, given[..given.IndexOf('@', StringComparison.Ordinal)], [])
+        : new(given, null, given, []);
+
+    public string Shown => Email is null || string.Equals(Email, Subject, StringComparison.OrdinalIgnoreCase) ? Email ?? Subject : $"{Email} ({Subject})";
+}
+
+/// <summary>A challenge Levee's authentication service saw for a stood-in scheme, which the rewrite of its redirect requires.</summary>
+/// <param name="Link">Adding a login to the account signed in (SignInManager's <c>XsrfId</c>), which never takes an armed identity.</param>
+/// <param name="WebClient">The web's client whose sign-in this is, from the authorize request the challenge returns to.</param>
+internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient);
+
+/// <summary>A challenge the browser was sent to the picker with: what the handler asked for, as it asked it.</summary>
+internal sealed record DevPending(string Scheme, string Client, string RedirectUri, string? State, string? Nonce, string? Challenge, string? Method,
+    string Binding, bool Link, string? WebClient, DateTimeOffset Expires)
+{
+    /// <summary>The recent identities the page offered, as it offered them: a pick names one by its place here.</summary>
+    public IReadOnlyList<DevIdentity> Recent { get; init; } = [];
+}
+
+internal sealed record DevCode(string Scheme, string Client, string RedirectUri, string? Challenge, string? Method, string? Nonce, DevIdentity Identity,
+    DateTimeOffset Expires);
+
+internal sealed record DevToken(string Scheme, string Client, DevIdentity Identity, DateTimeOffset Expires);
+
+/// <summary>What a stood-in scheme's challenge must carry: its client, its callback, and the issuer its tokens name.</summary>
+internal sealed record DevExpected(string Client, string Callback, string Issuer);
+
+/// <summary>
+/// Levee's dev provider: one signing key per process, the challenges sent to its picker, the codes and access tokens it
+/// issued, each short-lived, single-use where the protocol says so, and bounded, and the identities picked lately. Its
+/// endpoints are under <see cref="Marker"/>'s host, which no resolver answers: only <see cref="Wire"/> reaches them.
+/// </summary>
+internal sealed partial class DevSignIn : IDisposable
+{
+    public const string Path = "/_levee/dev/sign-in";
+
+    /// <summary>The provider's host: <c>.invalid</c>, so nothing but this process's own wire ever answers it.</summary>
+    public const string Host = "sign-in.levee.invalid";
+
+    /// <summary>The client id and secret a stood-in scheme is given where the app's are unset: nothing to keep in a <c>.env</c>.</summary>
+    public const string Client = "levee-dev";
+
+    private const string Secret = "levee-dev";
+
+    internal const int Most = 256;
+
+    internal const int MostClaims = 32;
+
+    internal const int Longest = 256;
+
+    internal const int LongestValue = 1024;
+
+    private const int RecentKept = 8;
+
+    private static readonly TimeSpan PendingLifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>What a person's own claims can't say: the protocol's, and what the page's fields say.</summary>
+    internal static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
+    {
+        "sub", "id", "iss", "aud", "exp", "iat", "nbf", "nonce", "at_hash", "c_hash", "azp", "auth_time", "jti", "email", "name",
+    };
+
+    private readonly IReadOnlySet<string> _real;
+    private readonly IOptions<AuthenticationOptions> _authentication;
+    private readonly TimeProvider _time;
+    private readonly ILogger<DevSignIn> _log;
+    private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly ECDsaSecurityKey _signing;
+    private readonly ConcurrentDictionary<string, DevExpected> _expected = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DevPending> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DevCode> _codes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DevToken> _tokens = new(StringComparer.Ordinal);
+    private readonly Lock _recentGate = new();
+    private readonly List<DevIdentity> _recent = [];
+
+    public DevSignIn(IReadOnlySet<string> real, IOptions<AuthenticationOptions> authentication, TimeProvider time, ILogger<DevSignIn> log)
+    {
+        _real = real;
+        _authentication = authentication;
+        _time = time;
+        _log = log;
+        _signing = new ECDsaSecurityKey(_key) { KeyId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)) };
+        Wire = new DevSignInWire(this);
+    }
+
+    /// <summary>The in-process transport every stood-in handler's backchannel goes through: discovery, keys, token, userinfo.</summary>
+    public HttpMessageHandler Wire { get; }
+
+    public IReadOnlySet<string> Real => _real;
+
+    public static string Marker(string scheme, string what) => $"http://{Host}/{Uri.EscapeDataString(scheme)}/{what}";
+
+    /// <summary>Whether the dev provider stands in for <paramref name="scheme"/>: every scheme but those the setting names real.</summary>
+    public bool StandsIn(string scheme) => !_real.Contains(scheme);
+
+    /// <summary>The external schemes added at start (Identity's mark: a display name), as the composition declared them.</summary>
+    public IEnumerable<AuthenticationSchemeBuilder> External => _authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName));
+
+    private bool StandsInAtStart(string name) => StandsIn(name) && External.Any(s => s.Name == name);
+
+    public void Expect(string scheme, string client, string callback, string issuer) => _expected[scheme] = new(client, callback, issuer);
+
+    public DevExpected? Expected(string scheme) => _expected.GetValueOrDefault(scheme);
+
+    /// <summary>
+    /// A start scheme's options made to reach this provider, as the last step before they're validated: a scheme the setting
+    /// names real, one added without a display name, and a supplied one (whose options Levee builds itself) are left as they are.
+    /// </summary>
+    public void StandIn(string? name, RemoteAuthenticationOptions options)
+    {
+        if (name is null || !StandsInAtStart(name))
+        {
+            return;
+        }
+        switch (options)
+        {
+            case OpenIdConnectOptions oidc:
+                StandIn(name, oidc);
+                break;
+            case OAuthOptions oauth:
+                StandIn(name, oauth);
+                break;
+        }
+    }
+
+    private void StandIn(string name, OAuthOptions o)
+    {
+        if (string.IsNullOrEmpty(o.ClientId))
+        {
+            o.ClientId = Client;
+        }
+        // Never the app's: it's sent nowhere but this process, and needn't be set at all.
+        o.ClientSecret = Secret;
+        o.AuthorizationEndpoint = Marker(name, "authorize");
+        o.TokenEndpoint = Marker(name, "token");
+        o.UserInformationEndpoint = Marker(name, "userinfo");
+        o.BackchannelHttpHandler = null;
+        o.Backchannel = Backchannel(o.BackchannelTimeout);
+        Expect(name, o.ClientId, o.CallbackPath, Marker(name, ""));
+        Lax(o.CorrelationCookie);
+    }
+
+    private void StandIn(string name, OpenIdConnectOptions o)
+    {
+        if (string.IsNullOrEmpty(o.ClientId))
+        {
+            o.ClientId = Client;
+        }
+        o.ClientSecret = Secret;
+        // The issuer the app wrote, so an issuer validator of its own still holds; a marker of the provider's where it wrote none.
+        var issuer = string.IsNullOrEmpty(o.Authority) ? Marker(name, "") : o.Authority;
+        Expect(name, o.ClientId, o.CallbackPath, issuer);
+        var client = Backchannel(o.BackchannelTimeout);
+        o.BackchannelHttpHandler = null;
+        o.Backchannel = client;
+        o.Configuration = null;
+        o.MetadataAddress = Marker(name, ".well-known/openid-configuration");
+        o.RequireHttpsMetadata = false;
+        o.ConfigurationManager = Discovery(o.MetadataAddress, client);
+        Code(o);
+        Lax(o.CorrelationCookie);
+        Lax(o.NonceCookie);
+    }
+
+    /// <summary>The one flow the dev provider speaks: the code, by a redirect, with PKCE, sent back by a GET.</summary>
+    internal static void Code(OpenIdConnectOptions o)
+    {
+        o.ResponseType = OpenIdConnectResponseType.Code;
+        o.ResponseMode = OpenIdConnectResponseMode.Query;
+        o.AuthenticationMethod = OpenIdConnectRedirectBehavior.RedirectGet;
+        o.UsePkce = true;
+        o.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
+        var validation = o.TokenValidationParameters;
+        // The framework's own post-configuration takes the audience from the client id the app set, which may have been none.
+        if (string.IsNullOrEmpty(validation.ValidAudience) && !(validation.ValidAudiences?.Any() ?? false))
+        {
+            validation.ValidAudience = o.ClientId;
+        }
+    }
+
+    // The picker sends the browser back by a top-level GET on the Host's own origin, over http as dev serves it.
+    private static void Lax(CookieBuilder cookie)
+    {
+        cookie.SameSite = SameSiteMode.Lax;
+        cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    }
+
+    public HttpClient Backchannel(TimeSpan timeout) => new(Wire, disposeHandler: false) { Timeout = timeout };
+
+    public static ConfigurationManager<OpenIdConnectConfiguration> Discovery(string metadata, HttpClient client) =>
+        new(metadata, new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever(client) { RequireHttps = false });
+
+    /// <summary>
+    /// The redirect a stood-in handler answered a challenge with, sent to the picker instead: only for a challenge Levee's
+    /// authentication service marked, its scheme's, asking for what that scheme's handler asks (its client, its callback on
+    /// this origin exactly, a code by query). Anything else is sent to the picker's refusal, with no handle made.
+    /// </summary>
+    public void Rewrite(HttpContext http)
+    {
+        var response = http.Response;
+        if (response.StatusCode is not (StatusCodes.Status301MovedPermanently or StatusCodes.Status302Found or StatusCodes.Status303SeeOther or StatusCodes.Status307TemporaryRedirect)
+            || !Uri.TryCreate(response.Headers.Location.ToString(), UriKind.Absolute, out var to)
+            || !string.Equals(to.Host, Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        var root = http.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase;
+        var picker = root.Add(Path);
+        if (Refusal(http, to) is { } why)
+        {
+            LogRefused(_log, to.GetLeftPart(UriPartial.Path), why.ToString());
+            response.Headers.Location = picker + "/refused?why=" + why;
+            return;
+        }
+        var mark = (DevChallenge)http.Items[typeof(DevChallenge)]!;
+        var query = QueryHelpers.ParseQuery(to.Query);
+        var now = _time.GetUtcNow();
+        var handle = Random();
+        var pending = new DevPending(mark.Scheme, query["client_id"]!, query["redirect_uri"]!, One(query, "state"), One(query, "nonce"),
+            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, now + PendingLifetime);
+        Keep(_pending, handle, pending, p => p.Expires, now);
+        response.Cookies.Append(BindingCookie(handle), pending.Binding, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = http.Request.IsHttps,
+            Path = picker + "/" + handle,
+            IsEssential = true,
+            MaxAge = PendingLifetime,
+        });
+        response.Headers.Location = picker + "/" + handle;
+    }
+
+    /// <summary>Why the picker refuses a challenge's redirect, each the page's to say.</summary>
+    internal enum Refused
+    {
+        Unmarked,
+        Host,
+        Scheme,
+        Client,
+        Callback,
+        Flow,
+        Expired,
+        Unbound,
+        Origin,
+    }
+
+    private Refused? Refusal(HttpContext http, Uri to)
+    {
+        if (http.Items[typeof(DevChallenge)] is not DevChallenge mark)
+        {
+            return Refused.Unmarked;
+        }
+        if (!LocalHost(http.Request.Host))
+        {
+            return Refused.Host;
+        }
+        var segments = to.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is not [var scheme, "authorize"] || Uri.UnescapeDataString(scheme) != mark.Scheme || Expected(mark.Scheme) is not { } expected)
+        {
+            return Refused.Scheme;
+        }
+        var query = QueryHelpers.ParseQuery(to.Query);
+        if (One(query, "client_id") != expected.Client)
+        {
+            return Refused.Client;
+        }
+        var request = http.Request;
+        var root = http.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? request.PathBase;
+        if (One(query, "redirect_uri") != request.Scheme + Uri.SchemeDelimiter + request.Host + root + expected.Callback)
+        {
+            return Refused.Callback;
+        }
+        return One(query, "response_type") == OpenIdConnectResponseType.Code && One(query, "response_mode") is null or OpenIdConnectResponseMode.Query
+            ? null : Refused.Flow;
+    }
+
+    /// <summary>
+    /// A name only this machine answers: <c>localhost</c>, a name under it, or a loopback address. The Host listens on
+    /// loopback, so any other name reaching it is one an attacker rebound to it.
+    /// </summary>
+    internal static bool LocalHost(HostString host) =>
+        host.Host is { Length: > 0 } name
+        && (string.Equals(name, "localhost", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || IPAddress.TryParse(name.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
+
+    internal static string BindingCookie(string handle) => ".Levee.DevSignIn." + handle;
+
+    /// <summary>The challenge <paramref name="handle"/> names, while it's live and the browser holds its cookie.</summary>
+    public (DevPending? Pending, Refused? Why) Find(HttpContext http, string handle)
+    {
+        if (!_pending.TryGetValue(handle, out var pending) || pending.Expires <= _time.GetUtcNow())
+        {
+            return (null, Refused.Expired);
+        }
+        var cookie = http.Request.Cookies[BindingCookie(handle)];
+        return cookie is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(cookie), Encoding.UTF8.GetBytes(pending.Binding))
+            ? (pending, null) : (null, Refused.Unbound);
+    }
+
+    public DevPending Offering(string handle, DevPending pending)
+    {
+        lock (_recentGate)
+        {
+            var offered = pending with { Recent = [.. _recent] };
+            _pending.TryUpdate(handle, offered, pending);
+            return offered;
+        }
+    }
+
+    /// <summary>The challenge answered as <paramref name="who"/>: where the browser goes, or null when another request answered it first.</summary>
+    public string? Answer(string handle, DevPending pending, DevIdentity who)
+    {
+        if (!_pending.TryRemove(handle, out _))
+        {
+            return null;
+        }
+        var now = _time.GetUtcNow();
+        var code = Random();
+        Keep(_codes, code, new DevCode(pending.Scheme, pending.Client, pending.RedirectUri, pending.Challenge, pending.Method, pending.Nonce, who, now + CodeLifetime),
+            c => c.Expires, now);
+        Remember(who);
+        LogSignedIn(_log, pending.Scheme, who.Shown);
+        var back = new Dictionary<string, string?> { ["code"] = code };
+        if (pending.State is not null)
+        {
+            back["state"] = pending.State;
+        }
+        return QueryHelpers.AddQueryString(pending.RedirectUri, back);
+    }
+
+    private void Remember(DevIdentity who)
+    {
+        lock (_recentGate)
+        {
+            _recent.RemoveAll(r => r == who || r.Subject == who.Subject && r.Email == who.Email && r.Name == who.Name && r.Claims.SequenceEqual(who.Claims));
+            _recent.Insert(0, who);
+            if (_recent.Count > RecentKept)
+            {
+                _recent.RemoveAt(_recent.Count - 1);
+            }
+        }
+    }
+
+    /// <summary>A code redeemed, once: by the client it was issued to, at the callback it was sent to, with its PKCE verifier.</summary>
+    internal (DevCode? Code, string? Error) Redeem(string scheme, IReadOnlyDictionary<string, string> form, AuthenticationHeaderValue? basic)
+    {
+        if (form.GetValueOrDefault("grant_type") != "authorization_code")
+        {
+            return (null, "unsupported_grant_type");
+        }
+        if (form.GetValueOrDefault("code") is not { } given || !_codes.TryRemove(given, out var code) || code.Expires <= _time.GetUtcNow() || code.Scheme != scheme)
+        {
+            return (null, "invalid_grant");
+        }
+        var client = form.GetValueOrDefault("client_id") ?? BasicClient(basic);
+        if (client != code.Client || form.GetValueOrDefault("redirect_uri") != code.RedirectUri)
+        {
+            return (null, "invalid_grant");
+        }
+        if (code.Challenge is { } challenge)
+        {
+            var verifier = form.GetValueOrDefault("code_verifier");
+            var proved = verifier is not null && (code.Method is null or "plain"
+                ? verifier == challenge
+                : code.Method == "S256" && Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) == challenge);
+            if (!proved)
+            {
+                return (null, "invalid_grant");
+            }
+        }
+        return (code, null);
+    }
+
+    private static string? BasicClient(AuthenticationHeaderValue? basic)
+    {
+        if (basic is not { Scheme: "Basic", Parameter: { } parameter })
+        {
+            return null;
+        }
+        try
+        {
+            var pair = Encoding.UTF8.GetString(Convert.FromBase64String(parameter));
+            return pair.IndexOf(':', StringComparison.Ordinal) is var at and >= 0 ? Uri.UnescapeDataString(pair[..at]) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The token response for a redeemed code: an access token for userinfo, and the identity token, signed here.</summary>
+    internal object Tokens(DevCode code)
+    {
+        var now = _time.GetUtcNow();
+        var access = Random();
+        Keep(_tokens, access, new DevToken(code.Scheme, code.Client, code.Identity, now + TokenLifetime), t => t.Expires, now);
+        return new Dictionary<string, object>
+        {
+            ["access_token"] = access,
+            ["token_type"] = "Bearer",
+            ["expires_in"] = (int)TokenLifetime.TotalSeconds,
+            ["scope"] = "openid email profile",
+            ["id_token"] = IdentityToken(code, now),
+        };
+    }
+
+    private string IdentityToken(DevCode code, DateTimeOffset now)
+    {
+        var claims = Owned(code.Identity);
+        claims["sub"] = code.Identity.Subject;
+        if (code.Nonce is not null)
+        {
+            claims["nonce"] = code.Nonce;
+        }
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Expected(code.Scheme)?.Issuer ?? Marker(code.Scheme, ""),
+            Audience = code.Client,
+            IssuedAt = now.UtcDateTime,
+            NotBefore = now.UtcDateTime,
+            Expires = (now + TokenLifetime).UtcDateTime,
+            Claims = claims,
+            SigningCredentials = new SigningCredentials(_signing, SecurityAlgorithms.EcdsaSha256),
+        });
+    }
+
+    /// <summary>What the identity token says of a person besides the protocol's: email, name, and their own claims.</summary>
+    private static Dictionary<string, object> Owned(DevIdentity who)
+    {
+        var claims = new Dictionary<string, object>(StringComparer.Ordinal);
+        if (who.Email is { } email)
+        {
+            claims["email"] = email;
+            claims["email_verified"] = true;
+        }
+        if (who.Name is { } name)
+        {
+            claims["name"] = name;
+            var (given, family) = Split(name);
+            claims["given_name"] = given;
+            if (family is not null)
+            {
+                claims["family_name"] = family;
+            }
+        }
+        foreach (var group in who.Claims.GroupBy(c => c.Key, StringComparer.Ordinal))
+        {
+            var values = group.Select(c => Typed(c.Value)).ToList();
+            claims[group.Key] = values.Count == 1 ? values[0] : values;
+        }
+        return claims;
+    }
+
+    private static (string Given, string? Family) Split(string name) =>
+        name.Trim().IndexOf(' ', StringComparison.Ordinal) is var at and > 0 ? (name.Trim()[..at], name.Trim()[(at + 1)..].Trim()) : (name.Trim(), null);
+
+    private static object Typed(string value) => value switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => value,
+    };
+
+    /// <summary>
+    /// What userinfo answers for an access token: the same person under each name a common handler's claim actions read
+    /// (Google's, Microsoft's, Facebook's, GitHub's, OpenID Connect's), then their own claims.
+    /// </summary>
+    internal Dictionary<string, object>? UserInfo(string scheme, string? access)
+    {
+        if (access is null || !_tokens.TryGetValue(access, out var token) || token.Expires <= _time.GetUtcNow() || token.Scheme != scheme)
+        {
+            return null;
+        }
+        var who = token.Identity;
+        var answer = Owned(who);
+        answer["sub"] = who.Subject;
+        answer["id"] = who.Subject;
+        answer["login"] = who.Subject;
+        answer["preferred_username"] = who.Email ?? who.Subject;
+        if (who.Email is { } email)
+        {
+            answer["mail"] = email;
+            answer["userPrincipalName"] = email;
+            answer.TryAdd("verified_email", answer.GetValueOrDefault("email_verified") ?? true);
+        }
+        if (who.Name is { } name)
+        {
+            var (given, family) = Split(name);
+            answer["displayName"] = name;
+            answer["givenName"] = given;
+            if (family is not null)
+            {
+                answer["surname"] = family;
+            }
+        }
+        return answer;
+    }
+
+    internal object Configuration(string scheme) => new Dictionary<string, object>
+    {
+        ["issuer"] = Expected(scheme)?.Issuer ?? Marker(scheme, ""),
+        ["authorization_endpoint"] = Marker(scheme, "authorize"),
+        ["token_endpoint"] = Marker(scheme, "token"),
+        ["userinfo_endpoint"] = Marker(scheme, "userinfo"),
+        ["jwks_uri"] = Marker(scheme, "jwks"),
+        ["response_types_supported"] = new[] { "code" },
+        ["response_modes_supported"] = new[] { "query" },
+        ["grant_types_supported"] = new[] { "authorization_code" },
+        ["subject_types_supported"] = new[] { "public" },
+        ["id_token_signing_alg_values_supported"] = new[] { SecurityAlgorithms.EcdsaSha256 },
+        ["code_challenge_methods_supported"] = new[] { "S256", "plain" },
+        ["scopes_supported"] = new[] { "openid", "email", "profile" },
+        ["token_endpoint_auth_methods_supported"] = new[] { "client_secret_post", "client_secret_basic", "none" },
+    };
+
+    internal object Keys()
+    {
+        var p = _key.ExportParameters(includePrivateParameters: false);
+        return new
+        {
+            keys = new[]
+            {
+                new Dictionary<string, string>
+                {
+                    ["kty"] = "EC",
+                    ["crv"] = "P-256",
+                    ["x"] = Base64UrlEncoder.Encode(p.Q.X!),
+                    ["y"] = Base64UrlEncoder.Encode(p.Q.Y!),
+                    ["kid"] = _signing.KeyId,
+                    ["use"] = "sig",
+                    ["alg"] = SecurityAlgorithms.EcdsaSha256,
+                },
+            },
+        };
+    }
+
+    /// <summary>Kept, past expired entries and then the oldest when the store is full: a browser left open can't grow it.</summary>
+    private static void Keep<T>(ConcurrentDictionary<string, T> store, string key, T value, Func<T, DateTimeOffset> expires, DateTimeOffset now)
+    {
+        if (store.Count >= Most)
+        {
+            foreach (var (old, kept) in store)
+            {
+                if (expires(kept) <= now)
+                {
+                    store.TryRemove(old, out _);
+                }
+            }
+            while (store.Count >= Most && store.OrderBy(p => expires(p.Value)).Select(p => p.Key).FirstOrDefault() is { } oldest)
+            {
+                store.TryRemove(oldest, out _);
+            }
+        }
+        store[key] = value;
+    }
+
+    private static string? One(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query, string name) =>
+        query.TryGetValue(name, out var values) && values.Count == 1 ? values[0] : null;
+
+    private static string Random() => Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+
+    public void Dispose() => _key.Dispose();
+
+    [LoggerMessage(LogLevel.Information, "Signed in with {Scheme} as {Who}, through Levee's dev provider.")]
+    private static partial void LogSignedIn(ILogger logger, string scheme, string who);
+
+    [LoggerMessage(LogLevel.Warning, "A redirect to Levee's dev provider ({Endpoint}) was sent to its refusal ({Why}): it isn't a challenge Levee made, "
+        + "as that scheme's handler makes it, on this machine's own name.")]
+    private static partial void LogRefused(ILogger logger, string endpoint, string why);
+}
+
+/// <summary>
+/// The dev provider's endpoints as a handler's backchannel reaches them, answered in this process: discovery, keys, the
+/// token endpoint and userinfo, each under its scheme's name. Nothing it's asked goes to the network.
+/// </summary>
+internal sealed class DevSignInWire(DevSignIn provider) : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var to = request.RequestUri;
+        if (to is not { IsAbsoluteUri: true } || !string.Equals(to.Host, DevSignIn.Host, StringComparison.OrdinalIgnoreCase)
+            || to.AbsolutePath.Split('/', 2, StringSplitOptions.RemoveEmptyEntries) is not [var escaped, var rest])
+        {
+            return Answer(HttpStatusCode.NotFound, new { error = "not_found" });
+        }
+        var scheme = Uri.UnescapeDataString(escaped);
+        if (provider.Expected(scheme) is null)
+        {
+            return Answer(HttpStatusCode.NotFound, new { error = "not_found" });
+        }
+        switch (rest)
+        {
+            case ".well-known/openid-configuration" when request.Method == HttpMethod.Get:
+                return Answer(HttpStatusCode.OK, provider.Configuration(scheme));
+            case "jwks" when request.Method == HttpMethod.Get:
+                return Answer(HttpStatusCode.OK, provider.Keys());
+            case "token" when request.Method == HttpMethod.Post:
+                var form = await FormAsync(request, cancellationToken);
+                var (code, error) = provider.Redeem(scheme, form, request.Headers.Authorization);
+                return code is null ? Answer(HttpStatusCode.BadRequest, new { error }) : Answer(HttpStatusCode.OK, provider.Tokens(code));
+            case "userinfo":
+                // A bearer, or Facebook's way, the token in the query.
+                var access = request.Headers.Authorization is { Scheme: "Bearer", Parameter: { } bearer } ? bearer
+                    : QueryHelpers.ParseQuery(to.Query).TryGetValue("access_token", out var queried) ? queried.ToString()
+                    : request.Method == HttpMethod.Post ? (await FormAsync(request, cancellationToken)).GetValueOrDefault("access_token")
+                    : null;
+                return provider.UserInfo(scheme, access) is { } info ? Answer(HttpStatusCode.OK, info) : Answer(HttpStatusCode.Unauthorized, new { error = "invalid_token" });
+            default:
+                return Answer(HttpStatusCode.NotFound, new { error = "not_found" });
+        }
+    }
+
+    private static async Task<IReadOnlyDictionary<string, string>> FormAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+        return QueryHelpers.ParseQuery(body).Where(p => p.Value.Count == 1).ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
+    }
+
+    private static HttpResponseMessage Answer(HttpStatusCode status, object body) => new(status)
+    {
+        Content = JsonContent.Create(body, options: new JsonSerializerOptions(JsonSerializerDefaults.Web) { PropertyNamingPolicy = null }),
+    };
+}
+
+/// <summary>
+/// The collector's armed identity, taken as a Host's dev provider is about to show its page: over loopback, with the run's
+/// token, never through a proxy or a redirect, and never waited on long. A collector gone, slow or refusing arms nothing.
+/// </summary>
+internal class DevSignInCollector(Uri collector, string token)
+{
+    private readonly Lazy<HttpClient> _http = new(() =>
+    {
+        var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(1) })
+        {
+            BaseAddress = collector,
+            Timeout = TimeSpan.FromSeconds(2),
+        };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return http;
+    });
+
+    public virtual async Task<DevSignInArm?> TakeAsync(DevSignInTake take, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await _http.Value.PostAsJsonAsync(DevShapes.SignInTake.TrimStart('/'), take, DevJson.Wire, ct);
+            return response.StatusCode == HttpStatusCode.OK ? await response.Content.ReadFromJsonAsync<DevSignInArm>(DevJson.Served, ct) : null;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// Options built as the framework builds them, every configuration and post-configuration the app and its packages added,
+/// then, for a start scheme's OAuth or OpenID Connect handler, the dev provider's last, so nothing registered later points
+/// it back at the real provider, and only then validated, so a scheme with no client id or secret set validates as stood in.
+/// </summary>
+internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>
+    : IOptionsFactory<TOptions>
+    where TOptions : class
+{
+    private static readonly bool Remote = typeof(OAuthOptions).IsAssignableFrom(typeof(TOptions)) || typeof(OpenIdConnectOptions).IsAssignableFrom(typeof(TOptions));
+
+    private readonly OptionsFactory<TOptions> _inner;
+
+    // The provider is resolved only for a handler's options, so building AuthenticationOptions, which it reads, never comes back here.
+    public DevSchemeOptionsFactory(IEnumerable<IConfigureOptions<TOptions>> setups, IEnumerable<IPostConfigureOptions<TOptions>> posts,
+        IEnumerable<IValidateOptions<TOptions>> validations, IServiceProvider services)
+    {
+        _inner = Remote
+            ? new OptionsFactory<TOptions>(setups, [.. posts, new Last(services)], validations)
+            : new OptionsFactory<TOptions>(setups, posts, validations);
+    }
+
+    public TOptions Create(string name) => _inner.Create(name);
+
+    private sealed class Last(IServiceProvider services) : IPostConfigureOptions<TOptions>
+    {
+        public void PostConfigure(string? name, TOptions options) => services.GetRequiredService<DevSignIn>().StandIn(name, (RemoteAuthenticationOptions)(object)options);
+    }
+}
+
+/// <summary>
+/// ASP.NET's authentication service, which also marks a challenge of a stood-in scheme as Levee's: whatever page made it
+/// (Levee's or one an app put in its place), adding a login to an account or signing in, and for which web's sign-in.
+/// </summary>
+internal sealed class DevChallenges(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
+    IOptions<AuthenticationOptions> options, DevSignIn provider) : AuthenticationService(schemes, handlers, transform, options)
+{
+    // SignInManager's mark on the properties of a challenge that adds a login to the account signed in.
+    private const string LinkItem = "XsrfId";
+
+    public override Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    {
+        if (scheme is not null && provider.StandsIn(scheme))
+        {
+            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri));
+        }
+        return base.ChallengeAsync(context, scheme, properties);
+    }
+
+    /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
+    internal static string? WebClient(string? redirect)
+    {
+        for (var (at, depth) = (redirect, 0); at is not null && depth < 3; depth++)
+        {
+            var mark = at.IndexOf('?', StringComparison.Ordinal);
+            var query = mark >= 0 ? QueryHelpers.ParseQuery(at[mark..]) : [];
+            var path = mark >= 0 ? at[..mark] : at;
+            if (path.TrimEnd('/').EndsWith("/" + IdentityEndpoints.Authorize, StringComparison.OrdinalIgnoreCase))
+            {
+                return query.TryGetValue("client_id", out var client) && client.Count == 1 ? client[0] : null;
+            }
+            at = query.TryGetValue("returnUrl", out var back) || query.TryGetValue("ReturnUrl", out back) ? back.ToString() : null;
+        }
+        return null;
+    }
+}
+
+/// <summary>The rewrite of a stood-in challenge's redirect, registered ahead of the app's pipeline so every response passes it.</summary>
+internal sealed class DevSignInRedirects : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        var provider = app.ApplicationServices.GetRequiredService<DevSignIn>();
+        app.Use((http, after) =>
+        {
+            http.Response.OnStarting(() =>
+            {
+                provider.Rewrite(http);
+                return Task.CompletedTask;
+            });
+            return after(http);
+        });
+        next(app);
+    };
+}
+
+/// <summary>
+/// The dev provider's start: a start external scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect) refuses it,
+/// unless the setting names it real; and which schemes stand in, and which are real, said once.
+/// </summary>
+internal sealed partial class DevSignInAtStart : ILeveeStartCheck
+{
+    public static readonly DevSignInAtStart Instance = new();
+
+    public static readonly StartupCheck CantStandIn = new("Security",
+        "Under dotnet levee dev, Levee's dev provider stands in for every external scheme, and {0}'s handler ({1}) is neither OAuth 2.0 nor OpenID Connect, "
+        + "so it can't, and nothing is guessed. Fix: sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "
+        + "\"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}, with its own settings; or add it as an OAuth or OpenID Connect handler.");
+
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var provider = services.GetRequiredService<DevSignIn>();
+        List<string> problems = [];
+        List<string> standing = [];
+        foreach (var scheme in provider.External)
+        {
+            if (!provider.StandsIn(scheme.Name))
+            {
+                continue;
+            }
+            if (scheme.HandlerType is { } handler && OptionsOf(handler) is { } options && (typeof(OAuthOptions).IsAssignableFrom(options) || typeof(OpenIdConnectOptions).IsAssignableFrom(options)))
+            {
+                standing.Add(scheme.Name);
+            }
+            else
+            {
+                problems.Add(DevSignInAtStart.CantStandIn.Format(scheme.Name, scheme.HandlerType?.Name ?? "none"));
+            }
+        }
+        if (problems.Count == 0)
+        {
+            var log = services.GetRequiredService<ILoggerFactory>().CreateLogger<DevSignIn>();
+            LogStanding(log, standing.Count == 0 ? "none added at start" : string.Join(", ", standing),
+                provider.Real.Count == 0 ? "none" : string.Join(", ", provider.Real.Order(StringComparer.Ordinal)));
+        }
+        return Task.FromResult<IReadOnlyList<string>>(problems);
+    }
+
+    /// <summary>The options a remote handler is made with, or null for a handler that isn't one.</summary>
+    internal static Type? OptionsOf(Type handler)
+    {
+        for (var type = handler; type is not null; type = type.BaseType)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(RemoteAuthenticationHandler<>))
+            {
+                return type.GetGenericArguments()[0];
+            }
+        }
+        return null;
+    }
+
+    [LoggerMessage(LogLevel.Information, "Under dotnet levee dev, Levee's dev provider stands in for the external schemes ({Standing}) and every one the app supplies; "
+        + "real: {Real} (Identity:Dev:Real).")]
+    private static partial void LogStanding(ILogger logger, string standing, string real);
+}

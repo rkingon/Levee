@@ -98,7 +98,8 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
     protected override async Task InitializeEventsAsync()
     {
         await base.InitializeEventsAsync();
-        Events = new SuppliedSchemeEvents(Events, options.HeldFor(Options).Answer, options);
+        var held = options.HeldFor(Options);
+        Events = new SuppliedSchemeEvents(Events, held.Answer, options, held.StoodIn);
     }
 
     protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
@@ -132,7 +133,8 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
         }
         var parameters = tokenEndpointRequest.Parameters.Where(p => p.Key != OpenIdConnectParameterNames.ClientSecret).ToDictionary(p => p.Key, p => p.Value);
         string? sent = null;
-        if (held.Answer.Confidential)
+        // Stood in for, the dev provider is this process: no secret to send, and none to have.
+        if (held.Answer.Confidential && !held.StoodIn)
         {
             if (Context.RequestServices.GetService<ExternalSchemes>()?.Offered(Scheme.Name) is not { } offered
                 || Context.RequestServices.GetService<SchemeSecretOpener>() is not { } opener
@@ -234,7 +236,7 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
 /// its own: the browser sent only to an https endpoint and the issuer carried in the protected state, a callback answered
 /// only under the issuer it was sent to, a token naming the scheme's issuer, and a failure sent back to the page it began on.
 /// </summary>
-internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalScheme answer, SuppliedSchemeOptions options) : OpenIdConnectEvents
+internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalScheme answer, SuppliedSchemeOptions options, bool standIn = false) : OpenIdConnectEvents
 {
     private const string Back = "levee.external.back";
 
@@ -242,7 +244,9 @@ internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalSche
 
     public override async Task RedirectToIdentityProvider(RedirectContext context)
     {
-        if (!Uri.TryCreate(context.ProtocolMessage.IssuerAddress, UriKind.Absolute, out var endpoint) || !ExternalSchemes.Secure(endpoint, options.Environment, query: true))
+        // The dev provider's endpoint, for its own scheme alone, is the one http address allowed: Levee sends the browser to its page instead as the response starts.
+        if (!(standIn && context.ProtocolMessage.IssuerAddress == DevSignIn.Marker(answer.Name, "authorize"))
+            && (!Uri.TryCreate(context.ProtocolMessage.IssuerAddress, UriKind.Absolute, out var endpoint) || !ExternalSchemes.Secure(endpoint, options.Environment, query: true)))
         {
             options.InsecureEndpoint(answer.Name, context.ProtocolMessage.IssuerAddress);
             context.HandleResponse();
@@ -361,14 +365,17 @@ internal sealed class HeldToAuthority(Uri authority, bool localhost, SuppliedSch
 /// </summary>
 internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOptions<OpenIdConnectOptions>> setups,
     IEnumerable<IPostConfigureOptions<OpenIdConnectOptions>> posts, IEnumerable<IValidateOptions<OpenIdConnectOptions>> validations,
-    IHttpContextAccessor accessor, IHostEnvironment environment, SignInMethods methods, SuppliedSchemeWire wire, ILogger<SuppliedSchemeOptions> log)
+    IHttpContextAccessor accessor, IHostEnvironment environment, SignInMethods methods, SuppliedSchemeWire wire, ILogger<SuppliedSchemeOptions> log,
+    DevSignIn? dev = null)
     : IOptionsMonitor<OpenIdConnectOptions>
 {
     // ASP.NET's own bound on a backchannel's answer.
     private const int Largest = 10 * 1024 * 1024;
 
     /// <summary>What a scheme's options were built from and held to: the answer, Levee's client, and Levee's own discovery, which the events never see.</summary>
-    internal sealed record Held(ExternalScheme Answer, OpenIdConnectOptions Options, HttpClient Client, ConfigurationManager<OpenIdConnectConfiguration> Discovery);
+    /// <remarks><c>StoodIn</c>: reached through Levee's dev provider, under <c>dotnet levee dev</c>, its discovery answering the answer's own issuer.</remarks>
+    internal sealed record Held(ExternalScheme Answer, OpenIdConnectOptions Options, HttpClient Client, ConfigurationManager<OpenIdConnectConfiguration> Discovery,
+        bool StoodIn = false);
 
     private readonly ConcurrentDictionary<string, Held> _built = new(StringComparer.Ordinal);
     private readonly ConditionalWeakTable<OpenIdConnectOptions, Held> _held = [];
@@ -442,6 +449,10 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
         // A secret the app configures for every OpenID Connect handler is another provider's: none is sent to this one.
         o.ClientSecret = null;
         var issuer = answer.Authority.OriginalString;
+        if (dev is not null && dev.StandsIn(answer.Name))
+        {
+            return StandIn(answer, o, dev);
+        }
         var metadata = (issuer.EndsWith('/') ? issuer : issuer + "/") + ".well-known/openid-configuration";
         var client = new HttpClient(new HeldToAuthority(answer.Authority, methods.Localhost && environment.IsDevelopment(), wire))
         {
@@ -461,6 +472,27 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
             o.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
         }
         return new(answer, o, client, Discovery());
+    }
+
+    /// <summary>
+    /// The scheme's options reaching Levee's dev provider, both discovery views and the client over its in-process wire, for
+    /// this answer alone: its issuer the answer's authority as written, so every issuer check and the name's binding hold as
+    /// they would against the real provider; the one flow the dev provider speaks, after whatever the app's configuration set.
+    /// </summary>
+    private static Held StandIn(ExternalScheme answer, OpenIdConnectOptions o, DevSignIn dev)
+    {
+        dev.Expect(answer.Name, answer.ClientId, SuppliedSchemeProvider.Callback(answer.Name), answer.Authority.OriginalString);
+        var metadata = DevSignIn.Marker(answer.Name, ".well-known/openid-configuration");
+        var client = dev.Backchannel(o.BackchannelTimeout);
+        client.MaxResponseContentBufferSize = Largest;
+        o.BackchannelHttpHandler = null;
+        o.Backchannel = client;
+        o.Configuration = null;
+        o.MetadataAddress = metadata;
+        o.RequireHttpsMetadata = false;
+        o.ConfigurationManager = DevSignIn.Discovery(metadata, client);
+        DevSignIn.Code(o);
+        return new(answer, o, client, DevSignIn.Discovery(metadata, client), StoodIn: true);
     }
 
     public void InsecureEndpoint(string name, string endpoint) => LogInsecureEndpoint(log, name, endpoint);

@@ -10,7 +10,7 @@ public sealed record DriveCode(string GrantType, string Code, string RedirectUri
 
 public sealed record DriveToken(string AccessToken, string RefreshToken);
 
-[Provider("acme_drive_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 public sealed class AcmeDriveAuthApi(ProviderClient<AcmeDriveAuthApi> auth)
 {
     // begin-snippet: levee151-wrong

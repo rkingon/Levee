@@ -25,6 +25,13 @@ public sealed class NotesWriter(LeveeClient notes)
     public Task<Result<NoteView>> WriteAsync(string tenant, string text, CancellationToken ct) =>
         notes.SendAsync(new CreateNote(Guid.NewGuid(), tenant, text), ct);
     // end-snippet
+
+    // begin-snippet: client-send-again
+    // The note's id is the caller's, and so is the key made of it: sent again after its answer was lost, it's answered what
+    // the first send committed, where without the key the repeat would be refused as a second note of that id.
+    public Task<Result<NoteView>> WriteAsync(Guid id, string tenant, string text, CancellationToken ct) =>
+        notes.SendAsync(new CreateNote(id, tenant, text), $"notes.create:{id}", ct);
+    // end-snippet
 }
 
 internal sealed class NotesAuth : DelegatingHandler

@@ -728,10 +728,10 @@ public sealed class MessageTests
             [Operation("tickets.close", "anyone", Platform = true, Internal = true)]
             public sealed record CloseTicket(Guid Id) : IOperation<int>;
             """;
-        var refused = await Compile("Test", Operation);
+        var refused = await Compile("PipelineTest", Operation);
 
         var handler = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE101")), @"add (?<code>internal sealed class CloseTicketHandler : IOperationHandler<CloseTicket, int>) in Application");
-        var output = await Compile("Test", Operation + "\n" + handler
+        var output = await Compile("PipelineTest", Operation + "\n" + handler
             + " { public System.Threading.Tasks.Task<Result<int>> HandleAsync(CloseTicket operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<int>>(1); }");
 
         Assert.Empty(output.Errors);
@@ -1195,6 +1195,18 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void An_isolation_given_a_type_no_key_is_moves_out_of_the_migration_that_made_the_column()
+    {
+        var fix = Fix("LEVEE189");
+
+        Assert.StartsWith("Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\")", fix, StringComparison.Ordinal);
+        Assert.Contains("Where the column is of a type no key is (numeric), it moves first: take the call out of this migration", fix, StringComparison.Ordinal);
+        Assert.Contains("drop Levee's policy on the table if one exists, alter the column to bigint where every owner is a whole number in its range, "
+            + "else to text, one spelling per owner, then the call", fix, StringComparison.Ordinal);
+        Assert.Contains("so a new database replaying this one never installs on the old type", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_modules_model_and_its_mapping_name_their_conventional_shapes()
     {
         Assert.Contains("[ModuleModel] internal static void {2}(ModelBuilder modelBuilder)", Fix("LEVEE185"), StringComparison.Ordinal);
@@ -1224,6 +1236,67 @@ public sealed class MessageTests
         Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class {2} in the project's namespace", Fix("LEVEE197"), StringComparison.Ordinal);
         Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_providers_development_fixes_name_their_conventional_shapes()
+    {
+        var undeclared = Fix("LEVEE205");
+        Assert.Contains("[StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action", undeclared, StringComparison.Ordinal);
+        foreach (var way in new[] { "Dev = DevUses.Sandbox", "Dev = DevUses.Local", "Dev = DevUses.Off", "Dev = DevUses.Drop", "Dev = DevUses.Real, Because = " })
+        {
+            Assert.Contains(way, undeclared, StringComparison.Ordinal);
+        }
+        Assert.Contains("Dev = DevUses.Off", Fix("LEVEE206"), StringComparison.Ordinal);
+        Assert.Contains("[StandIn(typeof({0}))]", Fix("LEVEE206"), StringComparison.Ordinal);
+        Assert.Contains("Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\"", Fix("LEVEE207"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_providers_missing_stand_in_is_answered_by_the_class_its_fix_shows()
+    {
+        const string Provider = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Levee.Http;
+
+            namespace App.Adapters;
+
+            [Provider("zip_lookup")]
+            internal sealed class ZipApi(ProviderClient<ZipApi> zips)
+            {
+                [ProviderAction("zips.find", Acts.Reads)]
+                public Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct) => zips.SendAsync<ZipPlace>(ProviderRequest.Get("zips/" + zip), ct);
+            }
+
+            internal sealed record ZipPlace(string City);
+
+            """;
+        MetadataReference[] references = [MetadataReference.CreateFromFile(typeof(IOperation).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location)];
+        var refused = await Probe.CompileAsync("Adapter", Provider, "App.Adapters", references);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE205")), @"a stand-in beside it \(the default\), (?<code>\[StandIn\(typeof\(ZipApi\)\)\] internal sealed class ZipApiStandIn : IZipApiStandIn)");
+        var output = await Probe.CompileAsync("Adapter", Provider + line + " { public StandInAnswer<ZipPlace> Find(StandInRequest request) => new ZipPlace(\"Springfield\"); }\n",
+            "App.Adapters", references);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public void A_stand_in_by_hands_fix_names_its_declaration()
+    {
+        Assert.Contains("[StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action", Fix("LEVEE020", "registers a stand-in by hand"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_deliverys_fixes_name_their_conventional_shapes()
+    {
+        Assert.Contains("[Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction]", Fix("LEVEE208"), StringComparison.Ordinal);
+        Assert.Contains("nameof({0}.<YourAction>)", Fix("LEVEE208"), StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries", Fix("LEVEE209"), StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none", Fix("LEVEE209"), StringComparison.Ordinal);
     }
 
     [Fact]

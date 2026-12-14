@@ -64,7 +64,7 @@ public sealed partial class OperationGenerator
         }
         // A test that composes a Host of its own (no Composition referenced) maps its own, as that Host would.
         var composes = role is Role.Composition or Role.Host
-            || (role == Role.Test && !compilation.SourceModule.ReferencedAssemblySymbols.Any(a => Roles.Of(a) == Role.Composition));
+            || (Roles.ComposesTests(role) && !compilation.SourceModule.ReferencedAssemblySymbols.Any(a => Roles.Of(a) == Role.Composition));
         if (!composes)
         {
             foreach (var (type, kind, location) in marked)

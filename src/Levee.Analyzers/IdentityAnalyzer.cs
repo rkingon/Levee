@@ -28,7 +28,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var role = Roles.Of(start.Options);
-            if (role is Role.Host or Role.Test && Roles.UsesLevee(start.Compilation))
+            if ((role == Role.Host || Roles.ComposesTests(role)) && Roles.UsesLevee(start.Compilation))
             {
                 // Judged once the whole project is seen, each kind by what its mappings can return.
                 var judged = Declarations.Select(d => new Judged(d, OperationGenerator.Published(start.Compilation, d.Call.Metadata))).ToArray();

@@ -93,10 +93,42 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         {
             return;
         }
+        // Under a dev capture the delivery's attempt is one call, from here to how the worker settles it or hands it back.
+        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Inbound, receipt.Source, "inbound", principal: null, receipt.Binding.Partition,
+            DateTimeOffset.UtcNow) : null;
+        var settled = new System.Runtime.CompilerServices.StrongBox<DevOutcome?>();
+        Exception? ending = null;
+        try
+        {
+            using (DevCapture.Enter(traced))
+            {
+                await ProcessPendingAsync(receipt, job, attempted, before, seal, traced, settled, ct);
+            }
+        }
+        catch (Exception e)
+        {
+            ending = e;
+            throw;
+        }
+        finally
+        {
+            traced?.EndRun(settled.Value ?? new DevOutcome(ending is null ? DevStatus.Ok : DevStatus.Failed, null, null, null, null));
+        }
+    }
+
+    private async Task ProcessPendingAsync(InboundReceipt receipt, JobLink job, DateTimeOffset attempted, string? before, ResultSeal seal, DevCapture? traced,
+        System.Runtime.CompilerServices.StrongBox<DevOutcome?> settled, CancellationToken ct)
+    {
         async Task Settle(string state, string? code, string? reason = null)
         {
             await OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
             Telemetry.Delivery(receipt.Source, state, log);
+            settled.Value = new DevOutcome(state switch
+            {
+                "processed" => DevStatus.Ok,
+                "failed" => DevStatus.Failed,
+                _ => DevStatus.Refused,
+            }, LeveesOwn(code), null, null, null);
         }
         if (receipt.Attempts > receipt.MaxAttempts)
         {
@@ -132,6 +164,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         InboundAcceptor.Fits(source, connection.Caller, binding);
         // This attempt's own copy: a Connect that hands every delivery the same principal would otherwise share its holds.
         var caller = connection.Caller with { };
+        traced?.As(caller);
         var run = ProcessRun.OfDelivery(receipt.Id, (sent, token) => sent.GetRequiredService<IInbox>().HoldAsync(receipt.Id, job, attempted, token), seal);
         Dispatcher.HoldToAttempt(caller, run);
         Dispatcher.BindToDelivery(caller, binding);
@@ -182,8 +215,13 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             await (raced ? Settle("refused", error.Code) : Settle("failed", LeveeErrors.InboundAttemptsSpent, error.Code));
             return;
         }
+        // Handed back to be tried again: this attempt failed, with the code it's retried for.
+        settled.Value = new DevOutcome(DevStatus.Failed, LeveesOwn(error.Code), null, null, null);
         throw Run.Ending(raced ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace } : error);
     }
+
+    // A code a delivery's trace carries: Levee's own, never one an app's hook made up.
+    private static string? LeveesOwn(string? code) => code is not null && LeveeErrors.All.Contains(code) ? code : null;
 
     /// <summary>
     /// A refusal a fresh run may not repeat, since another delivery of the same aggregate may have committed first: deliveries

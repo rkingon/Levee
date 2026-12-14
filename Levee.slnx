@@ -16,6 +16,7 @@
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Levee.Benchmarks/Levee.Benchmarks.csproj" />
+    <Project Path="benchmarks/Levee.LoadTests/Levee.LoadTests.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Levee.Tests/Levee.Tests.csproj" />
@@ -39,6 +40,7 @@
     <Project Path="docs/Examples/Examples.Projection/Examples.Projection.csproj" />
     <Project Path="docs/Examples/Examples.Web/Examples.Web.csproj" />
     <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
+    <Project Path="docs/Examples/Examples.UnitTests/Examples.UnitTests.csproj" />
     <Project Path="docs/Examples/Examples.Onboarding.Contracts/Examples.Onboarding.Contracts.csproj" />
     <Project Path="docs/Examples/Examples.Onboarding.Domain/Examples.Onboarding.Domain.csproj" />
     <Project Path="docs/Examples/Examples.Onboarding.Application/Examples.Onboarding.Application.csproj" />
@@ -57,5 +59,6 @@
     <Project Path="tests/Fixtures/Sample/Sample.Application/Sample.Application.csproj" />
     <Project Path="tests/Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <Project Path="tests/Fixtures/Sample/Sample.Tests/Sample.Tests.csproj" />
+    <Project Path="tests/Fixtures/Sample/Sample.UnitTests/Sample.UnitTests.csproj" />
   </Folder>
 </Solution>

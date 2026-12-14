@@ -35,6 +35,9 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", OrganizationClient) => null, // an organization's server: the database holds it to the projects under its organization
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
+            // begin-snippet: share-link-grant
+            ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
+            // end-snippet
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
@@ -54,6 +57,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 
+    // begin-snippet: access-policy-lists
     // What a caller's tools/list and GET /ops show: what some scope grants them, by the same words. It only hides; each call
     // is still AuthorizeAsync's.
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
@@ -62,5 +66,6 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
+    // end-snippet
 }
 // end-snippet

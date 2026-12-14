@@ -9,7 +9,8 @@ namespace Levee.Identity.Pages.Account;
 /// The signed-in account's password: changed with the current one, or set new within ten minutes of a sign-in by a code
 /// (a forgotten password's way back), through Identity's own validated reset, so a refused one leaves the old in place.
 /// </summary>
-internal sealed class PasswordModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, TimeProvider time) : PageModel
+internal sealed class PasswordModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, GuestStore guests, TimeProvider time)
+    : PageModel
 {
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
@@ -71,7 +72,8 @@ internal sealed class PasswordModel(SignInMethods methods, SignInManager<Identit
 
     private async Task<IdentityUser?> ReadAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        // A person's, never a guest's: a guest's password (an earlier release's) moving its stamp would end the sessions that carry it.
+        if (await users.GetUserAsync(User) is not { } user || await guests.FindAsync(user.Id, HttpContext.RequestAborted) is { Live: true })
         {
             return null;
         }

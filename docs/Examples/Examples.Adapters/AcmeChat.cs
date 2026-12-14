@@ -40,6 +40,18 @@ internal sealed record AcmePrompt(string Text);
 
 internal sealed record AcmeDelta(string Text);
 
+// begin-snippet: provider-standin-stream
+// A stream answered as its frames: a bare one is an event's data, a named one is written as the vendor names it.
+[StandIn(typeof(AcmeChatApi))]
+internal sealed class AcmeChatStandIn : IAcmeChatApiStandIn
+{
+    public StandInAnswer Reply(StandInRequest request) => StandInAnswer.Events("""{"text":"Hello"}""", """{"text":", world"}""");
+
+    public StandInAnswer Messages(StandInRequest request) =>
+        StandInAnswer.Events("event: delta\ndata: {\"text\":\"Hello\"}", "event: stop\ndata: {}");
+}
+// end-snippet
+
 // begin-snippet: provider-stream-adapter
 // Mapped outside the read, so the stream the action answered is the one its reader lets go of.
 [Adapter]

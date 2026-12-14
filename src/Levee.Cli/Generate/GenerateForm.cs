@@ -45,7 +45,7 @@ internal static partial class GenerateForm
         {
             output.WriteLine($"  {(change.Before is null ? "create" : "update")}  {plan.Display(change.Path)}");
         }
-        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{name}FormTests   # it sends, a refusal answers 422 beside its field, its fields are the operation's keys";
+        var tests = $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{web.Short}.{name}FormTests   # it sends, a refusal answers 422 beside its field, its fields are the operation's keys";
         var where = page is null
             ? $"Put <{form.Tag} /> on the page it belongs on, whose route has {form.RouteSaid}. Next:"
             : $"It's on {page.Name}. Next:";
@@ -314,19 +314,16 @@ internal static partial class GenerateForm
                 throw new CliException($"{_page.Name} is taken in {_web.Project}, though not as a page in Components/Pages; nothing was written. Fix: --on another page's name, or move {_page.Name} aside first.");
             }
             string? stub = null;
-            if (_app.Tests is not null)
+            stub = Path.Combine(Path.GetDirectoryName(_app.Tests)!, "Webs", "StubPlatform.cs");
+            if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Refuse(", StringComparison.Ordinal))
             {
-                stub = Path.Combine(Path.GetDirectoryName(_app.Tests)!, "Webs", "StubPlatform.cs");
-                if (File.Exists(stub) && !File.ReadAllText(stub).Contains("public void Refuse(", StringComparison.Ordinal))
-                {
-                    throw new CliException($"{Relative(_app, stub)} refuses nothing and keeps no input, which the form's test needs; nothing was written. Fix: move it aside and run this again, "
-                        + "which writes it as generate web does now (Answer, Stream and Sent as they were, and Refuse(operation, error) and Inputs), or add them by hand.");
-                }
-                TestFile = Path.Combine(Path.GetDirectoryName(_app.Tests)!, _web.Short, $"{_name}FormTests.cs");
-                if (File.Exists(TestFile))
-                {
-                    throw new CliException($"{Relative(_app, TestFile)} is already there; nothing was written. Fix: name the form another way, or move it aside first.");
-                }
+                throw new CliException($"{Relative(_app, stub)} refuses nothing and keeps no input, which the form's test needs; nothing was written. Fix: move it aside and run this again, "
+                    + "which writes it as generate web does now (Answer, Stream and Sent as they were, and Refuse(operation, error) and Inputs), or add them by hand.");
+            }
+            TestFile = Path.Combine(Path.GetDirectoryName(_app.Tests)!, _web.Short, $"{_name}FormTests.cs");
+            if (File.Exists(TestFile))
+            {
+                throw new CliException($"{Relative(_app, TestFile)} is already there; nothing was written. Fix: name the form another way, or move it aside first.");
             }
 
             var imports = GenerateLive.Imports(components);
@@ -342,17 +339,15 @@ internal static partial class GenerateForm
             {
                 plan.Create(_page.File, NewPage());
             }
-            if (_app.Tests is not null)
+            GenerateWeb.BrowserTests(plan, _app, signsIn: false);
+            if (!File.Exists(stub))
             {
-                if (!File.Exists(stub))
-                {
-                    plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(_app.Tests)));
-                }
-                var reference = Path.GetRelativePath(Path.GetDirectoryName(_app.Tests)!, _web.Csproj).Replace(Path.DirectorySeparatorChar, '/');
-                plan.Edit(_app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
-                    : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
-                plan.Create(TestFile, Test(Files.RootNamespace(_app.Tests)));
+                plan.Create(stub!, GenerateWeb.Stub(Files.RootNamespace(_app.Tests)));
             }
+            var reference = Path.GetRelativePath(Path.GetDirectoryName(_app.Tests)!, _web.Csproj).Replace(Path.DirectorySeparatorChar, '/');
+            plan.Edit(_app.Tests, text => text.Contains($"\"{reference}\"", StringComparison.Ordinal) ? text
+                : GenerateAdapter.AddItem(text, "ProjectReference", $"""<ProjectReference Include="{reference}" />"""));
+            plan.Create(TestFile, Test(Files.RootNamespace(_app.Tests)));
         }
 
         private static string Usings(HashSet<string> imports, params string[] wanted) =>

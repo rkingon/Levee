@@ -30,6 +30,7 @@ internal static class CampaignModel
     // end-snippet
 }
 
+// begin-snippet: derived-inputs-of
 internal sealed class EfCampaigns(AppDbContext db) : ICampaigns
 {
     public void Add(Campaign campaign) => db.Set<Campaign>().Add(campaign);
@@ -38,6 +39,7 @@ internal sealed class EfCampaigns(AppDbContext db) : ICampaigns
 
     public Task<string> InputsOfAsync(Campaign campaign, CancellationToken ct) => db.InputsOfAsync(campaign, CampaignModel.EstimateInputs, ct);
 }
+// end-snippet
 
 // begin-snippet: derived-estimates
 internal sealed class SqlEstimates(AppDbContext db) : IEstimates

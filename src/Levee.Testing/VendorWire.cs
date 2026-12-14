@@ -551,6 +551,8 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
+        // A faked wire is the test's whole answer: nothing of Development's (a stand-in, a capture, a dev token) meets its sends.
+        services.AddSingleton(new FakedWire(provider));
         // A test of an adapter alone has no database keeping the installation's secret.
         services.TryAddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         services.AddSingleton(new InboundPollsHeld(() => !wire.Background));

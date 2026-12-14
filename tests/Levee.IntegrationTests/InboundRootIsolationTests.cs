@@ -35,22 +35,21 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
     public static TheoryData<string, string, string?> Installed() => new()
     {
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}", "Scope", "tenant" },
-        { $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.Isolation("lines", "TenantId", "uuid")}", "Scope", "TenantId" },
-        { $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.ExactIsolation("lines", "TenantId", "uuid")}", "Scope", "TenantId" },
+        { $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.Isolation("lines", "TenantId")}", "Scope", "TenantId" },
+        { $"create table lines (id uuid primary key, tenant integer not null);\n{LeveeSchema.Isolation("lines", "tenant")}", "Scope", "tenant" },
+        { $"create table lines (id uuid primary key, tenant bigint not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, org smallint not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, org text not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}", "Platform", null },
-        // A varchar owner, compared by the installer as text, as it's written by default, or as varchar.
         { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.Isolation("lines", "tenant")}", "Scope", "tenant" },
-        { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.Isolation("lines", "tenant", "varchar")}", "Scope", "tenant" },
-        { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant", "varchar")}", "Scope", "tenant" },
         { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
-        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant", "uuid")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, org varchar(40) not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
-        { $"create table lines (id uuid primary key, org uuid not null);\n{LeveeSchema.ParentIsolation("lines", "org", "uuid")}", "Parent", "org" },
+        { $"create table lines (id uuid primary key, org uuid not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}", "Partition", "tenant" },
-        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant", "uuid")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}", "Partition", "tenant" },
         // Over a partition's own isolation, whose policy it takes the place of.
         {
             $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}",
@@ -66,20 +65,43 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
 
         Assert.True(isolation is not null, problem);
         Assert.Equal((level, column), (isolation.Level.ToString(), isolation.Column));
-        Assert.Equal(level is "Parent" or "Platform" || sql.Contains("levee_partition_read", StringComparison.Ordinal), isolation.OnlyPlatformWrites);
+        Assert.Equal(level is "Parent" or "Platform" || sql.Contains("create policy levee_partition_read", StringComparison.Ordinal), isolation.OnlyPlatformWrites);
     }
 
+    /// <summary>
+    /// What an installer before 0.15.0 wrote, the key cast to the column's type or compared under its collation: it reads a key
+    /// spelled another way as the same, so it's no isolation a delivery is bound to, and the proof says what moves it.
+    /// </summary>
     [Theory]
-    [InlineData("text", false)]
-    [InlineData("uuid", false)]
-    [InlineData("uuid", true)]
-    public async Task A_uuid_compared_as_its_text_is_told_apart_from_the_scope_cast_to_a_uuid(string type, bool exact)
+    [InlineData("text", "tenant = nullif(public.levee_scope(), '')::text")]
+    [InlineData("uuid", "tenant = nullif(public.levee_scope(), '')::uuid")]
+    [InlineData("uuid", "tenant::text = nullif(public.levee_scope(), '')")]
+    [InlineData("integer", "tenant = nullif(split_part(public.levee_scope(), ':', 1), '')::integer")]
+    public async Task A_key_compared_as_an_installer_before_0_15_0_wrote_it_is_no_isolation(string type, string owns)
     {
         var (isolation, problem) = await ProveAsync("lines",
-            $"create table lines (id uuid primary key, tenant {type} not null);\n{(exact ? LeveeSchema.ExactIsolation("lines", "tenant", type) : LeveeSchema.Isolation("lines", "tenant", type))}");
+            $"create table lines (id uuid primary key, tenant {type} not null);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
+            + $"drop policy levee_scope on lines;\ncreate policy levee_scope on lines using (public.levee_platform() or {owns}) with check (public.levee_platform() or {owns});");
 
-        Assert.True(isolation is not null, problem);
-        Assert.Equal((RootLevel.Scope, exact), (isolation.Level, isolation.Exact));
+        Assert.Null(isolation);
+        Assert.Contains("is moved by UpgradeLeveeSchema", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>Refused with the migration that moves it, an earlier installer's policy dropped first, since Postgres alters no column a policy reads.</summary>
+    [Theory]
+    [InlineData("numeric", "bigint")]
+    [InlineData("timestamptz", "text")]
+    [InlineData("citext", "text")]
+    public async Task A_key_column_whose_text_isnt_one_spelling_of_each_value_is_refused(string type, string to)
+    {
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => ProveAsync("lines",
+            $"{(type == "citext" ? "create extension if not exists citext;\n" : "")}create table lines (id uuid primary key, tenant {type} not null);\n"
+            + $"create policy levee_scope on lines using (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::{type})"
+            + $" with check (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::{type});\n{LeveeSchema.Isolation("lines", "tenant")}"));
+
+        Assert.Contains("which holds no key in one spelling", refused.MessageText, StringComparison.Ordinal);
+        Assert.Contains("drop Levee's policy on it where an earlier release installed one", refused.Hint, StringComparison.Ordinal);
+        Assert.Contains($"alter table lines alter column tenant type {to} using tenant::{to}", refused.Hint, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,7 +134,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         },
         {
             // A partition's compared as text: no installer writes it.
-            $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.ExactIsolation("lines", "tenant", "uuid")}\n"
+            $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
             + "drop policy levee_scope on lines;\ncreate policy levee_scope on lines "
             + "using (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), '')) "
             + "with check (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), ''));",

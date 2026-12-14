@@ -30,22 +30,69 @@ internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, 
         Private();
         var ct = HttpContext.RequestAborted;
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
-            && await accounts.GuestAsync(HttpContext, ct) is null && someone.Id != Key?.Split('.')[0])
+        BrowserGuest.Live? outgoing = null;
+        // The link's own guest too: its new cookie is a new session, and the one it replaces ends with it.
+        if (cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone)
         {
-            Error = "Someone's signed in on this browser. Sign out first, then open the link again.";
-            return Page();
+            switch (await accounts.GuestAsync(HttpContext, ct))
+            {
+                // Its guest's promotion unresolved, the browser stays that guest's: refused, it's the guest's again.
+                case BrowserGuest.Pending:
+                    return Unkept();
+                case BrowserGuest.Live live:
+                    outgoing = live;
+                    break;
+                case BrowserGuest.None when someone.Id != Key?.Split('.')[0]:
+                    Error = "Someone's signed in on this browser. Sign out first, then open the link again.";
+                    return Page();
+            }
         }
         // Read before the link is used, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
-        var guest = Key?.Split('.')[0] is { Length: > 0 } subject ? await users.FindByIdAsync(subject) : null;
-        if (guest is null || Key is null || await returns.RedeemAsync(Key, ct) is not var (_, client, returnUrl)
-            || await GuestWeb.Async(applications, client, returnUrl, ct) is not { } back)
+        if (Key is null || await returns.OpenAsync(Key, ct) is not { } link || await GuestWeb.Async(applications, link.Client, link.ReturnUrl, ct) is not { } back
+            || await users.FindByIdAsync(link.Guest) is not { } guest)
         {
-            Error = "That link doesn't open anything any more.";
-            return Page();
+            return Unopened();
         }
-        await accounts.GuestCookieAsync(HttpContext, guest, methods.GuestLifetime);
+        var ready = await accounts.ReadyGuestCookieAsync(guest, methods.GuestLifetime);
+        // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
+        // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
+        var (turn, pending) = outgoing is null ? (null, false) : await accounts.HoldAsync(outgoing, ct);
+        await using (turn)
+        {
+            if (pending)
+            {
+                return Unkept();
+            }
+            // The link used and the outgoing guest's session ended together: one failing leaves the link for another try.
+            await using var both = turn is null ? null : await turn.Connection.BeginTransactionAsync(ct);
+            if (!await returns.UseAsync(link, turn, ct))
+            {
+                return Unopened();
+            }
+            // Ended before it's replaced: a sign-in still carrying it decides nothing once the browser holds another.
+            if (outgoing?.Session is { } replaced)
+            {
+                await turn!.EndSessionAsync(replaced, ready.Session, ct);
+            }
+            if (both is not null)
+            {
+                await both.CommitAsync(ct);
+            }
+            await ready.WriteAsync(HttpContext);
+        }
         return Redirect(back);
+    }
+
+    private PageResult Unopened()
+    {
+        Error = "That link doesn't open anything any more.";
+        return Page();
+    }
+
+    private PageResult Unkept()
+    {
+        Error = "What you made here couldn't be kept just now. Open the link again in a moment.";
+        return Page();
     }
 
     private void Private()

@@ -113,21 +113,27 @@ runtime role's grants (and, with jobs, the jobs role's). The tool prints each, f
 ```sh
 dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made or held to what the grants accept: LeveeSchema.Roles
 dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
-dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
+dotnet levee db isolate notes Tenant                # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
 dotnet levee db isolate plans Tenant --partition --read-only   # read by the partition, written by the platform alone: EnableScopePartitionReadOnly
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
-dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
+dotnet levee db isolate org_members OrganizationId --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
 dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
 ```
 
 - **Names.** A table and column are named as the model maps them, case kept, and Levee quotes each: EF's defaults are
-  `EnableScopeIsolation("Invoices", "TenantId", "uuid")`. A name of anything but letters, digits and underscores is
-  refused. A scope column of another type than `text` names it (`"uuid"`), so a key that isn't one is refused by Postgres
-  as `store.invalid_value`.
+  `EnableScopeIsolation("Invoices", "TenantId")`. A name of anything but letters, digits and underscores is refused.
+- **A key compared exactly.** Every isolation (one scope's, a partition's, a partition's read-only rows, a parent's)
+  compares the key with the owner column's own text, byte for byte: a key is a string, and cast to the column's type or
+  compared under its collation, two spellings of one value (`01` and `1`, a uuid upper case or in braces, text a
+  case-insensitive collation takes as one) would reach the same rows. So a uuid's key is the Guid as `ToString()` spells
+  it, an integer's has no leading zeros or plus sign, and text is matched as it's stored; any other spelling reads and writes
+  nothing. The column is a key's type, text or varchar, a uuid, or a smallint, integer or bigint, whose text is one
+  spelling of each value; the installer refuses another (a timestamp, a numeric, citext), and takes no type: the third
+  argument is `schema`, named, which LEVEE189 holds. Founding a partition judges its rows by the same key.
 - **A schema of Levee's own.** `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other
   than `public` (Oxbow's tables stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is.
   For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass
@@ -147,7 +153,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
   "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
   statement, so moving a project is an update of its row. A parent's own tables (its members, its vendor connections)
-  are under `EnableScopeParentIsolation(table, "OrganizationId", "uuid")`: every partition of that parent reads them, in
+  are under `EnableScopeParentIsolation(table, "OrganizationId")`: every partition of that parent reads them, in
   each of its subscopes, no other partition does, and only a platform operation writes them, as a shared table is
   written. A query with no filter of its own reads the right organization's rows: the policy is the filter. Each
   transaction's parent is pinned as its unit of work opens, so its admission and its handler read one parent's rows even
@@ -176,14 +182,35 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   records. So the app's first migration applies over a database `dotnet levee dev` made Levee's schema in before it had
   one, and a Tool runs `LeveeJobsSchema.Create` every deploy. Over an installation from an earlier release, `Create` does
   what `Upgrade` does; it never refuses one.
+- **As a script.** A deploy that applies SQL rather than running the migrations prints them with
+  `dotnet ef migrations script --idempotent`, which runs each migration's SQL inside PL/pgSQL, guarded by the history.
+  Everything Levee writes into a migration runs there too, so the script applies over a fresh database or an earlier
+  deploy's, and again.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
-  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
+  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The app's credential leads, which
+  the upgrade leaves as the owner wrote them, are written after it from the app's one declaration: by the Tool, or, where
+  the app's migrations write them instead, a migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`
+  ([its prefix](sign-in.md#your-credentials-prefix)); a client or a key made under a lead the database doesn't list
+  (0.14.0's `lvs_` and `lvk_`, after its upgrade) starts no Host until that write keeps it. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
   installation from before 0.10.0 is upgraded, a Host that registers a billed vendor action doesn't start, its
   message naming this fix, and a read of `IBilledSends` fails. Until one from before 0.0.1-alpha.6.6 is upgraded (with `LeveeJobsSchema.Upgrade` too where it
   has jobs) and the grants run again after it, neither does a Host whose catalog reads at a parent's level, nor one whose jobs' operations
   declare a discard ([Jobs & processes](jobs.md#a-job-that-ends-unfinished)); and a caller held to a parent is refused at
   its first operation.
+- **Upgrading to keys compared exactly (0.15.0).** The upgrade moves each isolation policy an earlier installer of
+  Levee's wrote on the app's tables to the key compared exactly, maps each partition's parent again where the mapping
+  kept another spelling than the table naming it, and moves every kept read on where anything changed. It moves a policy
+  only where everything about it is what the installer wrote, an integer's key cast to any of the integers included; a
+  policy under Levee's name written by hand, or changed since, is left as it is, and the Host's start names it: the
+  installer again in a migration takes its place (each one drops Levee's own policies on the table first). One keyed by a
+  column of no key's type is left too, and named with the migration that moves the column: its policy dropped (Postgres
+  alters no column a policy reads), the column altered to a key's type that keeps each owner one value in one spelling
+  (`bigint` where every value is a whole number in its range, `text` in one spelling per owner otherwise; a parent's with
+  the parent mapping's column, then `EnableScopeParents` again), then the installer. Until the owner upgrades, a Host doesn't start, and one reaching a policy
+  that compares its key through a cast or its column's collation, or a partition's or parent's write policy without its
+  read, doesn't either. The old release's processes are stopped before the upgrade runs
+  ([From 0.14 to 0.15](deploying.md#from-014-to-015)).
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
@@ -236,6 +263,10 @@ An app that signs people in with Levee.Identity names sign-in's role among them 
 and after Levee's grants sets up the store: its tables, migrated as the Levee release ships them, and that role's grants,
 the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write)).
 
+`Levee.Testing` runs the same setup for an app's own tests ([Testing](testing.md)).
+
+### A tenant the platform seeds
+
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
 `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
 so a rerun never demotes anyone. As a verb of the Tool's, `dotnet levee dev tool -- first-member acme ada` in development,
@@ -254,7 +285,7 @@ if (args is ["first-member", var tenant, var member])
     {
         await using var held = new NpgsqlCommand("""
             select (select count(*) from public.levee_membership where partition = $1) > 1
-              or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+              or exists (select 1 from public.levee_scope_parent where partition = $1)
             """, connection, seed) { Parameters = { new() { Value = tenant } } };
         if ((bool)(await held.ExecuteScalarAsync(ct))!)
         {
@@ -271,15 +302,27 @@ A person founds a tenant of their own with a founding write
 way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, role, ct)`, its owner among them: a member
 already there keeps their role, and every kept read is dropped as it commits.
 
-`Levee.Testing` runs the same setup for an app's own tests ([Testing](testing.md)).
+**Held:** `LeveeOwner` anywhere but a Tool fails the build
+([LEVEE018](rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work)); a grant takes the partition's
+turn as an operation's change does, keeps a membership already there, and refuses a scope key in a partition's place;
+the runtime role reaches memberships only through Levee's functions, each held to its own partition
+([the runtime role](#the-runtime-role)). Nothing of Levee's refuses a seed into a tenant with members: the docs' verb
+throws for one. **You decide:** which tenants the platform seeds, the verb and its arguments, and the top role it grants.
 
 ### Read by a partition, written by the platform
 
 A table under `EnableScopePartitionReadOnly(table, column)` (`db isolate <table> <column> --partition --read-only`) holds
 what the platform decides for a partition: every subscope of the partition its column names reads its rows, no other
-partition reads them, and only a platform operation (`Platform = true`) writes them. A partition's own write operation
-that writes one is answered as Postgres answers it, with no refusal of Levee's own (a read's write is refused
-`effects.undeclared`, as any is):
+partition reads them, and only a platform operation (`Platform = true`) writes them:
+
+<!-- snippet: partition-read-only-migration -->
+```csharp
+migrationBuilder.EnableScopePartitionReadOnly("plans", "Tenant"); // each partition reads its plan; only the platform sets it
+```
+<!-- end-snippet -->
+
+A partition's own write operation that writes one is answered as Postgres answers it, with no refusal of Levee's own (a
+read's write is refused `effects.undeclared`, as any is):
 
 - **An insert** is refused `scope.violation`, as a row inserted outside the scope is.
 - **An update or delete EF tracked** (the row loaded, changed or removed, then saved) finds no row it may write, so it's
@@ -289,6 +332,38 @@ that writes one is answered as Postgres answers it, with no refusal of Levee's o
 
 So a partition's change to what it reads is a platform operation of the app's, which the access policy grants to whoever
 may make it ([why the answers stay Postgres's](decisions/a-read-only-partitions-write-answered-as-it-is.md)).
+
+**Held:** Postgres's policy, whatever code writes: no other partition reads a row, and no write but a platform
+operation's lands. The policy compares the key exactly, and the Host doesn't start on one an earlier release installed
+until the owner upgrades ([Keys inexact](reference/startup-checks.md#keys-inexact)); a schema given by place, as a column
+type was before 0.15.0, fails the build ([LEVEE189](rules.md#levee189-an-isolations-schema-is-named)). Nothing refuses a
+handler checking the partition instead: only the policy holds it. **You decide:** which tables the platform decides for a
+partition, the column naming it, and who may send the platform operation that writes one.
+
+### A parent's rows, read by its partitions
+
+Where partitions belong to something above them ([a parent above the partition](#setup-as-the-owner)), the table naming
+each partition's parent takes a policy only the platform writes, then `EnableScopeParents`, and each of the parent's own
+tables is read by every partition under it. An operation's scope stays its partition's: the policy reads the parent the
+unit of work pinned, never a key naming both, nor a handler's filter.
+
+<!-- snippet: scope-parents-migration -->
+```csharp
+// The projects' table names each project's organization, under a policy only the platform writes; then each of an
+// organization's own tables is read by every project under it.
+migrationBuilder.EnableScopePartitionReadOnly("projects", "Id");
+migrationBuilder.EnableScopeParents("projects", "Id", "OrganizationId");
+migrationBuilder.EnableScopeParentIsolation("organization_members", "OrganizationId");
+```
+<!-- end-snippet -->
+
+**Held:** the table naming the parents held otherwise than Levee holds it, and a table the role reaches with no policy,
+stop the Host ([Parents unheld](reference/startup-checks.md#parents-unheld),
+[Unprotected](reference/startup-checks.md#unprotected)), and so does a parent's policy from before 0.15.0, until the owner
+upgrades ([Keys inexact](reference/startup-checks.md#keys-inexact)); Postgres's policies hold a parent's rows to its
+partitions' reads and the platform's writes, and the runtime role learns no parent but its own
+([the runtime role](#the-runtime-role)). **You decide:** what a parent is, the table naming each partition's and its
+columns, which tables are a parent's, and the platform operation that moves a partition.
 
 ### The Tool, whole
 
@@ -337,7 +412,7 @@ secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
 
 `OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
 the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
-given (`first-member`, [above](#setup-as-the-owner); `first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
+given (`first-member`, [above](#a-tenant-the-platform-seeds); `first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
 [Security](security.md#switching-routing-to-claims); `adopt-clients`,
 [Sign-in](sign-in.md#adopting-an-existing-installation)). Whole, with the access words its back office is registered for:
 
@@ -444,7 +519,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
         {
             await using var held = new NpgsqlCommand("""
                 select (select count(*) from public.levee_membership where partition = $1) > 1
-                  or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+                  or exists (select 1 from public.levee_scope_parent where partition = $1)
                 """, connection, seed) { Parameters = { new() { Value = tenant } } };
             if ((bool)(await held.ExecuteScalarAsync(ct))!)
             {
@@ -548,7 +623,7 @@ database up one way:
   wrote is refused rather than opened, with `--reset-database` as the fix. Its data is at `PGDATA`, the volume's mount,
   for an image of any version; a Postgres 18 image also mounts an empty volume of its own at `/var/lib/postgresql`, which
   dev removes with the container (one removed by hand without `--volumes` leaves it, unmarked: `docker inspect` the
-  container first to find it). The app's Test projects read the same property, so `LeveePostgres` runs it too
+  container first to find it). The app's pipeline and browser test projects read the same property, so `LeveePostgres` runs it too
   ([testing](testing.md#your-choice)).
 - **Whose it is.** The container and its volume carry labels: dev's, the app's, the checkout's path and this machine's
   (an id made once per user). One of their name without this checkout's labels is refused, never used or removed.
@@ -561,7 +636,8 @@ database up one way:
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`Postgres__Logins__owner__Username` and `__Password` set, with the server's) or, without one, by `dotnet ef database update` with the owner's connection, only those
-  not yet applied; then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
+  not yet applied; the app's credential leads written ([its prefix](sign-in.md#your-credentials-prefix)), where neither its migrations
+  nor its Tool write them, from its composition's one declaration (a migration's is never read); then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
 - **The roles are the ones the Hosts name.** Dev reads each Host's `Postgres:Logins:app:Username` and
@@ -631,7 +707,17 @@ Postgres__Logins__jobs__Username=billing_jobs
 Postgres__Logins__jobs__Password=...
 ```
 
-The Host's are in [You write](#you-write); a Tool's is the owner's, from its own host:
+A Host's, where the app composes, are the runtime role's ([You write](#you-write)) and, with jobs, the jobs role's:
+
+<!-- snippet: postgres-registration -->
+```csharp
+// The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
+services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+```
+<!-- end-snippet -->
+
+A Tool's is the owner's, from its own host:
 
 <!-- snippet: tool-owner -->
 ```csharp
@@ -676,6 +762,14 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
 - **Tests** connect as production does: `LeveePostgres` serves verified TLS from a CA of its own, and
   `LeveePostgres.Settings` are the settings above for each of its logins ([Testing](testing.md)).
 
+**Held:** a data source from a connection string fails the build
+([LEVEE040](rules.md#levee040-the-database-is-reached-through-leveedatasource)); a login's settings unset, and outside
+Development a data source that isn't VerifyFull with a root it can read, a server the root doesn't sign, or
+`VerifiedElsewhere` with no reason, stop a Host as it starts ([startup checks](reference/startup-checks.md#postgres-tls)),
+as do two data sources of one login with a ceiling ([A login's connections](#a-logins-connections)); a Tool's is refused
+as it's made. **You decide:** each login's names, secrets and ceiling, where the server's CA is
+(`Postgres:RootCertificate`), and what verifies the server where TLS doesn't (`VerifiedElsewhere`, with why).
+
 ## A login's connections
 
 Npgsql keeps a pool per data source, of up to 100 connections, and Levee makes two for a login (the operations', and the
@@ -712,6 +806,10 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
   then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.
+- **A signal listener of its own** (`AddLeveePostgres<TContext>(listen: ...)`, [behind a pooler](deploying.md#behind-a-pooler)):
+  a login of its own in the settings (`Postgres:Logins:listen`, the app's role), held to its own ceiling. Made for the
+  app's login again, it's a second data source of the login, refused at start as any is. Its pool is two at least: the
+  LISTEN holds one for as long as the Host runs, and readiness probes it with another.
 - **Outside it:** a drain given `o.ConnectionString`, and a context given a connection string, whose connection beside
   an operation is a clone; a Tool's data sources, which no start holds, and a second Host built in the same process
   (a test's). Postgres's own `max_connections`, and a role's `connection limit`, are the server's across every process.
@@ -823,11 +921,20 @@ migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held,
 `EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
 migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
 policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
-migration), and cached reads move on. A string column is compared whole, as text, whatever its length; a Guid's as its
-own text, so its scope's key is the Guid as `ToString()` spells it, and another spelling (upper case, braces) reads and
-writes none of its rows. A migration written by hand has no Designer, and is told to name each table whose scope is a
-string instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
+migration), and cached reads move on. Its key is compared exactly, as every isolation's is: a string column whole,
+whatever its length, and a Guid's as its own text, so its scope's key is the Guid as `ToString()` spells it. A migration
+written by hand has no Designer, and is told to name each table instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
 column; a child table of a declaring root declares its scope too, so its policy is its root's.
+
+**Held:** the module's model declared in its Adapters, internal to them
+([LEVEE185](rules.md#levee185-a-modules-model-is-its-adapters-to-declare)), mapped by the app's context and by the unit
+of work the app composes ([LEVEE186](rules.md#levee186-a-modules-model-is-mapped-by-the-apps-context)), its Adapters
+named by nothing of the app's ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); a declaring table not
+under exactly the policy it declares, or a context that isn't scoped, stops the Host
+([startup checks](reference/startup-checks.md#postgres)); a scope property that isn't a string or a Guid, and
+`EnableDeclaredIsolation` in a migration with no Designer, are thrown
+([run-time checks](reference/run-time-checks.md#postgres)). **You decide:** the module's tables and their names, each
+one's scope property, and its repositories.
 
 ## The runtime role
 
@@ -1026,10 +1133,35 @@ moves its root's version, and a set-based one is refused as it's compiled ([bypa
 settings those triggers read (`levee.aggregate`, `levee.expected`, `levee.saving`), like the scope's, are local to the
 transaction: a guard against a mistake, not a boundary, since the app's own SQL could set them.
 
-History, `IAggregateHistory.OfAsync(id, ct)`, is read from the audit in the operation's own transaction, so row-level
-security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one `uuid`,
+### History
+
+Who changed a root, and when, is the audit every write records, read by `IAggregateHistory.OfAsync(id, ct)` in a handler,
+with no history table of the app's:
+
+<!-- snippet: aggregate-history -->
+```csharp
+internal sealed class TeamHistoryHandler(IAggregateHistory history) : IOperationHandler<TeamHistory, IReadOnlyList<TeamChange>>
+{
+    public async Task<Result<IReadOnlyList<TeamChange>>> HandleAsync(TeamHistory operation, OperationContext context, CancellationToken ct)
+    {
+        // The audit every write records, read in this operation's transaction: another tenant's team has no history here.
+        var changes = await history.OfAsync(new TeamId(operation.Team), ct);
+        return Result<IReadOnlyList<TeamChange>>.Success([.. changes.Select(c => new TeamChange(c.At, c.Subject, c.Operation))]);
+    }
+}
+```
+<!-- end-snippet -->
+
+It's read in the operation's own transaction, so row-level security holds it to the operation's scope
+([history](aggregates.md#history) has what each child's change keeps). It's kept for a root keyed by one `uuid`,
 `smallint`, `integer` or `bigint` column, copied into the append-only audit (so a surrogate, never a person's data),
 under the stored schema and table: a migration renaming a root's table leaves its history under the old name.
+
+**Held:** a Domain type taking it fails the build
+([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)); a read by an id that keys no root, or several,
+or a root whose key the audit doesn't name, is thrown ([run-time checks](reference/run-time-checks.md#aggregates)); the
+runtime role adds a record only through `levee_audit_write`, and changes, removes or backdates none
+([the runtime role](#the-runtime-role)). **You decide:** which roots' history the app answers, and who may read it.
 
 ## Outside an operation
 
@@ -1103,6 +1235,8 @@ interceptor registered after Levee's; and a retrying execution strategy (`Enable
 transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
 retries.
 
+### A library's own store
+
 One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data,
 used by the library outside every operation. Sign-in's are two, Levee.Identity's own ([Sign-in](sign-in.md)); a library
 of the app's own is held the same way. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
@@ -1136,6 +1270,12 @@ registered any other way (keyed, behind an interface, through a factory), connec
 or mapping an entity of the app's. The build
 refuses the app's own code holding it (LEVEE018), so only the library's registration names it; what the app needs of
 identity comes through an operation or a port.
+
+**Held:** the app's code holding the store fails the build
+([LEVEE018](rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work)); a context not marked, one
+registered otherwise or twice, one mapping an entity that isn't its library's, and one connecting as the app's role stop
+the Host ([startup checks](reference/startup-checks.md#postgres)). Nothing of Levee's checks the store role's grants:
+the owner's do. **You decide:** the library it serves, its schema, and the store's role, granted that schema alone.
 
 ## A feed
 
@@ -1248,19 +1388,29 @@ row that moves through states is a feed of its own changes (a row inserted per c
 `AfterAsync` refuses a query that isn't the entity's set with only `Where` on it (`AsNoTracking` and `TagWith` aside):
 a join or `SelectMany` can repeat a row, a projection loses its key, and an order or a `Take` is the feed's.
 
+**Held:** a feed's table without its triggers stops the Host ([Feed unheld](reference/startup-checks.md#feed-unheld)); a
+page of an entity that isn't a feed, of a query that isn't its set filtered, or past another feed's cursor, an entity not
+keyed by one column, and a cursor at now asked of a standby are thrown
+([run-time checks](reference/run-time-checks.md#postgres)); Postgres sets each insert's transaction and refuses a change
+to it or the key. Nothing refuses `where id > last` on a table that isn't a feed. **You decide:** which tables are feeds,
+each read's filter and page size, and when a reader that's told `Pending` asks again.
+
 ## What holds it
 
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
   Tool, and no separate context held (LEVEE018); no data source from a connection string, only `LeveeDataSource.Create`
   (LEVEE040); a module's model declared in its Adapters, internal to them (LEVEE185), mapped by the app's context and by
-  the unit of work the app composes (LEVEE186), its Adapters named by nothing of the app's (LEVEE002). [The rules](rules.md)
-  have each one's why and shape.
-- **The Host's start:** outside Development, every data source over verified TLS
-  ([TLS to Postgres](#tls-to-postgres)); one data source of each login with a ceiling ([A login's connections](#a-logins-connections)); the contexts registered and how each is configured, and the role and every
-  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them, and
-  each table a mapping declares one scope's held to that policy alone; an
-  aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
+  the unit of work the app composes (LEVEE186), its Adapters named by nothing of the app's (LEVEE002); an isolation's
+  schema given by name, never in the place a column's type had (LEVEE189). [The rules](rules.md) have each one's why and
+  shape.
+- **The Host's start:** outside Development, every data source over verified TLS ([TLS to Postgres](#tls-to-postgres));
+  one data source of each login with a ceiling ([A login's connections](#a-logins-connections)); the contexts registered
+  and how each is configured, and the role and every table and view it reaches
+  ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them, every isolation of Levee's
+  comparing its key exactly (one from before 0.15.0, or a schema not upgraded, refused until the owner upgrades:
+  [Keys inexact](reference/startup-checks.md#keys-inexact)), and each table a mapping declares one scope's held to that
+  policy alone; an aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
 - **At run time:** a command outside an operation, a name Levee can't write into SQL, a page of a query that isn't a
   feed's set filtered ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first
   operation on it.

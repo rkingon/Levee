@@ -7,7 +7,6 @@ using Npgsql;
 namespace Examples.Tests.Notes;
 
 /// <summary>The record a restore sends through Composition commits on its own, whatever the restore comes to.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class RestoreNotesTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

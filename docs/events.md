@@ -10,6 +10,10 @@ nothing downstream (funnels, destinations, identity, consent).
 
 ## You write
 
+Where every operation's events go, and the facts no operation says.
+
+### Product analytics
+
 Nothing to track for what an operation does: every operation the dispatcher runs is already its event, under its catalog
 name, with its caller's subject and kind, its scope and how it ended. What you write is where they go: the drains, on
 Oxbow's builder, where the app composes, each from where it starts, with a filter of its own. The company's own staff
@@ -73,6 +77,34 @@ internal static class EventStorage
 ```
 <!-- end-snippet -->
 
+An operation's events go by its catalog name, or the name `[ProductEvent("...")]` gives them; a poll or a history read
+that would drown the rest is left out. An internal read (`Internal = true`) is no event unless it's marked
+`[ProductEvent]`: the platform sends it itself (a credential checked before there's a caller, a lookup made on every
+request), so it's no step of anyone's, and every request would add one. An internal write is an event as any write is.
+
+<!-- snippet: event-ignored -->
+```csharp
+// Polled while a screen stays open: no product event, observed or committed.
+[ProductEvent(Ignore = true)]
+[Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
+public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+[Product events](reference/product-events.md) lists every field a drain is sent.
+
+**Held:** a drain with no connection to the database (or two), two of one name, one scheduled under a second or reading
+batches under one, and a filter naming what's never an event stop the Host as it starts
+([startup checks](reference/startup-checks.md#product-events)); a caller's kind compared as text fails the build
+([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)); a committed event is read from the audit its
+write's transaction wrote, by a drain's role of its own. **You decide:** each drain (`IEventDrain`), where it starts, its
+filter, how often and how much it's sent, and which operations are renamed or left out (`[ProductEvent]`).
+
+### A fact no operation says
+
 `context.Track` is only for what no operation says (a trial converted, a quota crossed): a record in Contracts, its
 members marked as an input's are, tracked from the handler. Never an event that restates its operation (`NoteCreated`
 tracked beside `notes.create`), which every drain already has, and never a drain filtered to declared events alone
@@ -109,24 +141,11 @@ internal sealed class ImportNotesHandler(INotes notes) : IOperationHandler<Impor
 ```
 <!-- end-snippet -->
 
-An operation's events go by its catalog name, or the name `[ProductEvent("...")]` gives them; a poll or a history read
-that would drown the rest is left out. An internal read (`Internal = true`) is no event unless it's marked
-`[ProductEvent]`: the platform sends it itself (a credential checked before there's a caller, a lookup made on every
-request), so it's no step of anyone's, and every request would add one. An internal write is an event as any write is.
-
-<!-- snippet: event-ignored -->
-```csharp
-// Polled while a screen stays open: no product event, observed or committed.
-[ProductEvent(Ignore = true)]
-[Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
-public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-```
-<!-- end-snippet -->
-
-[Product events](reference/product-events.md) lists every field a drain is sent.
+**Held:** what's tracked is a declared `[ProductEvent]` record, never a name, an anonymous type or an operation
+([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)), and anything else tracked is thrown
+([run-time checks](reference/run-time-checks.md#product-events)); a write's event commits with its audit record, and
+`dotnet levee diff` holds its name and members. Nothing refuses one that restates its operation, or a first.
+**You decide:** the record, its name and members, and the handler that tracks it.
 
 ## Two sources
 
@@ -244,6 +263,13 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A number's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else: held at each number it counts, a member's, a list's items (`amounts[]`), and every place a value object's type is carried. Where it's said (the member, or its value object's type) is no change. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
 
+**Held:** a declared event is a public sealed record in Contracts, in the contract language
+([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)); a `[Unit]` that names nothing, is on what
+isn't a number, or disagrees with its value object's fails the build
+([LEVEE104](rules.md#levee104-operations-are-declared-whole)); `dotnet levee diff` holds each change the table calls
+breaking. **You decide:** the events' names, the vocabulary of units, and where each is said: the member, or the value
+object's type.
+
 ## The cursor
 
 Each record written from alpha.5 carries the transaction that wrote it (`txid`). A drain reads in passes, in `(txid, id)`
@@ -295,7 +321,31 @@ worker of its own costs no coverage. The committed side is drained by whichever 
 
 Each drain has its own cursor row, buffer, filter, losses and job: one that's slow, failing or blocked holds back no
 other's committed or observed events, and replays or backfills on its own. A drain's committed and observed batches are
-delivered independently, so it may be called for both at once.
+delivered independently, so it may be called for both at once. A second drain is another registration, its own name,
+start and filter: here, a receiver that acts on what it's sent, so only what commits from now, of notes written and
+imported:
+
+<!-- snippet: event-drain-workflows -->
+```csharp
+// Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
+// set, so a developer's machine drains to JSON Lines alone.
+if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
+{
+    oxbow.AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), o =>
+    {
+        o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+        o.Filter.Committed().On<CreateNote>().On<NotesImported>();
+    });
+    oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
+}
+```
+<!-- end-snippet -->
+
+**Held:** two drains of one name, and a filter naming what's never an event, stop the Host as it starts
+([startup checks](reference/startup-checks.md#product-events)); a filter selects by type, never a name
+([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)), and a record it can't place is recorded
+rejected, never left out unseen ([run-time checks](reference/run-time-checks.md#product-events)). **You decide:** each
+drain's name, where it starts and what its filter takes.
 
 ### Filters
 

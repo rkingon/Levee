@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeRole>PipelineTest</LeveeRole>
     <!-- Levee's own suite, using the Sample as its fixture: the Sample's outcomes are its own tests' to assert. -->
     <LeveeSecondaryTests>true</LeveeSecondaryTests>
     <!-- As an app on pgvector names it for dotnet levee dev: a fixture that names no image runs this one. -->
@@ -16,6 +17,7 @@
     <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Pgvector.EntityFrameworkCore" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
