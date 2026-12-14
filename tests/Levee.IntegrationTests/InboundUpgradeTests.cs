@@ -419,6 +419,151 @@ public sealed class InboundUpgradeTests
         Assert.Equal("1", await installed.OwnerAsync("select count(*)::text from levee_inbound where event_key = 'evt_old'"));
         Assert.Equal("false", await installed.OwnerAsync($"select has_function_privilege('app', '{accept}', 'execute')::text"));
     }
+
+    /// <summary>
+    /// A delivery whose write committed before the owner's module step, as a Host still running 0.16.0 through the deploy
+    /// commits one, its attempt failing after: retried once the module has taken over the inbox, it's answered what the write
+    /// committed, writing nothing twice.
+    /// </summary>
+    [Fact]
+    public async Task A_deliverys_write_committed_before_the_module_step_isnt_written_again_by_its_retry()
+    {
+        await using var installed = await Installed.StartAsync();
+        var keys = Directory.CreateTempSubdirectory("levee-inbound-module-keys");
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(24);
+        WebApplication Build(IRetryPolicy retries)
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Configuration["Sample:BannedWords"] = "none";
+            builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(installed.App));
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveePostgres<SampleDbContext>();
+            builder.Services.AddDataProtection().PersistKeysToFileSystem(keys).SetApplicationName("levee-inbound-module-tests");
+            builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(installed.Jobs), o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
+                .AddLeveeJobs().AddArgsEncryption(_ => { });
+            builder.Services.AddSingleton(retries);
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddLeveeInbound<NoteSource, InboundNote>("notes", o => o.Connect = (_, connection, _) =>
+                ValueTask.FromResult<InboundConnection?>(new InboundConnection(new Member($"{connection}@acme", "acme"), InboundBinding.InScope(connection, "acme"),
+                    new InboundMaterial(key))));
+            var web = builder.Build();
+            web.MapLeveeWebhook<NoteSource>("/webhooks/notes/{connection}");
+            return web;
+        }
+        async Task<string> UntilAsync(string sql, string expected)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            var found = "";
+            while (found != expected && DateTime.UtcNow < deadline)
+            {
+                found = await installed.OwnerAsync(sql);
+                await Task.Delay(100, Ct);
+            }
+            return found;
+        }
+
+        try
+        {
+            var note = Guid.CreateVersion7();
+            await installed.OwnerAsync(Deployed());
+            await using (var web = Build(new RetryLater()))
+            {
+                await web.StartAsync(Ct);
+                using var http = web.GetTestClient();
+                var body = System.Text.Json.JsonSerializer.Serialize(new InboundNote(note.ToString(), "acme", "kept", Fail: "after-write"), System.Text.Json.JsonSerializerOptions.Web);
+                Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery("/webhooks/notes/c1", key, body, "evt_written"), Ct)).StatusCode);
+                Assert.Equal("1|retryable", await UntilAsync(
+                    $"select (select count(*) from notes where id = '{note}')::text || '|' || (select j.state::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.event_key = 'evt_written')",
+                    "1|retryable"));
+                await web.StopAsync(Ct);
+            }
+            // As an installation from before 0.17.0 holds the inbox: its tables and rows, and no module recorded.
+            await installed.OwnerAsync("delete from levee_module_function where module = 'inbound'; delete from levee_module where name = 'inbound';");
+
+            await installed.OwnerAsync(Deployed());
+            await installed.OwnerAsync("update oxbow_job j set scheduled_at = clock_timestamp() from levee_inbound i where i.job_id = j.id and i.event_key = 'evt_written'");
+            await using (var web = Build(new RetrySoon()))
+            {
+                await web.StartAsync(Ct);
+                Assert.Equal("processed", await UntilAsync("select state from levee_inbound where event_key = 'evt_written'", "processed"));
+                await web.StopAsync(Ct);
+            }
+
+            Assert.Equal("1|2", await installed.OwnerAsync($"select (select count(*) from notes where id = '{note}')::text || '|' || (select attempts::text from levee_inbound where event_key = 'evt_written')"));
+            Assert.Equal(2, NoteSource.Ran[note]);
+        }
+        finally
+        {
+            keys.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A connection's poll and a socket's holder queued by 0.16.0's inbox before the owner's deploy keep their kinds and their
+    /// arguments, so the module's workers run them once it's installed: each a connection gone since, ended as such.
+    /// </summary>
+    [Fact]
+    public async Task A_poll_and_a_socket_holder_queued_before_the_module_step_are_run_by_the_modules_workers()
+    {
+        await using var installed = await Installed.StartAsync();
+        var (polled, held) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var poll = await installed.OwnerAsync($$"""
+            insert into oxbow_job (kind, args, queue, max_attempts)
+              values ('{{InboundSchema.InboundPollJobKind}}', '{"source": "note-polls", "connection": "{{polled}}", "namespace": "notes/{{polled}}@scope:acme"}', 'default', 1)
+            returning id::text
+            """);
+        var hold = await installed.OwnerAsync($$"""
+            insert into oxbow_job (kind, args, queue, max_attempts)
+              values ('{{InboundSchema.InboundSocketJobKind}}', '{"source": "note-sockets", "connection": "{{held}}", "over": null}', 'holders', 1)
+            returning id::text
+            """);
+
+        await installed.OwnerAsync(Deployed());
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(installed.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddDataProtection().SetApplicationName("levee-inbound-module-tests");
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(installed.Jobs), o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
+            o.Queues["holders"] = new QueueOptions { MaxWorkers = 1 };
+        }).AddLeveeJobs().AddArgsEncryption(_ => { });
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddLeveeInbound<NotePolls, InboundNote>("note-polls", o =>
+        {
+            o.PollFrom<Sample.Domain.Note>();
+            o.PolledBy<NotePolls>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<NoteSockets, InboundNote>("note-sockets", o =>
+        {
+            o.HoldFrom<Sample.Domain.Note>();
+            o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "holders");
+        });
+        // Bound so the Host starts; no holder reaches it, its connection gone.
+        builder.Services.AddScoped<IProjectSocket>(_ => throw new InvalidOperationException("A holder of a connection that's gone opens nothing."));
+        await using var web = builder.Build();
+        await web.StartAsync(Ct);
+        var states = "";
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (states != "completed|completed" && DateTime.UtcNow < deadline)
+        {
+            states = await installed.OwnerAsync($"select (select state::text from oxbow_job where id = {poll}) || '|' || (select state::text from oxbow_job where id = {hold})");
+            await Task.Delay(100, Ct);
+        }
+        await web.StopAsync(Ct);
+
+        Assert.Equal("completed|completed", states);
+    }
+
+    /// <summary>A failed attempt retried an hour later: past the test, so its Host stops before the retry.</summary>
+    private sealed class RetryLater : IRetryPolicy
+    {
+        public DateTimeOffset NextRetry(JobRow job) => DateTimeOffset.UtcNow.AddHours(1);
+    }
 }
 
 /// <summary>A note written once, its text saying what the delivery decided it had counted.</summary>
@@ -442,4 +587,19 @@ internal sealed class CountedNotes : IInboundSource<InboundNote>
         var created = await send.WriteAsync("note", new CreateNote(id, note.Tenant, $"{note.Text}, after {counted.Value}"), ct);
         return created.IsSuccess ? Unit.Value : created.Error;
     }
+}
+
+/// <summary>A note's connection polled: the poll of one that's gone never reaches it.</summary>
+internal sealed class NotePolls : IInboundHook<InboundNote>, IInboundPoll<InboundNote>
+{
+    public Task<Result<InboundPage<InboundNote>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        Task.FromResult(Result<InboundPage<InboundNote>>.Success(new InboundPage<InboundNote>([], poll.Cursor)));
+
+    public Task<Result<Unit>> DeliverAsync(InboundNote record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>A note's connection held open: the holder of one that's gone never reaches its socket.</summary>
+internal sealed class NoteSockets : IInboundHook<InboundNote>
+{
+    public Task<Result<Unit>> DeliverAsync(InboundNote record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
