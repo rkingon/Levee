@@ -144,7 +144,7 @@ internal static class GuestMerges
             return refused;
         }
         var (form, client) = (web.Form!, web.Client!);
-        if (await SessionAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client) is not var (subject, session))
+        if (await SignInAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client, guestsOnly: true) is not var (subject, session))
         {
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a guest's session of this web's.");
         }
@@ -156,8 +156,11 @@ internal static class GuestMerges
         };
     }
 
-    // Signed by this provider for the client, a guest's, naming its session: its lifetime unread.
-    private static async Task<(string Subject, string Session)?> SessionAsync(OpenIddictServerOptions server, string token, string issuer, string client)
+    /// <summary>
+    /// The sign-in an identity token names: signed by this provider for <paramref name="client"/>, a guest's where
+    /// <paramref name="guestsOnly"/>, its lifetime unread (the sign-in, not the token, is what ends).
+    /// </summary>
+    internal static async Task<(string Subject, string Session)?> SignInAsync(OpenIddictServerOptions server, string token, string issuer, string client, bool guestsOnly)
     {
         if (token.Length == 0)
         {
@@ -172,7 +175,7 @@ internal static class GuestMerges
             ValidateIssuerSigningKey = true,
         });
         return validated.IsValid && validated.ClaimsIdentity is { } identity
-            && identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest)
+            && (!guestsOnly || identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest))
             && identity.FindFirst(Claims.Subject)?.Value is { Length: > 0 } subject && identity.FindFirst(LeveeClaims.SessionId)?.Value is { Length: > 0 } session
                 ? (subject, session)
                 : null;
@@ -210,7 +213,7 @@ internal static class GuestMerges
     }
 
     // As OpenIddict makes it from the request: its host's case and default port normalized.
-    private static string Issuer(HttpContext http, LeveeIdentityOptions options) =>
+    internal static string Issuer(HttpContext http, LeveeIdentityOptions options) =>
         (options.Issuer ?? new Uri($"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/", UriKind.Absolute)).AbsoluteUri;
 
     /// <summary>

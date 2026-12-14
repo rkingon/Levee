@@ -67,6 +67,13 @@ public static partial class LeveeSignIn
                 + "browser. Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint "
                 + "with DisableAntiforgery().");
         }
+        // Held to its form's own proof here too: a guest given back to a browser by its antiforgery cookie is given only to its form.
+        if (http.RequestServices.GetService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>() is { } antiforgery && !await antiforgery.IsRequestValidAsync(http))
+        {
+            LogGuestKeyMissing(log);
+            return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no antiforgery token its browser's cookie holds. "
+                + "Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint with DisableAntiforgery().");
+        }
         var sessions = WebSessions.Of(http);
         var session = await sessions.LoadAsync(http);
         if (session.Status == SessionStatus.Unavailable)
@@ -81,7 +88,7 @@ public static partial class LeveeSignIn
             return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
         }
         var reserved = session.Reservation?.Credential.Id;
-        var (claimed, credential, made) = await KeyedAsync(sessions, http, key, reserved ?? WebSessions.NewId(), reserved is not null, log);
+        var (claimed, credential, made) = await KeyedAsync(sessions, http, reserved, reserved ?? WebSessions.NewId(), Rendered(key), log);
         if (made)
         {
             // The form sent again after its answer was lost: the guest it made, given back, never a second one, and this request
@@ -109,7 +116,7 @@ public static partial class LeveeSignIn
             // One the store may have kept stays claimed: the form sent again finds the guest, or the claim lapses.
             return started;
         }
-        await sessions.ReleaseKeyAsync(key, credential!);
+        await sessions.ReleaseKeyAsync(http, reserved, credential!);
         return started;
     }
 
@@ -126,12 +133,18 @@ public static partial class LeveeSignIn
         return Guid.TryParse(key, out var parsed) && parsed != Guid.Empty ? parsed.ToString() : null;
     }
 
-    private static async Task<(bool Claimed, string? Credential, bool Made)> KeyedAsync(WebSessions sessions, HttpContext http, string key, string proposed,
-        bool reservation, ILogger log)
+    /// <summary>When the form a key came with was rendered: its key's own time, as <c>GuestKey</c> and <c>HxForm</c> make one.</summary>
+    private static DateTimeOffset? Rendered(string key) =>
+        Guid.TryParse(key, out var parsed) && parsed.Version == 7
+            ? DateTimeOffset.FromUnixTimeMilliseconds(Convert.ToInt64(parsed.ToString("N")[..12], 16))
+            : null;
+
+    private static async Task<(bool Claimed, string? Credential, bool Made)> KeyedAsync(WebSessions sessions, HttpContext http, string? reservation, string proposed,
+        DateTimeOffset? rendered, ILogger log)
     {
         try
         {
-            return await sessions.ClaimKeyAsync(http, key, proposed, reservation);
+            return await sessions.ClaimKeyAsync(http, reservation, proposed, rendered);
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
@@ -480,7 +493,7 @@ internal static partial class GuestMerge
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } merged }
                 when merged.TryGetProperty("merged", out var done) && done.ValueKind == JsonValueKind.True:
                 return true;
-            case { Status: StatusCodes.Status409Conflict, Error: "guest_gone" or "guest_stranded" }:
+            case { Status: StatusCodes.Status409Conflict, Error: "guest_gone" }:
                 LogWithout(log, guest, answer.Error);
                 return true;
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:
@@ -488,9 +501,11 @@ internal static partial class GuestMerge
                 return await RefuseAsync(context, refused: true, revoke: true);
             case { Status: StatusCodes.Status409Conflict, Error: "guest_refused" }:
                 LogMergeRefused(log, guest);
+                await WebSessions.Of(http).ForgetReferenceAsync(http, transfer);
                 return await RefuseAsync(context, refused: true, revoke: true);
             case { Status: StatusCodes.Status409Conflict, Error: "guest_ended" }:
                 LogChanged(log, guest);
+                await WebSessions.Of(http).ForgetReferenceAsync(http, transfer);
                 return await RefuseAsync(context, refused: true, revoke: true);
             default:
                 LogUnmerged(log, guest, answer.Status, answer.Error);

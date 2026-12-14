@@ -95,7 +95,16 @@ internal static class WebRefreshes
                         context.Reject(Moved, "The session has refreshed past this refresh token; read it again.");
                         return;
                     }
-                    context.Transaction.SetProperty(Recorded, new RecordedAnswer(Open(services, recorded.Answered), recorded.Issued, recorded.Expires));
+                    var answer = Open(services, recorded.Answered);
+                    // Never answered again past its sign-in's end (a web's sign-out), which every token it holds is refused for.
+                    if (answer.TryGetValue("id_token", out var id) && new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CanReadToken(id)
+                        && new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(id).Claims.FirstOrDefault(c => c.Type == LeveeClaims.SessionId)?.Value is { Length: > 0 } sid
+                        && await services.GetRequiredService<SessionEnds>().EndedAsync(sid, ct))
+                    {
+                        context.Reject(Errors.InvalidGrant, "The sign-in this token carries has ended.");
+                        return;
+                    }
+                    context.Transaction.SetProperty(Recorded, new RecordedAnswer(answer, recorded.Issued, recorded.Expires));
                     context.Reject(Errors.InvalidGrant, "Answered as before.");
                     return;
                 }
