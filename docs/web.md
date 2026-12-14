@@ -1485,10 +1485,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   other's. A sign-out revokes the refresh token of the ticket it cleared, so a refresh its own request made first is the
   one revoked, and a refresh still on its way as the browser signed out revokes the token it was answered; the provider's
   own front-channel sign-out of a person (`/signout-oidc`) signs the browser out, no one from then, never sent to sign in
-  again. A session an earlier release kept whole in its cookie moves into the store at its first request, under an id its
-  sign-in fixed: its key in the app's ticket store, else its subject, its identity token's `jti` and the end its sign-in
-  stamped; one that carries none of these, and that can't be told from another sign-in, is signed in afresh rather than
-  given another session's tokens. A web over Levee.Identity keeps its sessions
+  again. A session 0.14 kept whole in its cookie is no one's: the cookie is deleted at its first request and the person
+  signs in again. A web over Levee.Identity keeps its sessions
   there, with nothing configured: each request presenting a credential reads its session from the Host's provider (one
   call, the web's client authenticated), and a provider that can't be asked refuses that request 503 `session.unavailable`,
   the credential kept, even a page that calls the platform for nothing. A web over another provider registers its own store

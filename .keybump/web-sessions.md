@@ -20,10 +20,12 @@ bump: minor
   compare-and-swap. Without one its sign-ins fail, logged at Error with the fix. There a refresh token goes to the provider
   from one replica at a time, and one whose answer may have been lost is never sent again: the session holds while its
   access token does, then ends.
-- **A browser's 0.14 session keeps signing in:** its whole cookie (`.Levee.SignIn.<app>`, and a pending merge's
-  `.Levee.GuestMerge.<app>`) moves into the store at its first request, once, and is deleted; keep a proxy's raised header
-  limit ([Deploying](docs/deploying.md#every-replica)) for a session's lifetime after the upgrade, then it's no longer
-  needed. Every replica of a web runs this release.
+- **A browser's 0.14 session isn't carried: it signs in again,** through the provider (which asks nothing where its own
+  sign-in still holds). Its whole cookie (`.Levee.SignIn.<app>`) is
+  no one's, deleted at its first request; keep a proxy's raised header limit ([Deploying](docs/deploying.md#every-replica))
+  for at least a session's lifetime after the upgrade, so that request reaches the web (a browser left open longer, its
+  0.14 cookie still sent, recovers by clearing the site's cookies once the limit is lowered). Every replica
+  of a web runs this release.
 - **A refused refresh is asked once,** where it was asked again a moment later: Levee.Identity answers a web's refresh
   token presented again for its session alike, so two replicas at once keep one session, and over another provider one
   replica at a time sends it.
@@ -39,9 +41,6 @@ bump: minor
   takes a guest's work, or signs a signed-out guest back in: the late session is retired.
 - **The provider's front-channel sign-out of a person signs the browser out** (no one from then) where it was answered as a
   session that ended, sending the next page to sign in again.
-- **A 0.14 session whose provider sends no `sid` keeps signing in:** imported under its key in the app's ticket store, else
-  its identity token's `jti`; one with neither whose renewal arrives after its original was imported (or a sign-in no claim
-  tells from another) signs in afresh.
 - **A sign-in's callback writes only over the session its challenge began from:** one that comes back to a browser
   holding another session since (another tab's sign-in, a sign-out, another guest), a person's included, writes nothing,
   its page offering to try again.

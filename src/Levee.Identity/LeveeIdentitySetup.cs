@@ -172,7 +172,7 @@ public static class LeveeIdentitySetup
     /// (<c>EmailCodes</c> for an email, <c>SmsCodes</c> for a phone number). The address's form is its method: an <c>@</c> makes it
     /// an email, otherwise it's a phone number of <c>+</c>, digits and the punctuation people write one with. Kept as sign-in keeps
     /// it, so the same person answers however it's written, and safe to run again, beside live sign-in and other Tools: it's
-    /// claimed as sign-in claims an address, and an address a guest's sign-in is confirming for itself is refused until it has.
+    /// claimed as sign-in claims an address.
     /// </summary>
     public static async Task<string> PersonAsync(NpgsqlDataSource owner, string address, CancellationToken ct)
     {
@@ -200,19 +200,24 @@ public static class LeveeIdentitySetup
             await scope.ServiceProvider.GetRequiredService<LeveeUsersDb>().Database.UseTransactionAsync(transaction, ct);
             var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
             var claim = await AddressClaim.TakeAsync(connection, transaction, users.KeyNormalizer, channel, held, ct);
-            var (holder, reserved) = await claim.StateAsync(except: null, ct);
-            if (holder is not null)
+            if (await claim.HolderAsync(except: null, ct) is { } holder)
             {
                 if (await users.FindByIdAsync(holder) is not { } found || !Accounts.HeldAs(found, channel, held))
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
                 }
+                // A guest 0.14 confirmed the address on and stopped before it was the person's: no one signs into it.
+                await using (var guest = new NpgsqlCommand(
+                    "select exists (select from identity.levee_guests where subject = $1 and (promoted_at is null or deleted_at is not null))", connection, transaction))
+                {
+                    guest.Parameters.Add(new() { Value = holder });
+                    if ((bool)(await guest.ExecuteScalarAsync(ct))!)
+                    {
+                        throw new InvalidOperationException(IdentitySetupChecks.AddressHeldByGuest.Format(holder));
+                    }
+                }
                 await transaction.CommitAsync(ct);
                 return holder;
-            }
-            if (reserved)
-            {
-                throw new InvalidOperationException(IdentitySetupChecks.AddressReserved.Format());
             }
             var person = new IdentityUser();
             person.UserName = person.Id;
@@ -339,9 +344,9 @@ internal static class IdentitySetupChecks
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. "
         + "Fix: seed the persona as the address that account holds, or a mailbox of its own, \"<your-persona>@example.test\".");
 
-    public static readonly RunTimeCheck AddressReserved = new("Security",
-        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. "
-        + "Fix: run the Tool again in a minute; the address is the guest's then, and PersonAsync answers its subject.");
+    public static readonly RunTimeCheck AddressHeldByGuest = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {0} holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. "
+        + "Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, \"<your-persona>@example.test\".");
 
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "

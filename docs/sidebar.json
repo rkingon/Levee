@@ -212,6 +212,7 @@
     },
     "reference/run-time-checks": {
       "fragments": {
+        "address-reserved": "sign-in/#a-persona-the-tool-makes",
         "sealed-key-unreachable": "connections/#where-its-opened",
         "sealed-part-missing": "connections/#where-its-opened",
         "sealed-unreadable": "connections/#where-its-opened"

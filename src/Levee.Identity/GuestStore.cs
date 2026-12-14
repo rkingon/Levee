@@ -13,7 +13,7 @@ namespace Levee.Identity;
 /// started it server-to-server (<see cref="Web"/>), if one did.
 /// </summary>
 internal sealed record GuestRow(string Subject, string? Member, string? Proof, DateTimeOffset? DecidedAt, DateTimeOffset? PromotedAt, DateTimeOffset? DeletedAt,
-    string? Keeps = null, string? Web = null)
+    string? Web = null)
 {
     /// <summary>Still a guest: not promoted, not removed.</summary>
     public bool Live => PromotedAt is null && DeletedAt is null;
@@ -180,7 +180,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         return await FoundAsync(command, ct);
     }
 
-    public const string Select = "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests where subject = $1";
+    public const string Select = "select subject, member, proof, decided_at, promoted_at, deleted_at, web_client from identity.levee_guests where subject = $1";
 
     public static async Task<GuestRow?> FoundAsync(NpgsqlCommand command, CancellationToken ct)
     {
@@ -224,21 +224,6 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
             }
             await Task.Delay(TimeSpan.FromMilliseconds(50), time, ct);
         }
-    }
-
-    /// <summary>
-    /// Whether another guest's pending promotion holds <paramref name="proof"/>: an address an earlier release's in-place
-    /// promotion will confirm, or one a merge into its holder was decided on.
-    /// </summary>
-    public async Task<bool> ReservedAsync(string proof, string? except, CancellationToken ct)
-    {
-        await using var command = identity.CreateCommand("""
-            select exists (select 1 from identity.levee_guests
-                           where proof = $1 and promoted_at is null and deleted_at is null and subject is distinct from $2)
-            """);
-        command.Parameters.Add(new() { Value = proof });
-        command.Parameters.Add(new() { Value = (object?)except ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
     /// <summary>The merge done: the guest's account merged into another's, and removed.</summary>
@@ -285,7 +270,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, GuestRow? after, int page, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
-            select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests
+            select subject, member, proof, decided_at, promoted_at, deleted_at, web_client from identity.levee_guests
             where member is not null and promoted_at is null and deleted_at is null and decided_at < $1
               and (decided_at, subject) > ($2, $3)
             order by decided_at, subject limit $4
@@ -310,8 +295,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
         reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
         reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.IsDBNull(7) ? null : reader.GetString(7));
+        reader.IsDBNull(6) ? null : reader.GetString(6));
 }
 
 /// <summary>
@@ -327,8 +311,8 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
     /// <summary>
     /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
     /// credential that proved the sign-in), while <paramref name="session"/>, the guest's session the sign-in carried it by,
-    /// holds: one ended (another guest replaced it there, or it signed out) decides nothing, answered <c>Ended</c>. Null for a
-    /// guest no session carried (an earlier release's registration flow). The first decision stands: answers the decision as it
+    /// holds: one ended (another guest replaced it there, or it signed out) decides nothing, answered <c>Ended</c>. Null where
+    /// the cookie carrying the guest names no session. The first decision stands: answers the decision as it
     /// now is, which may be an earlier one's, finished by now, and whether this call made it; null when the guest is gone, or
     /// the proof is another pending guest's.
     /// </summary>
@@ -395,7 +379,7 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
         try
         {
             await using var command = new NpgsqlCommand("""
-                update identity.levee_guests set member = null, proof = null, decided_at = null, keeps = null
+                update identity.levee_guests set member = null, proof = null, decided_at = null
                 where subject = $1 and member = $2 and proof is not distinct from $3 and decided_at = $4 and promoted_at is null and deleted_at is null
                 """, connection);
             command.Parameters.Add(new() { Value = subject });

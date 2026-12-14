@@ -15,8 +15,6 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Playwright" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
-    <!-- Sessions as the tagged 0.14.0 wrote them, read by this release's import. -->
-    <None Include="Upgrades/**" Exclude="Upgrades/**/README.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../Fixtures/Dev/send.v1.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
