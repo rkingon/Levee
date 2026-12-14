@@ -85,12 +85,13 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
-            new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(send, issued.Code, ct);
             }
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
         return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));
     }

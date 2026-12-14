@@ -62,7 +62,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
         }
         var ct = HttpContext.RequestAborted;
-        var kept = CodeFlow.Read(HttpContext);
+        // Sent again from the page of the flow it names: a fresh send begins another, beside any other tab's.
+        var kept = CodeFlow.Read(HttpContext, named: true);
         switch (await routes.AskAsync(via, address, ct))
         {
             case AddressRoute.To(var scheme):
@@ -77,12 +78,15 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
         var registering = kept is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && kept.Channel == via && kept.Address == address
             ? registrant : null;
-        new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
+        // A code sent again is this flow's next: the one it supersedes goes with its cookie.
+        kept?.End(HttpContext);
+        var challenge = issued?.Challenge ?? Guid.NewGuid();
+        new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
             await deliveries.SendAsync(via, issued.Code, ct);
         }
-        return RedirectToPage("Code");
+        return RedirectToPage("Code", new { flow = challenge });
     }
 
     public async Task<IActionResult> OnPostVerifyAsync()
@@ -124,14 +128,14 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
         {
-            CodeFlow.End(HttpContext);
+            flow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
         }
         // A code sent before its address was routed signs no one in, and isn't spent; one the route can't be read for waits for it.
         switch (await routes.AskAsync(flow.Channel, flow.Address, ct))
         {
             case AddressRoute.To(var scheme):
-                CodeFlow.End(HttpContext);
+                flow.End(HttpContext);
                 if (registering is not null)
                 {
                     await registrations.DiscardAsync(registering, ct);
@@ -232,7 +236,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (outcome)
         {
             case SignedIn.Yes:
-                CodeFlow.End(HttpContext);
+                flow.End(HttpContext);
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(flow.ReturnUrl)));
             case SignedIn.LockedOut:
                 Error = NoCode;

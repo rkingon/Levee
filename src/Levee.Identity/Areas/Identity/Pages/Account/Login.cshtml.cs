@@ -113,12 +113,13 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             var stamp = await users.GetSecurityStampAsync(user);
             var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
-            new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(channel, issued.Code, ct);
             }
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
         return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct, existing: true), guest);
     }

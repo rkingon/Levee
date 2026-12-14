@@ -31,7 +31,7 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
         }
         await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-        CodeFlow.End(HttpContext);
+        CodeFlow.EndAll(HttpContext);
         PendingLogin.End(HttpContext);
         return LocalRedirect(Addresses.Local(ReturnUrl));
     }
