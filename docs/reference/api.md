@@ -1334,6 +1334,7 @@ there to write it with.
 - `ErrorKind { get; init; } -> string?`: The error's kind, lowercase, when it didn't end `ok`.
 - `Event { get; init; } -> string!`: What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name.
 - `EventId { get; init; } -> string!`: The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact.
+- `Holder { get; init; } -> string?`: The holder it ran as inside its scope (`IHeldPrincipal`), opaque as the scope is: the app's own key (`agent:42`). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
 - `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry.
 - `Input { get; init; } -> System.Text.Json.JsonElement?`: The operation's input, redacted.
 - `Is<T>() -> bool`

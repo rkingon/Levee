@@ -35,6 +35,21 @@ public sealed record HeldFor(string Tenant, string? Holder) : IOperation<string>
     string? IHeldOperation.HolderKey => Holder;
 }
 
+/// <summary>The platform's own work for a holder, its own product event.</summary>
+[ProductEvent]
+[Operation("probe.held_for_counted", "member", Internal = true)]
+public sealed record HeldForCounted(string Tenant, string Holder) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    string? IHeldOperation.HolderKey => Holder;
+}
+
+internal sealed class HeldForCountedHandler : IOperationHandler<HeldForCounted, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldForCounted operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
 [Operation("probe.held_every", "member", Internal = true, Holders = Holders.Any)]
 public sealed record HeldEvery(string Tenant, string? Holder) : IOperation<string>, IScopedOperation, IHeldOperation
 {
@@ -187,5 +202,27 @@ public sealed class HolderScopeTests
         Assert.Equal(LeveeErrors.HolderElsewhere, moved?.Code);
         Assert.Equal(LeveeErrors.HolderElsewhere, another?.Code);
         Assert.Equal(LeveeErrors.HolderElsewhere, lost?.Code);
+    }
+
+    [Fact]
+    public async Task An_observed_event_carries_the_holder_its_call_ran_as_never_its_credentials_alone()
+    {
+        var buffer = new ObservedBuffer("test", 100);
+        var dispatcher = DispatcherTests.Services(_store, new Outcomes(), more: s => s.AddSingleton(new ObservedEvents([buffer], null)))
+            .GetRequiredService<Dispatcher>();
+        var agent = new Agent("agent-1", "acme", "agent:1");
+
+        await dispatcher.SendAsync(new HolderRead("acme"), agent, Ct);
+        await dispatcher.SendAsync(new HolderUnscoped(), agent, Ct);
+        await dispatcher.SendAsync(new HolderRead(""), agent, Ct);
+        await dispatcher.SendAsync(new HeldForCounted("acme", "agent:2"), new SystemPrincipal("rotation"), Ct);
+
+        var observed = new List<ProductEvent>();
+        while (buffer.Reader.TryRead(out var each))
+        {
+            observed.Add(each);
+        }
+        Assert.Equal([("probe.holder", "ok", "agent:1"), ("probe.holder_unscoped", "ok", null), ("probe.holder", "refused", null), ("probe.held_for_counted", "ok", "agent:2")],
+            observed.Select(e => (e.Operation, e.Outcome, e.Holder)));
     }
 }

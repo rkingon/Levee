@@ -36,13 +36,13 @@ public sealed class S3EventDrainTests : IAsyncLifetime
         await _store.DisposeAsync();
     }
 
-    private static ProductEvent Event(string id, string? scope = null) =>
-        new() { EventId = id, Source = "committed", Kind = "operation", Event = "notes.create", At = DateTimeOffset.UnixEpoch, Scope = scope };
+    private static ProductEvent Event(string id, string? scope = null, string? holder = null) =>
+        new() { EventId = id, Source = "committed", Kind = "operation", Event = "notes.create", At = DateTimeOffset.UnixEpoch, Scope = scope, Holder = holder };
 
     [Fact]
     public async Task A_batch_is_one_object_keyed_by_its_source_and_id_holding_the_reference_drains_lines()
     {
-        var batch = new EventBatch("warehouse", ProductEventSource.Committed, [Event("0197:1", scope: "t1"), Event("0198")]);
+        var batch = new EventBatch("warehouse", ProductEventSource.Committed, [Event("0197:1", scope: "t1", holder: "agent:1"), Event("0198")]);
 
         await new S3EventDrain(_s3, "analytics").DeliverAsync(batch, Ct);
 
@@ -51,7 +51,9 @@ public sealed class S3EventDrainTests : IAsyncLifetime
         var lines = Encoding.UTF8.GetString(body).Split('\n');
         Assert.Equal(["0197:1", "0198", ""], lines.Select(l => l.Length == 0 ? "" : JsonDocument.Parse(l).RootElement.GetProperty("event_id").GetString()));
         Assert.Contains("\"scope\":\"t1\"", lines[0], StringComparison.Ordinal);
+        Assert.Contains("\"holder\":\"agent:1\"", lines[0], StringComparison.Ordinal);
         Assert.DoesNotContain("\"scope\"", lines[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("\"holder\"", lines[1], StringComparison.Ordinal);
         Assert.Equal(await ReferenceLines(batch), body);
     }
 

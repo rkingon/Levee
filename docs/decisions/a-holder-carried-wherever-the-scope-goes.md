@@ -30,6 +30,9 @@ call to carry it later. Each now does, the way it carries the scope: a call hold
   are sealed under `holder:{h}` beside their slot. Only a call holding that holder opens one; a call reaching every holder
   lists, rotates (sealing under the row's holder) and disconnects, and opens none, a held row's or the project's. A long
   step's handover reads a held table (`ProveAsync(held: true)`) as its process's holder.
+- **Product events:** each carries what its call held (`ProductEvent.Holder`), opaque as its scope: a committed one its
+  audit record's. Null holding none, refused before a scope, reaching every holder, and on every record from before. Sent
+  as it is, never `[personal]`: a surrogate the app keys by a row id, as the subject is.
 - **Signals:** unchanged from #288, by decision: a held call's signal names no row.
 
 **Why:** #288 held a holder's rows, and left everything kept beside a call keyed by its scope alone: a sibling agent sending
@@ -48,6 +51,9 @@ is one more part of "where", never a filter in a handler.
   before. A row given a holder through the unit of work has its `Sealed<T>` and endpoint sealed again under that holder in
   the same save; its grant is disconnected first and consented to again (`GrantHolderChanged`). A row given a holder in
   SQL keeps a ciphertext that no longer opens: taken in again, never carried.
+- **Product events** from records written before 0.17 carry no holder, and a drain on a schema its owner hasn't upgraded
+  yet reads none rather than stopping; a drain's process from before 0.17 reads none at all, so a drain carries them
+  consistently once every process draining it is upgraded. A field the event adds as a result's member is added, so no reader is stranded.
 - **An installation from 0.16** upgrades with every row kept: columns added with defaults, keys widened in place, and the
   queue's holder check in the grants (`levee_oxbow_holds`), so no jobs-guard rerun is needed.
 
@@ -69,6 +75,8 @@ is one more part of "where", never a filter in a handler.
 
 - **Opening a credential sealed holding none on a held row** (a fallback to the old purposes): a credential would follow
   its row from holder to holder. Sealing again as the row is taken, through the unit of work, is the one path that keeps it.
+- **A refused call's holder from its credentials alone:** refused before it had a scope, its event names no scope, and a
+  holder repeats from one scope to the next (`agent:1` in two projects), so it would name no one.
 - **A holder on the OAuth ledger's row:** the tokens are already sealed under the row's holder, and the ledger's functions
   are Levee's alone (LEVEE004 now refuses the app's SQL calling `levee_oauth_*`, `levee_billed_send_*`).
 - **Holder-aware change signals:** NOTIFY has no listener privilege and caps its payload at 8000 bytes, so a key only a
