@@ -1029,6 +1029,11 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
             await UnavailableAsync(request);
             return true;
         }
+        if (await WebSessions.Of(_http).LoadAsync(_http) is { State.Ended: WebSessions.SignedOut })
+        {
+            // The browser signed out meanwhile: no one, as it asked, and no sign-in started on its behalf.
+            return false;
+        }
         var signIn = $"{request.PathBase}{LeveeSignIn.SignInPathOf(_http.RequestServices)}";
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
         // opening again as no one.

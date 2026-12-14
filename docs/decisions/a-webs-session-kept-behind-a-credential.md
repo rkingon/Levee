@@ -21,7 +21,8 @@ ended or signed-out session keeps its credential, so every later sign-in on the 
 wins. A sign-in from a credential whose session already moved (the browser never received its successor, or the request
 left before it arrived) begins just after that credential, before its successor, once: where the successor reached the
 browser it's the browser's session, and the stale request's never outranks it. A browser that loses that answer too signs
-in again once its browser session ends.
+in again once its browser session ends. Left as it is: a sign-in's answer delayed past that recovery, arriving after it,
+is the newer session (the person's own sign-in, begun first), and the recovery's guest is retired from the browser.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call.
