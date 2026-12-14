@@ -647,10 +647,24 @@ public static partial class LeveeSignIn
                 }
                 current = current with { Uncertain = true };
             }
-            if (current.Uncertain && expires <= now)
+            // Held to the generation this read found, and to its own access token, not the one this request came with.
+            var (held, _, _) = Times(TicketSerializer.Default.Deserialize(current.Ticket)!.Properties);
+            if (current.Uncertain && held <= now)
             {
                 http.Items[EndOf] = current.Generation;
                 await EndAsync(context);
+                return;
+            }
+            if (current.Uncertain)
+            {
+                if (current.Generation != generation)
+                {
+                    LeaveAdopted(context, TicketSerializer.Default.Deserialize(current.Ticket)!, now);
+                }
+                else
+                {
+                    http.Items[HeldThisRequest] = true;
+                }
                 return;
             }
             if (expires > now)

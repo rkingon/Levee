@@ -88,4 +88,50 @@ public sealed partial class SignInTests
         Assert.Equal("published-access", await answer.Content.ReadAsStringAsync(Ct));
         Assert.Empty(_asked);
     }
+
+    [Fact]
+    public async Task A_sign_in_from_a_session_whose_move_may_still_be_on_its_way_is_refused_and_after_it_begins_on_its_own()
+    {
+        _provider = form => Task.FromResult(form.Contains("revoke", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) : GuestAnswer());
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        var now = _time.GetUtcNow();
+        // Another tab's sign-in moved this session, its answer not yet at the browser.
+        await ChangeAsync(cookie, s => s with { MovedTo = "elsewhere", MovedAt = now, Ticket = null });
+
+        using var meanwhile = await SendAsync("/start", cookie, method: HttpMethod.Post);
+        _time.Advance(WebSessions.MovingFor);
+        using var after = await SendAsync("/start", cookie, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, meanwhile.StatusCode);
+        Assert.False(meanwhile.Headers.TryGetValues("Set-Cookie", out var none) && none.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)));
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        Assert.Contains(after.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal) && !c.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_sign_out_of_a_session_already_ended_refuses_the_sign_in_its_end_started()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using var ended = await SendAsync("/anyone", cookie, htmx: true);
+        var endedEpoch = await EpochAsync(cookie);
+        // The browser no one by now, its endpoint's sign-out reached.
+        _time.Advance(WebSessions.EndedFor);
+
+        using var left = await SendAsync("/leave", cookie, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
+        Assert.NotEqual(endedEpoch, await EpochAsync(cookie));
+    }
+
+    private async Task<string> EpochAsync(string cookie)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        return (await WebSessions.Of(http).LoadAsync(http)).State!.Epoch;
+    }
 }

@@ -370,7 +370,7 @@ what's still missing as Levee's gap.
 
 ### A web's sessions over an identity provider other than Levee.Identity
 
-- `IWebSessionStore`: builder.Services.AddSingleton&lt;IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version); a web over Levee.Identity registers none. ([Webs: In production](../web.md#in-production))
+- `IWebSessionStore`: builder.Services.AddSingleton&lt;IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version); a web over Levee.Identity registers none. ([Webs: A session store of the web's own](../web.md#a-session-store-of-the-webs-own))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
 

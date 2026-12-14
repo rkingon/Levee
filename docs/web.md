@@ -1478,9 +1478,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   there, with nothing configured: each request presenting a credential reads its session from the Host's provider (one
   call, the web's client authenticated), and a provider that can't be asked refuses that request 503 `session.unavailable`,
   the credential kept, even a page that calls the platform for nothing. A web over another provider registers its own store
-  before it signs anyone in, `builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, over anything its replicas
-  share with an atomic compare-and-swap (a Redis `WATCH` or script, a SQL row version, a conditional put): `ReadAsync` and
-  `WriteAsync`, the latter only over the version read. Without one, its sign-ins fail, logged at Error with the fix.
+  ([A session store of the web's own](#a-session-store-of-the-webs-own)).
 - **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
   its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
   one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of
@@ -1629,6 +1627,21 @@ deletes any session but the one it was for. No web decides who anyone is: the Ho
 the token ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:**
 the provider and the web's client (`Identity:Authority`, `ClientId`, `ClientSecret`), the sign-in path, whether and
 where a guest is made, and where an endpoint signs its caller out.
+
+### A session store of the web's own
+
+A web whose provider isn't Levee.Identity keeps its sessions in a store it registers before it signs anyone in,
+`builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, over anything every replica of the web shares with an
+atomic compare-and-swap (a Redis `WATCH` or script, a SQL row version, a conditional put): `ReadAsync(key)` answers the
+record kept under the key, or none once it expired, and `WriteAsync(key, expected, record)` keeps the record only while
+the one kept there is still the version `expected` names (none: none kept), answering false when another write came
+first; a store that can't answer throws, and the request is refused 503 `session.unavailable`, its credential kept.
+Levee seals every record: the store reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There
+a refresh token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been
+lost is never sent again: the session holds while its access token does, then ends.
+
+**Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
+later session, whatever store keeps it. **You decide:** the store, and where its records live.
 
 ## Antiforgery
 
