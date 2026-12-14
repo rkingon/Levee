@@ -699,14 +699,27 @@ internal sealed class ProviderGrants
             return Unknown("it names another scope than the one it's sent in");
         }
         ct.ThrowIfCancellationRequested();
-        if (call.Deadline is { } due && _time.GetUtcNow() > due)
+        var untilDue = call.Deadline - _time.GetUtcNow();
+        if (untilDue < TimeSpan.Zero)
         {
             return ProviderCall.DeadlinePassed(_provider.Name, action);
         }
+        // Nothing is spent until the attempt is taken: the lookup is the caller's, bounded by its deadline and the store's time.
+        var byDeadline = untilDue <= OAuthGrants.StoreTimeout;
+        var bound = byDeadline ? untilDue!.Value : OAuthGrants.StoreTimeout;
         (OAuthAttemptFound Found, string? Verifier, SealedOutcome Opened)? read;
-        using (var store = new CancellationTokenSource(OAuthGrants.StoreTimeout))
+        try
         {
-            read = await Grants.ReadAttemptAsync(_provider.Name, callback.State, call, store.Token);
+            using var timer = new CancellationTokenSource(bound, _time);
+            using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+            read = await Grants.ReadAttemptAsync(_provider.Name, callback.State, call, lookup.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return byDeadline
+                ? ProviderCall.DeadlinePassed(_provider.Name, action)
+                : Error.Unavailable(LeveeErrors.StoreUnavailable,
+                    $"{_provider.Name}'s consent wasn't finished: its store didn't answer the attempt's lookup in time. Nothing was spent; the same callback may be tried again.");
         }
         if (read is not { } waiting)
         {
@@ -728,13 +741,19 @@ internal sealed class ProviderGrants
             ProviderCall.AttemptMoved(_log, _provider.Name, key.Row.Connection);
             return Unknown("the app's client or redirect URI at the vendor changed since it was begun");
         }
+        ct.ThrowIfCancellationRequested();
+        if (call.Deadline is { } spendBy && _time.GetUtcNow() > spendBy)
+        {
+            return ProviderCall.DeadlinePassed(_provider.Name, action);
+        }
+        // From here the code may be recorded spent: the spend and its exchange run whatever the caller does now.
         OAuthConsentBegun? begun;
         try
         {
             using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
             begun = await Grants.FinishAttemptAsync(key, waiting.Found, callback.Code, call, store.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             return StoreSilent(key);
         }

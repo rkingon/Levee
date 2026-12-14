@@ -20,13 +20,16 @@ Built: Levee holds the front half of a user's consent at a vendor, beside the ba
   and redirect URI it named and its end; its verifier is sealed under all of that, the holder's purpose as #294 made it, and
   its `state` is kept as a digest. A later begin, a disconnect or the row's retirement ends it.
 - **The finish takes only the attempt and the code.** `FinishAsync(OAuthConsentCallback)`, from the callback's External
-  operation, reads the caller's attempt (nothing spent if it isn't theirs, here, as begun), opens the verifier, and then in
+  operation, reads the caller's attempt under the caller's cancellation and deadline (nothing spent if it isn't theirs,
+  here, as begun, or the caller leaves first; a lookup the store doesn't answer in time is `store.unavailable`, retried
+  safely), opens the verifier, and then in
   one commit with the grant held takes the attempt, records the code and takes the consent's turn, the row checked as the
   caller reaches it under that commit; the exchange and what's kept are the back half's. Anything else is
   `provider.consent_unknown`.
 - **The browser's side is a mapping**, in a web (`Levee.Web`) or a Host part (`Levee.AspNetCore`, with the browser session's
-  caller): `LeveeConsent.Begin` answers a form's POST (antiforgery checked) and sets a protected cookie bound to the attempt's
-  `state`, sent only to the callback's path; `MapLeveeConsent` compares the callback's `state` with it in constant time, on
+  caller): `LeveeConsent.Begin` answers a form's POST (antiforgery checked) and sets a protected cookie of the attempt's own,
+  named by a digest of its `state` and sent only to the callback's path, so consents begun in two tabs each come back;
+  `MapLeveeConsent` compares the callback's `state` with it in constant time, on
   the path the attempt named, before anything is sent, sends the finish, and sends the browser back to a local address as
   the browser reads it ([a return address the browser reads as local](a-return-address-the-browser-reads-as-local.md)).
 - **Rules:** an authorization request built by hand (LEVEE250), a PKCE verifier of the app's handed to `ConsentAsync`
@@ -48,6 +51,10 @@ Not taken:
   finished; one past it stands unless a disconnect or a newer consent fences it, as before.
 - **An opaque finish handle in the cookie besides the `state`**: the platform already holds the finish to the caller who
   began it; the cookie is the browser's check, not an authorization.
+- **One cookie for every attempt of the browser's** (a list in one value): unbounded, and two tabs' begins would race to
+  rewrite it.
+- **A finish's spend cancelled with its caller**: a commit already sent may land, leaving a code spent and never
+  exchanged; once the attempt is being taken, the spend and the exchange finish on their own bound.
 - **The vendor's `iss` (RFC 9207)**: no issuer is registered to compare it with; a provider's callback path is its own,
   refused at start where two share one.
 - **PKCE optional**: a vendor that doesn't read the challenge ignores it.

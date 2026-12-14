@@ -25,6 +25,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
     private Func<string, HttpResponseMessage> _finish = _ => FakePlatform.Json("{}");
     private WebApplication? _web;
     private string _pathBase = "";
+    private int _begun;
 
     public async ValueTask DisposeAsync()
     {
@@ -45,10 +46,13 @@ public sealed partial class ConsentTests : IAsyncDisposable
             {
                 _sent.Add((operation, body));
             }
-            return operation == "things.connect"
-                ? FakePlatform.Json(JsonSerializer.Serialize(new OAuthConsentRequest(new Uri("https://auth.vendor.test/authorize?response_type=code&state=s-1"), "s-1",
-                    new Uri($"https://web.test{_pathBase}{Callback}"), "acme", DateTimeOffset.UtcNow.AddMinutes(10)), LeveeJson.Options))
-                : _finish(body);
+            if (operation != "things.connect")
+            {
+                return _finish(body);
+            }
+            var state = $"s-{Interlocked.Increment(ref _begun)}";
+            return FakePlatform.Json(JsonSerializer.Serialize(new OAuthConsentRequest(new Uri($"https://auth.vendor.test/authorize?response_type=code&state={state}"), state,
+                new Uri($"https://web.test{_pathBase}{Callback}"), "acme", DateTimeOffset.UtcNow.AddMinutes(10)), LeveeJson.Options));
         });
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests.Consent" });
         builder.WebHost.UseTestServer();
@@ -87,19 +91,25 @@ public sealed partial class ConsentTests : IAsyncDisposable
         var request = new HttpRequestMessage(HttpMethod.Post, $"{_pathBase}/acme/things/connect{query}") { Content = new FormUrlEncodedContent(fields) };
         request.Headers.Add("Cookie", antiforgery);
         var begun = await web.SendAsync(request, Ct);
-        var cookie = begun.Headers.TryGetValues("Set-Cookie", out var set) ? set.FirstOrDefault(c => c.StartsWith(".Levee.Consent=", StringComparison.Ordinal)) : null;
+        var cookie = begun.Headers.TryGetValues("Set-Cookie", out var set) ? set.FirstOrDefault(c => c.StartsWith(".Levee.Consent.", StringComparison.Ordinal)) : null;
         return (begun, cookie);
     }
 
-    private Task<HttpResponseMessage> CallbackAsync(HttpClient web, string? cookie, string query, string path = Callback)
+    private Task<HttpResponseMessage> CallbackAsync(HttpClient web, string? cookie, string query, string path = Callback) =>
+        CallbackCarryingAsync(web, cookie is null ? [] : [cookie], query, path);
+
+    /// <summary>The callback, sent with each of <paramref name="cookies"/> as the browser keeps them (their attributes dropped).</summary>
+    private Task<HttpResponseMessage> CallbackCarryingAsync(HttpClient web, string[] cookies, string query, string path = Callback)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"{_pathBase}{path}?{query}");
-        if (cookie is not null)
+        if (cookies.Length > 0)
         {
-            request.Headers.Add("Cookie", cookie.Split(';')[0]);
+            request.Headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Split(';')[0])));
         }
         return web.SendAsync(request, Ct);
     }
+
+    private static string NameOf(string? cookie) => cookie!.Split('=')[0];
 
     private List<string> Sent()
     {
@@ -150,7 +160,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.Redirect, finished.StatusCode);
         Assert.Equal("/acme/things", finished.Headers.Location!.OriginalString);
-        Assert.Contains(finished.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Consent=;", StringComparison.Ordinal));
+        Assert.Contains(finished.Headers.GetValues("Set-Cookie"), c => c.StartsWith($"{NameOf(cookie)}=;", StringComparison.Ordinal));
         Assert.Equal(["things.connect", "things.consent"], Sent());
         var callback = JsonDocument.Parse(_sent[^1].Body).RootElement.GetProperty("callback");
         Assert.Equal(("acme", "s-1", "c-1"), (callback.GetProperty("scope").GetString(), callback.GetProperty("state").GetString(), callback.GetProperty("code").GetString()));
@@ -217,12 +227,14 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal("/", finished.Headers.Location!.OriginalString);
     }
 
-    [Fact]
-    public async Task A_finish_the_key_ring_held_up_keeps_the_cookie_for_the_same_link_and_any_other_refusal_ends_it()
+    [Theory]
+    [InlineData(LeveeErrors.ProviderCredentialUnavailable)]
+    [InlineData(LeveeErrors.StoreUnavailable)]
+    public async Task A_finish_held_up_before_anything_was_spent_keeps_the_cookie_for_the_same_link_and_any_other_refusal_ends_it(string code)
     {
         var web = await WebAsync();
         var (_, cookie) = await BeginAsync(web);
-        _finish = _ => FakePlatform.Refused(Error.Unavailable(LeveeErrors.ProviderCredentialUnavailable, "The ring didn't answer."));
+        _finish = _ => FakePlatform.Refused(Error.Unavailable(code, "The ring or the store didn't answer."));
 
         using var held = await CallbackAsync(web, cookie, "code=c-1&state=s-1");
         _finish = _ => FakePlatform.Refused(Error.NotFound(LeveeErrors.ProviderConsentUnknown, "No such attempt."));
@@ -231,8 +243,31 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, held.StatusCode);
         Assert.False(held.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        Assert.Contains(unknown.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Consent=;", StringComparison.Ordinal));
+        Assert.Contains(unknown.Headers.GetValues("Set-Cookie"), c => c.StartsWith($"{NameOf(cookie)}=;", StringComparison.Ordinal));
         Assert.Matches(new Regex("Begin again"), await unknown.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Two_consents_begun_in_one_browser_each_finish_with_their_own_cookie(bool firstFirst)
+    {
+        var web = await WebAsync();
+        var (_, first) = await BeginAsync(web);
+        var (_, second) = await BeginAsync(web);
+        (string Cookie, string State)[] order = firstFirst ? [(first!, "s-1"), (second!, "s-2")] : [(second!, "s-2"), (first!, "s-1")];
+
+        // The browser sends both: each is sent to the same callback path.
+        using var earlier = await CallbackCarryingAsync(web, [first!, second!], $"code=c-{order[0].State}&state={order[0].State}");
+        using var later = await CallbackAsync(web, order[1].Cookie, $"code=c-{order[1].State}&state={order[1].State}");
+
+        Assert.NotEqual(NameOf(first), NameOf(second));
+        Assert.Equal((HttpStatusCode.Redirect, HttpStatusCode.Redirect), (earlier.StatusCode, later.StatusCode));
+        Assert.StartsWith($"{NameOf(order[0].Cookie)}=;", Assert.Single(earlier.Headers.GetValues("Set-Cookie")), StringComparison.Ordinal);
+        Assert.StartsWith($"{NameOf(order[1].Cookie)}=;", Assert.Single(later.Headers.GetValues("Set-Cookie")), StringComparison.Ordinal);
+        Assert.Equal(["things.connect", "things.connect", "things.consent", "things.consent"], Sent());
+        Assert.Equal([order[0].State, order[1].State],
+            _sent.Skip(2).Select(s => JsonDocument.Parse(s.Body).RootElement.GetProperty("callback").GetProperty("state").GetString()));
     }
 
     [Fact]

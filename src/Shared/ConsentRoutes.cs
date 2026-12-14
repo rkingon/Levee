@@ -11,9 +11,9 @@ namespace Levee;
 
 /// <summary>
 /// A user's consent at a vendor, as the browser takes it there and back, for a web (over <c>LeveeClient</c>) and a Host part
-/// (over the dispatcher) alike: the begin's POST, its antiforgery token checked, sent on to the vendor with a cookie that binds
-/// this browser to the attempt; the callback, its state compared with the cookie's in constant time before anything is sent,
-/// on the path the attempt named, and the browser sent back to a local address alone.
+/// (over the dispatcher) alike: the begin's POST, its antiforgery token checked, sent on to the vendor with a cookie of the
+/// attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
+/// anything is sent, on the path the attempt named, and the browser sent back to a local address alone.
 /// </summary>
 internal static class ConsentRoutes
 {
@@ -44,7 +44,7 @@ internal static class ConsentRoutes
         }
         var request = begun.Value;
         var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, ReturnAddress.Local(returnUrl));
-        http.Response.Cookies.Append(Name(http), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
+        http.Response.Cookies.Append(Name(http, request.State), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
         return Results.Redirect(request.Authorize.AbsoluteUri);
     }
 
@@ -57,7 +57,7 @@ internal static class ConsentRoutes
         var query = http.Request.Query;
         var code = One(query["code"]);
         if (One(query["state"]) is not { } state || query["code"].Count + query["error"].Count != 1 || (code is null && One(query["error"]) is null)
-            || Opened(http) is not { } correlation
+            || Opened(http, state) is not { } correlation
             || !string.Equals(correlation.Callback, $"{http.Request.PathBase}{http.Request.Path}", StringComparison.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(state), Encoding.UTF8.GetBytes(correlation.State)))
         {
@@ -70,26 +70,29 @@ internal static class ConsentRoutes
             return Results.Redirect(ReturnAddress.Local(correlation.Return));
         }
         var finished = await finish(new OAuthConsentCallback(correlation.Scope, state, code));
-        // Kept only while nothing was spent: the attempt's verifier waits for a key ring that answers, and this browser may try again.
-        if (finished.IsSuccess || finished.Error.Code != LeveeErrors.ProviderCredentialUnavailable)
+        // Kept where the same link may finish yet (a key ring or a store that didn't answer): the store takes an attempt once,
+        // so a retry of one already spent is answered unknown, and forgets it then.
+        if (finished.IsSuccess || !Retryable(finished.Error))
         {
             Forget(http, correlation);
         }
         return finished.IsSuccess
             ? Results.Redirect(ReturnAddress.Local(correlation.Return))
-            : Page(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), finished.Error.Code == LeveeErrors.ProviderCredentialUnavailable
+            : Page(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), Retryable(finished.Error)
                 ? "The connection didn't finish yet. Try the same link again in a moment."
                 : "The connection didn't finish. Begin again.");
     }
+
+    private static bool Retryable(Error error) => error.Code is LeveeErrors.ProviderCredentialUnavailable or LeveeErrors.StoreUnavailable;
 
     private static string? One(StringValues values) => values.Count == 1 && !string.IsNullOrEmpty(values[0]) ? values[0] : null;
 
     /// <summary>What the cookie binds: the attempt's state, the scope its finish is sent in, the callback's path and where the browser goes after.</summary>
     private sealed record Correlation(string State, string Scope, string Callback, string Return);
 
-    private static Correlation? Opened(HttpContext http)
+    private static Correlation? Opened(HttpContext http, string state)
     {
-        if (http.Request.Cookies[Name(http)] is not { Length: > 0 } cookie)
+        if (http.Request.Cookies[Name(http, state)] is not { Length: > 0 } cookie)
         {
             return null;
         }
@@ -104,10 +107,13 @@ internal static class ConsentRoutes
     }
 
     private static void Forget(HttpContext http, Correlation correlation) =>
-        http.Response.Cookies.Delete(Name(http), Options(http, correlation.Callback, until: null));
+        http.Response.Cookies.Delete(Name(http, correlation.State), Options(http, correlation.Callback, until: null));
 
     // __Secure- over https, so no http page of the site can set it; a plain name in Development over http, where a browser drops a Secure cookie.
-    private static string Name(HttpContext http) => http.Request.IsHttps ? "__Secure-Levee.Consent" : ".Levee.Consent";
+    // Named by its attempt's state, so a second consent in this browser doesn't displace the first; a digest, so a callback's
+    // state of any length names a cookie of one length.
+    private static string Name(HttpContext http, string state) =>
+        $"{(http.Request.IsHttps ? "__Secure-Levee.Consent" : ".Levee.Consent")}.{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(state)).AsSpan(0, 16))}";
 
     // Sent only to the callback's path, so two providers' attempts never meet; Lax, since the vendor's return is a top-level navigation.
     private static CookieOptions Options(HttpContext http, string path, DateTimeOffset? until) => new()
