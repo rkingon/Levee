@@ -434,6 +434,42 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(1L, own);
     }
 
+    /// <summary>
+    /// A tenant's endpoints are its whole scope's: a caller held to a holder inside it manages none of them, in the port and in
+    /// the database, and a holder's write, which may carry what the scope's own callers can't read, records nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_holder_inside_the_scope_manages_no_endpoint_and_its_writes_record_nothing()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        var agent = new TenantAgent($"agent@{tenant}", tenant, "agent:7");
+
+        var subscribed = await dispatcher.SendAsync(new SubscribeHook(Guid.CreateVersion7(), tenant, Url, ["hooks_probe.note"]), agent, Ct);
+        var listed = await dispatcher.SendAsync(new ListHooks(tenant), agent, Ct);
+        var noted = await dispatcher.SendAsync(new NoteHook(Guid.CreateVersion7(), tenant, "held"), agent, Ct);
+        await RunAsync(host);
+
+        Assert.Equal(LeveeErrors.Internal, subscribed.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, listed.Error?.Code);
+        Assert.Contains(_logs.Entries, e => e.Exception?.Message.Contains("held to a holder", StringComparison.Ordinal) == true);
+        Assert.True(noted.IsSuccess, noted.Error?.Message);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_webhook_delivery where endpoint = $1", endpoint));
+
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var held = new NpgsqlCommand(
+            "select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.holder', 'agent:7', true)", connection, transaction);
+        held.Parameters.AddWithValue(tenant);
+        await held.ExecuteNonQueryAsync(Ct);
+        await using var list = new NpgsqlCommand("select count(*) from levee_webhook_list()", connection, transaction);
+        Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => list.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
     [Fact]
     public async Task The_module_holds_its_tables_from_the_apps_role_and_its_trigger_on_the_audit()
     {

@@ -29,6 +29,9 @@ operation's event, or a declared `[ProductEvent]`); anything else is `webhooks.e
   `InboundSignatures.StandardWebhooks`; a Levee-issued `whsec_` secret answered once, `[property: Secret]`, rotated with the
   one before signing beside it for `Overlap`. The endpoint's path and each secret are sealed under the endpoint's row and
   origin, as an entity's are, and opened only by the delivery operation that loaded them.
+- **A holder inside the scope (0.17's holder):** a tenant's endpoints are its whole scope's. A caller held to a holder, or an
+  operation reaching every holder's rows, manages none of them, refused in the port and in the module's functions; and a
+  write of theirs records nothing, since what it carries may be what the scope's own callers can't read.
 - **Held:** the module's tables are reached through its functions alone, each held to its caller (the scope's own, or the
   job's sender at the platform's), checked at start with the audit's trigger; the app's SQL calling them fails the build
   (LEVEE004).
@@ -45,9 +48,8 @@ Not taken:
   without one is refused as it's asked.
 
 Not yet:
-- **A holder's own subscriptions:** a holder below the scope (0.17's A3/A4) wasn't merged when this was built; endpoints
-  are tenant-wide. Once it is, holder-bound management, history and replay are refused and a holder-stamped write records
-  no tenant-wide delivery, proven at the release's gate (E1).
+- **A holder's own endpoints,** sent its own writes' events: once the holder is carried in the audit (0.17's
+  holder-propagation), an endpoint could be held as its rows are.
 - **Events of a parent's level, the platform's, or no one's scope.**
 - **An endpoint pointed elsewhere:** unsubscribe and subscribe again, with a new secret.
 - **Personal members unredacted:** the payload is what the audit keeps.

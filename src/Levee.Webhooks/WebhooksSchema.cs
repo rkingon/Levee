@@ -101,7 +101,9 @@ internal sealed class WebhooksSchema : ModuleSchema
           declare v_event text := nullif(current_setting('levee.audit_event', true), '');
           declare v_at text := to_char(new.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
           begin
-            if new.scope is null then
+            -- A holder's write, or one reaching every holder's rows, may carry what the scope's own callers can't read: a tenant's
+            -- endpoints, the scope's, are sent none of it.
+            if new.scope is null or {{schema}}.levee_holder() <> '' or {{schema}}.levee_holders_any() then
               return null;
             end if;
             if v_event is not null then
@@ -129,12 +131,13 @@ internal sealed class WebhooksSchema : ModuleSchema
 
     /// <summary>A scope's own: its endpoints, their secrets, their deliveries, from an operation in the scope, a write's for a change.</summary>
     private static string Tenants(string schema) => $$"""
-        -- The transaction's whole scope key, mode and all: a webhook is one scope's, never the platform's or no one's.
+        -- The transaction's whole scope key, mode and all: a webhook is one scope's, never the platform's, no one's, or a holder's
+        -- inside it.
         create or replace function {{schema}}.levee_webhook_scope(p_write boolean) returns text language plpgsql stable security definer
           set search_path = {{schema}}, pg_temp
           as $$
           begin
-            if {{schema}}.levee_platform() or {{schema}}.levee_scope() = '' then
+            if {{schema}}.levee_platform() or {{schema}}.levee_scope() = '' or {{schema}}.levee_holder() <> '' or {{schema}}.levee_holders_any() then
               raise exception 'A webhook is a scope''s' using errcode = '42501';
             end if;
             if p_write and current_setting('transaction_read_only') = 'on' then

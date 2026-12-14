@@ -90,7 +90,7 @@ internal sealed class DeliverEventHandler(IWebhooks webhooks) : IOperationHandle
 
 **Held:** a name the catalog doesn't publish to a tenant (an unknown one, a read's, an internal write's) is refused
 (`webhooks.event_unknown`), and a URL the platform doesn't send to (`provider.endpoint_refused`); `IWebhooks` is held to a
-handler of the scope's own operation, a write for a change and never a `[Cached]` read
+handler of the scope's own operation that no holder sends, a write for a change and never a `[Cached]` read
 ([run-time checks](reference/run-time-checks.md#webhooks)); a delivery operation that isn't internal, in its input's scope and
 `Effects.External` refuses the start ([startup checks](reference/startup-checks.md#webhooks)); only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build
@@ -163,7 +163,9 @@ subscription to its old name), and each event its handler tracked. The body is f
 A tracked event's `data` is its members. Both are redacted as the audit is, a `[Secret]` member `"[secret]"` and a
 `[Personal]` one `"[personal]"`. Its `webhook-id` is the event's own id, the one a drain's `event_id` is: the audit record's
 id for the operation's event, `{id}:{n}` for the nth event it tracked. A write at the platform's scope, in no one's, or at a
-parent's level is no tenant's, and records nothing.
+parent's level is no tenant's, and records nothing; nor does a holder's write inside the scope
+([A holder inside a scope](postgres.md#a-holder-inside-a-scope)), or one reaching every holder's rows, since what it carries
+may be what the scope's own callers can't read. Endpoints are the whole scope's: a held caller manages none.
 
 ## Sent after the commit
 

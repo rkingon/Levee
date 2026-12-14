@@ -11,7 +11,8 @@ bump: minor
   trigger on the audit in the write's own transaction and sent after it commits by a periodic job through the app's delivery
   operation, `o.Webhooks(w => w.Deliver(due => new <YourDeliverWebhook>(due.Delivery, due.Scope)))`: signed as Standard
   Webhooks by the endpoint's own rotating secret, retried, logged, replayed, a failing endpoint turned off, and a private
-  address refused ([outbound webhooks, a module of Levee's own](docs/decisions/outbound-webhooks-a-module-of-levees-own.md)).
+  address refused; a tenant's endpoints are its whole scope's, so a holder inside it manages none and its writes record
+  nothing ([outbound webhooks, a module of Levee's own](docs/decisions/outbound-webhooks-a-module-of-levees-own.md)).
 
 ## Levee
 - **`IWebhooks`, `WebhookSender` and the records they answer:** the port an app's handlers call; refused, naming the package,
