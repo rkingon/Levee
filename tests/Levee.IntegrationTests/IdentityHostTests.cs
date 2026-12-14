@@ -245,6 +245,9 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
 
         public void Put(Uri site, string cookie) => _jar.SetCookies(site, cookie);
 
+        /// <summary>The cookies the browser sends <paramref name="site"/> now, as a request it's about to send carries them.</summary>
+        public string Header(Uri site) => _jar.GetCookieHeader(site);
+
         /// <summary>Every cookie the browser holds for <paramref name="site"/> lapsed.</summary>
         public void Drop(Uri site)
         {

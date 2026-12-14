@@ -38,8 +38,7 @@ that isn't live puts its guest in a credential reserved first, one per browser o
 sends goes on into the same one, and the guest's first write is under a credential the browser held before it. Each form's
 key (`<GuestKey />`, an `HxForm`'s) is its first write's, made once: an `HxForm`'s post fragment that starts the guest itself
 sends it under the form's key with no code of its own, a send as no one before it taking none. A merge of the browser's
-guest and a link's replacement of it each mark its session before they ask the provider, so of two begun from the same
-view one goes on.
+guest marks its session before it asks the provider, so of two begun from the same view one goes on.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call:
@@ -63,7 +62,10 @@ ticket it cleared, kept with the end that cleared it until the provider acknowle
 (`WebSessionRecord.Revoking`) and kept as long as it holds one: asked under a bound of its own, never the request's, and
 asked again by every replica from the store (`IWebSessionStore.RevokingAsync`), whether or not the browser comes back. A
 provider whose discovery names no revocation endpoint has nothing to acknowledge, and nothing is kept for it. A refresh
-answered after the browser signed out of its generation revokes the token it was answered. A session 0.14 kept whole in its cookie
+answered after the browser signed out of its generation revokes the token it was answered. A rotated token the store
+doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each pass of its
+revoker until the store answers; a replica that stops first leaves it as a rotation the web never received, the provider's to end with its
+family. A session 0.14 kept whole in its cookie
 isn't carried ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)): its cookie is deleted at its first
 request, and the person signs in again.
 

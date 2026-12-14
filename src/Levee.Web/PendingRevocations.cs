@@ -8,7 +8,8 @@ namespace Levee.Web;
 /// <summary>
 /// A sign-out's tokens the provider hasn't acknowledged revoking, asked again by every replica until it does, from the store
 /// (<see cref="IWebSessionStore.RevokingAsync"/>): never left to the browser coming back. Over Levee.Identity there are none,
-/// its sign-in ended with the sign-out's write.
+/// its sign-in ended with the sign-out's write. First, this replica's refreshed tokens the store didn't take
+/// (<see cref="WebSessions.Unpublished"/>), each kept until it does.
 /// </summary>
 internal sealed partial class PendingRevocations(IWebSessionStore store, WebSessions sessions, IOptionsMonitor<OpenIdConnectOptions> oidc, ILoggerFactory logs,
     IHostEnvironment environment, TimeProvider time) : BackgroundService
@@ -44,6 +45,21 @@ internal sealed partial class PendingRevocations(IWebSessionStore store, WebSess
     internal async Task RevokeAsync(CancellationToken ct)
     {
         var provider = new Provider(oidc.Get(OpenIdConnectDefaults.AuthenticationScheme), logs.CreateLogger(typeof(LeveeSignIn)), environment.IsDevelopment());
+        foreach (var (key, successor) in sessions.Unpublished)
+        {
+            // Each alone, bounded: one the store doesn't answer never keeps the rest, or the store's own queue, waiting.
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bounded.CancelAfter(WebSessions.ClaimFor);
+            try
+            {
+                await LeveeSignIn.PublishAsync(sessions, provider, successor, bounded.Token);
+                sessions.Unpublished.TryRemove(KeyValuePair.Create(key, successor));
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                LogUnpublished(logs.CreateLogger<PendingRevocations>(), e);
+            }
+        }
         foreach (var key in await store.RevokingAsync(ct))
         {
             // Each record alone: one the store can't read or write just now never keeps the others waiting.
@@ -73,4 +89,7 @@ internal sealed partial class PendingRevocations(IWebSessionStore store, WebSess
 
     [LoggerMessage(LogLevel.Warning, "A sign-out's tokens couldn't be asked about just now (the web's session store didn't answer); they're asked again shortly.")]
     private static partial void LogFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "A refreshed session's token couldn't be published just now (the web's session store didn't answer); this replica holds it and publishes it, or queues it for revoking, shortly.")]
+    private static partial void LogUnpublished(ILogger logger, Exception exception);
 }

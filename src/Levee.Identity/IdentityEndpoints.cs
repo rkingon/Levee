@@ -419,8 +419,6 @@ public static class IdentityEndpoints
         authorization is null
         || await authorizations.FindByIdAsync(authorization, ct) is { } found && await authorizations.HasStatusAsync(found, Statuses.Valid, ct);
 
-    // A native app's guest, by its own access token, mints the proof its sign-in carries: single use, for this client, bound to
-    // the session the token was issued under, and short-lived, never past the token itself.
     private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
         Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null, string? web = null) =>
         Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff, web),
@@ -611,7 +609,12 @@ public static class IdentityEndpoints
             }
             if (matched && cookie.Principal is not null)
             {
-                await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+                // A guest's cookie (an earlier release's) is left: deleted by an answer that arrives after a person signed in on this
+                // browser, it would sign them out.
+                if (!Accounts.IsGuest(cookie.Properties!))
+                {
+                    await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+                }
                 PendingLogin.End(http);
             }
         }

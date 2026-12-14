@@ -1681,7 +1681,9 @@ or not the browser comes back (the record holding one is written to expire far a
 reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There a refresh token goes to the provider
 from one replica at a time, claimed in the store, and one whose answer may have been lost is never sent again: the session
 holds while its access token does, then ends. A token the provider rotated and the web never received is the provider's to
-end with its family when the one the web revokes is presented.
+end with its family when the one the web revokes is presented. One the web received and the store didn't take is held by
+the replica that received it, and written again on each pass of its revoker, a minute apart, until the store takes it (published, or queued for revoking
+after a sign-out); a replica that stops first leaves it as one never received.
 
 **Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
 later session, whatever store keeps it. **You decide:** the store, and where its records live.

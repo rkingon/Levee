@@ -66,14 +66,14 @@ public sealed partial class IdentityHostTests
     /// A cookie of the provider's signing <paramref name="guest"/> in on a browser, as a release before this one wrote for a guest it
     /// started: this one writes none.
     /// </summary>
-    private static async Task<string> ProviderGuestCookieAsync(WebApplication host, string guest)
+    private static async Task<string> ProviderGuestCookieAsync(WebApplication host, string guest, string? session = null)
     {
         using var scope = host.Services.CreateScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
         var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(guest);
         var properties = new Microsoft.AspNetCore.Authentication.AuthenticationProperties { IsPersistent = true };
-        (properties.Items[Accounts.Method], properties.Items[Accounts.SignInId]) = (Accounts.GuestMethod, Guid.NewGuid().ToString("N"));
+        (properties.Items[Accounts.Method], properties.Items[Accounts.SignInId]) = (Accounts.GuestMethod, session ?? Guid.NewGuid().ToString("N"));
         properties.Items[Accounts.AuthTime] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().SignInAsync(user!, properties, Accounts.GuestMethod);
         return string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()])

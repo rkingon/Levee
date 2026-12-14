@@ -148,6 +148,15 @@ internal sealed record SessionState
 internal sealed record RefreshClaim(string By, DateTimeOffset Until);
 
 /// <summary>
+/// A refresh's answer this replica holds and the store hasn't taken yet (<see cref="LeveeSignIn.PublishAsync"/>): the session's
+/// next ticket over <see cref="Generation"/>, and the refresh token it rotated to, which may be the only copy of a live one.
+/// </summary>
+internal sealed record Successor(Credential Credential, long Generation, string Refresh, string Next, byte[] Ticket)
+{
+    public string Key => Credential.Key + "\n" + Generation.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>
 /// What a reservation is conditional on: the credential it was reserved from at the epoch it read, and, where that one had
 /// moved, the successor it observed, which its guest takes over from while the browser has never presented it.
 /// </summary>
@@ -265,6 +274,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     public bool EndsWithWrite => store is IdentitySessionStore;
 
     public static WebSessions Of(HttpContext http) => http.RequestServices.GetRequiredService<WebSessions>();
+
+    /// <summary>
+    /// Successors whose publication the store didn't answer, by <see cref="Successor.Key"/>: kept until it does, asked again by
+    /// <see cref="PendingRevocations"/>. A replica that stops loses them; over Levee.Identity's store any replica asks again for the same.
+    /// </summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, Successor> Unpublished { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The credentials whose sign-out's refresh tokens a request is revoking beside it now.</summary>
     internal System.Collections.Concurrent.ConcurrentDictionary<string, byte> Revoking { get; } = new(StringComparer.Ordinal);

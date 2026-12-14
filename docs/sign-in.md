@@ -2691,7 +2691,7 @@ leads are later; it's pending until its first token, as any client is, and read 
   partition but its own (`scope.guest`); a web's guest never reaches a browser (no link, no proof, no provider cookie) and is
   merged only by the web that made it, for a person signed in after its sign-in began; a password set where none is declared, keys or clients asked for outside a
   scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
-- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
+- **The store:** a code and an attested device, kept as a keyed HMAC; a web's guest marked as its web's; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent; no credential ever attached to a guest, which is merged
   only once its sign-in's provisioning has committed and the app's decision admits the person to its client; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
