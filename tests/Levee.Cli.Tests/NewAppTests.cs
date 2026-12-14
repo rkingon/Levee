@@ -35,12 +35,12 @@ public sealed class NewAppTests : IDisposable
     public async Task On_a_terminal_a_missing_name_asks_each_choice_with_its_flag_then_prints_the_command_that_says_it_all()
     {
         // A name refused, then taken; a web refused, then taken; Enter for the defaults it keeps.
-        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "site", "Site", "", "", "n") + "\n";
+        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "site", "Site", "", "", "n") + "\n";
 
         var (code, output, error) = await Run(new StringReader(answers), "new");
 
         Assert.Equal((0, ""), (code, error));
-        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--tool) [y/N]",
+        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--api-access) [y/N]", "(--tool) [y/N]",
             "(--web) [none]", "Expected none, or PascalCase names", $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
         {
             Assert.Contains(asked, output, StringComparison.Ordinal);
@@ -60,7 +60,7 @@ public sealed class NewAppTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger"), "mine", TestContext.Current.CancellationToken);
 
         // The default is a file, no directory at all, so it's asked again.
-        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "Elsewhere", "", "n") + "\n"),
+        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "", "Elsewhere", "", "n") + "\n"),
             "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
         Assert.Equal(0, code);
@@ -126,18 +126,26 @@ public sealed class NewAppTests : IDisposable
     public async Task The_shapes_write_what_they_name()
     {
         Assert.Equal(0, (await Run(null, "new", "Plain", "--no-build")).Code);
-        Assert.Equal(0, (await Run(null, "new", "Full", "--surface", "both", "--no-jobs", "--composition", "--tool", "--no-build")).Code);
+        Assert.Equal(0, (await Run(null, "new", "Full", "--surface", "both", "--no-jobs", "--composition", "--api-access", "--no-build")).Code);
 
-        // The default: HTTP, jobs, the Host its own composition root.
+        // The default: HTTP, jobs, the Host its own composition root, and no API access: no credential leads, no credential tables.
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
-        const string Leads = "new CredentialLeads { RegisteredClients = new(\"plain_\"), ThirdPartyClients = new(\"plainc_\"), ApiKeys = new(\"plaink_\") }";
-        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))\n"
-            + "    .CredentialLeads(PlainCredentials.Leads));", plain, StringComparison.Ordinal);
-        // The app's own credential prefixes, from its name, declared once: the Host composes with them, the owner's Tool and the
-        // pipeline fixture write the same declaration, so moving a lead is one edit.
-        Assert.Contains($"public static CredentialLeads Leads {{ get; }} = {Leads};", Read("Plain", "src", "Plain.Contracts", "PlainCredentials.cs"), StringComparison.Ordinal);
-        Assert.Contains("Sql = LeveeSchema.CredentialLeads(PlainCredentials.Leads),", Read("Plain", "tests", "Plain.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
-        Assert.Contains("LeveeSchema.CredentialLeads(FullCredentials.Leads)", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));",
+            plain, StringComparison.Ordinal);
+        Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(_dir, "Plain"), "*.cs*", SearchOption.AllDirectories),
+            f => File.ReadAllText(f) is var text && (text.Contains("CredentialLeads", StringComparison.Ordinal) || text.Contains("Levee.ApiAccess", StringComparison.Ordinal)));
+        // API access: the module composed by the context's project, the app's own credential prefixes from its name, declared once: the
+        // Host composes with them, the owner's Tool writes them after the modules, and the pipeline fixture the same, so moving a lead
+        // is one edit. It implies the Tool, which installs the module.
+        const string Leads = "new CredentialLeads { RegisteredClients = new(\"full_\"), ThirdPartyClients = new(\"fullc_\"), ApiKeys = new(\"fullk_\") }";
+        Assert.Contains("<PackageReference Include=\"Levee.ApiAccess\" />", Read("Full", "src", "Full.Adapters", "Full.Adapters.csproj"), StringComparison.Ordinal);
+        Assert.Contains($"public static CredentialLeads Leads {{ get; }} = {Leads};", Read("Full", "src", "Full.Contracts", "FullCredentials.cs"), StringComparison.Ordinal);
+        var tool = Read("Full", "src", "Full.Tool", "Program.cs");
+        Assert.True(tool.IndexOf("LeveeSchema.Modules(LeveeComposition.Modules)", StringComparison.Ordinal)
+            < tool.IndexOf("LeveeSchema.CredentialLeads(FullCredentials.Leads)", StringComparison.Ordinal), tool);
+        var fixture = Read("Full", "tests", "Full.PipelineTests", "PipelineFixture.cs");
+        Assert.True(fixture.IndexOf("Modules = LeveeComposition.Modules,", StringComparison.Ordinal) < fixture.IndexOf("CredentialLeads = FullCredentials.Leads,", StringComparison.Ordinal), fixture);
+        Assert.DoesNotContain("Sql = ", fixture, StringComparison.Ordinal);
         Assert.Contains(".CredentialLeads(FullCredentials.Leads));", Read("Full", "src", "Full.Composition", "FullComposition.cs"), StringComparison.Ordinal);
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);

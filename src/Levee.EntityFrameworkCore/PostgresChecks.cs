@@ -157,12 +157,6 @@ internal static class PostgresChecks
         + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
         + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
-    public static readonly StartupCheck HandedOverClientsNotInstalled = new(Area,
-        "{0}'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime "
-        + "role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, "
-        + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
-        + "dotnet levee db grants).");
-
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
@@ -194,10 +188,10 @@ internal static class PostgresChecks
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
 
-    public static readonly StartupCheck CredentialLeadsNotInstalled = new(Area,
-        "{0}'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from "
-        + "before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in "
-        + "a migration), then the runtime role's grants (LeveeSchema.Grants).");
+    public static readonly StartupCheck LeadsUncomposed = new(Area,
+        "The Host declares credential leads ({0}) and the app doesn't compose API access, whose tables keep them, so the database holds "
+        + "none of them. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's "
+        + "context, <PackageReference Include=\"Levee.ApiAccess\" />, or take o.CredentialLeads(...) out of AddLeveeOperations.");
 
     public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
         "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
@@ -219,6 +213,11 @@ internal static class PostgresChecks
         "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
         + "never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
         + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
+
+    public static readonly RunTimeCheck ClientAdoptedUninstalled = new(Area,
+        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in {1}, where API access, which keeps registered clients, isn't installed. "
+        + "Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) "
+        + "as the owner before adopting.");
 
     public static readonly RunTimeCheck ClientAdoptedIsolated = new(Area,
         "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in a transaction above read committed, whose snapshot could miss the Tool's "

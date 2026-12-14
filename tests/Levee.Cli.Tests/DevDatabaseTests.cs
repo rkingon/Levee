@@ -465,6 +465,19 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Dev_refuses_leads_the_Hosts_declare_where_they_compose_no_API_access_which_keeps_them()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var declared = App(tool: null) with { Jobs = false, Leads = new Levee.CredentialLeads { ApiKeys = new("acmek_") }, LeadsDeclared = true, Modules = [] };
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(declared, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Equal(DevDatabase.LeadsUncomposed, refused.Message);
+        Assert.Empty(owner.Ran);
+    }
+
+    [Fact]
     public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);

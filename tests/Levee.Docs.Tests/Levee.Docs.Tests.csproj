@@ -9,6 +9,8 @@
     <!-- The rules' pages are the analyzers' own descriptors. -->
     <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Levee.ApiAccess/Levee.ApiAccess.csproj" />
+    <ProjectReference Include="../../src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />

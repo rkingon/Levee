@@ -8,6 +8,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+[assembly: Levee.LeveeModuleHost("api_access")]
+
 namespace Levee.AspNetCore;
 
 /// <summary>
@@ -119,11 +121,4 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
     {
         public async Task<bool> HoldsAsync(CancellationToken ct) => await resolver.ResolveAsync(lead, prefix, secret, touch: false, ct) is not null;
     }
-}
-
-/// <summary>The current HTTP request's refusal, for MCP, which resolves its caller through the app's own delegate.</summary>
-internal sealed class HttpRequestCredential(IHttpContextAccessor accessor) : IRequestCredential
-{
-    public async Task<bool> RefusedAsync() =>
-        accessor.HttpContext is { } http && await LeveeEndpointRouteBuilderExtensions.CredentialRefusedAsync(http);
 }

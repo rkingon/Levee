@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Levee.ApiAccess;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
@@ -127,8 +128,13 @@ public sealed partial class IdentityHostTests
     public async Task An_id_adopted_in_one_schema_is_refused_in_another_before_either_has_a_token()
     {
         var db = await DatabaseAsync();
+        // Another app's schema in the database, API access its own too; one with none adopts nothing.
         await OwnerScalarAsync(db, "create schema billing; " + LeveeSchema.Create("billing"));
         const string secret = "an-existing-secret-of-the-other-providers-0123456789";
+        var uninstalled = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-early", secret, ["integration"], schema: "billing"));
+        Assert.Equal(PostgresChecks.ClientAdoptedUninstalled.Format("ledger-early", "billing"), uninstalled.Message);
+        await OwnerScalarAsync(db, LeveeSchema.Modules([new ApiAccessModule()], "billing"));
 
         // No token yet, so the provider holds no copy: the other schema's row alone holds the id.
         Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-sync", secret, ["integration"]));
@@ -366,7 +372,7 @@ public sealed partial class IdentityHostTests
         }
 
         var unstarted = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
-        Assert.Contains(PostgresChecks.HandedOverClientsNotInstalled.Format("public"), unstarted.Message, StringComparison.Ordinal);
+        Assert.Contains(PostgresChecks.ModuleUngranted.Format("api_access", $"public.{function}"), unstarted.Message, StringComparison.Ordinal);
 
         await OwnerAsync(db, $"grant execute on function {function} to app");
         await using var started = await HostAsync(db);

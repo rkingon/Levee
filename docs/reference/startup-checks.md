@@ -741,12 +741,6 @@ The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <You
 The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
 ```
 
-### Credential leads not installed
-
-```text wrap
-…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
-```
-
 ### Credential leads unlisted
 
 ```text wrap
@@ -763,12 +757,6 @@ The Host declares the credential leads …, and …'s database lists …, so a c
 
 ```text wrap
 A feed's table isn't held as Levee holds it, so an insert could carry an old transaction and sit behind a cursor for good: …. Fix: EnableFeed("<your_table>", "<YourKey>") in the migration that adds the table's levee_txid, after the column: it makes the triggers.
-```
-
-### Handed over clients not installed
-
-```text wrap
-…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Holder unheld
@@ -799,6 +787,12 @@ Levee's isolation on what the app's role reaches doesn't compare its key exactly
 
 ```text wrap
 …'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Leads uncomposed
+
+```text wrap
+The Host declares credential leads (…) and the app doesn't compose API access, whose tables keep them, so the database holds none of them. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, <PackageReference Include="Levee.ApiAccess" />, or take o.CredentialLeads(...) out of AddLeveeOperations.
 ```
 
 ### Module not installed

@@ -136,6 +136,8 @@
     "reference/startup-checks": {
       "fragments": {
         "billed-to-endpoint": "providers/#which-connection-it-was-made-with",
+        "credential-leads-not-installed": "reference/startup-checks/#module-ungranted",
+        "handed-over-clients-not-installed": "reference/startup-checks/#module-ungranted",
         "no-delegate": "rules/levee180/"
       }
     },

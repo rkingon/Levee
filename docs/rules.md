@@ -3999,9 +3999,22 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
 ```
 
+A mapping may be generic, called with the type it maps (`MapLeveeWebhook<TSource>`); the Fix names it with a placeholder
+for that type.
+
 The Host side of a module of Levee's own is held the same way, and more: a Host that references it calls one of its
-mappings and, where it declares one, its activation, a public `Add…` extension on `IServiceCollection`, which registers
-what it serves with (a scheme, middleware, a store of its own); its mappings would otherwise run without it.
+mappings, where it declares one, and its activation, where it declares one: a public `Add…` extension on
+`IServiceCollection`, or on `AuthenticationBuilder` for a scheme, which registers what it serves with (a scheme,
+middleware, a store of its own); its mappings would otherwise run without it. A Host side that serves no endpoint, a
+scheme alone (API access's `AddLeveeApiKeys()`), is held to its activation.
+
+```csharp
+// Wrong: the Host references Levee.ApiAccess.Host and doesn't activate its scheme (LEVEE196)
+builder.Services.AddAuthentication(LeveeApiKeys.Scheme);
+
+// Right: activated on the Host's authentication
+builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+```
 
 ## LEVEE197: A grant or start check its registration can name
 

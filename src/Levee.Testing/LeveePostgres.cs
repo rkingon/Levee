@@ -69,6 +69,13 @@ public sealed record LeveePostgresOptions
     /// </summary>
     public IReadOnlyList<LeveeModule> Modules { get; init; } = [];
 
+    /// <summary>
+    /// The app's credential leads, the declaration its Host composes with (<c>o.CredentialLeads(...)</c>), written after
+    /// <see cref="Modules"/> installs API access (<c>Levee.ApiAccess</c>) and before the grants, as the owner's Tool writes them.
+    /// Null writes none: a Host that declares none composes no API access.
+    /// </summary>
+    public CredentialLeads? CredentialLeads { get; init; }
+
     /// <summary>SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.</summary>
     public string? Grants { get; init; }
 
@@ -167,6 +174,10 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
             await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.Modules(options.Modules, options.Schema), ct).ConfigureAwait(false);
+            if (options.CredentialLeads is { } leads)
+            {
+                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, options.Schema), ct).ConfigureAwait(false);
+            }
             // Named before Oxbow's grants would fail on a table they can't find.
             if (options.Jobs && await OwnerSetup.StateAsync(owner, options.Schema, ct).ConfigureAwait(false) is { } migrated
                 && !(migrated.JobsVersion > 0 && migrated.JobsGuard))

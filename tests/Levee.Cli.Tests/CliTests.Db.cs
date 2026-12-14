@@ -108,6 +108,8 @@ public sealed partial class CliTests
             {
                 "spaced" => "The credential lead 'acme _'",
                 "conditional" or "spaced-directive" or "conditional-named" => "declares its credential leads on a condition",
+                // None declared at all: the app composes no API access, whose leads these are.
+                "historic" or "tested" => "declares no credential leads, so there are none to write",
                 _ => "declares no credential leads dev can read",
             }, refused.Error, StringComparison.Ordinal);
         }

@@ -1,15 +1,15 @@
 using System.Runtime.CompilerServices;
+using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
-namespace Levee.EntityFrameworkCore;
+namespace Levee.ApiAccess;
 
 /// <summary>
 /// Registered clients through Levee's functions, in the operation's own transaction: a scope's write, or a member's at a parent's
 /// level, issues, hands over and revokes its own clients, so a write rolled back leaves no client anywhere; its read lists them;
 /// the runtime role reaches the table not at all.
 /// </summary>
-internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IRegisteredClients
-    where TContext : DbContext
+internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IRegisteredClients
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -97,8 +97,7 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
 }
 
 /// <summary>Levee's clients unit's reads of a registered client, and its activation.</summary>
-internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRegisteredClientStore
-    where TContext : DbContext
+internal sealed class PostgresRegisteredClientStore(DbContext db) : IRegisteredClientStore
 {
     private string Schema => db.LeveeSchemaName();
 

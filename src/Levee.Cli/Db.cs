@@ -22,6 +22,12 @@ internal static partial class Db
                         + "none rather than one environment's. Fix: declare them unconditionally, the same in every environment, in the lambda AddLeveeOperations "
                         + "is passed: o.CredentialLeads(<YourApp>Credentials.Leads).");
                 }
+                if (app.Leads is null && !app.LeadsDeclared)
+                {
+                    throw new CliException("The app's composition declares no credential leads, so there are none to write. "
+                        + "Fix: where it issues or reads API keys or registered clients (Levee.ApiAccess, referenced from the Adapter project that declares "
+                        + "the app's context), declare o.CredentialLeads(<YourApp>Credentials.Leads) in AddLeveeOperations.");
+                }
                 var leads = app.Leads
                     ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "
                         + "o.CredentialLeads(<YourApp>Credentials.Leads) in AddLeveeOperations where it composes, its property in a project the composition references, or the leads "

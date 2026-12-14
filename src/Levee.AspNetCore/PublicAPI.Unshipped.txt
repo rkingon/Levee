@@ -1,1 +1,4 @@
 #nullable enable
+*REMOVED*const Levee.AspNetCore.LeveeApiKeys.Scheme = "Levee.ApiKeys" -> string!
+*REMOVED*Levee.AspNetCore.LeveeApiKeys
+*REMOVED*static Levee.AspNetCore.LeveeApiKeys.AddLeveeApiKeys(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! builder) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
