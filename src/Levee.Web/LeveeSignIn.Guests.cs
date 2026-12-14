@@ -428,14 +428,21 @@ internal static partial class GuestMerge
     {
         var http = context.HttpContext;
         var request = http.Request;
-        if (WebSessions.BrowserOf(http).Length > 0 || (await WebSessions.Of(http).LoadAsync(http)).Selected is not null)
+        var items = context.Properties.Items;
+        var (nonce, hops) = (items.Remove(BounceNonce, out var carriedNonce) ? carriedNonce : null,
+            items.Remove(BounceHops, out var carriedHops) && int.TryParse(carriedHops, CultureInfo.InvariantCulture, out var counted) ? counted : 0);
+        if (WebSessions.BrowserOf(http).Length > 0 || (await WebSessions.Of(http).LoadAsync(http)).Selected is not null
+            || !(HttpMethods.IsGet(request.Method) || HttpMethods.IsPost(request.Method)))
         {
             return false;
         }
         var environment = http.RequestServices.GetRequiredService<IHostEnvironment>();
         var cookie = LeveeCookies.Name(LeveeCookies.Bounce, environment.ApplicationName);
         var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
-        if (request.Cookies.ContainsKey(cookie))
+        // Its own step, taken by this browser: the nonce its continuation carries is the one its step's cookie holds. Another
+        // request the cookie rides along with (a second tab's entry from elsewhere) is no step taken.
+        if (nonce is not null && request.Cookies.TryGetValue(cookie, out var held) && held is not null
+            && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(held), Encoding.UTF8.GetBytes(nonce)))
         {
             http.Response.Cookies.Delete(cookie, new CookieOptions { Path = path });
             if (http.RequestServices.GetService<IAntiforgery>()?.GetAndStoreTokens(http).CookieToken is { Length: > 0 } issued)
@@ -444,15 +451,35 @@ internal static partial class GuestMerge
             }
             return false;
         }
+        // A browser that keeps no cookie never completes a step: past two, it signs in bound to nothing, as one with no form would.
+        if (hops >= 2)
+        {
+            return false;
+        }
         context.HandleResponse();
-        // The challenge as the app began it: the handler's own items (its correlation, its PKCE verifier) are made again.
-        var carried = new AuthenticationProperties(context.Properties.Items
+        // The challenge as the app began it, what it asks the provider included: the handler's own items (its correlation, its
+        // PKCE verifier) are made again.
+        var carried = new AuthenticationProperties(items
             .Where(i => i.Key is not (".xsrf" or "code_verifier") && i.Key != OpenIdConnectDefaults.RedirectUriForCodePropertiesKey)
             .ToDictionary(i => i.Key, i => i.Value)) { RedirectUri = context.Properties.RedirectUri };
+        if (context.Properties.GetParameter<string>(OpenIdConnectParameterNames.Prompt) is { } prompt)
+        {
+            carried.Items[CarriedPrompt] = prompt;
+        }
+        if (context.Properties.GetParameter<TimeSpan?>(OpenIdConnectParameterNames.MaxAge) is { } maxAge)
+        {
+            carried.Items[CarriedMaxAge] = ((long)maxAge.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        }
+        if (context.Properties.GetParameter<ICollection<string>>(OpenIdConnectParameterNames.Scope) is { } scope)
+        {
+            carried.Items[CarriedScope] = string.Join(' ', scope);
+        }
+        var step = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16));
+        (carried.Items[BounceNonce], carried.Items[BounceHops]) = (step, (hops + 1).ToString(CultureInfo.InvariantCulture));
         carried.Items[ContinueUntil] = (http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + ContinueFor).ToUnixTimeSeconds()
             .ToString(CultureInfo.InvariantCulture);
         var again = HtmlEncoder.Default.Encode($"{request.PathBase}{ContinuePath}{QueryString.Create("state", Continuation(http).Protect(carried))}");
-        http.Response.Cookies.Append(cookie, "1", new CookieOptions
+        http.Response.Cookies.Append(cookie, step, new CookieOptions
         {
             HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Lax, Path = path, MaxAge = ContinueFor, IsEssential = true,
         });
@@ -467,6 +494,12 @@ internal static partial class GuestMerge
         return true;
     }
 
+    private const string BounceNonce = "levee.bounce";
+    private const string BounceHops = "levee.bounce_hops";
+    private const string CarriedPrompt = "levee.bounce_prompt";
+    private const string CarriedMaxAge = "levee.bounce_max_age";
+    private const string CarriedScope = "levee.bounce_scope";
+
     /// <summary>The challenge a sign-in's same-site step carried, begun again; one past its minute, or unreadable, is a sign-in from the start.</summary>
     public static IResult Continue(string? state, HttpContext http)
     {
@@ -475,6 +508,18 @@ internal static partial class GuestMerge
             || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
         {
             return Results.Redirect(http.Request.PathBase + LeveeSignIn.SignInPathOf(http.RequestServices));
+        }
+        if (properties.Items.Remove(CarriedPrompt, out var prompt) && prompt is not null)
+        {
+            properties.SetParameter(OpenIdConnectParameterNames.Prompt, prompt);
+        }
+        if (properties.Items.Remove(CarriedMaxAge, out var maxAge) && long.TryParse(maxAge, NumberStyles.Integer, CultureInfo.InvariantCulture, out var age))
+        {
+            properties.SetParameter<TimeSpan?>(OpenIdConnectParameterNames.MaxAge, TimeSpan.FromSeconds(age));
+        }
+        if (properties.Items.Remove(CarriedScope, out var scope) && scope is not null)
+        {
+            properties.SetParameter<ICollection<string>>(OpenIdConnectParameterNames.Scope, scope.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         }
         return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]);
     }

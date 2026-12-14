@@ -149,6 +149,15 @@ public sealed partial class SignInTests : IAsyncDisposable
         // An app's own start: a form whose post carries what the person agreed to on the way, kept in the challenge's state.
         web.MapGet("/log-in", () => Results.Text("the app's sign-in page"));
         web.MapGet("/account/checkout", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/paid" }, [OpenIdConnectDefaults.AuthenticationScheme]));
+        // An app's own start asking the provider for a fresh sign-in, within a minute, and a scope of its own.
+        web.MapGet("/account/fresh", () =>
+        {
+            var properties = new OpenIdConnectChallengeProperties
+            {
+                RedirectUri = "/fresh", Prompt = "login", MaxAge = TimeSpan.FromMinutes(1), Scope = ["openid", "reports"],
+            };
+            return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]);
+        });
         web.MapPost("/as-guest", () => LeveeSignIn.SignInAsGuest("/drafts"));
         web.MapMethods("/log-in", [HttpMethods.Post, HttpMethods.Head], () =>
         {

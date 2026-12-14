@@ -695,7 +695,7 @@ public static partial class LeveeSignIn
             if (refused != WebRefreshMoved)
             {
                 // Refused for the generation the store still holds: kept, so the next request on it is answered as refused
-                // whichever of its requests still waits. The ticket stays for a guest link's replacement check.
+                // whichever of its requests still waits.
                 await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
                     : s with { Refused = generation, Refreshing = null }, ct);
             }
@@ -720,8 +720,29 @@ public static partial class LeveeSignIn
         (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
         var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
         var serialized = TicketSerializer.Default.Serialize(renewed);
-        var published = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
-            : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
+        WebSessions.Updated published;
+        try
+        {
+            published = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+                : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The successor in hand and the store not answering: read once more for a sign-out that came first, whose own record
+            // keeps the successor to revoke, before this refresh is given up.
+            try
+            {
+                if (await sessions.StateAsync(credential, CancellationToken.None) is { } now && now.SignedOutGeneration == generation)
+                {
+                    await RevokeUnheldAsync(now);
+                }
+            }
+            catch (Exception again) when (again is not OperationCanceledException)
+            {
+                // Still not answering: the refresh is given up as it would have been.
+            }
+            throw;
+        }
         if (!published.Written)
         {
             await RevokeUnheldAsync(published.State);

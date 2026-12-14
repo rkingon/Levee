@@ -168,6 +168,33 @@ public sealed partial class IdentityHostTests
         Assert.Equal(["done"], await MovesAsync(host, guest));
     }
 
+    [Fact]
+    public async Task A_transfer_whose_web_isnt_registered_is_told_so_before_what_became_of_its_guest()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        using var api = Client(host);
+        var (_, body) = await WebGuestAsync(api);
+        var guest = await SubjectOfAsync(api, body);
+        var since = Now();
+        var (ada, bea) = (Access(await CodeSignInAsync(Client(host), Address(), client: "funnel")), Access(await CodeSignInAsync(Client(host), Address(), client: "funnel")));
+        var id = await RecordedAsync(host, guest, body, await SubjectAsync(host, bea), NewTransfer());
+        Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, ada, Access(body), guest, NewTransfer(), since));
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.WebClientAsync(source, "funnel", "funnel-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), guests: false, Ct);
+        }
+
+        Levee.Identity.Moved refused;
+        using (var scope = host.Services.CreateScope())
+        {
+            refused = await scope.ServiceProvider.GetRequiredService<GuestMoves>().MoveAsync(id, Ct);
+        }
+
+        Assert.Equal(Levee.Identity.Moved.Unregistered, refused);
+        Assert.Equal(["done", "pending"], (await MovesAsync(host, guest)).Order(StringComparer.Ordinal));
+    }
+
     /// <summary>A transfer of <paramref name="guest"/> into <paramref name="member"/> recorded as the funnel's merge records it, and not begun.</summary>
     private static async Task<string> RecordedAsync(WebApplication host, string guest, JsonElement guestTokens, string member, string transfer)
     {

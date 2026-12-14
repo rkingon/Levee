@@ -1460,12 +1460,16 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         var now = time.GetUtcNow();
         // A guest the claim named, published since the challenge read it (a first form's, its answer lost), is the browser's: the
-        // sign-in's try carries it. One still being made is made unwritable first, so it never publishes under the person's claim.
+        // sign-in's try carries it. One still being made, or a reservation a form may yet publish into, is made unwritable first, so
+        // it never publishes under the person's claim. A person's unpresented session (a callback whose answer was lost) is no one's
+        // work: this sign-in takes the claim over.
         if (slot is not null && OpenKey(slot) is { } kept)
         {
             var named = new Credential(kept.Credential, "", default);
-            if (await store.ReadAsync(named.Key, ct) is { } record ? Open(record) is { Ticket: not null, Seen: false, MovedTo: null }
-                : !await UnwritableAsync(named, now, ct))
+            var state = await store.ReadAsync(named.Key, ct) is { } record ? Open(record) : null;
+            if (state is { Ticket: { } ticket, Seen: false, MovedTo: null }
+                ? TicketSerializer.Default.Deserialize(ticket) is { } opened && GuestMerge.MadeByTheWeb(opened.Properties)
+                : state is null or { Ticket: null } && !await UnwritableAsync(named, now, ct))
             {
                 return false;
             }
@@ -1534,7 +1538,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 continue;
             }
             var named = new Credential(kept.Credential, CookieName(kept.Credential), default);
-            if (!await store.WriteAsync(named.Key, null, Seal(new SessionState { Epoch = NewId(), BegunAt = default, Ends = now, Ended = SignedOut, MovedTo = "" }, now), ct))
+            // Nothing there yet, or a reservation still unused: made unwritable, so no form publishes into it after this.
+            if (!await UnwritableAsync(named, now, ct))
             {
                 await UpdateAsync(named, null, s => s.Seen || s.Ticket is not { } ticket ? null
                     : s with

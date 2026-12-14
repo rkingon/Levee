@@ -74,6 +74,24 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_guests_cookie_whose_guest_was_swept_signs_no_one_in_and_deletes_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Guests);
+        using var http = Client(app);
+        var guest = await SubjectOfAsync(http, await GuestAsync(http));
+        Holding(http, await ProviderGuestCookieAsync(app, guest));
+        // Its account and its row gone, as the sweep leaves a guest it removed an hour on.
+        await OwnerAsync(db, $"""delete from identity.levee_guests where subject = '{guest}'; delete from identity."AspNetUsers" where "Id" = '{guest}';""");
+
+        // A request its cookie sent, answered after a person signed in on another tab.
+        using var page = await http.GetAsync(Authorization.New().Url, Ct);
+
+        Assert.Equal("/Identity/Account/Login", At(page).AbsolutePath);
+        Assert.False(WritesIdentitysCookie(page));
+    }
+
+    [Fact]
     public async Task A_native_apps_guest_cookie_from_0_14_signs_no_one_in_and_is_left_as_it_is()
     {
         var db = await DatabaseAsync();

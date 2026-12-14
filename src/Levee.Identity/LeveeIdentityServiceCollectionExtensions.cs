@@ -272,9 +272,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                         return;
                     }
                     var guest = Accounts.IsGuest(context.Properties);
-                    // A guest moved is no one's, from the moment its move is recorded done, ahead of its account's removal.
-                    if (guest && context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { Length: > 0 } subject
-                        && await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is { Live: false })
+                    // A guest moved or swept is no one's, from the moment its move is recorded done, ahead of its account's removal; its
+                    // cookie left as it is, as above.
+                    if (guest && (context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is not { Length: > 0 } subject
+                        || await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is not { Live: true }))
                     {
                         context.RejectPrincipal();
                         return;
@@ -289,11 +290,13 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                         context.RejectPrincipal();
                         return;
                     }
-                    await stamp(context);
+                    // A guest's cookie is neither renewed nor checked against a stamp, whose failure would delete it: a guest holds no
+                    // credential to change, and its web holds it, not this cookie.
                     if (guest)
                     {
-                        context.ShouldRenew = false;
+                        return;
                     }
+                    await stamp(context);
                 };
             });
         });

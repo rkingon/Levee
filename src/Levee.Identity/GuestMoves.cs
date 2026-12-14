@@ -154,6 +154,11 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
             await reader.ReadAsync(ct);
             var (sessionEnded, another) = (reader.GetBoolean(0), reader.GetBoolean(1));
             await reader.CloseAsync();
+            // Nothing consumed, whatever else became of the guest: asked again once the web is registered again, it begins.
+            if (!registered)
+            {
+                return (move, Moved.Unregistered);
+            }
             if (sessionEnded)
             {
                 return await RefuseAsync(GuestMove.Cancelled, Moved.Ended);
@@ -161,11 +166,6 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
             if (!live)
             {
                 return await RefuseAsync(GuestMove.Gone);
-            }
-            // Nothing consumed: asked again once the web is registered again, it begins.
-            if (!registered)
-            {
-                return (move, Moved.Unregistered);
             }
             if (another)
             {
