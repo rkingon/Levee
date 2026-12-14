@@ -64,7 +64,8 @@ public sealed partial class SignInTests
         using var presented = await SendAsync("/caller", $"{Browser}; {Kept(made)}");
         _time.Advance(TimeSpan.FromSeconds(1));
         using var late = await SendAsync("/start", Browser, method: HttpMethod.Post, htmx: true, guestKey: stale);
-        _time.Advance(TimeSpan.FromSeconds(1));
+        // Rendered later than any two replicas' clocks can disagree by.
+        _time.Advance(WebSessions.ClockSkew + TimeSpan.FromSeconds(1));
         using var anew = await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow);
 
         Assert.Equal("Guest", await presented.Content.ReadAsStringAsync(Ct));

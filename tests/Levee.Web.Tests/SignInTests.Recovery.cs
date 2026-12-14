@@ -417,8 +417,9 @@ public sealed partial class SignInTests
         using var andAgain = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: key);
         using var presented = await SendAsync("/start", $"{browser}; {Kept(andAgain)}", method: HttpMethod.Post, guestKey: key);
         using var presentedSince = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: key);
-        // A page rendered after the browser presented its guest, sent with none: the browser lost it.
-        _time.Advance(TimeSpan.FromSeconds(1));
+        // A page rendered after the browser presented its guest, later than any two replicas' clocks disagree by, sent with none:
+        // the browser lost it.
+        _time.Advance(WebSessions.ClockSkew + TimeSpan.FromSeconds(1));
         using var another = await SendAsync("/start", browser, method: HttpMethod.Post);
         using var keyless = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: "");
         using var notAKey = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: "same-for-everyone");
