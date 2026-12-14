@@ -342,8 +342,8 @@ public sealed partial class IdentityHostTests
 
         // Read again with the secret just checked: the client's registration and the session, one statement.
         IReadOnlyList<string> statements;
-        using (var heard = new StatementsHeard())
         using (var root = Traced.Root())
+        using (var heard = new StatementsHeard(root.TraceId))
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "connect/web/session")
             {
@@ -352,7 +352,7 @@ public sealed partial class IdentityHostTests
             request.Headers.Add("traceparent", root.Id);
             using var warm = await http.SendAsync(request, Ct);
             Assert.Equal("version-two-xxxxxxx", (await warm.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("record").GetProperty("version").GetString());
-            statements = heard.In(root.TraceId);
+            statements = heard.Statements;
         }
         var statement = Assert.Single(statements);
         Assert.Contains("OpenIddictApplications", statement, StringComparison.Ordinal);
@@ -365,13 +365,13 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await StoreAsync(http, "connect/web/session", "web", "web-rotated", ("key", key))).Status);
     }
 
-    /// <summary>The SQL Npgsql traced, by the trace it ran in: a request's, its traceparent the test's own.</summary>
+    /// <summary>The SQL Npgsql traced in <paramref name="trace"/>: a request's, its traceparent the test's own.</summary>
     private sealed class StatementsHeard : IDisposable
     {
         private readonly System.Diagnostics.ActivityListener _listener;
-        private readonly System.Collections.Concurrent.ConcurrentQueue<(System.Diagnostics.ActivityTraceId Trace, string Text)> _heard = new();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _heard = new();
 
-        public StatementsHeard()
+        public StatementsHeard(System.Diagnostics.ActivityTraceId trace)
         {
             _listener = new()
             {
@@ -380,16 +380,16 @@ public sealed partial class IdentityHostTests
                 Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = a =>
                 {
-                    if (a.Source.Name == "Npgsql")
+                    if (a.Source.Name == "Npgsql" && a.TraceId == trace)
                     {
-                        _heard.Enqueue((a.TraceId, string.Join("\n", a.TagObjects.Select(t => $"{t.Value}"))));
+                        _heard.Enqueue(string.Join("\n", a.TagObjects.Select(t => $"{t.Value}")));
                     }
                 },
             };
             System.Diagnostics.ActivitySource.AddActivityListener(_listener);
         }
 
-        public IReadOnlyList<string> In(System.Diagnostics.ActivityTraceId trace) => [.. _heard.Where(h => h.Trace == trace).Select(h => h.Text)];
+        public IReadOnlyList<string> Statements => [.. _heard];
 
         public void Dispose() => _listener.Dispose();
     }
