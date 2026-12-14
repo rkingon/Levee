@@ -609,7 +609,8 @@ public static class IdentityEndpoints
             }
             if (matched && cookie.Principal is not null)
             {
-                // A guest's cookie (an earlier release's) is left as it is, as on the Logout page.
+                // A guest's cookie (an earlier release's) is left: deleted by an answer that arrives after a person signed in on this
+                // browser, it would sign them out.
                 if (!Accounts.IsGuest(cookie.Properties!))
                 {
                     await http.SignOutAsync(IdentityConstants.ApplicationScheme);

@@ -97,7 +97,8 @@ public sealed class ToolTests
         var afterRefusal = await HistoriesAsync(owner);
         var unmigrated = await ScalarAsync(owner, "select to_regclass('identity.levee_guest_moves') is null");
         var readOn = await NotesAsync(app);
-        await ExecuteAsync(owner, "update identity.levee_guests set promoted_at = now(), deleted_at = now() where subject = 'g1'");
+        var settled = await ExecuteAsync(owner,
+            "update identity.levee_guests set promoted_at = now(), deleted_at = now() where subject = 'g1' and member = 'ada' and promoted_at is null and deleted_at is null");
         await using (var source = Owner(owner))
         {
             await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, [], Ct);
@@ -117,7 +118,8 @@ public sealed class ToolTests
         Assert.Equal(before, afterRefusal);
         Assert.Equal(true, unmigrated);
         Assert.Equal(1L, readOn);
-        Assert.Equal((before.App + ",20261213120000_CredentialLeads", before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves"), upgraded);
+        Assert.Equal(1, settled);
+        Assert.Equal((before.App + ",20261213120000_CredentialLeads", before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves", before.Server), upgraded);
         Assert.Equal(upgraded, await HistoriesAsync(owner));
         Assert.Equal(1L, await NotesAsync(app));
         // A link's key and a native app's proof 0.14 kept on a guest are gone with them.
@@ -130,21 +132,23 @@ public sealed class ToolTests
 
     private static string Login(string owner, string role) => new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = role }.ConnectionString;
 
-    /// <summary>The app's migrations and the sign-in store's, each in order.</summary>
-    private static async Task<(string App, string Identity)> HistoriesAsync(string owner) =>
+    /// <summary>The app's migrations and the sign-in store's two, each in order.</summary>
+    private static async Task<(string App, string Identity, string Server)> HistoriesAsync(string owner) =>
         ((string)(await ScalarAsync(owner, """select string_agg("MigrationId", ',' order by "MigrationId") from public."__EFMigrationsHistory" """))!,
-            (string)(await ScalarAsync(owner, """select string_agg("MigrationId", ',' order by "MigrationId") from identity.levee_identity_users_migrations"""))!);
+            (string)(await ScalarAsync(owner, """select string_agg("MigrationId", ',' order by "MigrationId") from identity.levee_identity_users_migrations"""))!,
+            (string)(await ScalarAsync(owner, """select string_agg("MigrationId", ',' order by "MigrationId") from identity.levee_identity_server_migrations"""))!);
 
     /// <summary>The notes the app's role reads in acme's scope, as its Host reads them.</summary>
     private static async Task<object?> NotesAsync(string app) =>
         await ScalarAsync(app, "begin; select set_config('levee.scope', 'acme', true); select count(*) from notes; commit;");
 
-    private static async Task ExecuteAsync(string connectionString, string sql)
+    /// <summary>The rows the statements changed.</summary>
+    private static async Task<int> ExecuteAsync(string connectionString, string sql)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(Ct);
+        return await command.ExecuteNonQueryAsync(Ct);
     }
 
     /// <summary>The last statement's first value.</summary>

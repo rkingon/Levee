@@ -63,8 +63,8 @@ ticket it cleared, kept with the end that cleared it until the provider acknowle
 asked again by every replica from the store (`IWebSessionStore.RevokingAsync`), whether or not the browser comes back. A
 provider whose discovery names no revocation endpoint has nothing to acknowledge, and nothing is kept for it. A refresh
 answered after the browser signed out of its generation revokes the token it was answered. A rotated token the store
-doesn't take as it's answered is held by the replica it reached, published or queued for revoking each minute until the
-store answers; a replica that stops first leaves it as a rotation the web never received, the provider's to end with its
+doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each pass of its
+revoker until the store answers; a replica that stops first leaves it as a rotation the web never received, the provider's to end with its
 family. A session 0.14 kept whole in its cookie
 isn't carried ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)): its cookie is deleted at its first
 request, and the person signs in again.
