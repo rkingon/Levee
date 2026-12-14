@@ -52,8 +52,8 @@ is one more part of "where", never a filter in a handler.
   the same save; its grant is disconnected first and consented to again (`GrantHolderChanged`). A row given a holder in
   SQL keeps a ciphertext that no longer opens: taken in again, never carried.
 - **Product events** from records written before 0.17 carry no holder, and a drain on a schema its owner hasn't upgraded
-  yet reads none rather than stopping; a drain's process from before 0.17 reads none at all, so its holders start once
-  every process draining it is upgraded. A field the event adds as a result's member is added, so no reader is stranded.
+  yet reads none rather than stopping; a drain's process from before 0.17 reads none at all, so a drain carries them
+  consistently once every process draining it is upgraded. A field the event adds as a result's member is added, so no reader is stranded.
 - **An installation from 0.16** upgrades with every row kept: columns added with defaults, keys widened in place, and the
   queue's holder check in the grants (`levee_oxbow_holds`), so no jobs-guard rerun is needed.
 

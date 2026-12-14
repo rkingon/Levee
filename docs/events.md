@@ -179,7 +179,7 @@ A call held inside its scope ([A holder inside a scope](postgres.md#a-holder-ins
 as its scope is: what it ran holding, a committed write's read from its audit record, the platform's own work for a holder
 its input's. It's null for a call holding none, one refused before it had a scope (a holder names no one outside it), one
 reaching every holder's rows, and every record from before 0.17.0, which kept none. A drain's process from before 0.17.0
-reads no holder, so every process draining it is upgraded before its events carry one.
+reads no holder, so a drain's events carry it consistently once every process draining it is upgraded.
 
 An operation a web sent through `Levee.Client` carries the web, the page and the element it came from on its event's
 `ui`: the web's application name (`web`, `IHostEnvironment.ApplicationName`, so an app's webs are told apart), the page's
