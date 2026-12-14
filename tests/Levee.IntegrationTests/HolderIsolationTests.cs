@@ -161,6 +161,7 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
             """);
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.HolderIsolation(table, "Holder")));
+        await DropAsync(table);
 
         Assert.Contains("isn't under one scope's isolation alone", refused.MessageText, StringComparison.Ordinal);
     }
@@ -256,16 +257,8 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
                 _ => "",
             }}
             """);
-        var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(new HeldStartTable(table, declared ? HeldInstall.Declared : HeldInstall.ScopeOnly));
-        builder.Services.AddDbContext<HeldStartDb>(o => o.UseNpgsql(postgres.App));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<HeldStartDb>();
-        builder.Services.AddLeveeOxbow(postgres.JobsSource);
-        using var host = builder.Build();
-        await using var scope = host.Services.CreateAsyncScope();
-
-        var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<HeldStartDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+        var problems = await ProblemsAsync(new HeldStartTable(table, declared ? HeldInstall.Declared : HeldInstall.ScopeOnly));
+        await DropAsync(table);
 
         // Other tests' tables share the database: each case is judged by what's said of its own.
         var held = string.Join(" ", problems.Where(p => p.Contains("held by holder otherwise than Levee holds it", StringComparison.Ordinal)));
@@ -297,18 +290,10 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
               foreign key (unit_id, tenant, holder) references {units} (id, tenant, holder) on delete cascade);
             {LeveeSchema.Isolation(slots, "tenant")}
             {LeveeSchema.HolderIsolation(slots, "holder")}
-            {LeveeSchema.HoldAggregates(UnitsModel(units, slots))}
+            {LeveeSchema.HoldAggregates(Model(new HeldStartTable(units, HeldInstall.ScopeOnly, slots)))}
             """);
-        var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(new HeldUnitTables(units, slots));
-        builder.Services.AddDbContext<HeldUnitsDb>(o => o.UseNpgsql(postgres.App));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<HeldUnitsDb>();
-        builder.Services.AddLeveeOxbow(postgres.JobsSource);
-        using var host = builder.Build();
-        await using var scope = host.Services.CreateAsyncScope();
-
-        var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<HeldUnitsDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+        var problems = await ProblemsAsync(new HeldStartTable(units, HeldInstall.ScopeOnly, slots));
+        await DropAsync(slots, units);
 
         var refusal = $"{units} (HeldUnit's aggregate holds parts, and its holder holder may be null";
         Assert.Equal(nullable, problems.Any(p => p.Contains(refusal, StringComparison.Ordinal)));
@@ -322,13 +307,7 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
     {
         const string table = "held_unit";
         await HeldTableAsync(table, LeveeSchema.Isolation(table, "Project"));
-        var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(new HeldStartTable(table, HeldInstall.Declared));
-        builder.Services.AddDbContext<HeldStartDb>(o => o.UseNpgsql(postgres.App));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<HeldStartDb>();
-        builder.Services.AddLeveeOxbow(postgres.JobsSource);
-        using var host = builder.Build();
+        using var host = HostOf(new HeldStartTable(table, HeldInstall.Declared));
 
         async Task<string> SeenAsync(WorkScope at)
         {
@@ -344,17 +323,36 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("a1,a2,p", await SeenAsync(new WorkScope("acme", ReadOnly: true) { EveryHolder = true }));
     }
 
-    private static Microsoft.EntityFrameworkCore.Metadata.IModel UnitsModel(string units, string slots)
+    private IHost HostOf(HeldStartTable table)
     {
-        using var db = new HeldUnitsDb(new DbContextOptionsBuilder<HeldUnitsDb>().UseNpgsql().Options, new HeldUnitTables(units, slots));
-        return db.Model;
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(table);
+        builder.Services.AddDbContext<HeldStartDb>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<HeldStartDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        return builder.Build();
     }
 
-    private static Microsoft.EntityFrameworkCore.Metadata.IModel Model(string table, HeldInstall install)
+    private async Task<IReadOnlyList<string>> ProblemsAsync(HeldStartTable table)
     {
-        using var db = new HeldStartDb(new DbContextOptionsBuilder<HeldStartDb>().UseNpgsql().Options, new HeldStartTable(table, install));
-        return db.Model;
+        using var host = HostOf(table);
+        await using var scope = host.Services.CreateAsyncScope();
+        return await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<HeldStartDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
     }
+
+    // A Host's context's, so every model here shares the Hosts' one internal provider of EF's: a process makes only so many.
+    private Microsoft.EntityFrameworkCore.Metadata.IModel Model(HeldStartTable table)
+    {
+        using var host = HostOf(table);
+        using var scope = host.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<HeldStartDb>().Model;
+    }
+
+    private Microsoft.EntityFrameworkCore.Metadata.IModel Model(string table, HeldInstall install) => Model(new HeldStartTable(table, install));
+
+    /// <summary>Drops what a test left that the start refuses, so no other test's Host in this database is refused it.</summary>
+    private Task DropAsync(params string[] tables) => postgres.ExecuteAsync(string.Join("\n", tables.Select(t => $"drop table if exists {t} cascade;")));
 }
 
 public enum HeldInstall
@@ -397,48 +395,13 @@ public sealed class HeldSlot
     public string Holder { get; private set; } = "";
 }
 
-internal sealed record HeldUnitTables(string Units, string Slots);
+/// <param name="Slots">The table of a held aggregate's parts, where <paramref name="Name"/> is its root's.</param>
+internal sealed record HeldStartTable(string Name, HeldInstall Install, string? Slots = null);
 
-/// <summary>A held aggregate, its part keyed to its root over the root's id, scope and holder; one model per pair of tables.</summary>
-internal sealed class HeldUnitsDb(DbContextOptions<HeldUnitsDb> options, HeldUnitTables tables) : DbContext(options)
-{
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
-        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, TablesKeyed>();
-
-    public HeldUnitTables Tables => tables;
-
-    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        modelBuilder.AddLeveeAudit();
-        modelBuilder.Entity<HeldUnit>(e =>
-        {
-            e.ToTable(tables.Units);
-            e.Property(u => u.Id).HasColumnName("id");
-            e.Property(u => u.Tenant).HasColumnName("tenant");
-            e.Property(u => u.Holder).HasColumnName("holder");
-            e.HasMany(u => u.Slots).WithOne().HasForeignKey(s => s.UnitId).IsRequired();
-        });
-        modelBuilder.Entity<HeldSlot>(e =>
-        {
-            e.ToTable(tables.Slots);
-            e.Property(s => s.Id).HasColumnName("id");
-            e.Property(s => s.UnitId).HasColumnName("unit_id");
-            e.Property(s => s.Tenant).HasColumnName("tenant");
-            e.Property(s => s.Holder).HasColumnName("holder");
-        });
-    }
-
-    private sealed class TablesKeyed : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
-    {
-        public object Create(DbContext context, bool designTime) => (context.GetType(), ((HeldUnitsDb)context).Tables, designTime);
-    }
-}
-
-internal sealed record HeldStartTable(string Name, HeldInstall Install);
-
-/// <summary>One model per table its test names, declaring its holder or its scope alone.</summary>
+/// <summary>
+/// One model per table its test names, declaring its holder or its scope alone, or a held aggregate's two. One context type for
+/// them all: each type is an internal provider of EF's own, and a test process may make only so many.
+/// </summary>
 internal sealed class HeldStartDb(DbContextOptions<HeldStartDb> options, HeldStartTable table) : DbContext(options)
 {
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
@@ -446,7 +409,31 @@ internal sealed class HeldStartDb(DbContextOptions<HeldStartDb> options, HeldSta
 
     public HeldStartTable Table => table;
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        if (table.Slots is { } slots)
+        {
+            modelBuilder.AddLeveeAudit();
+            modelBuilder.Entity<HeldUnit>(e =>
+            {
+                e.ToTable(table.Name);
+                e.Property(u => u.Id).HasColumnName("id");
+                e.Property(u => u.Tenant).HasColumnName("tenant");
+                e.Property(u => u.Holder).HasColumnName("holder");
+                e.HasMany(u => u.Slots).WithOne().HasForeignKey(s => s.UnitId).IsRequired();
+            });
+            modelBuilder.Entity<HeldSlot>(e =>
+            {
+                e.ToTable(slots);
+                e.Property(s => s.Id).HasColumnName("id");
+                e.Property(s => s.UnitId).HasColumnName("unit_id");
+                e.Property(s => s.Tenant).HasColumnName("tenant");
+                e.Property(s => s.Holder).HasColumnName("holder");
+            });
+            return;
+        }
         modelBuilder.Entity<AgentConnection>(e =>
         {
             e.ToTable(table.Name);
@@ -457,6 +444,7 @@ internal sealed class HeldStartDb(DbContextOptions<HeldStartDb> options, HeldSta
                 e.HasScopeHolderIsolation(c => c.Holder);
             }
         });
+    }
 
     private sealed class TableKeyed : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
     {
