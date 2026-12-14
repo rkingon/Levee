@@ -55,6 +55,13 @@ internal sealed class FinishModel(GuestMoveStore store, GuestMoves moves, GuestM
         }
     }
 
+    /// <summary>A sign-in's last step that couldn't be settled just now: asked again from here, with the same proof.</summary>
+    public IActionResult OnGetWait()
+    {
+        (Error, Retry) = ("Your sign-in couldn't be finished just now. Try again in a moment.", Addresses.Local(ReturnUrl));
+        return Page();
+    }
+
     public async Task<IActionResult> OnGetCompleteAsync()
     {
         var ct = HttpContext.RequestAborted;

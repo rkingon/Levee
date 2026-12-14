@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee.Identity;
@@ -108,11 +109,15 @@ internal sealed class GuestMoveFlow(IDataProtectionProvider protection)
         return "local:" + returnUrl;
     }
 
-    /// <summary>An authorization request's destination, as this request asks it: every parameter but the move's own, in order.</summary>
+    /// <summary>
+    /// An authorization request's destination, as this request asks it: every parameter but the move's own and a consent's answer
+    /// (which the request carries back with it), in order.
+    /// </summary>
     public static string Authorize(IEnumerable<KeyValuePair<string, StringValues>> parameters)
     {
         var canonical = string.Join('\n', parameters
-            .Where(p => p.Key is not (Parameter or "__RequestVerificationToken"))
+            .Where(p => p.Key is not (Parameter or "__RequestVerificationToken" or ThirdParty.ConsentField or ThirdParty.DecisionField or ThirdParty.PartitionField
+                or ThirdParty.WordsField))
             .SelectMany(p => p.Value.Select(v => p.Key + "=" + v))
             .Order(StringComparer.Ordinal));
         return "authorize:" + Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
@@ -126,6 +131,34 @@ internal sealed class GuestMoveFlow(IDataProtectionProvider protection)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         return cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var session) == true && session is { Length: > 0 } ? session : RawSignIn.Of(http);
+    }
+
+    /// <summary>
+    /// The move this request names for <paramref name="destination"/>, this browser holding its secret and still presenting the
+    /// guest's sign-in it carried, and its person as they proved themselves (their stamp unmoved since, able to sign in): the
+    /// caller a sign-in's last step acts for. One whose person no longer can is cancelled. Null for none.
+    /// </summary>
+    public async Task<(GuestMove Move, IdentityUser Person)?> CallerAsync(HttpContext http, string destination, CancellationToken ct, string? named = null)
+    {
+        if ((named ?? Named(http)) is not { } id)
+        {
+            return null;
+        }
+        var services = http.RequestServices;
+        var store = services.GetRequiredService<GuestMoveStore>();
+        if (await store.FindAsync(id, ct) is not { } move || !Holds(http, move) || move.Destination != destination || await PresentedAsync(http) != move.GuestSession)
+        {
+            return null;
+        }
+        var users = services.GetRequiredService<UserManager<IdentityUser>>();
+        if (await users.FindByIdAsync(move.Member) is not { } person || await users.GetSecurityStampAsync(person) != move.MemberStamp
+            || users.SupportsUserLockout && await users.IsLockedOutAsync(person) || !await services.GetRequiredService<SignInManager<IdentityUser>>().CanSignInAsync(person))
+        {
+            await store.CancelAsync(move.Id, ct);
+            End(http, move.Id);
+            return null;
+        }
+        return (move, person);
     }
 
     private static string Name(string id) => Prefix + id[..Math.Min(id.Length, 12)];

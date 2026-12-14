@@ -18,6 +18,10 @@ else if (Model.Client is { } client)
     <form method="post">
         @Html.AntiForgeryToken()
         <input type="hidden" name="user_code" value="@Model.UserCode" />
+        @if (Model.Move is not null)
+        {
+            <input type="hidden" name="levee_move" value="@Model.Move" />
+        }
         <button type="submit" name="approve" value="yes">Allow</button>
         <button type="submit" name="approve" value="no">Deny</button>
     </form>

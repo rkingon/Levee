@@ -18,8 +18,12 @@ namespace Levee.Identity.Areas.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, IOpenIddictApplicationManager applications,
-    IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions) : PageModel
+    IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions, GuestMoveFlow flow, GuestMoveStore store, GuestMoves moves) : PageModel
 {
+    /// <summary>The guest's move a sign-in that came here to approve carries: approving is its last step.</summary>
+    [BindProperty(SupportsGet = true, Name = GuestMoveFlow.Parameter)]
+    public string? Move { get; set; }
+
     /// <summary>The device's name, once its code is one pending approval.</summary>
     public string? Client { get; private set; }
 
@@ -72,9 +76,22 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         }
         AuthenticationProperties Answered(bool allowed) =>
             new() { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (allowed ? "allowed" : "denied") };
+        var ct = HttpContext.RequestAborted;
+        var userCode = HttpContext.GetOpenIddictServerRequest()?.UserCode;
+        var moving = userCode is null ? null : await flow.CallerAsync(HttpContext, "device:" + userCode, ct, Move);
         if (approve != "yes")
         {
+            // Denied before the guest's work moved, it stays as it was; once its move began (an Allow before this), the Allow stands.
+            if (moving is var (denied, _) && !await store.CancelAsync(denied.Id, ct) && denied.State != GuestMove.Pending)
+            {
+                (Client, UserCode, Unanswered) = (pending.Name, userCode, "This device was allowed already.");
+                return Page();
+            }
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        }
+        if (moving is var (move, person))
+        {
+            return await MovedAsync(move, person, pending, userCode!, Answered, ct);
         }
         // Whoever the cookie says, as the account is now and as authorizing would hold them: a guest approves no device.
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
@@ -101,6 +118,50 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         // What the device asked for, which OpenIddict doesn't carry over from the code itself.
         var signedIn = await IdentityEndpoints.PrincipalAsync(users, identity.Value, user, pending.Scopes, kind, proof, guestLifetime: null, decided.StaffGrant);
         return SignIn(signedIn, Answered(true), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    // A sign-in that carried a guest, ending at this approval: the device's admission asked, then the guest's work moved, then the
+    // device signed in as the person, as they proved themselves; refused before the move, the guest stays as it was.
+    private async Task<IActionResult> MovedAsync(GuestMove move, IdentityUser person, (string Id, string Name, IReadOnlyList<string> Scopes) pending, string userCode,
+        Func<bool, AuthenticationProperties> answered, CancellationToken ct)
+    {
+        var proof = move.Proof with { Session = Guid.NewGuid().ToString("N") };
+        Caller kind;
+        Guid? staff;
+        if (move.State == GuestMove.Pending)
+        {
+            var decided = await decisions.DecideAsync(proof.Attempt(person.Id, pending.Id), ct);
+            if (decided.Unanswered)
+            {
+                (Client, UserCode, Unanswered) = (pending.Name, userCode, "Whether the device may sign in as you couldn't be decided just now. Try again.");
+                return Page();
+            }
+            if (decided.Kind is not { } admitted)
+            {
+                await store.CancelAsync(move.Id, ct);
+                GuestMoveFlow.End(HttpContext, move.Id);
+                return Forbid(answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            }
+            (kind, staff) = (admitted, decided.StaffGrant);
+        }
+        else
+        {
+            (kind, staff) = (LeveeClaims.Parse(move.Caller) ?? Caller.Person, Guid.TryParse(move.StaffGrant, out var grant) ? grant : null);
+        }
+        var (moved, _) = await moves.MoveAsync(move.Id, kind, staff, ct);
+        switch (moved)
+        {
+            case Moved.Done or Moved.Gone:
+                GuestMoveFlow.End(HttpContext, move.Id);
+                var signedIn = await IdentityEndpoints.PrincipalAsync(users, identity.Value, person, pending.Scopes, kind, proof, guestLifetime: null, staff);
+                return SignIn(signedIn, answered(true), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            case Moved.Unsettled:
+                (Client, UserCode, Unanswered) = (pending.Name, userCode, "Your sign-in couldn't be finished just now. Try again.");
+                return Page();
+            default:
+                GuestMoveFlow.End(HttpContext, move.Id);
+                return Forbid(answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        }
     }
 
     /// <summary>The code's device (its client id and the name it shows) and what it asked for, when the code is one OpenIddict has pending.</summary>
