@@ -446,7 +446,8 @@ public sealed partial class SignInTests : IAsyncDisposable
     {
         await WebAsync();
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
-        _time.Advance(TimeSpan.FromDays(15));
+        // Past the session's end, its record not yet swept.
+        _time.Advance(TimeSpan.FromDays(14) + TimeSpan.FromHours(1));
 
         using var fragment = await SendAsync("/anyone", cookie, htmx: true);
         using var posted = await SendAsync("/anyone", cookie, method: HttpMethod.Post);

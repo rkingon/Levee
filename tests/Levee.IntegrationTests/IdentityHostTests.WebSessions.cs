@@ -283,9 +283,8 @@ public sealed partial class IdentityHostTests
 
         Assert.NotEqual(guest, next);
         Assert.Equal(next, await SubjectAsync(host, await AccessAsync(browser)));
-        // No one's now, and gone from the browser that sent it.
+        // No one's now: kept only as what a sign-in from it would move on from.
         Assert.Equal("no one", await replayed.Content.ReadAsStringAsync(Ct));
-        Assert.Contains(replayed.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The provider's session store as a web reaches it: its client's secret, a key, and what it reads or writes.</summary>

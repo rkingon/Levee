@@ -16,7 +16,12 @@ neither put back an older session nor delete a later one: a sign-out of a guest 
 delivered after the browser started the next guest, ends nothing of it; a renewal delivered late writes nothing; a
 spent refresh token is never put back over its successor. The browser's session is the latest-begun credential it sends,
 and a sign-in's callback writes only over the session its challenge began from, so one that comes back to a browser
-holding another session since (another tab's sign-in, a sign-out, another guest) writes nothing and offers to try again.
+holding another session since (another tab's sign-in, a sign-out, another guest) writes nothing and offers to try again. An
+ended or signed-out session keeps its credential, so every later sign-in on the browser moves on from it and one of two
+wins. A sign-in from a credential whose session already moved (the browser never received its successor, or the request
+left before it arrived) begins just after that credential, before its successor, once: where the successor reached the
+browser it's the browser's session, and the stale request's never outranks it. A browser that loses that answer too signs
+in again once its browser session ends.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call.

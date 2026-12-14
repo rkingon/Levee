@@ -89,43 +89,34 @@ public sealed partial class SignInTests
         Assert.Empty(_asked);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_sign_in_from_a_session_moved_on_takes_its_successors_place_only_if_the_browser_never_had_it(bool presented)
+    [Fact]
+    public async Task A_sign_in_from_a_session_moved_on_is_the_browsers_only_where_its_successor_never_arrived()
     {
         _provider = form => Task.FromResult(form.Contains("revoke", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) : GuestAnswer());
         await WebAsync();
         var before = await SessionAsync(TimeSpan.FromMinutes(15));
+        // Begun after it, as a sign-in from it is.
+        _time.Advance(TimeSpan.FromSeconds(1));
         var successor = await SessionAsync(TimeSpan.FromMinutes(15), "successor-refresh", ("levee_caller", "person"));
         var to = await IdAsync(successor);
-        // A sign-in moved this session on, its answer lost on the way to the browser, or delivered and used.
+        // A sign-in moved this session on; a request sent before its answer arrived, or after it was lost, starts a guest.
         await ChangeAsync(before, s => s with { MovedTo = to, Ticket = null });
-        if (presented)
-        {
-            using var used = await SendAsync("/caller", successor);
-        }
-        else
-        {
-            // Reading its id was a presentation too: as the browser never had it.
-            await ChangeAsync(successor, s => s with { Seen = false });
-        }
 
         using var started = await SendAsync("/start", before, method: HttpMethod.Post);
-        using var successorAfter = await SendAsync("/caller", successor);
+        var guest = Kept(started);
+        using var again = await SendAsync("/start", before, method: HttpMethod.Post);
+        using var alone = await SendAsync("/caller", guest);
+        using var beside = await SendAsync("/caller", guest + "; " + successor);
+        using var after = await SendAsync("/caller", successor);
 
-        if (presented)
-        {
-            // A request carrying the credential before one the browser has is stale: it takes nothing.
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
-            Assert.Equal("Person", await successorAfter.Content.ReadAsStringAsync(Ct));
-        }
-        else
-        {
-            Assert.Equal(HttpStatusCode.OK, started.StatusCode);
-            Assert.Contains(started.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal) && !c.Contains("expires=", StringComparison.OrdinalIgnoreCase));
-            Assert.Equal("none", await successorAfter.Content.ReadAsStringAsync(Ct));
-        }
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        // One sign-in from the stale credential: the second is refused.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, again.StatusCode);
+        // The browser that never had the successor goes on as the guest; one that has it goes on as the successor, which the
+        // stale request's guest, begun before it, never outranks.
+        Assert.Equal("Guest", await alone.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("Person", await beside.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("Person", await after.Content.ReadAsStringAsync(Ct));
     }
 
     private async Task<string> IdAsync(string cookie)

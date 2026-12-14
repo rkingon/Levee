@@ -80,10 +80,10 @@ internal sealed record SessionState
     public string? MovedTo { get; init; }
 
     /// <summary>
-    /// Whether the browser has presented this credential: until it has, the sign-in that made it may never have reached it, and
-    /// a sign-in from the credential it moved on from may take its place.
+    /// A sign-in begun from this credential after it moved (its successor's answer never reached the browser): one only, so no
+    /// two such sign-ins, each a tick after this one, race for the browser.
     /// </summary>
-    public bool Seen { get; init; }
+    public bool Recovered { get; init; }
 
     /// <summary>Imported from an earlier release's cookie, which reads as this session only until it begins, ends or moves.</summary>
     public bool Imported { get; init; }
@@ -167,6 +167,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// enough for the requests sent under it as it ended, never so long the browser can't go on as no one.
     /// </summary>
     public static readonly TimeSpan EndedFor = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How far after the session it moves on from a sign-in begins, at least: two ticks, so one begun from that session's
+    /// stale credential, a tick after it, never outranks it.
+    /// </summary>
+    private const long Moved = 2;
 
     /// <summary>How long a refresh at a provider that doesn't answer a refresh token twice alike is held by its replica.</summary>
     public static readonly TimeSpan ClaimFor = TimeSpan.FromSeconds(10);
@@ -262,17 +268,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             session.Status = SessionStatus.Unavailable;
             return;
         }
-        if (session.Record is null)
+        if (session.Record is null || Open(session.Record) is not { } state)
         {
-            // Swept past its end: the first request after is answered as ended (the guard puts an ended record in its place); one
-            // long after its session could have lasted is no one, and a sign-in moves on from it by a record put in its place first.
-            session.Status = time.GetUtcNow() < Gone(session.Selected!) ? SessionStatus.Ended : SessionStatus.NoOne;
-            return;
-        }
-        if (Open(session.Record) is not { } state)
-        {
-            // A key ring that no longer opens it: ended, never no one.
-            session.Status = SessionStatus.Ended;
+            // Swept a day past its end, long after any request sent under it, or one no key ring opens: no one.
+            session.Status = SessionStatus.NoOne;
             return;
         }
         session.State = state;
@@ -283,10 +282,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return;
         }
         session.Ticket = state.Ticket is { } ticket ? TicketSerializer.Default.Deserialize(ticket) : null;
-        if (!state.Seen)
-        {
-            await SeenAsync(http, session.Selected!);
-        }
         // Ended as a request was authenticated (its refresh refused, its lifetime over): a request sent under it since is
         // answered as ended too, never run as no one; signed out, the browser is no one.
         session.Status = session.Ticket is not null ? SessionStatus.Live
@@ -362,18 +357,18 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             session.Status = SessionStatus.Unavailable;
             return;
         }
+        session.Record = record;
         if (record is null || Open(record) is not { } state)
         {
-            session.Selected = null;
-            session.Status = SessionStatus.Ended;
+            session.Status = SessionStatus.NoOne;
             return;
         }
         if (!state.Imported || state.Ticket is null)
         {
-            // It moved on or ended since its import: the earlier cookie is no one's now, and goes.
-            session.Selected = null;
+            // It moved on or ended since its import: no one's now, kept only as what a sign-in from it moves on from.
+            session.Selected = credential with { BegunAt = state.BegunAt };
+            session.State = state;
             session.Status = SessionStatus.NoOne;
-            DeleteLegacy(http);
             return;
         }
         session.Selected = credential with { BegunAt = state.BegunAt };
@@ -465,10 +460,13 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             if (state.Write == write)
             {
                 // A write whose answer was lost, landed.
+                Remember(http, credential, record, state);
                 return state;
             }
             if (change(state) is not { } next)
             {
+                // What it no longer holds against is what this request goes on with (a challenge binds to it).
+                Remember(http, credential, record, state);
                 return null;
             }
             next = next with { Write = write };
@@ -515,32 +513,26 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     /// <summary>
-    /// A sign-in: the session begun under a new credential, the one the request read (<paramref name="from"/>, at its epoch)
-    /// moved to it in one conditional write, so of two sign-ins from one session only one moves it. The new credential's
-    /// cookie is written, the one it moved from and any earlier one's deleted; false where the browser's session changed
-    /// since it was read, nothing written.
+    /// A sign-in: the session begun under a new credential, conditional on the session the request read (<paramref name="from"/>,
+    /// at its epoch, or <paramref name="epoch"/>, the one a callback checked): of two sign-ins from one credential, one wins. From
+    /// a live or ended session, it moves that session to the new credential, begun after it. From one that moved already (a
+    /// sign-in whose answer the browser never had, or a request sent before it arrived), or whose record is gone, it begins
+    /// just after the presented credential, before whatever that one moved to, so a stale request never outranks a later
+    /// session. The new credential's cookie is written and the presented one's deleted; false, nothing written, where the
+    /// browser's session changed since it was read.
     /// </summary>
     public async Task<bool> BeginAsync(HttpContext http, ClaimsPrincipal principal, AuthenticationProperties properties, BrowserSession from, string? epoch = null)
     {
         var now = time.GetUtcNow();
-        Credential? predecessor;
-        SessionState? read;
-        try
+        if (from.Status == SessionStatus.Unavailable)
         {
-            (predecessor, read) = await PredecessorAsync(http, from, now);
-        }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
-        {
-            Unavailable(e);
             return false;
         }
-        if (from.Selected is not null && read is null)
-        {
-            // No session of this browser's to order this sign-in by (one a key ring no longer opens, a store that couldn't say).
-            return false;
-        }
-        var after = new[] { from.Selected?.BegunAt, read?.BegunAt }.Max();
-        var begun = after is { } previous && previous >= now ? previous.AddTicks(1) : now;
+        var read = from.State;
+        var onward = from.Selected is not null && read is not { MovedTo: null };
+        var begun = from.Selected is not { } previous ? now
+            : onward ? previous.BegunAt.AddTicks(1)
+            : previous.BegunAt.AddTicks(Moved) is var after && after > now ? after : now;
         var credential = new Credential(NewId(), "", begun);
         credential = credential with { Cookie = CookieName(credential.Id) };
         var ends = properties.ExpiresUtc ?? now + Options.ExpireTimeSpan;
@@ -558,12 +550,26 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 return false;
             }
-            if (predecessor is { } moved && read is not null)
+            if (from.Selected is { } presented)
             {
-                // The epoch a callback checked holds for the credential it presents; one it moved on to is read here.
-                epoch = moved.Id == from.Selected?.Id && epoch is not null ? epoch : read.Epoch;
-                if (await UpdateAsync(http, moved, s => s.Epoch != epoch || s.MovedTo is not null ? null
-                    : s with { MovedTo = credential.Id, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId() }) is null)
+                var since = epoch ?? read?.Epoch;
+                bool held;
+                if (read is null)
+                {
+                    // Its record gone, or one no key ring opens: put in its place, moved, so a second sign-in from it is refused.
+                    var moved = new SessionState { Epoch = NewId(), BegunAt = presented.BegunAt, Ends = now, MovedTo = credential.Id, Recovered = true, Ended = SignedOut, EndedAt = now };
+                    held = await store.WriteAsync(presented.Key, from.Record?.Version, Seal(moved, now), http.RequestAborted);
+                }
+                else if (read.MovedTo is { } to)
+                {
+                    held = await UpdateAsync(http, presented, s => s.Epoch != since || s.MovedTo != to || s.Recovered ? null : s with { Epoch = NewId(), Recovered = true }) is not null;
+                }
+                else
+                {
+                    held = await UpdateAsync(http, presented, s => s.Epoch != since || s.MovedTo is not null ? null
+                        : s with { MovedTo = credential.Id, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId() }) is not null;
+                }
+                if (!held)
                 {
                     return false;
                 }
@@ -574,7 +580,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             Unavailable(e);
             return false;
         }
-        foreach (var earlier in new[] { from.Selected, predecessor }.OfType<Credential>().DistinctBy(c => c.Id))
+        if (from.Selected is { } earlier)
         {
             Delete(http, earlier.Cookie);
         }
@@ -586,54 +592,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
         http.Items[Key] = new BrowserSession { Status = SessionStatus.Live, Selected = credential, Record = record, State = state, Ticket = ticket };
         return true;
-    }
-
-    /// <summary>When a credential's session can no longer be: its whole lifetime and the day its record is kept past it, and a day more.</summary>
-    private DateTimeOffset Gone(Credential credential) => credential.BegunAt + Options.ExpireTimeSpan + TimeSpan.FromDays(2);
-
-    /// <summary>The browser has this credential: a stale request carrying the one before it never takes its place.</summary>
-    private async Task SeenAsync(HttpContext http, Credential credential)
-    {
-        try
-        {
-            await UpdateAsync(http, credential, s => s.Seen ? null : s with { Seen = true });
-        }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
-        {
-            Unavailable(e);
-        }
-    }
-
-    /// <summary>
-    /// The session a sign-in moves on from: the browser's own; where it already moved to a credential the browser has never
-    /// presented (a sign-in whose answer never reached it), that one, so of every sign-in on this browser one compare-and-swap
-    /// decides. Where it moved to one the browser has presented, the request carrying the old one is stale: none. For a
-    /// credential whose record was swept, a record put in its place first, or the one another request put there.
-    /// </summary>
-    private async Task<(Credential?, SessionState?)> PredecessorAsync(HttpContext http, BrowserSession from, DateTimeOffset now)
-    {
-        if (from.Selected is not { } credential)
-        {
-            return (null, null);
-        }
-        var read = from.State;
-        if (read is null && from.Record is null && from.Status is SessionStatus.NoOne or SessionStatus.Ended)
-        {
-            var tombstone = new SessionState { Epoch = NewId(), BegunAt = credential.BegunAt, Ends = now, Ended = EndedHere, EndedAt = now - EndedFor };
-            var written = Seal(tombstone, now);
-            read = await store.WriteAsync(credential.Key, null, written, http.RequestAborted) ? tombstone
-                : await store.ReadAsync(credential.Key, http.RequestAborted) is { } another ? Open(another) : null;
-        }
-        for (var hops = 0; read is { MovedTo: { } next }; hops++)
-        {
-            if (hops == 4 || await store.ReadAsync(Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(next))), http.RequestAborted) is not { } record
-                || Open(record) is not { Seen: false } state)
-            {
-                return (credential, null);
-            }
-            (credential, read) = (new Credential(next, CookieName(next), state.BegunAt), state);
-        }
-        return (credential, read);
     }
 
     /// <summary>
@@ -652,37 +610,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return session.Status == SessionStatus.SelfContained;
         }
         var now = time.GetUtcNow();
-        if (session is { Status: SessionStatus.Ended, Selected: { } gone, State: null })
+        if (reason == SignedOut && session is { Selected: { } gone, State: null })
         {
-            // Its record is gone (swept past its end, or a key ring that no longer opens it): an ended one in its place, kept until
-            // the session couldn't have lasted, so the credential is still what a later sign-in moves on from, answered as ended a
-            // moment and as no one after; past it, the credential reads as no one however long the browser keeps it.
-            var tombstone = new SessionState { Epoch = NewId(), BegunAt = gone.BegunAt, Ends = Gone(gone) > now ? Gone(gone) : now, Ended = EndedHere, EndedAt = now };
-            var written = Seal(tombstone, tombstone.Ends);
-            bool kept;
-            try
-            {
-                kept = await store.WriteAsync(gone.Key, session.Record?.Version, written, http.RequestAborted);
-            }
-            catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
-            {
-                // It may have been kept: read again.
-                Unavailable(e);
-                kept = false;
-            }
-            if (kept)
-            {
-                (session.Record, session.State) = (written, tombstone);
-            }
-            else if (await store.ReadAsync(gone.Key, http.RequestAborted) is { } another && Open(another) is { } since)
-            {
-                // Ours, its answer lost, or another request's first: a sign-in this request starts moves on from it.
-                (session.Record, session.State) = (another, since);
-            }
-            else
-            {
-                throw new InvalidOperationException("The session's ended record couldn't be put in place.");
-            }
+            // Its record gone: a signed-out one in its place, so a sign-in started from it before is refused from now.
+            var signedOut = new SessionState { Epoch = NewId(), BegunAt = gone.BegunAt, Ends = now, Ended = SignedOut, EndedAt = now };
+            await store.WriteAsync(gone.Key, session.Record?.Version, Seal(signedOut, now), http.RequestAborted);
             return false;
         }
         if (reason == SignedOut && session is { Selected: { } over, State: { Ticket: null } already })
