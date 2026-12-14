@@ -103,6 +103,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<GuestStore>();
         services.AddScoped<Registrations>();
         services.AddScoped<GuestReturns>();
+        services.AddScoped<WebSessions>();
+        services.TryAddSingleton<WebClients>();
+        services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
@@ -121,6 +124,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
         services.AddHostedService<IdentitySweep>();
         services.TryAddSingleton<SweepTurns>();
+        services.TryAddSingleton<HeldConnections>();
         LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
@@ -167,6 +171,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(WebRefreshes.Answered.Descriptor);
+                o.AddEventHandler(WebRefreshes.Record.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(HeldTokens.Introspected);
@@ -434,11 +440,17 @@ internal static class IdentityChecks
         + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 
+    public static readonly StartupCheck PoolUnderTwo = new("Postgres connections",
+        "The {0} login's data source pools {1} connection for sign-in, and a web's refresh holds one in its session's turn while "
+        + "its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more "
+        + "on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its "
+        + "connection string); where Postgres:Logins:{0}:MaxConnections holds it, 3 or more, one kept beside an operation's.");
+
     public static readonly StartupCheck CeilingUnderLeast = new("Postgres connections",
         "The {0} login's data source pools {1} connections for sign-in, and with third-party clients or guests it needs {3} at least: "
         + "one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its "
-        + "turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other "
-        + "until the pool's timeout. Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept "
-        + "beside an operation's and {3} for sign-in, and one more for each consent that runs at once beyond the first; a data source "
+        + "turn while it takes another, and one the two take in turn; what holds one while it takes another is admitted one fewer at once "
+        + "than the pool, so under that a consent's turn waits out the sweep's whole run. Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept "
+        + "beside an operation's and {3} for sign-in, and one more for each consent or web refresh to run at once beyond the first; a data source "
         + "registered in the default's place leaves its Maximum Pool Size at {3} or more.");
 }

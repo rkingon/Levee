@@ -15,15 +15,34 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    /// <summary>The guest a web's first write made, its caller and the token its request forwarded.</summary>
+    /// <summary>
+    /// The guest a web's first write made, its caller and the token its request forwarded: its form's key carried, and the form
+    /// sent again where a browser holding a session that isn't live is answered with a reservation first.
+    /// </summary>
     private static async Task<(string Caller, string Token)> StartAsync(HttpClient browser, string? from = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start");
-        if (from is not null)
+        // The page that renders the form: its antiforgery cookie, which the form's key is tied to.
+        using (await browser.GetAsync("https://web.test/form", Ct))
         {
-            request.Headers.Add("X-Forwarded-For", from);
         }
-        using var started = await browser.SendAsync(request, Ct);
+        var key = Guid.CreateVersion7().ToString();
+        async Task<HttpResponseMessage> SendStartAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key } } };
+            if (from is not null)
+            {
+                request.Headers.Add("X-Forwarded-For", from);
+            }
+            return await browser.SendAsync(request, Ct);
+        }
+        var started = await SendStartAsync();
+        if (started.StatusCode == HttpStatusCode.ServiceUnavailable && started.Headers.TryGetValues("Set-Cookie", out var reserved)
+            && reserved.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
+        {
+            started.Dispose();
+            started = await SendStartAsync();
+        }
+        using var _started = started;
         var body = await started.Content.ReadAsStringAsync(Ct);
         Assert.True(started.StatusCode == HttpStatusCode.OK, $"{started.StatusCode}: {body}");
         var at = body.IndexOf(':', StringComparison.Ordinal);
@@ -239,6 +258,7 @@ public sealed partial class IdentityHostTests
 
         using var start = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start");
         start.Headers.Add("HX-Request", "true");
+        start.Headers.Add("Idempotency-Key", Guid.CreateVersion7().ToString());
         using var started = await browser.SendAsync(start, Ct);
         var rotated = Regex.Match(started.Headers.GetValues("HX-Trigger").Single(), "\"token\":\"([^\"]+)\"").Groups[1].Value;
 
@@ -453,7 +473,7 @@ public sealed partial class IdentityHostTests
         // Another tab's guest, its session's cookies over the first's; the first gone meanwhile.
         using var tab = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var second = await SubjectAsync(host, (await StartAsync(tab)).Token);
-        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)))
+        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
         {
             sites.Put(new Uri("https://web.test/"), cookie + "; path=/");
         }
@@ -643,7 +663,7 @@ public sealed partial class IdentityHostTests
         using var refused = await VerifyAsync(browser, address);
         var page = await refused.Content.ReadAsStringAsync(Ct);
         // Read as the browser sent it, never refreshed: no renewal of the guest's cookie rides on the refusal.
-        var renewed = refused.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal));
+        var renewed = refused.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal));
         var kept = await SubjectAsync(host, await browser.GetStringAsync("https://web.test/anyone", Ct));
         using var retried = await browser.GetAsync("https://web.test" + WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
         // Asked to sign in afresh, the guest bound to it now.

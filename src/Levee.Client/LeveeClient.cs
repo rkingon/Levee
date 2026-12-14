@@ -61,8 +61,9 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// Sends <paramref name="operation"/> and answers its result, or its failure. A write carries an idempotency key of its
     /// own, kept across its retries, so what it commits in its own transaction is written once however many times it's sent
     /// within <see cref="LeveeClientOptions.RetryWindow"/>; an operation it sends that commits on its own isn't held by that key.
-    /// Sent from a web's post fragment for a signed-in visitor, a write's key is its form's instead (<c>Levee.Web</c>'s
-    /// <c>HxForm</c>), so the form sent again after its answer was lost gets the first answer.
+    /// Sent from a web's post fragment by whoever is signed in as it's sent (a guest the post itself started too), a write's
+    /// key is its form's instead (<c>Levee.Web</c>'s <c>HxForm</c>), so the form sent again after its answer was lost gets the
+    /// first answer.
     /// </summary>
     public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) =>
         SendAsync(operation, idempotencyKey: null, ct);
@@ -87,7 +88,9 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             return found.Error;
         }
         var (descriptor, input) = found.Value;
-        if (idempotencyKey is null && !descriptor.ReadOnly && _options.IdempotencyKeys)
+        // Asked once, before a form's key is taken: a send as no one takes none, so it neither numbers nor refuses one.
+        var noOne = SentAsNoOne.Now;
+        if (idempotencyKey is null && !descriptor.ReadOnly && _options.IdempotencyKeys && !noOne)
         {
             idempotencyKey = FormKey.Take(descriptor.Name);
         }
@@ -106,7 +109,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             }
         }
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
-        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || SentAsNoOne.Now ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
+        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || noOne ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
         var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
@@ -470,7 +473,7 @@ internal static class UiOrigin
 /// lost repeats its writes' keys with no app code. The platform holds a claim per caller, operation and key, so each
 /// operation's first send takes the key itself and its next ones the key numbered (<c>key/2</c>), in the order the post
 /// calls <c>SendAsync</c>, which takes it before its first await: the same order again when the post runs again, for sends
-/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
+/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A send as no one takes none, so it numbers nothing. A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
 /// </summary>
 internal static class FormKey
 {

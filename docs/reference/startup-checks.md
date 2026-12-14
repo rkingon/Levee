@@ -910,13 +910,19 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn; what holds one while it takes another is admitted one fewer at once than the pool, so under that a consent's turn waits out the sweep's whole run. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent or web refresh to run at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld
 
 ```text wrap
 The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
+```
+
+### Pool under two
+
+```text wrap
+The … login's data source pools … connection for sign-in, and a web's refresh holds one in its session's turn while its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its connection string); where Postgres:Logins:…:MaxConnections holds it, 3 or more, one kept beside an operation's.
 ```
 
 ## Product events

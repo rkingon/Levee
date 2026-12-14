@@ -221,27 +221,40 @@ public sealed partial class IdentityHostTests
         })));
 
     /// <summary>
-    /// Holds each of the first two refreshes after the Host has read its token and before it redeems it, until both are there:
-    /// two replicas redeeming one refresh token at the same instant, each reading it unredeemed.
+    /// Holds each of the first two refreshes as the Host has authenticated their client, before it reads their refresh token,
+    /// until both are there: two replicas presenting one refresh token at the same instant. <paramref name="arrived"/> counts them,
+    /// <paramref name="redeemed"/> the refreshes the Host redeems.
     /// </summary>
-    private static Action<IServiceCollection> AtTheSameInstant(Counter refreshes) => services =>
+    private static Action<IServiceCollection> AtTheSameInstant(Counter arrived, Counter redeemed) => services =>
     {
         var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        services.AddOpenIddict().AddServer(o => o.AddEventHandler<OpenIddictServerEvents.ProcessSignInContext>(handler => handler
-            .UseInlineHandler(async context =>
-            {
-                if (context.EndpointType != OpenIddictServerEndpointType.Token || !context.Request.IsRefreshTokenGrantType())
+        services.AddOpenIddict().AddServer(o =>
+        {
+            o.AddEventHandler<OpenIddictServerEvents.ProcessAuthenticationContext>(handler => handler
+                .UseInlineHandler(async context =>
                 {
-                    return;
-                }
-                refreshes.Add();
-                if (refreshes.Count >= 2)
+                    if (context.EndpointType != OpenIddictServerEndpointType.Token || context.Request?.IsRefreshTokenGrantType() != true)
+                    {
+                        return;
+                    }
+                    arrived.Add();
+                    if (arrived.Count >= 2)
+                    {
+                        both.TrySetResult();
+                    }
+                    await both.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                })
+                .SetOrder(Levee.Identity.WebRefreshes.Answered.Descriptor.Order - 1));
+            o.AddEventHandler<OpenIddictServerEvents.ProcessSignInContext>(handler => handler
+                .UseInlineHandler(context =>
                 {
-                    both.TrySetResult();
-                }
-                await both.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            })
-            .SetOrder(OpenIddictServerHandlers.RedeemTokenEntry.Descriptor.Order - 1)));
+                    if (context.EndpointType == OpenIddictServerEndpointType.Token && context.Request.IsRefreshTokenGrantType())
+                    {
+                        redeemed.Add();
+                    }
+                    return ValueTask.CompletedTask;
+                }));
+        });
     };
 
     [Fact]
@@ -292,23 +305,24 @@ public sealed partial class IdentityHostTests
 
         // A page's fragments, each with the cookie the page came with.
         var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => WithCookieAsync(web, "/anyone", cookie, htmx: true)));
-        // A request sent with that cookie after the refresh, before the browser kept the renewed one.
-        using var late = await WithCookieAsync(web, "/anyone", cookie, htmx: true);
-        var tokens = await Task.WhenAll(answers.Append(late).Select(a => a.Content.ReadAsStringAsync(Ct)));
+        var tokens = await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct)));
+        // The same cookie after: the session as the refresh published it, refreshed from there.
+        using var later = await WithCookieAsync(web, "/anyone", cookie, htmx: true);
 
-        Assert.All(answers.Append(late), a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+        Assert.All(answers.Append(later), a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
         Assert.Single(tokens.Distinct());
         Assert.NotEqual("no one", tokens[0]);
-        Assert.Equal(1, refreshes.Count - before);
+        Assert.Equal(2, refreshes.Count - before);
+        Assert.NotEqual(tokens[0], await later.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(Client(host), "identity.whoami", new { }, tokens[0])).Status);
     }
 
     [Fact]
-    public async Task Two_replicas_refreshing_one_session_at_the_same_instant_both_keep_it()
+    public async Task Two_replicas_refreshing_one_session_at_the_same_instant_are_answered_one_redemption_and_both_keep_it()
     {
         var db = await DatabaseAsync();
-        var refreshes = new Counter();
-        await using var host = await HostAsync(db, Guests, services: AtTheSameInstant(refreshes));
+        var (arrived, redeemed) = (new Counter(), new Counter());
+        await using var host = await HostAsync(db, Guests, services: AtTheSameInstant(arrived, redeemed));
         var (cookie, keys) = await SessionAsync(host);
         var (first, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
         var (other, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
@@ -318,27 +332,21 @@ public sealed partial class IdentityHostTests
         var answers = await Task.WhenAll(WithCookieAsync(first, "/anyone", cookie, htmx: true), WithCookieAsync(other, "/anyone", cookie, htmx: true));
         var tokens = await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct)));
 
-        // The Host refused one redemption (its concurrent write lost); that replica asked once more and was answered.
-        Assert.Equal(3, refreshes.Count);
+        // Both presented the refresh token; the Host redeemed it once and answered the other the same, in the session's turn.
+        Assert.Equal((2, 1), (arrived.Count, redeemed.Count));
         Assert.All(answers, a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+        Assert.Single(tokens.Distinct());
         using var api = Client(host);
-        foreach (var token in tokens)
-        {
-            Assert.NotEqual("no one", token);
-            Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, token)).Status);
-        }
-        // Each replica's renewed cookie holds a refresh token of its own that refreshes again.
+        Assert.NotEqual("no one", tokens[0]);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, tokens[0])).Status);
+        // The browser's cookie, unchanged, refreshes again on any replica with what was published.
         var (next, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
         await using var _next = next;
-        foreach (var answer in answers)
-        {
-            var renewed = string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. answer.Headers.GetValues("Set-Cookie")])
-                .Where(c => c.Expires is null || c.Expires > DateTimeOffset.UtcNow).Select(c => $"{c.Name}={c.Value}"));
-            using var again = await WithCookieAsync(next, "/anyone", renewed, htmx: true);
-            var token = await again.Content.ReadAsStringAsync(Ct);
-            Assert.DoesNotContain(token, tokens);
-            Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, token)).Status);
-        }
+        using var again = await WithCookieAsync(next, "/anyone", cookie, htmx: true);
+        var token = await again.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain(token, tokens);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, token)).Status);
+        Assert.All(answers.Append(again), a => Assert.False(a.Headers.Contains("Set-Cookie")));
         var subject = (await SendAsync(api, "identity.whoami", new { }, tokens[0])).Body.GetProperty("subject").GetString();
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" = 'valid'"));
     }
@@ -365,7 +373,8 @@ public sealed partial class IdentityHostTests
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
         Assert.StartsWith("https://localhost/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        Assert.Contains(fragment.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
+        Assert.False(fragment.Headers.Contains("Set-Cookie"));
         // A page is sent to sign in again, and back to itself.
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://localhost/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);

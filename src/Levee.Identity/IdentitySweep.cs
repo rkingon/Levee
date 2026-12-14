@@ -14,7 +14,7 @@ namespace Levee.Identity;
 /// lifetime, promotions decided and not finished, provisionings not sent, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
-    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, SweepTurns turns, ILogger<IdentitySweep> log) : BackgroundService
+    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, SweepTurns turns, HeldConnections held, ILogger<IdentitySweep> log) : BackgroundService
 {
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
 
@@ -77,6 +77,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
     /// <summary>One sweep, if no other replica is sweeping: false when another was.</summary>
     internal async Task<bool> SweepAsync(CancellationToken ct)
     {
+        await using var admitted = await held.AdmitAsync(ct);
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using (var take = new NpgsqlCommand($"select pg_try_advisory_lock({Lock})", connection))
         {
@@ -98,6 +99,8 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await scope.ServiceProvider.GetRequiredService<Registrations>().SweepAsync(now, ct);
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
             await ForgetClientsAsync(scope.ServiceProvider, ct);
+            await WebSessions.SweepAsync(connection, now, ct);
+            await WebRefreshes.SweepAsync(connection, now, scope.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().RefreshTokenLifetime, ct);
             await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
             await scope.ServiceProvider.GetRequiredService<Provisionings>().RetryAsync(ct);
             ct.ThrowIfCancellationRequested();

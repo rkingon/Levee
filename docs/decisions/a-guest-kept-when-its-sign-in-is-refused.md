@@ -33,6 +33,8 @@ redeemed), so a merge decided after the page first looked is refused rather than
 expires meanwhile is kept: the provider answers its refresh `temporarily_unavailable`, and the web refuses that request
 (`session.unavailable`) without clearing the cookie, whose refresh token may be a guest's only credential, and asks again
 on the next; a refresh answered only after the token it brings expired is refused the same way, its new refresh token kept.
+Whichever response the browser receives last, the web's session store keeps the latest: a response for an earlier session
+can neither put it back nor take the later one away ([a web's session kept behind a credential](a-webs-session-kept-behind-a-credential.md)).
 
 The guest's session and its merge are one transition, in the guest's turn. Whatever takes the guest off a browser ends
 that session of it there first (`identity.levee_ended_sessions`, the session that replaced it beside it): another guest's
@@ -63,11 +65,6 @@ Not taken:
   refused too:** at the replacement's turn no merge is pending and the guest is undecided; the person asked for the
   replacement, and the refused merge's own response wrote nothing. A web's link callback has no earlier read of the guest
   to hold one against.
-- **Guest sessions kept server-side behind a stable handle, so no stale response (a renewal sent before a replacement,
-  a rotated refresh token delivered after its successor) can write over the latest:** the outgoing guest's session is what
-  a refusal must give back, and it's ended before anything replaces it, so a stale response can only put back a ticket
-  no longer honored. Two of one session's own rotations delivered out of order past the provider's reuse window is the
-  general hazard of a rotating refresh token in a cookie, left for a server-side session store.
 - **Keying an earlier release's registration flow (its guest carried by the flow alone) by its challenge:** held by the
   turn as a cookie's guest is, it exists only on a browser mid-registration across the upgrade from 0.14.
 - **Undoing a merge any finisher is refused:** a send after one whose answer was lost, or that a Host stopped after, can't

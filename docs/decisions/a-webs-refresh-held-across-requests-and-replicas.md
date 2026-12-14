@@ -6,12 +6,12 @@ from: a trial
 
 # A page's requests at a token's refresh: one is sent to the platform as no one
 
-Built: a web's session refreshes once however many requests ask at once. Requests presenting the same refresh token share
-one call to the provider, and its answer for thirty seconds after (never past where its token is near its expiry), so a
-request sent with the cookie from before the refresh gets the same tokens. A replica that redeemed the same refresh token
-at the same instant is refused once, and asks once more a moment later (100 to 300 ms), which Levee.Identity honors: a
-refresh token is honored again for thirty seconds after its first use, and later is a replay that revokes its session. A
-refresh refused twice ends the session, and the request is answered as signed out before anything of the app's runs (a
+Built: a web's session refreshes once however many requests ask at once. Requests on a replica refreshing the same
+generation of the session share one call to the provider, and the refresh is published to the web's session store, which
+every request after reads, with the cookie it already had. Across replicas, Levee.Identity answers a refresh token
+presented again for the same session alike, in the session's turn, so two replicas at the same instant keep one session;
+another provider's refresh is claimed in the store by one replica at a time ([a web's session kept behind a
+credential](a-webs-session-kept-behind-a-credential.md)). A refused refresh ends the session, and the request is answered as signed out before anything of the app's runs (a
 page sent to sign in again, htmx told to reload, anything else 401), never sent on as no one. A token is refreshed in the
 last quarter of its lifetime, at most its last minute, or past `Recheck`.
 
@@ -19,4 +19,4 @@ last quarter of its lifetime, at most its last minute, or past `Recheck`.
 the second, which ended the session for that request alone and sent its platform call with no bearer, as no one. A
 one-minute token was always within the minute "near its expiry" meant, so every request refreshed. Sharing the refresh
 holds within a replica; across replicas the provider's own reuse leeway, reached by one more ask, holds without sticky
-sessions or a store the web keeps.
+sessions; since 0.15 the store every replica reads holds across them.

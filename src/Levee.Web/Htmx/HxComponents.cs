@@ -202,7 +202,7 @@ public sealed class HxFeed : ComponentBase
 /// A form that posts to a fragment and is answered in its own place: the answer replaces it (<c>outerHTML</c>), a refusal
 /// (422, the form again, each error by its field, <c>aria-invalid="true"</c>) as a success is, and focus goes to the first
 /// field the new form marks invalid. It carries an idempotency key, fresh as it's shown and kept across its refusal, which
-/// its post fragment's write is sent under for a signed-in visitor: sent again after its answer was lost, it gets the first.
+/// its post fragment's write is sent under by whoever is signed in as it's sent: sent again after its answer was lost, it gets the first.
 /// </summary>
 public sealed class HxForm : ComponentBase
 {
@@ -246,6 +246,30 @@ public sealed class HxForm : ComponentBase
         builder.AddAttribute(11, "value", _key ??= PostedKey.For(Http, Post));
         builder.CloseElement();
         builder.AddContent(12, ChildContent);
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
+/// The key a form that starts a guest (<c>SignInAsGuestAsync</c>) carries, fresh as the page renders: the guest is made under
+/// it, so the form sent again after its answer was lost is answered with the same guest, not a second one. Inside a plain
+/// form, beside <c>&lt;AntiforgeryToken /&gt;</c>; an <see cref="HxForm"/> carries one already.
+/// </summary>
+public sealed class GuestKey : ComponentBase
+{
+    /// <summary>The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.</summary>
+    public const string Field = PostedKey.Field;
+
+    // Once per form: rendered again, it keeps the key it took.
+    private string? _key;
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.OpenElement(0, "input");
+        builder.AddAttribute(1, "type", "hidden");
+        builder.AddAttribute(2, "name", Field);
+        builder.AddAttribute(3, "value", _key ??= Guid.CreateVersion7().ToString());
         builder.CloseElement();
     }
 }

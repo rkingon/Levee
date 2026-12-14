@@ -13,7 +13,11 @@ internal static partial class LeveeCookies
 
     public const string DevelopmentSignIn = "DevelopmentSignIn";
 
+    /// <summary>An earlier release's whole session, read once to move it into the session store, and a test's.</summary>
     public const string SignIn = "SignIn";
+
+    /// <summary>A browser's credential for a session the store keeps, one cookie per session.</summary>
+    public const string Session = "Session";
 
     public const string GuestMerge = "GuestMerge";
 

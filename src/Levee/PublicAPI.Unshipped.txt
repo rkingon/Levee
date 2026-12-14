@@ -13,6 +13,7 @@ Levee.CredentialLeads.ThirdPartyClients.get -> Levee.CredentialLead?
 Levee.CredentialLeads.ThirdPartyClients.init -> void
 Levee.LeveeOptions.CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!
 const Levee.LeveeErrors.SessionUnavailable = "session.unavailable" -> string!
+const Levee.LeveeErrors.GuestKeyMissing = "guest.key_missing" -> string!
 Levee.LeveeComposedModuleAttribute
 Levee.LeveeComposedModuleAttribute.LeveeComposedModuleAttribute(string! name, int schema) -> void
 Levee.LeveeModule

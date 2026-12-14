@@ -78,6 +78,8 @@ public static class IdentityEndpoints
         endpoints.MapPost("/" + GuestProof, (Delegate)GuestProofAsync);
         endpoints.MapPost("/" + GuestMerges.Path, (Delegate)GuestMerges.MergeAsync);
         endpoints.MapPost("/" + GuestMerges.EndPath, (Delegate)GuestMerges.EndAsync);
+        endpoints.MapPost("/" + WebSessions.ReadPath, (Delegate)WebSessions.ReadAsync);
+        endpoints.MapPost("/" + WebSessions.WritePath, (Delegate)WebSessions.WriteAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
         if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
         {

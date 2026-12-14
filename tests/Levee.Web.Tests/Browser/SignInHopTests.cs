@@ -123,6 +123,7 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
         {
             ["Identity:Authority"] = providerAt, ["Identity:ClientId"] = "web", ["Identity:ClientSecret"] = "web-secret",
         });
+        web.Services.AddSingleton<IWebSessionStore>(new MemorySessions(TimeProvider.System));
         web.Services.AddAuthentication().AddLeveeSignIn(web.Configuration);
         // The provider's test certificate, trusted for the web's own calls to it as a deployment's CA would be.
         web.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>

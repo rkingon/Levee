@@ -1342,19 +1342,21 @@ else
   already on a refused field stays there; anywhere else (the submit button htmx gave it back to, a field that wasn't
   refused) it moves.
 - **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
-  across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
+  across its own 422, and the post sends each write made signed in under it (a guest the post itself started included),
+  with no code of the post fragment's:
   `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
   the order the post calls them; sends of one operation started from branches that each await first aren't ordered, so
   give those keys of their own). So the form sent again after its answer was lost (the network dropped, the reader
   pressed again) gets the first answer, within the platform's key lifetime; edited in between, it's
   `idempotency.mismatch` (what a key answers: [A typed client](clients.md#a-typed-client)). A visitor who isn't signed
-  in has no key the platform holds, so their write goes with none and is sent once, never retried. The note's id is the
+  in has no key the platform holds, so their write goes with none and is sent once, never retried, and takes no number. The note's id is the
   form's too, so the same note sent under another key (the page loaded again) is the operation's own conflict. A
   transient failure is the `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
 **Held:** a post's parameters are its form's fields
 ([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)), refused at start too; a post carries the
-page's antiforgery token ([Antiforgery](#antiforgery)); a signed-in visitor's form writes once under its own key.
+page's antiforgery token ([Antiforgery](#antiforgery)); a form's write made signed in (a guest its post started too) writes once
+under its own key.
 `generate form` refuses a member no field can take, and an operation held to a version. **You decide:** the fields, the
 web's own refusals and their messages, and what a success raises.
 
@@ -1367,8 +1369,8 @@ caller signed in, and nothing when they didn't, so what anyone may do goes throu
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
 `Member` of the token's `sub`, as the scaffold writes it, a member of the tenants their memberships name). No web decides who anyone is, and a browser never sends the
 platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
-the app's own. The cookie holding the session's tokens is about 10 KB, past a proxy's default header limit: raise it
-where the web is deployed ([Deploying](deploying.md#every-replica)).
+the app's own. The session's tokens are kept in the web's session store, and the browser holds a small credential cookie for
+them ([In production](#in-production)).
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1466,15 +1468,44 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   ([the decision](decisions/a-provider-error-at-a-webs-callback.md), and
   [an app's start](decisions/a-sign-in-tried-again-from-where-the-app-began-it.md)). An app's own replaces
   `OnRemoteFailure` after `AddLeveeSignIn`.
+- **The session is kept behind a credential.** Its ticket, access token and refresh token live in the web's session
+  store, which every replica shares; the browser holds a credential cookie per session (`.Levee.Session.<app>.<label>`),
+  written once as the session begins and never again. Every update to the session (a renewal, a sign-out, the end of a
+  session whose refresh was refused, a sign-in over it) is a write conditional on the session the request read, so a
+  response the browser receives late, whatever it was for, neither puts back an older session nor takes a later one away:
+  a second tab's sign-out of a guest already signed out, arriving after the browser started the next guest, ends nothing
+  of it ([the decision](decisions/a-webs-session-kept-behind-a-credential.md)). A sign-in's callback writes only over the
+  session its challenge began from: one that comes back to a browser holding another session since (another tab's sign-in,
+  a sign-out, another guest) writes nothing, and its page offers to try again. A sign-in's answer the browser receives late
+  takes nothing from what it did since: a sign-in from a session that moved on takes over the session it moved to only
+  while the browser has never presented that one (its own record decides, the browser's first request with it marking it),
+  and begins after it, so the late answer is the older credential, retired; once presented, it's the browser's and the
+  stale sign-in writes nothing. A credential's cookie is the web's by its exact name, its prefix and a twelve-character
+  label, so a web whose name extends another's on the same path (`Acme.Admin` beside `Acme`) never opens or deletes the
+  other's. A sign-out revokes the refresh token of the ticket it cleared, so a refresh its own request made first is the
+  one revoked, and a refresh still on its way as the browser signed out revokes the token it was answered; the provider's
+  own front-channel sign-out of a person (`/signout-oidc`) signs the browser out, no one from then, never sent to sign in
+  again. A session an earlier release kept whole in its cookie moves into the store at its first request, under an id its
+  sign-in fixed: its key in the app's ticket store, else its subject, its identity token's `jti` and the end its sign-in
+  stamped; one that carries none of these, and that can't be told from another sign-in, is signed in afresh rather than
+  given another session's tokens. A web over Levee.Identity keeps its sessions
+  there, with nothing configured: each request presenting a credential reads its session from the Host's provider (one
+  call, the web's client authenticated), and a provider that can't be asked refuses that request 503 `session.unavailable`,
+  the credential kept, even a page that calls the platform for nothing. A web over another provider registers its own store
+  ([A session store of the web's own](#a-session-store-of-the-webs-own)).
 - **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
   its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
   one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of
-  the provider ending it. Requests at once (a page's fragments) share one refresh, and a request sent with the cookie from
-  before it gets the same tokens for thirty seconds after (less for a token that lives less), rather than spending its
-  refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
-  the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
-  for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
+  the provider ending it. Requests on a replica refreshing the session at once share one refresh, published to the store
+  over the generation it refreshed; every request after reads it with the cookie it already had. Levee.Identity answers a
+  session's refresh token presented again alike (another replica at the same instant, an answer the web never received),
+  in the session's turn, so no web needs sticky sessions and no late request replays a spent token; one presented two
+  refreshes behind is answered that the session moved on, which ends nothing. Over another provider, one replica at a
+  time sends a refresh token, claimed in the store, and one whose answer may have been lost is never sent again: the
+  session holds while its access token does, then ends. The shared refresh claims, asks and publishes on its own (the
+  provider asked for no more than eight seconds, the claim held through the publishing, a minute at most), so a request
+  that stops waiting (a tab closed) loses nothing the provider answered; a refusal is kept with the session, and the next request on it is answered
+  as ended. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
   guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
   first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
@@ -1503,7 +1534,16 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
-  exception. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
+  exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
+  `<AntiforgeryToken />` (an `HxForm` carries one already), tied to the browser's antiforgery cookie; the guest is made
+  under it, so the form sent again from the same browser after its answer was lost is that guest again, its credential
+  written again and its session validated (refreshed if due) as any is, never a second guest, and a page rendered afresh
+  is a new key and a new guest. The endpoint sends the guest's first write under the same key (`GuestKey.Field`), so that
+  write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
+  refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding
+  a session that isn't live (it signed out, its session ended, a sign-in's answer is still on its way) is answered
+  `guest.unavailable` once, with a credential reserved for its guest; the form sent again makes the guest in it, so its
+  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
   ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)), and a sign-in begun
   before the guest was made, coming back after, writes nothing over it: its try carries the guest. Every replica of the web
   runs this release, as the Host does, before the web makes a guest: an earlier one's callback writes the person's cookie
@@ -1513,7 +1553,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```csharp
 // The funnel's first answer: the visitor becomes a guest here, server-to-server, no redirect and no page, and this same
 // request's call already carries the guest's token. Browsing before it made nothing.
-app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider time, CancellationToken ct) =>
+app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpContext http, LeveeClient platform, CancellationToken ct) =>
 {
     if (await http.SignInAsGuestAsync(ct) is { IsSuccess: false } refused)
     {
@@ -1521,7 +1561,8 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider 
     }
     // A guest's partition is its own subject.
     var partition = http.User.FindFirstValue("sub")!;
-    return LeveeResults.Answer(await platform.SendAsync(new CreateNote(Guid.CreateVersion7(time.GetUtcNow()), partition, "My first note"), ct),
+    // The form's key is the note's id and its write's key: the form sent again after its answer was lost writes it once.
+    return LeveeResults.Answer(await platform.SendAsync(new CreateNote(key, partition, "My first note"), key.ToString(), ct),
         _ => Results.Redirect($"/{partition}/notes"));
 });
 ```
@@ -1575,8 +1616,9 @@ app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) => awa
         <p class="text-sm text-muted-foreground">You're trying it as a guest: sign in to keep what you've made.</p>
         break;
     case null:
-        @* The first write makes the guest, on the web's own server: browsing makes none. *@
-        <form method="post" action="/try"><AntiforgeryToken /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
+        @* The first write makes the guest, on the web's own server: browsing makes none. The form's key makes it once, however
+           often the form is sent. *@
+        <form method="post" action="/try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
         break;
 }
 ```
@@ -1608,10 +1650,26 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 
 **Held:** an http provider outside Development refuses the first sign-in; its sign-out checks the page's antiforgery
 token, and a `returnUrl` that isn't a path of the web's own is never followed, on any path that takes one: it's `/`; a session whose refresh is refused ends,
-its cookie cleared, before anything of the app's runs. No web decides who anyone is: the Host makes the principal from
+in the session store, before anything of the app's runs; and no response, however late the browser receives it, writes or
+deletes any session but the one it was for. No web decides who anyone is: the Host makes the principal from
 the token ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:**
 the provider and the web's client (`Identity:Authority`, `ClientId`, `ClientSecret`), the sign-in path, whether and
 where a guest is made, and where an endpoint signs its caller out.
+
+### A session store of the web's own
+
+A web whose provider isn't Levee.Identity keeps its sessions in a store it registers before it signs anyone in,
+`builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, over anything every replica of the web shares with an
+atomic compare-and-swap (a Redis `WATCH` or script, a SQL row version, a conditional put): `ReadAsync(key)` answers the
+record kept under the key, or none once it expired, and `WriteAsync(key, expected, record)` keeps the record only while
+the one kept there is still the version `expected` names (none: none kept), answering false when another write came
+first; a store that can't answer throws, and the request is refused 503 `session.unavailable`, its credential kept.
+Levee seals every record: the store reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There
+a refresh token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been
+lost is never sent again: the session holds while its access token does, then ends.
+
+**Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
+later session, whatever store keeps it. **You decide:** the store, and where its records live.
 
 ## Antiforgery
 
