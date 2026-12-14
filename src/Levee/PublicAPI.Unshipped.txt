@@ -69,3 +69,95 @@ Levee.WorkScope.Holder.get -> string?
 Levee.WorkScope.Holder.init -> void
 Levee.JobPrincipal.Holder.get -> string!
 Levee.JobPrincipal.Holder.init -> void
+Levee.IWebhooks
+Levee.IWebhooks.DeliveriesAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.WebhookDelivery!>!>!
+Levee.IWebhooks.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.WebhookEndpoint!>!>!
+Levee.IWebhooks.ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IWebhooks.RotateSecretAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.WebhookSecretIssued?>!
+Levee.IWebhooks.SendAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IWebhooks.SubscribeAsync(System.Guid id, string! url, System.Collections.Generic.IReadOnlyCollection<string!>! events, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.WebhookSubscribed!>>!
+Levee.IWebhooks.TurnOnAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IWebhooks.UnsubscribeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.WebhookDelivery
+Levee.WebhookDelivery.<Clone>$() -> Levee.WebhookDelivery!
+Levee.WebhookDelivery.Attempts.get -> int
+Levee.WebhookDelivery.Attempts.init -> void
+Levee.WebhookDelivery.Deconstruct(out System.Guid Id, out string! Event, out string! Message, out System.DateTimeOffset RecordedAt, out Levee.WebhookDeliveryState State, out int Attempts, out System.DateTimeOffset? NextAttemptAt, out string? LastOutcome, out System.DateTimeOffset? SentAt) -> void
+Levee.WebhookDelivery.Equals(Levee.WebhookDelivery? other) -> bool
+Levee.WebhookDelivery.Event.get -> string!
+Levee.WebhookDelivery.Event.init -> void
+Levee.WebhookDelivery.Id.get -> System.Guid
+Levee.WebhookDelivery.Id.init -> void
+Levee.WebhookDelivery.LastOutcome.get -> string?
+Levee.WebhookDelivery.LastOutcome.init -> void
+Levee.WebhookDelivery.Message.get -> string!
+Levee.WebhookDelivery.Message.init -> void
+Levee.WebhookDelivery.NextAttemptAt.get -> System.DateTimeOffset?
+Levee.WebhookDelivery.NextAttemptAt.init -> void
+Levee.WebhookDelivery.RecordedAt.get -> System.DateTimeOffset
+Levee.WebhookDelivery.RecordedAt.init -> void
+Levee.WebhookDelivery.SentAt.get -> System.DateTimeOffset?
+Levee.WebhookDelivery.SentAt.init -> void
+Levee.WebhookDelivery.State.get -> Levee.WebhookDeliveryState
+Levee.WebhookDelivery.State.init -> void
+Levee.WebhookDelivery.WebhookDelivery(System.Guid Id, string! Event, string! Message, System.DateTimeOffset RecordedAt, Levee.WebhookDeliveryState State, int Attempts, System.DateTimeOffset? NextAttemptAt, string? LastOutcome, System.DateTimeOffset? SentAt) -> void
+Levee.WebhookDeliveryState
+Levee.WebhookDeliveryState.Failed = 2 -> Levee.WebhookDeliveryState
+Levee.WebhookDeliveryState.Pending = 0 -> Levee.WebhookDeliveryState
+Levee.WebhookDeliveryState.Sent = 1 -> Levee.WebhookDeliveryState
+Levee.WebhookEndpoint
+Levee.WebhookEndpoint.<Clone>$() -> Levee.WebhookEndpoint!
+Levee.WebhookEndpoint.Deconstruct(out System.Guid Id, out string! Origin, out System.Collections.Generic.IReadOnlyList<string!>! Events, out System.DateTimeOffset SubscribedAt, out System.DateTimeOffset? OffAt, out string? OffReason) -> void
+Levee.WebhookEndpoint.Equals(Levee.WebhookEndpoint? other) -> bool
+Levee.WebhookEndpoint.Events.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.WebhookEndpoint.Events.init -> void
+Levee.WebhookEndpoint.Id.get -> System.Guid
+Levee.WebhookEndpoint.Id.init -> void
+Levee.WebhookEndpoint.OffAt.get -> System.DateTimeOffset?
+Levee.WebhookEndpoint.OffAt.init -> void
+Levee.WebhookEndpoint.OffReason.get -> string?
+Levee.WebhookEndpoint.OffReason.init -> void
+Levee.WebhookEndpoint.Origin.get -> string!
+Levee.WebhookEndpoint.Origin.init -> void
+Levee.WebhookEndpoint.SubscribedAt.get -> System.DateTimeOffset
+Levee.WebhookEndpoint.SubscribedAt.init -> void
+Levee.WebhookEndpoint.WebhookEndpoint(System.Guid Id, string! Origin, System.Collections.Generic.IReadOnlyList<string!>! Events, System.DateTimeOffset SubscribedAt, System.DateTimeOffset? OffAt, string? OffReason) -> void
+Levee.WebhookSecretIssued
+Levee.WebhookSecretIssued.<Clone>$() -> Levee.WebhookSecretIssued!
+Levee.WebhookSecretIssued.Deconstruct(out string! Secret) -> void
+Levee.WebhookSecretIssued.Equals(Levee.WebhookSecretIssued? other) -> bool
+Levee.WebhookSecretIssued.Secret.get -> string!
+Levee.WebhookSecretIssued.Secret.init -> void
+Levee.WebhookSecretIssued.WebhookSecretIssued(string! Secret) -> void
+Levee.WebhookSender
+Levee.WebhookSubscribed
+Levee.WebhookSubscribed.<Clone>$() -> Levee.WebhookSubscribed!
+Levee.WebhookSubscribed.Deconstruct(out System.Guid Id, out string! Secret) -> void
+Levee.WebhookSubscribed.Equals(Levee.WebhookSubscribed? other) -> bool
+Levee.WebhookSubscribed.Id.get -> System.Guid
+Levee.WebhookSubscribed.Id.init -> void
+Levee.WebhookSubscribed.Secret.get -> string!
+Levee.WebhookSubscribed.Secret.init -> void
+Levee.WebhookSubscribed.WebhookSubscribed(System.Guid Id, string! Secret) -> void
+const Levee.LeveeErrors.WebhookEventUnknown = "webhooks.event_unknown" -> string!
+const Levee.WebhookSender.Subject = "levee.webhooks" -> string!
+override Levee.WebhookDelivery.Equals(object? obj) -> bool
+override Levee.WebhookDelivery.GetHashCode() -> int
+override Levee.WebhookDelivery.ToString() -> string!
+override Levee.WebhookEndpoint.Equals(object? obj) -> bool
+override Levee.WebhookEndpoint.GetHashCode() -> int
+override Levee.WebhookEndpoint.ToString() -> string!
+override Levee.WebhookSecretIssued.Equals(object? obj) -> bool
+override Levee.WebhookSecretIssued.GetHashCode() -> int
+override Levee.WebhookSecretIssued.ToString() -> string!
+override Levee.WebhookSubscribed.Equals(object? obj) -> bool
+override Levee.WebhookSubscribed.GetHashCode() -> int
+override Levee.WebhookSubscribed.ToString() -> string!
+static Levee.WebhookDelivery.operator !=(Levee.WebhookDelivery? left, Levee.WebhookDelivery? right) -> bool
+static Levee.WebhookDelivery.operator ==(Levee.WebhookDelivery? left, Levee.WebhookDelivery? right) -> bool
+static Levee.WebhookEndpoint.operator !=(Levee.WebhookEndpoint? left, Levee.WebhookEndpoint? right) -> bool
+static Levee.WebhookEndpoint.operator ==(Levee.WebhookEndpoint? left, Levee.WebhookEndpoint? right) -> bool
+static Levee.WebhookSecretIssued.operator !=(Levee.WebhookSecretIssued? left, Levee.WebhookSecretIssued? right) -> bool
+static Levee.WebhookSecretIssued.operator ==(Levee.WebhookSecretIssued? left, Levee.WebhookSecretIssued? right) -> bool
+static Levee.WebhookSubscribed.operator !=(Levee.WebhookSubscribed? left, Levee.WebhookSubscribed? right) -> bool
+static Levee.WebhookSubscribed.operator ==(Levee.WebhookSubscribed? left, Levee.WebhookSubscribed? right) -> bool

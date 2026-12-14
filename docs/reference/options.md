@@ -92,6 +92,20 @@ The drains of product events the app declares, where it composes its operations:
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 
+## Levee.Webhooks
+
+### WebhookOptions
+
+How Levee's webhooks are sent, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Webhooks(w => w.Deliver(...)))`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Every` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often Levee's job looks for deliveries due: the most a recorded event waits once its write has committed. |
+| `Attempts` | `int` | `8` | How many attempts a delivery gets, since its write or its replay, before it has failed. |
+| `RetryAfter` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | The wait after a delivery's first failed attempt, doubled after each one since, to six hours at most. |
+| `TurnOffAfter` | `int` | `20` | How many failed attempts in a row, its endpoint's answer or its silence, turn an endpoint off until its tenant turns it on. |
+| `Overlap` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long the secret a rotation replaces still signs beside the new one, while the tenant moves to it. |
+
 ## Levee.Identity
 
 ### LeveeIdentityOptions

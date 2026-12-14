@@ -672,6 +672,13 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
     public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
 
     /// <summary>
+    /// The name the operation's own event is published under to a tenant (its catalog name, or its <see cref="ProductEventAttribute"/>'s),
+    /// as this release declares it; null for one that publishes none (ignored, or internal). Read in the write's transaction,
+    /// never kept on the record.
+    /// </summary>
+    public string? Published { get; init; }
+
+    /// <summary>
     /// The stamps beyond the five every installation keeps, as one JSON object for <c>levee_audit_write</c>: a stamp a later
     /// release adds is another member, never another signature.
     /// </summary>
@@ -707,6 +714,10 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             }
             writer.WriteString("trace_id", TraceId);
             writer.WriteString("app_version", AppVersion);
+            if (Published is not null)
+            {
+                writer.WriteString("event", Published);
+            }
             if (Events.Count > 0)
             {
                 writer.WriteStartArray("events");

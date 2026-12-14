@@ -60,8 +60,9 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
-        // Levee.Invitations' where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        // Levee.Invitations' and Levee.Webhooks' where the app composes them, whichever is registered first; refused with the reference where it doesn't.
         services.TryAddScoped<IInvitations, UncomposedInvitations>();
+        services.TryAddScoped<IWebhooks, UncomposedWebhooks>();
         services.AddScoped<IStaff, PostgresStaff<TContext>>();
         services.AddScoped<IStaffStore, PostgresStaffStore<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();

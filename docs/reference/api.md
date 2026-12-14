@@ -583,6 +583,17 @@ there to write it with.
 
 - `RootId { get; } -> TId`: The id of the one root the edit changes.
 
+**`Levee.IWebhooks`**: A tenant's webhooks: its endpoints, each subscribed to events the catalog publishes, sent each one a committed write of its scope carries. Which endpoints get which event is fixed as the write commits, in its own transaction, so a write that rolls back sends nothing and a subscription changed later doesn't change who gets it; Levee's job sends each after the commit, signed as Standard Webhooks by the endpoint's secret, retried, logged and replayable. Levee.Webhooks' where the app composes it.
+
+- `DeliveriesAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.WebhookDelivery!>!>!`: What was recorded for the scope's endpoint `id`, the latest first, each with its attempts and how the last ended. From an operation in the scope, never a [Cached] one.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.WebhookEndpoint!>!>!`: The scope's endpoints, each with what it's subscribed to and whether it's off. From an operation in the scope, never a [Cached] one.
+- `ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Sends the scope's delivery `delivery` again: what was recorded at its write, under the same `webhook-id`, with its attempts renewed. False when the scope has none by that id. From a scope's write.
+- `RotateSecretAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.WebhookSecretIssued?>!`: A new signing secret for the scope's endpoint `id`, answered this once: every send is signed by it from now on, and by the one before it too for `Overlap`, while the tenant moves to it. Null when the scope has no such endpoint subscribed. From a scope's write.
+- `SendAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Sends `delivery` to its endpoint: from the handler of the delivery operation `o.Webhooks(w => w.Deliver(...))` declares, run by Levee's webhooks job for that delivery, and nowhere else. Its answer is the endpoint's, which Levee records as the attempt's whatever the handler then returns.
+- `SubscribeAsync(System.Guid id, string! url, System.Collections.Generic.IReadOnlyCollection<string!>! events, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.WebhookSubscribed!>>!`: Subscribes `url` to `events` (names the catalog publishes: a write operation's event, or a declared `[ProductEvent]`) in the operation's scope, as `id`, answering its signing secret this once. From a scope's write; its input's URL marked `[property: Secret]`. Refused with `LeveeErrors.ProviderEndpointRefused` for a URL the platform doesn't send to, `LeveeErrors.WebhookEventUnknown` for a name the catalog doesn't publish to a tenant, and `LeveeErrors.Conflict` for an id the scope already has, so a repeat of the write never issues a second secret.
+- `TurnOnAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Turns the scope's endpoint `id` back on after Levee turned it off for failing: what was recorded for it meanwhile is sent. False when the scope has no such endpoint off. From a scope's write.
+- `UnsubscribeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Unsubscribes the scope's endpoint `id`: no write from now on is delivered to it, and what was already recorded for it is still sent, and can be replayed. False when the scope has no such endpoint subscribed. From a scope's write.
+
 **`Levee.Idempotency`**
 
 - `Conflicts = 2 -> Levee.Idempotency`: Repeating it is refused as a conflict (a natural key already taken).
@@ -973,6 +984,7 @@ there to write it with.
 - `const Uninvited = "scope.uninvited" -> string!`: An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read.
 - `const UnknownOperation = "operation.unknown" -> string!`: No such operation in the catalog, or none a client may call.
 - `const Unreachable = "platform.unreachable" -> string!`: A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.
+- `const WebhookEventUnknown = "webhooks.event_unknown" -> string!`: An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed.
 
 **`Levee.LeveeEventAttribute`**: Generated: one per product event the assembly declares (a `ProductEventAttribute` record that isn't an operation), its shape as the audit writes it, for `dotnet levee catalog` to publish and `diff` to hold as it holds an operation's result: the platform writes it, and what reads it downstream was built on the published catalog.
 
@@ -1610,6 +1622,50 @@ there to write it with.
 - `Terms { get; } -> System.Type!`
 - `VocabularyAttribute(System.Type! terms) -> void`
 
+**`Levee.WebhookDelivery`**: An event recorded for an endpoint: its name, its `WebhookDelivery.Message` (the `webhook-id` it's sent under, the product event's id), when its write committed, and how its sending stands.
+
+- `Attempts { get; init; } -> int`
+- `Event { get; init; } -> string!`
+- `Id { get; init; } -> System.Guid`
+- `LastOutcome { get; init; } -> string?`
+- `Message { get; init; } -> string!`
+- `NextAttemptAt { get; init; } -> System.DateTimeOffset?`
+- `RecordedAt { get; init; } -> System.DateTimeOffset`
+- `SentAt { get; init; } -> System.DateTimeOffset?`
+- `State { get; init; } -> Levee.WebhookDeliveryState`
+- `WebhookDelivery(System.Guid Id, string! Event, string! Message, System.DateTimeOffset RecordedAt, Levee.WebhookDeliveryState State, int Attempts, System.DateTimeOffset? NextAttemptAt, string? LastOutcome, System.DateTimeOffset? SentAt) -> void`
+
+**`Levee.WebhookDeliveryState`**: Where a delivery stands: to be sent (again), sent (its endpoint answered 2xx), or failed after its attempts.
+
+- `Failed = 2 -> Levee.WebhookDeliveryState`
+- `Pending = 0 -> Levee.WebhookDeliveryState`
+- `Sent = 1 -> Levee.WebhookDeliveryState`
+
+**`Levee.WebhookEndpoint`**: One of the scope's endpoints: where it's sent (its origin, never its path), the events it's subscribed to, and, when Levee turned it off for failing, when and why.
+
+- `Events { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `Id { get; init; } -> System.Guid`
+- `OffAt { get; init; } -> System.DateTimeOffset?`
+- `OffReason { get; init; } -> string?`
+- `Origin { get; init; } -> string!`
+- `SubscribedAt { get; init; } -> System.DateTimeOffset`
+- `WebhookEndpoint(System.Guid Id, string! Origin, System.Collections.Generic.IReadOnlyList<string!>! Events, System.DateTimeOffset SubscribedAt, System.DateTimeOffset? OffAt, string? OffReason) -> void`
+
+**`Levee.WebhookSecretIssued`**: An endpoint's new signing secret, answered this once.
+
+- `Secret { get; init; } -> string!`
+- `WebhookSecretIssued(string! Secret) -> void`
+
+**`Levee.WebhookSender`**: Who each delivery is sent as: the platform, named so the access policy grants it the delivery operation alone.
+
+- `const Subject = "levee.webhooks" -> string!`: The subject of the `SystemPrincipal` each delivery operation is sent as.
+
+**`Levee.WebhookSubscribed`**: An endpoint as it's subscribed: `WebhookSubscribed.Secret` (`whsec_` and base64) is answered this once.
+
+- `Id { get; init; } -> System.Guid`
+- `Secret { get; init; } -> string!`
+- `WebhookSubscribed(System.Guid Id, string! Secret) -> void`
+
 **`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`. A key may have two parts, `partition:subscope` (a tenant and its mode): a table isolated by partition (`EnableScopePartitionIsolation`) is shared by every subscope of one partition, and read here as `WorkScope.Partition` and `WorkScope.Subscope`, never parsed by hand. A partition may be under a parent (a project under its organization), which the database reads from the app's own table (`EnableScopeParents`), never the key.
 
 - `Holder { get; init; } -> string?`: The holder inside the scope it runs for (an app's agent, a source), opaque to Levee and never part of `WorkScope.Key`: its caller's (`IHeldPrincipal`) or, for the platform's own work, its input's (`IHeldOperation`). A table held by holder (`EnableScopeHolderIsolation`) shows it its own rows and every unheld one; null holds none.
@@ -1810,6 +1866,32 @@ there to write it with.
 **`Levee.Invitations.InvitationsModule`**: Invitations by address, a module of Levee's own: `IInvitations` on its tables, an invitation's acceptance by the invitee's joining write (`Joins = Join.Invited`, decided by Levee's core), what's pending to a person beside their memberships, and each invitation's delivery through the app's own operation, enqueued as the platform.
 
 - `InvitationsModule() -> void`
+
+## Levee.Webhooks
+
+**`Levee.WebhookDue`**: A delivery due, as the app's delivery operation is made from it: its id, and the scope it was recorded in, which the operation runs in.
+
+- `Delivery { get; init; } -> System.Guid`
+- `Scope { get; init; } -> string!`
+- `WebhookDue(System.Guid Delivery, string! Scope) -> void`
+
+**`Levee.WebhookOptions`**: How Levee's webhooks are sent, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Webhooks(w => w.Deliver(...)))`).
+
+- `Attempts { get; set; } -> int`: How many attempts a delivery gets, since its write or its replay, before it has failed.
+- `Deliver<TOperation>(System.Func<Levee.WebhookDue!, TOperation>! send) -> Levee.WebhookOptions!`
+- `Every { get; set; } -> System.TimeSpan`: How often Levee's job looks for deliveries due: the most a recorded event waits once its write has committed.
+- `Overlap { get; set; } -> System.TimeSpan`: How long the secret a rotation replaces still signs beside the new one, while the tenant moves to it.
+- `RetryAfter { get; set; } -> System.TimeSpan`: The wait after a delivery's first failed attempt, doubled after each one since, to six hours at most.
+- `TurnOffAfter { get; set; } -> int`: How many failed attempts in a row, its endpoint's answer or its silence, turn an endpoint off until its tenant turns it on.
+- `WebhookOptions() -> void`
+
+**`Levee.WebhookOptionsExtensions`**
+
+- `static Webhooks(this Levee.LeveeOptions! options, System.Action<Levee.WebhookOptions!>! configure) -> Levee.LeveeOptions!`: Configures Levee's webhooks, a module of Levee's own the app composes by referencing Levee.Webhooks.
+
+**`Levee.Webhooks.WebhooksModule`**: Outbound webhooks, a module of Levee's own: `IWebhooks` on its tables, each delivery recorded by a trigger on the audit in the write's own transaction, and sent after it commits by a periodic job, through the app's delivery operation and Levee.Http's provider for tenants' endpoints, signed as Standard Webhooks.
+
+- `WebhooksModule() -> void`
 
 ## Levee.AspNetCore
 

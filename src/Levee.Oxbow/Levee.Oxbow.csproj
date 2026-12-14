@@ -13,6 +13,8 @@
     <!-- A module of Levee's own adds its jobs at Oxbow's builder: the fixture proves it. -->
     <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
     <InternalsVisibleTo Include="Levee.Modules.Tests" />
+    <!-- Levee's own modules add their work on the queue. -->
+    <InternalsVisibleTo Include="Levee.Webhooks" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

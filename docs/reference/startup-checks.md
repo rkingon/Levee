@@ -1522,6 +1522,56 @@ The run chooses the scenario '…' for …, and … declares …. Fix: dotnet le
 The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
 ```
 
+## Webhooks
+
+### Webhook delivery misdeclared
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
+```
+
+### Webhook delivery unknown
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, isn't an operation of the catalog with a handler, so no delivery is sent. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record …(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation, and its handler in Application.
+```
+
+### Webhook delivery unmade
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: make it from the delivery alone, w.Deliver(d => new …(d.Delivery, d.Scope)).
+```
+
+### Webhook jobs missing
+
+```text wrap
+… delivers each webhook, and no jobs are registered for Levee's job to send them with, so nothing recorded would be sent. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), in every process that composes the app, a process working a queue among them.
+```
+
+### Webhook key ring missing
+
+```text wrap
+Levee's webhooks seal each endpoint's path and its signing secrets, and no Data Protection key ring is registered. Fix: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo<YourStore>(...), the key ring every process shares.
+```
+
+### Webhook key ring that doesnt seal
+
+```text wrap
+Levee's webhooks seal each endpoint's path and its signing secrets, and the Data Protection key ring doesn't seal: …. Fix: configure the key ring every process shares so it protects and unprotects (its store reachable, its keys readable).
+```
+
+### Webhook tables reached
+
+```text wrap
+The app's role holds … on …, which Levee's webhooks reach through their functions alone. Fix: revoke all on … from the app's role.
+```
+
+### Webhooks untriggered
+
+```text wrap
+The audit doesn't record webhooks' deliveries in …: its trigger is missing or disabled, so committed writes would send nothing. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, and never disable the trigger levee_webhook_record on levee_audit.
+```
+
 ## Webs
 
 ### Asset missing
