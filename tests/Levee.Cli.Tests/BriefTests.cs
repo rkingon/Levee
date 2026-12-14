@@ -55,6 +55,7 @@ public sealed class BriefTests
         ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
         ["Levee.LeveeComposedModuleAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeComposesModuleAttribute"] = Generated,
+        ["Levee.LeveeModuleHostAttribute"] = "Written by Levee's own packages, each declaring the module whose Host side it is; a Host references one, and writing it is LEVEE020's to refuse.",
         ["Levee.LeveeModuleAttribute"] = "Written by Levee's own packages, each declaring the module it holds; an app composes one by referencing it, and writing it is LEVEE020's to refuse.",
     };
 

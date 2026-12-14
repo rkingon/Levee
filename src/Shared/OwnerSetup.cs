@@ -12,8 +12,9 @@ namespace Levee;
 /// <param name="Enqueues">Whether <paramref name="Runtime"/> holds Oxbow's grants now: Levee's reset of the role takes them back.</param>
 /// <param name="Drains">The roles that read every scope's audit as a drain does, and may move a drain's cursor: what the drains' grants gave.</param>
 /// <param name="DrainReaders">The roles a drain's policy still lets read every scope's audit, whatever else of the drains' grants they've lost.</param>
+/// <param name="Modules">Each module of Levee's own installed, at its schema's version, where Levee's schema records them.</param>
 internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied, string? Runtime = null, string? Worker = null,
-    bool Enqueues = false, IReadOnlySet<string>? Drains = null, IReadOnlySet<string>? DrainReaders = null)
+    bool Enqueues = false, IReadOnlySet<string>? Drains = null, IReadOnlySet<string>? DrainReaders = null, IReadOnlyDictionary<string, int>? Modules = null)
 {
     public static OwnerState Empty { get; } = new(false, 0, false, new HashSet<string>(StringComparer.Ordinal));
 }
@@ -138,7 +139,22 @@ internal static partial class OwnerSetup
                 applied.Add(reader.GetString(0));
             }
         }
-        return new(levee, version, guard, applied, runtime, worker, enqueues, drains, readers);
+        var modules = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (levee)
+        {
+            // Its own statement: an installation from before 0.17.0 has no table to name.
+            await using var exists = new NpgsqlCommand($"select to_regclass('{Identifier(schema)}.levee_module') is not null", connection);
+            if ((bool)(await exists.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
+            {
+                await using var read = new NpgsqlCommand($"select name, version from {Identifier(schema)}.levee_module", connection);
+                await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    modules[reader.GetString(0)] = reader.GetInt32(1);
+                }
+            }
+        }
+        return new(levee, version, guard, applied, runtime, worker, enqueues, drains, readers, modules);
     }
 
     public static async Task ExecuteAsync(string connectionString, string sql, CancellationToken ct)

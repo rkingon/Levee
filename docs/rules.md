@@ -32,6 +32,11 @@ doesn't compose. A reference outward lets the core depend on a detail.
 What each role may reference is [the roles reference](reference/roles.md), generated from the analyzer's own role graph
 (`Roles.Allowed`), so it's the graph the build holds.
 
+The Host side of a module of Levee's own (its endpoints, its authentication, its middleware, a package declaring
+`[assembly: LeveeModuleHost("<module>")]`) is a Host's to serve, as a module's Host part is: only a Host references it,
+and a Tool, for the module's owner verbs. A Composition, an Adapter or any project several processes share would carry it
+into a worker that serves none of it.
+
 A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
 (a type, a `Map` extension, a value of theirs) is what's refused, since a Tool drives the application in-process and
@@ -3994,6 +3999,10 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
 ```
 
+The Host side of a module of Levee's own is held the same way, and more: a Host that references it calls one of its
+mappings and, where it declares one, its activation, a public `Add…` extension on `IServiceCollection`, which registers
+what it serves with (a scheme, middleware, a store of its own); its mappings would otherwise run without it.
+
 ## LEVEE197: A grant or start check its registration can name
 
 A module's `IAccessGrants` (in its Application) and its `IStartCheck`s (in its Application or Adapters) are composed by
@@ -4027,6 +4036,10 @@ operation of each Contracts project a Host part sends is one the Host's root ser
 <!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
 <ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
 ```
+
+The Host side of a module of Levee's own serves that module, so the Host's composition root (its Composition, or the Host
+itself) composes it, by the one reference to the module's package from the project that declares the app's context;
+otherwise what the Host side serves finds none of it.
 
 ## LEVEE205: A provider declares what it uses in dev
 

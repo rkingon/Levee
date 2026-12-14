@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Host side of the tally, built as Levee's packages are: what only a Host serves, which the Host alone references,
+    activating it with AddLeveeTally and mapping it with MapLeveeTally.
+  -->
+  <ItemGroup>
+    <ProjectReference Remove="$(MSBuildThisFileDirectory)../../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
+    <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -122,6 +122,14 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.AddWorker<SuperviseInboundSockets, SuperviseInboundSocketsWorker>();
         oxbow.AddWorker<HoldInboundSocket, HoldInboundSocketWorker>();
         oxbow.AddDiscardHandler<JobEndHook>();
+        // A module's jobs, its workers among them, registered with Levee's own, whichever of this and the composition comes first.
+        ModuleRendezvous.When(oxbow.Services, composed =>
+        {
+            foreach (var module in composed.All.OfType<IJobsModule>())
+            {
+                module.Jobs(oxbow);
+            }
+        });
         var services = oxbow.Services;
         oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // A process's step's keys go once its job has completed, which Oxbow writes after the run returns: a sweep run by a

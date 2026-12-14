@@ -67,6 +67,19 @@ public sealed class LeveeComposedModuleAttribute(string name, int schema) : Attr
 }
 
 /// <summary>
+/// Declares the Host side of the Levee module named <paramref name="module"/>: what only a Host serves (its endpoints, its
+/// authentication, its middleware), referenced by a Host, which activates it with the package's <c>Add…</c> and maps it with its
+/// <c>Map…</c> (LEVEE196), its module composed (LEVEE198); a Tool may reference it too, for the module's owner verbs, and
+/// nothing else may (LEVEE002). Written by Levee's own packages.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class LeveeModuleHostAttribute(string module) : Attribute
+{
+    internal string Module { get; } = module;
+}
+
+/// <summary>
 /// The options a Levee module is configured with in code, where the app composes its operations
 /// (<c>AddLeveeOperations(configuration, o => o.&lt;Module&gt;(...))</c>): one instance per type, kept on <see cref="LeveeOptions"/>
 /// and read by the module as it registers. Derived by Levee's own modules alone.
@@ -131,6 +144,34 @@ internal sealed class ComposedModules
         }
         return ordered;
     }
+}
+
+/// <summary>
+/// Work of a Levee package's that needs the modules the app composes, whichever of the two is registered first: run as the
+/// composition registers them, or at once where it already has.
+/// </summary>
+internal static class ModuleRendezvous
+{
+    public static void When(IServiceCollection services, Action<ComposedModules> act)
+    {
+        if (services.Select(d => d.ImplementationInstance).OfType<ComposedModules>().FirstOrDefault() is { } composed)
+        {
+            act(composed);
+            return;
+        }
+        services.AddSingleton(new Pending(act));
+    }
+
+    /// <summary>Each package's work that waited for the composition, run once it has registered every module.</summary>
+    public static void Composed(IServiceCollection services, ComposedModules composed)
+    {
+        foreach (var pending in services.Select(d => d.ImplementationInstance).OfType<Pending>().ToList())
+        {
+            pending.Act(composed);
+        }
+    }
+
+    internal sealed record Pending(Action<ComposedModules> Act);
 }
 
 internal static class ModuleChecks
