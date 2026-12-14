@@ -338,6 +338,39 @@ public sealed partial class IdentityHostTests
         return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>(Ct));
     }
 
+    /// <summary>
+    /// A replica just started knows no web's secret yet, so each read checks it beside the session it read: many at once, over
+    /// a few connections taken in turn by each other, each answered whole with its own session.
+    /// </summary>
+    [Fact]
+    public async Task A_new_replicas_first_session_reads_at_once_over_a_small_pool_are_each_answered_whole()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, settings: IdentityCeiling(3));
+        using var http = Client(host);
+        var key = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData("browser"u8));
+        var expires = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var made = await StoreAsync(http, "connect/web/session/write", "web", "web-secret",
+            ("key", key), ("expected", ""), ("version", "version-one-xxxxxxx"), ("state", Convert.ToBase64String("sealed"u8)), ("expires", expires));
+        Assert.True(made.Body.GetProperty("written").GetBoolean());
+
+        for (var replicas = 0; replicas < 4; replicas++)
+        {
+            await using var replica = await HostAsync(db, settings: IdentityCeiling(3));
+            var reads = await Task.WhenAll(Enumerable.Range(0, 16).Select(async _ =>
+            {
+                using var client = Client(replica);
+                using var response = await client.PostAsync("connect/web/session", new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = "web", ["client_secret"] = "web-secret", ["key"] = key,
+                }), Ct);
+                return (response.StatusCode, Body: await response.Content.ReadAsStringAsync(Ct));
+            }));
+
+            Assert.All(reads, r => Assert.True(r.StatusCode == HttpStatusCode.OK && r.Body.Contains("version-one-xxxxxxx", StringComparison.Ordinal), $"{r.StatusCode}: {r.Body}"));
+        }
+    }
+
     [Fact]
     public async Task The_providers_session_store_writes_only_over_the_version_read_keeps_each_webs_own_and_takes_a_rotated_secret_at_once_on_every_replica()
     {

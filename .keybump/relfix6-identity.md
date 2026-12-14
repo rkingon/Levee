@@ -11,3 +11,6 @@ bump: patch
 - **A web's session read is one statement:** the web's client registration and its session together, the session only
   beside the stored secret the client's was last found to match; a secret rotated or a client removed is still refused at
   once on every replica.
+- **A web's session read, and a refresh answered as before, dispose their reader once:** a replica that hadn't yet checked
+  a web's secret could, under concurrent reads, consume another request's reader on the pooled connection it had let go,
+  failing that request (a web answered `session.unavailable` or `guest.unavailable` until it asked again).

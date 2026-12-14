@@ -55,36 +55,41 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
         var verified = clients.Warm(asked);
         for (var tries = 0; ; tries++)
         {
-            await using var command = sessions._identity.CreateCommand("""
+            string stored;
+            // Disposed once, before the secret is checked: Npgsql hands a pooled connection's reader to the next command that takes
+            // it, so a reader disposed again after its connection went back would consume another request's.
+            await using (var command = sessions._identity.CreateCommand("""
                 select a."ClientSecret", s.version, s.state, s.expires_at from identity."OpenIddictApplications" a
                 left join identity.levee_web_sessions s on a."ClientSecret" = $3 and s.client_id = a."ClientId" and s.key = $4 and s.expires_at > $5
                 where a."ClientId" = $1 and a."ClientType" = $2
-                """);
-            command.Parameters.Add(new() { Value = asked.Client });
-            command.Parameters.Add(new() { Value = ClientTypes.Confidential });
-            command.Parameters.Add(new() { Value = (object?)verified ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-            command.Parameters.Add(new() { Value = key });
-            command.Parameters.Add(new() { Value = sessions._time.GetUtcNow() });
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct) || reader.IsDBNull(0) || reader.GetString(0) is not { Length: > 0 } stored)
+                """))
             {
-                return WebClients.Unauthorized();
-            }
-            if (stored == verified)
-            {
-                // Expired as the statement waited is none.
-                var live = !reader.IsDBNull(1) && reader.GetFieldValue<DateTimeOffset>(3) > sessions._time.GetUtcNow();
-                return Results.Json(new Dictionary<string, object?>
+                command.Parameters.Add(new() { Value = asked.Client });
+                command.Parameters.Add(new() { Value = ClientTypes.Confidential });
+                command.Parameters.Add(new() { Value = (object?)verified ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+                command.Parameters.Add(new() { Value = key });
+                command.Parameters.Add(new() { Value = sessions._time.GetUtcNow() });
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct) || reader.IsDBNull(0) || reader.GetString(0) is not { Length: > 0 } read)
                 {
-                    ["record"] = !live ? null : new Dictionary<string, object>
+                    return WebClients.Unauthorized();
+                }
+                if (read == verified)
+                {
+                    // Expired as the statement waited is none.
+                    var live = !reader.IsDBNull(1) && reader.GetFieldValue<DateTimeOffset>(3) > sessions._time.GetUtcNow();
+                    return Results.Json(new Dictionary<string, object?>
                     {
-                        ["version"] = reader.GetString(1),
-                        ["state"] = Convert.ToBase64String(reader.GetFieldValue<byte[]>(2)),
-                        ["expires"] = reader.GetFieldValue<DateTimeOffset>(3).ToUnixTimeMilliseconds(),
-                    },
-                });
+                        ["record"] = !live ? null : new Dictionary<string, object>
+                        {
+                            ["version"] = reader.GetString(1),
+                            ["state"] = Convert.ToBase64String(reader.GetFieldValue<byte[]>(2)),
+                            ["expires"] = reader.GetFieldValue<DateTimeOffset>(3).ToUnixTimeMilliseconds(),
+                        },
+                    });
+                }
+                stored = read;
             }
-            await reader.DisposeAsync();
             // Rotated again between the check and the read: the web asks again.
             if (tries > 0 || !await clients.VerifyAsync(http, asked, stored, ct))
             {
