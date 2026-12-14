@@ -11,8 +11,11 @@ bump: major
   0.16.0's.
 - **The owner's deploy installs the module before the grants:** `LeveeSchema.Modules(LeveeComposition.Modules)` after the
   migrations, then `LeveeSchema.Grants` and `LeveeSchema.DrainGrants`, as `dotnet levee new`'s Tool runs them. It takes over
-  the drains' tables with every row; a drain in the middle of a pass carries on where it was. `DrainGrants` run before it
-  refuses a role that reaches those tables, and changes nothing.
+  the drains' tables with every row; a drain in the middle of a pass carries on where it was. An app's migrations alone
+  (`UpgradeLeveeSchema()`) don't install it: until the owner's step does, a Host composing the module doesn't start, naming
+  the fix, and `DrainGrants` refuses a role that reaches those tables and changes nothing, so a drain still working keeps
+  its grants and its cursor. An app's own Tool from before 0.17.0 adds the call (`dotnet levee dev` refuses one that
+  doesn't).
 - **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`.
 
 ## Levee.Events
