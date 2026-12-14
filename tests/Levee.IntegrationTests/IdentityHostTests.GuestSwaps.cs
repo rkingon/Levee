@@ -316,40 +316,6 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{await AccountOfAsync(app, address)}"]);
     }
 
-    [Fact]
-    public async Task A_code_asked_for_on_an_earlier_releases_registration_whose_guest_is_decided_sends_none_and_its_code_merges_the_guest_once_undone()
-    {
-        var db = await DatabaseAsync();
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var app = await HostAsync(db, m => Guests(m.Passwords()), services: s => s.AddSingleton<TimeProvider>(clock), map: EarlierRegistration);
-        var account = await UserAsync(app, $"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
-        string subject;
-        using (var guestBrowser = Client(app))
-        {
-            subject = await SubjectOfAsync(guestBrowser, await GuestAsync(guestBrowser));
-        }
-        // A browser holding no guest of its own: the flow alone names it.
-        using var http = Client(app);
-        var address = Address();
-        var code = await EarlierRegistrationAsync(http, subject, address, For("web"));
-        using var scope = app.Services.CreateScope();
-        var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
-
-        await using (var turn = await guests.TurnAsync(subject, Ct))
-        {
-            var decided = (await turn!.DecideAsync(account, "password:" + account, null, Ct)).Decided!;
-            using var unsent = await RunOutAsync(clock, SendCodeAsync(http, address, For("web")));
-            Assert.Contains("so no code was sent", await TextAsync(unsent), StringComparison.Ordinal);
-            Assert.False(WritesFlow(unsent));
-            Assert.Equal(("", 1L), (Outbox.Last(address), await CodesToAsync(db, address)));
-            Assert.True(await turn.UndecideAsync(decided, Ct));
-        }
-        using var verified = await VerifyAsync(http, address, code);
-
-        Assert.Equal(HttpStatusCode.Redirect, verified.StatusCode);
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{await AccountOfAsync(app, address)}"]);
-    }
-
     /// <summary>A browser whose guest's merge is stranded, an operator's, is asked as anyone signed in is, and hands off once they go on.</summary>
     [Fact]
     public async Task A_handoff_onto_a_browser_whose_guests_merge_is_stranded_asks_first_and_goes_on()

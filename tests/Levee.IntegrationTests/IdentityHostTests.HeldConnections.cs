@@ -120,17 +120,22 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// At its least with third-party clients and guests (four: three for sign-in), a consent's turn held while the sweep finishes
-    /// an earlier release's promotion in place: the promotion ends the guest's sessions on its own transaction's connection.
+    /// a guest's merge: the guest's turn on its own connection, its sessions ended once that's let go.
     /// </summary>
     [Fact]
-    public async Task The_sweep_finishes_an_in_place_promotion_beside_a_consents_turn_at_the_identity_logins_least()
+    public async Task The_sweep_finishes_a_guests_merge_beside_a_consents_turn_at_the_identity_logins_least()
     {
         var db = await DatabaseAsync();
         await using var app = await ThirdPartyHostAsync(db, methods: Guests, settings: IdentityCeiling(4), services: NoHostedSweep);
         using var http = Client(app);
         var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+        string member;
+        using (var scope = app.Services.CreateScope())
+        {
+            member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
+        }
         await OwnerAsync(db, $"""
-            update identity.levee_guests set member = subject, proof = '{Accounts.Proof(CodeChannel.Email, Address())}', decided_at = now() - interval '10 minutes'
+            update identity.levee_guests set member = '{member}', proof = '{Accounts.Proof(CodeChannel.Email, Address())}', decided_at = now() - interval '10 minutes'
             where subject = '{subject}'
             """);
 
@@ -142,7 +147,7 @@ public sealed partial class IdentityHostTests
         }
 
         Assert.True(finished);
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{member}"]);
         Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictTokens\" where \"Subject\" = '{subject}' and \"Status\" <> 'revoked'"));
         Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" <> 'revoked'"));
         Assert.True((long)(await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictTokens\" where \"Subject\" = '{subject}'"))! > 0);

@@ -18,9 +18,6 @@ internal enum ClaimOutcome
     /// <summary>Another account held it confirmed already: that one is who the address names.</summary>
     Held,
 
-    /// <summary>A guest's pending promotion holds it for itself.</summary>
-    Reserved,
-
     /// <summary>Identity refused the account.</summary>
     Refused,
 }
@@ -129,7 +126,7 @@ internal abstract record BrowserGuest
 
     /// <summary>
     /// A live guest, undecided: merged into whoever signs in, while <paramref name="Session"/>, the cookie's sign-in that carries
-    /// it, holds. Null for one no cookie carries (an earlier release's registration flow names it).
+    /// it, holds. Null where the cookie names no session.
     /// </summary>
     public sealed record Live(IdentityUser User, string? Session) : BrowserGuest;
 
@@ -138,9 +135,6 @@ internal abstract record BrowserGuest
     /// no one signs in on this browser until it is, since a refusal then gives the guest back to this cookie.
     /// </summary>
     public sealed record Pending : BrowserGuest;
-
-    /// <summary>The live guest, if it's one.</summary>
-    public IdentityUser? LiveUser => (this as Live)?.User;
 }
 
 /// <summary>
@@ -216,25 +210,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>
-    /// The guest a sign-in by this browser carries: its cookie's (<paramref name="guest"/>), or, where it has none, the one an
-    /// earlier release's password registration left <paramref name="flow"/> naming (<c>Earlier</c>). That registration set the
-    /// password on the guest itself, which ended its cookie: the flow, which only this browser holds, still names the guest,
-    /// and isn't a registration of its own. No session carries it.
-    /// </summary>
-    public async Task<(BrowserGuest Guest, IdentityUser? Earlier)> CarriedAsync(BrowserGuest guest, CodeFlow? flow, CancellationToken ct)
-    {
-        // Read before its row, so a promotion that lands in between leaves a cookie made from it with a stamp that's no longer the account's.
-        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
-            && await guests.FindAsync(registrant, ct) is { Live: true } row && await GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
-        {
-            return (carried, earlier);
-        }
-        return (guest, null);
-    }
-
-    /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
-    /// proves; a guest an earlier release promoted in place is the person's now.
+    /// proves, though a guest's user name, its id, can name one; a guest 0.14 promoted in place is the person's now.
     /// </summary>
     public async Task<bool> GuestAccountAsync(string subject, CancellationToken ct) =>
         await guests.FindAsync(subject, ct) is { Live: true } or { DeletedAt: not null };
@@ -277,7 +254,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return SignedIn.Unpromoted;
         }
-        // A guest is never the account a sign-in proves: only a credential an earlier release left on one could name it.
+        // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
         {
             return SignedIn.NotAllowed;
@@ -342,52 +319,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     private async Task<bool> EstablishedAsync(IdentityUser user, CancellationToken ct) =>
         await guests.FindAsync(user.Id, ct) is not { Live: true } && !await registrations.PendingAsync(user.Id, ct);
 
-    /// <summary>
-    /// The account <paramref name="login"/> signs into: <paramref name="holder"/>, or, where that's a live guest (an earlier
-    /// release's in-place promotion that stopped short), a new account of the login's own, which the login moves to with its
-    /// provisioning as it was recorded, the guest's stamp unmoved so its sessions and its work go on. Null while that guest's
-    /// promotion is decided and not finished.
-    /// </summary>
-    public async Task<IdentityUser?> OwnAsync(IdentityUser holder, UserLoginInfo login, CancellationToken ct)
-    {
-        if (await guests.FindAsync(holder.Id, ct) is not { Live: true })
-        {
-            return holder;
-        }
-        if (await CreateAsync() is not { } own)
-        {
-            return null;
-        }
-        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
-        {
-            // Locked as it's read, so no promotion decides the guest, taking the login with it, while the login moves.
-            var undecided = await db.Database.SqlQuery<bool>($"""
-                select member is null as "Value" from identity.levee_guests where subject = {holder.Id} and promoted_at is null and deleted_at is null for update
-                """).ToListAsync(ct);
-            // Locked against a provisioning in flight, which holds the login for key share as the guest's: moving its holder
-            // alone wouldn't wait for it.
-            var held = await db.Database.SqlQuery<string>($"""
-                select "UserId" as "Value" from identity."AspNetUserLogins"
-                where "UserId" = {holder.Id} and "LoginProvider" = {login.LoginProvider} and "ProviderKey" = {login.ProviderKey} for update
-                """).ToListAsync(ct);
-            // Moved as rows: Identity's removal would move the guest's stamp, ending its sessions.
-            if (undecided is [true] && held is [_] && await db.Database.ExecuteSqlAsync($"""
-                update identity."AspNetUserLogins" set "UserId" = {own.Id}
-                where "UserId" = {holder.Id} and "LoginProvider" = {login.LoginProvider} and "ProviderKey" = {login.ProviderKey}
-                """, ct) == 1)
-            {
-                await db.Database.ExecuteSqlAsync($"""
-                    update identity.levee_provisionings set subject = {own.Id}
-                    where subject = {holder.Id} and provider = {login.LoginProvider} and provider_key = {login.ProviderKey} and done_at is null
-                    """, ct);
-                await transaction.CommitAsync(ct);
-                return own;
-            }
-        }
-        await users.DeleteAsync(own);
-        return null;
-    }
-
     /// <summary>A new account of nothing yet (a login attaches to it); null when Identity refused it.</summary>
     public async Task<IdentityUser?> CreateAsync()
     {
@@ -399,21 +330,16 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// <paramref name="address"/> made an account's, confirmed, under its claim (<see cref="AddressClaim"/>): a new account of
     /// nothing but the address, or <paramref name="registering"/>'s, the registration its code confirms. Another account that
-    /// holds it confirmed is answered instead (<see cref="ClaimOutcome.Held"/>), and a guest's pending promotion keeps it from both.
+    /// holds it confirmed is answered instead (<see cref="ClaimOutcome.Held"/>).
     /// </summary>
     public async Task<Claimed> ClaimAsync(CodeChannel channel, string address, IdentityUser? registering, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var claim = await AddressClaim.TakeAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(),
             users.KeyNormalizer, channel, address, ct);
-        var (holder, reserved) = await claim.StateAsync(registering?.Id, ct);
-        if (holder is not null)
+        if (await claim.HolderAsync(registering?.Id, ct) is { } holder)
         {
             return await users.FindByIdAsync(holder) is { } held ? new(ClaimOutcome.Held, held) : new(ClaimOutcome.Refused);
-        }
-        if (reserved)
-        {
-            return new(ClaimOutcome.Reserved);
         }
         var user = registering;
         if (user is null)
@@ -467,7 +393,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             }
             settled = await SendInTurnAsync(turn, decided, guest, here, ct);
         }
-        return (settled ?? await CompleteAsync(decided, guest, ct), decided);
+        return (settled ?? await CompleteAsync(guest, ct), decided);
     }
 
     /// <summary>
@@ -580,7 +506,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             }
             settled = await SendInTurnAsync(turn, decided, guest, first: false, ct);
         }
-        return settled ?? await CompleteAsync(decided, guest, ct);
+        return settled ?? await CompleteAsync(guest, ct);
     }
 
     /// <summary>
@@ -611,91 +537,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         };
     }
 
-    /// <summary>
-    /// A committed promotion finished here: the guest merged and gone, or, decided by an earlier release (a Host of it still
-    /// running, or stopped before it finished), promoted in place.
-    /// </summary>
-    private async Task<Finished> CompleteAsync(GuestRow decided, IdentityUser guest, CancellationToken ct)
+    /// <summary>A committed promotion finished here: the guest merged and gone.</summary>
+    private async Task<Finished> CompleteAsync(IdentityUser guest, CancellationToken ct)
     {
-        if (decided.Member == guest.Id)
-        {
-            return await InPlaceAsync(decided, guest, ct) ? Finished.Done : Finished.Unfinished;
-        }
         await RevokeAsync(guest.Id, ct);
         await guests.MergedAsync(guest.Id, ct);
         await users.DeleteAsync(guest);
         return Finished.Done;
-    }
-
-    /// <summary>
-    /// An earlier release's promotion in place, finished: under its guest's row, locked, so of two finishers (the sweep, the
-    /// browser's next page) only the first ends the guest's sessions, never the person's the second finds signed in by then.
-    /// </summary>
-    private async Task<bool> InPlaceAsync(GuestRow decided, IdentityUser guest, CancellationToken ct)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var unfinished = await db.Database.SqlQuery<bool>($"""
-            select true as "Value" from identity.levee_guests where subject = {guest.Id} and promoted_at is null and deleted_at is null for update
-            """).ToListAsync(ct);
-        if (unfinished is not [true])
-        {
-            return true;
-        }
-        // Read again: the page's copy is stale once a credential was attached.
-        if (await users.FindByIdAsync(guest.Id) is not { } promoted || !await StripAsync(promoted, decided.Proof, decided.Keeps))
-        {
-            return false;
-        }
-        if (Address(decided.Proof) is var (channel, address) && !await ConfirmAsync(promoted, channel, address))
-        {
-            return false;
-        }
-        // Every cookie and token the guest held ends; the browser that proved it is given its own again.
-        if (!(await users.UpdateSecurityStampAsync(promoted)).Succeeded)
-        {
-            return false;
-        }
-        // On the transaction's own connection: OpenIddict's managers would take another while this one is held.
-        await db.Database.ExecuteSqlAsync($"""
-            update identity."OpenIddictAuthorizations" set "Status" = {OpenIddictConstants.Statuses.Revoked}, "ConcurrencyToken" = gen_random_uuid()::text
-            where "Subject" = {guest.Id} and "Status" is distinct from {OpenIddictConstants.Statuses.Revoked}
-            """, ct);
-        await db.Database.ExecuteSqlAsync($"""
-            update identity."OpenIddictTokens" set "Status" = {OpenIddictConstants.Statuses.Revoked}, "ConcurrencyToken" = gen_random_uuid()::text
-            where "Subject" = {guest.Id} and "Status" is distinct from {OpenIddictConstants.Statuses.Revoked}
-            """, ct);
-        await db.Database.ExecuteSqlAsync($"update identity.levee_guests set promoted_at = {time.GetUtcNow()} where subject = {guest.Id}", ct);
-        await transaction.CommitAsync(ct);
-        return true;
-    }
-
-    /// <summary>
-    /// An earlier release's in-place promotion: the guest's credentials but the one that won it (<paramref name="proof"/>, and a
-    /// password its registration set, <paramref name="keeps"/>), so another browser's attempt, abandoned or lost, leaves nothing
-    /// that signs into the person.
-    /// </summary>
-    private async Task<bool> StripAsync(IdentityUser user, string? proof, string? keeps)
-    {
-        if (keeps != "password" && proof?.StartsWith("password:", StringComparison.Ordinal) != true && await users.HasPasswordAsync(user)
-            && !(await users.RemovePasswordAsync(user)).Succeeded)
-        {
-            return false;
-        }
-        foreach (var passkey in await users.GetPasskeysAsync(user))
-        {
-            if (proof != "passkey:" + Convert.ToBase64String(passkey.CredentialId) && !(await users.RemovePasskeyAsync(user, passkey.CredentialId)).Succeeded)
-            {
-                return false;
-            }
-        }
-        foreach (var login in await users.GetLoginsAsync(user))
-        {
-            if (proof != Login(login.LoginProvider, login.ProviderKey) && !(await users.RemoveLoginAsync(user, login.LoginProvider, login.ProviderKey)).Succeeded)
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     /// <summary>A credential the Passkeys or Logins page takes off an account.</summary>
@@ -804,19 +652,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     public static string Login(string provider, string key) => $"login:{provider}:{key}";
 
-    private async Task<bool> ConfirmAsync(IdentityUser user, CodeChannel channel, string address)
-    {
-        Hold(user, channel, address);
-        try
-        {
-            return (await users.UpdateAsync(user)).Succeeded;
-        }
-        catch (DbUpdateException)
-        {
-            return false;
-        }
-    }
-
     private void Hold(IdentityUser user, CodeChannel channel, string address)
     {
         if (channel == CodeChannel.Email)
@@ -848,9 +683,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>How long a native app's guest holds the system browser for its sign-in.</summary>
     public static readonly TimeSpan HandoffWindow = TimeSpan.FromMinutes(15);
 
-    /// <summary>A native app's guest, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer.</summary>
-    public Task HandoffCookieAsync(HttpContext http, IdentityUser guest) => CookieAsync(http, guest, GuestMethod, HandoffWindow, until: true);
-
     /// <summary>Whether a cookie's own deadline (<see cref="Until"/>) has passed.</summary>
     public static bool Past(AuthenticationProperties properties, TimeProvider time) =>
         properties.Items.TryGetValue(Until, out var until) && long.TryParse(until, out var seconds)
@@ -865,16 +697,16 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// Identity's renewal of the ticket keeps with the rest of its properties.
     /// </summary>
     private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null,
-        bool until = false, string? session = null)
+        string? session = null)
     {
-        var properties = Properties(method, lifetime, login, until, session);
+        var properties = Properties(method, lifetime, login, session: session);
         await signIn.SignInAsync(user, properties, method);
         return properties.Items[SignInId]!;
     }
 
     /// <summary>
-    /// A native app's guest's cookie (<see cref="HandoffCookieAsync"/>), made ready to write: its principal read from the store
-    /// now, so writing it in a guest's turn takes no connection.
+    /// A native app's guest's cookie, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer, made
+    /// ready to write: its principal read from the store now, so writing it in a guest's turn takes no connection.
     /// </summary>
     public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) =>
         ReadyAsync(guest, session => Properties(GuestMethod, HandoffWindow, until: true, session: session));
@@ -908,14 +740,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
         return properties;
     }
-
-    /// <summary>The address a proof names (<c>email:ada@example.com</c>, <c>sms:+15550100</c>), or null for a credential's.</summary>
-    public static (CodeChannel, string)? Address(string? proof) => proof switch
-    {
-        ['e', 'm', 'a', 'i', 'l', ':', .. var email] => (CodeChannel.Email, email),
-        ['s', 'm', 's', ':', .. var phone] => (CodeChannel.Sms, phone),
-        _ => null,
-    };
 
     public static string Proof(CodeChannel channel, string address) => (channel == CodeChannel.Email ? "email:" : "sms:") + address;
 

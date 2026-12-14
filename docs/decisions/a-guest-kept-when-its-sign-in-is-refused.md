@@ -12,10 +12,8 @@ to, as that authorization request asks it, before the guest is merged. A sign-in
 signs no one in and leaves the guest's cookie, tokens and work as they were, with nothing decided for the sweep to
 finish; signed in again once admitted, the guest moves then. Nothing is attached to a guest, and no guest is promoted in
 place: a guest signing up, by a password, a passkey, a code or an external login, gets the account that sign-up makes
-with no guest on the browser, and is merged into it, as a web's guest already was. A login an earlier release attached
-to a guest moves to an account of its own at its next sign-in, its provisioning with it as it was recorded; a password
-registration an earlier release began on a guest merges it into the account its code confirms, and a promotion it
-decided in place is still finished, once.
+with no guest on the browser, and is merged into it, as a web's guest already was. A sign-up 0.14 had under way on a
+guest isn't carried: it starts over ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)).
 
 The client is read from its registration as it is now, whether or not the app declares `Decides`: one removed while the
 sign-in was under way is refused, as is a return address carried through more of the provider's pages than are followed,
@@ -65,8 +63,6 @@ Not taken:
   refused too:** at the replacement's turn no merge is pending and the guest is undecided; the person asked for the
   replacement, and the refused merge's own response wrote nothing. A web's link callback has no earlier read of the guest
   to hold one against.
-- **Keying an earlier release's registration flow (its guest carried by the flow alone) by its challenge:** held by the
-  turn as a cookie's guest is, it exists only on a browser mid-registration across the upgrade from 0.14.
 - **Undoing a merge any finisher is refused:** a send after one whose answer was lost, or that a Host stopped after, can't
   tell its refusal (an admission reading what the first send made, a promoter renamed since) from nothing having
   committed; only the send that made the decision, holding its turn, knows no send came before it.

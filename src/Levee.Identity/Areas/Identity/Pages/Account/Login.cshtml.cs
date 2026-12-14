@@ -66,8 +66,8 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
                 ?? await users.FindByNameAsync(name.Trim())
             : null;
-        // A guest is no one's account to sign into: a password an earlier release set on one is checked against nothing, so no
-        // failure is counted on the guest.
+        // A guest is no one's account to sign into: its user name (its id) can name it, and a password is checked against nothing,
+        // so no failure is counted on the guest.
         if (user is null || Password is not { Length: > 0 } password || await accounts.GuestAccountAsync(user.Id, ct))
         {
             await ShowAsync("That username or password isn't right.", guest);
@@ -117,14 +117,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             var stamp = await users.GetSecurityStampAsync(user);
             // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
             // check above would otherwise find the code it may yet be given back to superseded.
-            // An earlier release's registration flow this one replaces carries its guest as a cookie would.
-            var (carried, _) = await accounts.CarriedAsync(guest, CodeFlow.Read(HttpContext), ct);
-            var (turn, pending) = carried switch
-            {
-                BrowserGuest.Live live => await accounts.HoldAsync(live, ct),
-                BrowserGuest.Pending => (null, true),
-                _ => (null, false),
-            };
+            var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
             IssuedCode? issued;
             await using (turn)
             {

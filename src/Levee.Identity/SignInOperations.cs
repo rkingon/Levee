@@ -68,8 +68,12 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 {
     public static string Key(string guest) => "levee.guest:" + guest;
 
-    /// <summary>Decided longer ago than the dispatcher answers a send again from its first: never sent again, an operator's.</summary>
-    public bool Stranded(GuestRow decided) => decided.DecidedAt is { } at && time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee);
+    /// <summary>
+    /// Decided longer ago than the dispatcher answers a send again from its first, or a promotion in place 0.14 decided and
+    /// didn't finish (its send may have committed, and this release finishes none): never sent again, an operator's.
+    /// </summary>
+    public bool Stranded(GuestRow decided) =>
+        decided.Member == decided.Subject || decided.DecidedAt is { } at && time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee);
 
     /// <summary>
     /// Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay; refused with nothing
@@ -82,6 +86,11 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
             return PromotionSent.Unknown;
         }
         // Judged before the promoter is: one withdrawn since leaves nothing to send it with either way.
+        if (member == decided.Subject)
+        {
+            LogInPlace(log, decided.Subject);
+            return PromotionSent.Stranded;
+        }
         if (Stranded(decided))
         {
             LogStranded(log, decided.Subject, member);
@@ -110,6 +119,10 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
         + "whether it committed is for an operator to see (the guest's partition's members).")]
     private static partial void LogStranded(ILogger logger, string guest, string member);
 
+    [LoggerMessage(LogLevel.Error, "Guest {Guest}'s promotion in place was decided by 0.14 and never finished, so it isn't sent: whether its send committed "
+        + "is for an operator to see (the guest's partition), and the guest's row (identity.levee_guests) theirs to settle.")]
+    private static partial void LogInPlace(ILogger logger, string guest);
+
     [LoggerMessage(LogLevel.Error, "{Operation}, made for guest {Guest}'s promotion, isn't the declared operation in the guest's own partition, so it isn't sent.")]
     private static partial void LogMisplaced(ILogger logger, string operation, string guest);
 
@@ -129,7 +142,10 @@ internal enum PromotionSent
     /// <summary>Neither is known: a failure that may pass, one that may have committed, or none sent. The decision stands.</summary>
     Unknown,
 
-    /// <summary>Not sent: decided longer ago than the dispatcher keeps its answer, so whether it committed is an operator's to see.</summary>
+    /// <summary>
+    /// Not sent: decided longer ago than the dispatcher keeps its answer, or in place by 0.14, so whether it committed is an
+    /// operator's to see.
+    /// </summary>
     Stranded,
 }
 

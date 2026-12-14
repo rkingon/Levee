@@ -119,32 +119,32 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     /// <summary>
     /// Signs into the account that holds the login, provisioned first; the guest on this browser merged into it last. A login
-    /// a guest holds moves to an account of its own first (<see cref="Accounts.OwnAsync"/>). <paramref name="info"/> is the
-    /// provider's answer, kept as the login's latest; none where the login was attached just now with it.
+    /// a guest holds signs no one in. <paramref name="info"/> is the provider's answer, kept as the login's latest; none where
+    /// the login was attached just now with it.
     /// </summary>
     private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, BrowserGuest guest,
         CancellationToken ct, ExternalLoginInfo? info = null)
     {
-        // Before the login moves or is provisioned: a sign-in that can't go on yet changes nothing.
+        // Before the login is provisioned: a sign-in that can't go on yet changes nothing.
         if (guest is BrowserGuest.Pending)
         {
             return Done(SignedIn.Unpromoted);
         }
-        if (await accounts.OwnAsync(holder, login, ct) is not { } own)
+        if (await accounts.GuestAccountAsync(holder.Id, ct))
         {
-            return Done(SignedIn.Unpromoted);
+            return Done(SignedIn.NotAllowed);
         }
         if (info is not null)
         {
-            await answers.AnsweredAsync(own.Id, info, ct);
+            await answers.AnsweredAsync(holder.Id, info, ct);
         }
         if (evidence is not null && provisionings.Provisioned(scheme))
         {
             // Attached before its scheme was provisioned, or by an attachment that saw it unprovisioned: provisioned from this sign-in.
-            await provisionings.HoldAsync(own.Id, scheme, login.ProviderKey, evidence, address, ct);
+            await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, address, ct);
         }
-        return Done(await accounts.SignInAsync(HttpContext, own, guest, "external", Accounts.Login(login.LoginProvider, login.ProviderKey), ReturnUrl!, ct,
-            existing: own == holder, login: Decided(evidence), provisions: login));
+        return Done(await accounts.SignInAsync(HttpContext, holder, guest, "external", Accounts.Login(login.LoginProvider, login.ProviderKey), ReturnUrl!, ct,
+            existing: true, login: Decided(evidence), provisions: login));
     }
 
     /// <summary>The evidence a sign-in's cookie carries: only where the app decides.</summary>

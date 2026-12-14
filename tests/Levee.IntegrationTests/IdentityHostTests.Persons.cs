@@ -9,8 +9,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A person the Tool makes holding a confirmed address, who signs in as anyone does, by a code to it: one person however the
-/// address is written, however many Tools run at once, and never an address an earlier release's guest promotion is confirming
-/// for itself.
+/// address is written, however many Tools run at once.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -56,14 +55,6 @@ public sealed partial class IdentityHostTests
     {
         using var http = Client(app);
         return (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
-    }
-
-    /// <summary>The guest's promotion in place decided on <paramref name="address"/>, as an earlier release's Host decides one.</summary>
-    private static async Task<GuestRow?> DecidedInPlaceAsync(WebApplication app, Database db, string guest, CodeChannel channel, string address)
-    {
-        await OwnerAsync(db, $"update identity.levee_guests set member = subject, proof = '{Accounts.Proof(channel, address)}', decided_at = now() where subject = '{guest}'");
-        using var scope = app.Services.CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(guest, Ct);
     }
 
     /// <summary>Waits until a session other than <paramref name="holder"/>'s waits on a lock it holds.</summary>
@@ -168,48 +159,22 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_address_an_earlier_releases_guest_promotion_is_confirming_is_refused_the_Tool_until_its_the_guests()
+    public async Task An_address_a_guest_0_14_left_promoting_in_place_holds_confirmed_is_refused_the_Tool()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Seeded);
         var guest = await NewGuestAsync(app);
         var phone = Phone();
-        var decided = await DecidedInPlaceAsync(app, db, guest, CodeChannel.Sms, phone);
+        // As 0.14 left it: the address confirmed on the guest, and its Host stopped before the guest was the person's.
+        await OwnerAsync(db, $"""
+            update identity."AspNetUsers" set "PhoneNumber" = '{phone}', "PhoneNumberConfirmed" = true where "Id" = '{guest}';
+            update identity.levee_guests set member = subject, proof = 'sms:{phone}', decided_at = now() where subject = '{guest}';
+            """);
 
-        var reserved = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, phone));
-        using (var scope = app.Services.CreateScope())
-        {
-            Assert.Equal(Finished.Done, await scope.ServiceProvider.GetRequiredService<Accounts>().ResumeAsync(decided!, (await FindAsync(app, guest))!, Ct));
-        }
-        var after = await PersonAsync(db, phone);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, phone));
 
-        Assert.StartsWith("The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming", reserved.Message, StringComparison.Ordinal);
-        Assert.Equal(guest, after);
-    }
-
-    [Fact]
-    public async Task A_guests_decision_taken_while_the_Tool_waits_on_the_address_is_what_the_Tool_finds()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, Seeded);
-        var guest = await NewGuestAsync(app);
-        var phone = Phone();
-        var (connection, transaction) = await ClaimAsync(db, CodeChannel.Sms, phone);
-        await using (connection)
-        {
-            var tool = PersonAsync(db, phone);
-            await BlockedOnAsync(db, connection);
-            // A decision another Host made meanwhile, under the claim the Tool waits on.
-            await using (var decide = new NpgsqlCommand(
-                $"update identity.levee_guests set member = subject, proof = 'sms:{phone}', decided_at = now() where subject = '{guest}'", connection, transaction))
-            {
-                await decide.ExecuteNonQueryAsync(Ct);
-            }
-            await transaction.CommitAsync(Ct);
-
-            var reserved = await Assert.ThrowsAsync<InvalidOperationException>(() => tool);
-            Assert.Contains("a guest's sign-in is confirming", reserved.Message, StringComparison.Ordinal);
-        }
+        Assert.StartsWith($"The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {guest} holds confirmed", refused.Message,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -217,17 +182,20 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Seeded);
-        var guest = await NewGuestAsync(app);
         var local = Guid.NewGuid().ToString("N")[..8];
         var (final, medial) = ($"{local}ς@example.test", $"{local}σ@example.test");
 
         Assert.Equal(Levee.Addresses.Email(final), final);
         Assert.Equal(Levee.Addresses.Email(medial), medial);
         Assert.NotEqual(Accounts.Proof(CodeChannel.Email, final), Accounts.Proof(CodeChannel.Email, medial));
-        Assert.NotNull(await DecidedInPlaceAsync(app, db, guest, CodeChannel.Email, final));
-
-        var reserved = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, medial));
-        Assert.Contains("a guest's sign-in is confirming", reserved.Message, StringComparison.Ordinal);
+        var (connection, transaction) = await ClaimAsync(db, CodeChannel.Email, AddressClaim.Of(app.Services.GetRequiredService<Microsoft.AspNetCore.Identity.ILookupNormalizer>(), CodeChannel.Email, final));
+        await using (connection)
+        {
+            var tool = PersonAsync(db, medial);
+            await BlockedOnAsync(db, connection);
+            await transaction.RollbackAsync(Ct);
+            Assert.NotNull(await tool);
+        }
     }
 
     [Fact]

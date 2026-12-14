@@ -50,10 +50,9 @@ acknowledges it: asked under a bound of its own, never the request's, so a brows
 loses nothing, and asked again as the browser comes back, from whichever credential it goes on with, for as long as the
 store keeps that credential's record (a day past its session's end). A provider whose discovery names no revocation
 endpoint has nothing to acknowledge, and nothing is kept for it. A refresh answered
-after the browser signed out of its generation revokes the token it was answered. A session an earlier release kept whole in its cookie moves into the store
-at its first request, once, under an id its own sign-in fixed (its key in the app's ticket store, else its identity
-token's `jti`, else its claims, whose cookie then reads as the import only with the token it was imported with), and that
-cookie reads as the session only until it begins, ends or moves anew.
+after the browser signed out of its generation revokes the token it was answered. A session 0.14 kept whole in its cookie
+isn't carried ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)): its cookie is deleted at its first
+request, and the person signs in again.
 
 **Why:** the cookie was the session, and the browser applies cookies in the order responses arrive, after every check a
 server can make. Two tabs signing a guest out, the browser starting another guest between the two answers, and the second

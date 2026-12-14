@@ -433,7 +433,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guests_refresh_while_its_merge_is_decided_waits_and_holds_once_the_app_refuses_it()
+    public async Task A_guests_refresh_and_authorization_while_its_merge_is_decided_wait_and_hold_once_the_app_refuses_it()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.Passwords()));
@@ -446,12 +446,15 @@ public sealed partial class IdentityHostTests
 
         var decided = await DecidedAsync(guests, subject, account, "password:" + account);
         var waiting = await RefreshedAsync(http, guest, "web");
+        // Nor does its cookie make a token, a guest's or a member's.
+        using var meanwhile = await http.GetAsync(Authorization.New().Url, Ct);
         await using (var turn = await guests.TurnAsync(subject, Ct))
         {
             Assert.True(await turn!.UndecideAsync(decided!, Ct));
         }
 
         Assert.Equal("temporarily_unavailable", Error(waiting));
+        Assert.Equal("/Identity/Account/Login", At(meanwhile).AbsolutePath);
         await StillTheGuestAsync(app, http, guest, subject);
     }
 

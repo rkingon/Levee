@@ -294,7 +294,7 @@ internal static class GuestMerges
         Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
 
     private static IResult Stranded() =>
-        Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge was decided too long ago to finish here; an operator finishes it.");
+        Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge can't be finished here (decided too long ago, or in place by 0.14); an operator settles it.");
 
     private static IResult Refused() =>
         Answer(StatusCodes.Status409Conflict, "guest_refused", "The app refused to move the guest's work to the person; the guest is kept as it was.");

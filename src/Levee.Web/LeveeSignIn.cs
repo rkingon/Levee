@@ -104,10 +104,6 @@ public static partial class LeveeSignIn
     /// <summary>When the session ends, set as it signs in: a refresh renews the session, never this.</summary>
     private const string Ends = "levee.session_ends";
 
-    /// <summary>The session's end as its sign-in stamped it, to the tick where it was, which no renewal changes; null for none.</summary>
-    internal static DateTimeOffset? SessionEnds(AuthenticationProperties properties) =>
-        Instant(properties, Ends) is var ends && ends != DateTimeOffset.MinValue ? ends : null;
-
     /// <summary>
     /// Beside each instant's item in Unix seconds, as every version reads and writes it, the instant to the tick: an earlier
     /// version reads only the seconds, and on a refresh rewrites them and leaves this as it was.
