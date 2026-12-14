@@ -3,10 +3,10 @@
     <OutputType>Exe</OutputType>
     <!--
       A harness, as Levee.IntegrationTests is: it owns its transactions (the by-hand reads, the isolation proof), composes
-      its own Hosts and declares its own probes (sign-in's operations and callers), so its role is Test. Its assertions
+      its own Hosts and declares its own probes (sign-in's operations and callers), so its role is PipelineTest. Its assertions
       (the isolation proof, the sentinels) fail the run; it's held to no declared outcome of the Sample's.
     -->
-    <LeveeRole>Test</LeveeRole>
+    <LeveeRole>PipelineTest</LeveeRole>
     <LeveeSecondaryTests>true</LeveeSecondaryTests>
     <!-- The test SDK makes it a test project, as its role needs; it runs as its own program, not under a test runner. -->
     <GenerateProgramFile>false</GenerateProgramFile>

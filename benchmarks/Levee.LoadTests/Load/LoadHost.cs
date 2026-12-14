@@ -2,6 +2,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,17 @@ internal sealed record AppRoute(string Name, Endpoint At, string Database, bool 
     public static AppRoute Direct(Arguments args) => new("direct", args.Postgres, LoadDatabase.Name, Pooled: false);
 
     public static AppRoute PgBouncer(Arguments args, string alias) => new("pgbouncer", args.PgBouncer, alias, Pooled: true);
+
+    /// <summary>The app login's settings on this route: through PgBouncer, declared a transaction pool, as an app behind one declares it.</summary>
+    public IConfiguration Settings()
+    {
+        var settings = LoadDatabase.Settings(At, Database);
+        if (Pooled)
+        {
+            settings["Postgres:Logins:app:PoolMode"] = "Transaction";
+        }
+        return settings;
+    }
 }
 
 /// <summary>What a Host is built with, beyond its route.</summary>
@@ -35,9 +47,9 @@ internal sealed record HostShape
 
 /// <summary>
 /// The Sample composed as a Host composes it, logging nothing (the console would be measured too). The app login goes where
-/// its route says; the jobs login (Oxbow's queue) is always direct, as LISTEN and the drains' session locks must be: PgBouncer
-/// in transaction mode hands a backend to another client between transactions, and what a session holds goes with it.
-/// No watch is opened on a pooled Host: <c>SignalHub</c> listens on the app context's own connection.
+/// its route says; the jobs login (Oxbow's queue) and a pooled Host's signal listener are always direct, as LISTEN and the
+/// drains' session locks must be: PgBouncer in transaction mode hands a backend to another client between transactions, and
+/// what a session holds goes with it.
 /// </summary>
 internal static class LoadHost
 {
@@ -51,7 +63,7 @@ internal static class LoadHost
         builder.Logging.ClearProviders();
         builder.Configuration["Sample:BannedWords"] = "none";
         var environment = builder.Environment;
-        var app = LoadDatabase.Settings(route.At, route.Database);
+        var app = route.Settings();
         var direct = LoadDatabase.Settings(database.Args.Postgres, LoadDatabase.Name);
         var services = builder.Services;
         services.AddSingleton(_ => LeveeDataSource.Create(app, environment, "app", o => o.Builder = b => Shape(b, route, shape)));
@@ -64,7 +76,14 @@ internal static class LoadHost
             }
         });
         services.AddLeveeOperations(builder.Configuration);
-        services.AddLeveePostgres<SampleDbContext>();
+        if (route.Pooled)
+        {
+            services.AddLeveePostgres<SampleDbContext>(listen: _ => LeveeDataSource.Create(direct, environment, "app"));
+        }
+        else
+        {
+            services.AddLeveePostgres<SampleDbContext>();
+        }
         services.AddLeveeOxbow(_ => LeveeDataSource.Create(direct, environment, "jobs"), o =>
             {
                 if (shape.Workers > 0)
@@ -84,11 +103,6 @@ internal static class LoadHost
         if (shape.MaxPool is { } most)
         {
             settings.MaxPoolSize = most;
-        }
-        if (route.Pooled)
-        {
-            // Npgsql's reset on close (DISCARD ALL) would run on whichever backend PgBouncer hands it, outside any transaction.
-            settings.NoResetOnClose = true;
         }
         if (shape.LockTimeout is { } timeout)
         {

@@ -37,11 +37,7 @@ internal static class Isolation
         var seeded = await Seeds.NotesAsync(database, tenants, 5, ct);
         var route = AppRoute.PgBouncer(database.Args, Alias);
         // Unpooled on the client: each of the two is one client connection to PgBouncer, held across its transactions.
-        await using var clients = LeveeDataSource.Create(LoadDatabase.Settings(route.At, route.Database), database.Environment, "app", o => o.Builder = b =>
-        {
-            b.ConnectionStringBuilder.Pooling = false;
-            b.ConnectionStringBuilder.NoResetOnClose = true;
-        });
+        await using var clients = LeveeDataSource.Create(route.Settings(), database.Environment, "app", o => o.Builder = b => b.ConnectionStringBuilder.Pooling = false);
         await using var first = await clients.OpenConnectionAsync(ct);
         await using var second = await clients.OpenConnectionAsync(ct);
         var probe = new BackendProbe();

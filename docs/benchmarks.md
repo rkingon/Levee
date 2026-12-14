@@ -65,7 +65,9 @@ runner makes its own database and least-privilege roles there each run, installs
 Oxbow's queue with the grants `dotnet levee db` prints, and connects as those roles. One run at a time: it holds a lock on
 the server, and refuses a database of that name it didn't make. Each report is printed and written to
 `benchmarks/Levee.LoadTests/results/<scenario>-<time>.md` with the machine, the servers' versions and the arguments; `all`
-runs every scenario, each on a database of its own. Hosts run in Development, as above: no TLS, and nothing logged.
+runs every scenario, each on a database of its own. Hosts run in Development, as above: no TLS, and nothing logged. A
+Host through PgBouncer declares its app login a transaction pool (`PoolMode=Transaction`) and listens for signals at
+Postgres itself (`listen:`), as [an app behind a pooler](deploying.md#behind-a-pooler) does.
 
 - **`isolation`:** on a PgBouncer pool of one server backend, two clients and the dispatcher take turns as the app role,
   alternating tenants, 200 turns. Each scoped read returns exactly its tenant's rows; a read with no scope, straight after
