@@ -307,7 +307,8 @@ async function job(id) {
   const retry = Number.isSafeInteger(j.id) && String(j.id) === id ? h('button', { class: 'primary', onclick: async () => {
     retry.disabled = true;
     try {
-      await change('POST', `/jobs/${id}/retry`);
+      // The attempt as served, never through Date: its microseconds would be cut, and a rescue asked for no attempt it ran.
+      await change('POST', `/jobs/${id}/retry${query({ attemptedAt: j.attemptedAt })}`);
       route();
     } catch (e) {
       result.replaceChildren(refusal(e));
