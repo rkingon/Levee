@@ -413,12 +413,17 @@ internal sealed class CeilingAtStart : ILeveeStartCheck
                 ceilings.Hold(source, made);
             }
         }
-        IReadOnlyList<string> problems = [.. held
+        var split = held
             .GroupBy(h => h.Made.Login, StringComparer.OrdinalIgnoreCase)
             .Where(login => login.Any(h => h.Made.Ceiling is not null) && login.Select(h => h.Source).Distinct().Count() > 1)
             .OrderBy(login => login.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(login => DataSourceChecks.CeilingSplit.Format(login.Key, login.Max(h => h.Made.Ceiling)!.Value,
-                string.Join(", ", login.Select(h => h.Name)), login.Select(h => h.Source).Distinct().Count()))];
+            .ToList();
+        foreach (var login in split)
+        {
+            ceilings.Refused(login.Key);
+        }
+        IReadOnlyList<string> problems = [.. split.Select(login => DataSourceChecks.CeilingSplit.Format(login.Key, login.Max(h => h.Made.Ceiling)!.Value,
+            string.Join(", ", login.Select(h => h.Name)), login.Select(h => h.Source).Distinct().Count()))];
         return Task.FromResult(problems);
     }
 }
@@ -433,14 +438,19 @@ internal sealed class CeilingChecked
     // A login is a configuration key, whose case its settings ignore.
     private readonly ConcurrentDictionary<string, (NpgsqlDataSource Source, int? Ceiling)> _held = new(StringComparer.OrdinalIgnoreCase);
 
+    // A login the start already refused, naming each holder: a later check reaching one of them would refuse it again, naming fewer.
+    private readonly ConcurrentDictionary<string, byte> _refused = new(StringComparer.OrdinalIgnoreCase);
+
     public void Hold(NpgsqlDataSource source, MadeDataSource made) => _held.TryAdd(made.Login, (source, made.Ceiling));
+
+    public void Refused(string login) => _refused.TryAdd(login, 0);
 
     /// <summary>Refuses <paramref name="db"/>'s data source where another of its login's is held and either has a ceiling.</summary>
     public void Verify(DbContext db) => Verify(DatabaseTls.Of(db).Source, $"{db.GetType().Name}'s, chosen per call");
 
     public void Verify(System.Data.Common.DbDataSource? chosen, string name)
     {
-        if (chosen is NpgsqlDataSource source && DatabaseTls.Made.TryGetValue(source, out var made)
+        if (chosen is NpgsqlDataSource source && DatabaseTls.Made.TryGetValue(source, out var made) && !_refused.ContainsKey(made.Login)
             && _held.GetOrAdd(made.Login, (source, made.Ceiling)) is var held && held.Source != source && (held.Ceiling ?? made.Ceiling) is { } ceiling)
         {
             throw new InvalidOperationException(DataSourceChecks.CeilingSplit.Format(made.Login, ceiling, $"{name}, and the one held before it", 2));

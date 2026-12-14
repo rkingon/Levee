@@ -99,6 +99,8 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         Action<LeveeDataSourceOptions>? app = null, Action<IServiceCollection>? more = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment.EnvironmentName });
+        // Development validates every service as it builds, and this assembly's handlers need what these Hosts never compose.
+        builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions()));
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(settings, environment, "app", app));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));

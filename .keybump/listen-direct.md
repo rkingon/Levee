@@ -8,7 +8,8 @@ bump: minor
   pooler; its pools then leave the reset on close to it.
 - **`AddLeveePostgres<TContext>(listen: ...)`:** change signals are listened for on a data source of the app's own,
   reaching Postgres itself, while the operations go through the pooler; unset, on the context's connection as before.
-  The listener is held to its login's ceiling, judged for TLS and probed for readiness on its own. A Host that declares
+  The listener is held to its login's ceiling (a second data source of the login's refused at start naming each holder,
+  the listener among them), judged for TLS and probed for readiness on its own. A Host that declares
   a subscription and would listen on a declared transaction pool is refused at start
   ([behind a pooler](docs/deploying.md#behind-a-pooler)).
 
