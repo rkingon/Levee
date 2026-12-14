@@ -87,7 +87,6 @@ internal static class DeclaredHolders
         DeclaredIsolation.Of(model, Annotation);
 }
 
-
 /// <summary>Each table a model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>), as its columns map.</summary>
 internal static class DeclaredIsolation
 {
@@ -120,6 +119,7 @@ internal static class DeclaredIsolation
         var stored = property.GetValueConverter()?.ProviderClrType ?? property.GetProviderClrType() ?? property.ClrType;
         stored = nullable ? Nullable.GetUnderlyingType(stored) ?? stored : stored;
         return stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
-            : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
+            : throw new InvalidOperationException(nullable ? PostgresChecks.HolderColumnType.Format(owner, property.Name, stored.Name)
+                : PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
     }
 }

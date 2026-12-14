@@ -36,6 +36,10 @@ internal static class PostgresChecks
         "{0} declares its scope in {1}, stored as {2}: a scope is text, so its column holds a string, or a Guid as a uuid. "
         + "Fix: HasScopeIsolation(e => e.<YourScopeProperty>) on a string property (a typed id converted to one), or a Guid.");
 
+    public static readonly RunTimeCheck HolderColumnType = new(Area,
+        "{0} declares its holder in {1}, stored as {2}: a holder is text, so its column holds a string, or a Guid as a uuid, null for a row no holder holds. "
+        + "Fix: HasScopeHolderIsolation(e => e.<YourHolderProperty>) on a string property (a typed id converted to one), or a Guid.");
+
     public static readonly StartupCheck DeclaredIsolationMissing = new(Area,
         "{0} declares its table {1} one scope's by {2} (HasScopeIsolation), but {3}. Fix: in a migration (dotnet ef migrations add, then in its Up), "
         + "migrationBuilder.EnableDeclaredIsolation(TargetModel), which installs the policy its mapping declares, replacing the one it has.");
