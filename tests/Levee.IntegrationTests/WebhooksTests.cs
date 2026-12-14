@@ -573,17 +573,20 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains("no Data Protection key ring", WebhooksCheck.KeyRing(null), StringComparison.Ordinal);
     }
 
-    /// <summary>Scheduled where a process works a queue, at the options' period; a process that only enqueues schedules none.</summary>
+    /// <summary>Scheduled where a process works a queue and a delivery is declared, at the options' period; a process that only enqueues schedules none.</summary>
     [Fact]
     public void Levees_job_is_scheduled_where_the_process_works_a_queue_at_its_period()
     {
-        List<string> Scheduled(bool works)
+        List<string> Scheduled(bool works, bool delivers = true)
         {
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddLeveeOperations(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), o => o.Webhooks(w =>
             {
-                w.Deliver(due => new DeliverHookEvent(due.Delivery, due.Scope));
+                if (delivers)
+                {
+                    w.Deliver(due => new DeliverHookEvent(due.Delivery, due.Scope));
+                }
                 w.Every = TimeSpan.FromSeconds(2);
             }));
             services.AddLeveeOxbow(works ? postgres.JobsSource : null, o =>
@@ -599,6 +602,7 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Single(Scheduled(works: true));
         Assert.Empty(Scheduled(works: false));
+        Assert.Empty(Scheduled(works: true, delivers: false));
     }
 
     private sealed class Handled : IServiceProviderIsService
