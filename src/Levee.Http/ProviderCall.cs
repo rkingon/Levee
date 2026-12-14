@@ -545,6 +545,9 @@ internal sealed partial class ProviderCall
     public static void Unhad(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
         LogUnhad(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
 
+    /// <summary>A consent's callback for an attempt begun under a client or redirect URI the settings no longer name: nothing spent.</summary>
+    public static void AttemptMoved(ILogger log, string provider, string connection) => Tell(() => LogAttemptMoved(log, provider, connection));
+
     /// <summary>A refresh whose caller had left by the time it failed: its claim ended as far as it could, its failure a bug of the exchange's.</summary>
     public static void Unended(ILogger log, string provider, string connection, Exception failure) => Tell(() => LogUnended(log, provider, connection, failure));
 
@@ -647,6 +650,9 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its credential's exchange answered {Code} (operation {Operation})")]
     private static partial void LogUnhad(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider}'s consent for {Connection} wasn't finished: it was begun under a client or redirect URI its settings no longer name")]
+    private static partial void LogAttemptMoved(ILogger logger, string provider, string connection);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Provider}'s refresh of {Connection}'s grant failed after its caller had left")]
     private static partial void LogUnended(ILogger logger, string provider, string connection, Exception failure);

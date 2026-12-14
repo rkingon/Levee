@@ -934,7 +934,7 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ## LEVEE151: A user's authorization code is exchanged by Levee
 
 ```text wrap
-… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
 ```
 
 ## LEVEE152: A credential is handed only to an adapter marked for it
@@ -1167,4 +1167,22 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … is a […] in a project that declares no operation, and the Host finds plans, flags and tenant settings where it finds the operations: a plan's limit here would hold no quota, and a Host without Levee.Plans would start. Fix: move … to the Contracts project that declares the operations it's for
+```
+
+## LEVEE250: A user's authorization request is begun by Levee
+
+```text wrap
+… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)
+```
+
+## LEVEE251: A user's PKCE verifier is made and kept by Levee
+
+```text wrap
+… hands Levee a PKCE verifier of the app's own (…): it was made, carried and kept by the app, where the browser or a log may read it. Fix: finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, ct), from the callback's operation, which MapLeveeConsent sends; Levee keeps the verifier with the attempt
+```
+
+## LEVEE252: A consent's callback is mapped by Levee
+
+```text wrap
+… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the callback, app.MapLeveeConsent("<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
 ```

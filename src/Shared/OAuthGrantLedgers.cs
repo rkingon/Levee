@@ -15,6 +15,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
     private readonly Lock _lock = new();
     private readonly Dictionary<(string Provider, string Connection), Row> _grants = [];
     private readonly HashSet<(string Provider, string Digest)> _codes = [];
+    private readonly Dictionary<(string Provider, string Connection), Begun> _attempts = [];
 
     public bool Durable => false;
 
@@ -119,6 +120,50 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
         return Task.CompletedTask;
     }
+
+    public Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var consent = Find(key, call)?.Consent ?? 0;
+            _attempts[(key.Provider, key.Connection)] = new Begun(key, attempt with { StateDigest = Copy(attempt.StateDigest)!, Verifier = Copy(attempt.Verifier)! },
+                Home(call), call.Scope.Holder ?? "", consent);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var waiting = Waiting(provider, stateDigest, subject, call);
+            return Task.FromResult(waiting is null ? null
+                : new OAuthAttemptFound(waiting.Key.Row, waiting.Key.Holder, waiting.Attempt.Id, waiting.Attempt.ClientId, waiting.Attempt.RedirectUri,
+                    Copy(waiting.Attempt.Verifier)!, waiting.Attempt.Until));
+        }
+    }
+
+    public async Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+        CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (!_attempts.TryGetValue((key.Provider, key.Connection), out var waiting) || waiting.Attempt.Id != attempt.Id || waiting.Attempt.Until != attempt.Until
+                || Waiting(key.Provider, waiting.Attempt.StateDigest, subject, call) != waiting || (Find(key, call)?.Consent ?? 0) != waiting.Consent)
+            {
+                return null;
+            }
+            _attempts.Remove((key.Provider, key.Connection));
+        }
+        return await BeginConsentAsync(key, codeDigest, call, ct);
+    }
+
+    /// <summary>The attempt <paramref name="stateDigest"/> names, as <paramref name="subject"/> may finish it in the call's scope and holder, and not ended.</summary>
+    private Begun? Waiting(string provider, byte[] stateDigest, string subject, OperationContext call) =>
+        _attempts.Values.FirstOrDefault(w => w.Key.Provider == provider && w.Attempt.StateDigest.AsSpan().SequenceEqual(stateDigest) && w.Attempt.Subject == subject
+            && w.Scope == Home(call) && w.Holder == (call.Scope.Holder ?? "") && w.Attempt.Until > time.GetUtcNow());
+
+    private sealed record Begun(OAuthGrantKey Key, OAuthAttempt Attempt, string Scope, string Holder, long Consent);
 
     private OAuthHanded Handed(OAuthGrantKey key, OperationContext call, long generation, Guid? claim)
     {
@@ -426,6 +471,15 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
     }
 
     public Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) => ledger.DisconnectAsync(key, call, ct);
+
+    public Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct) =>
+        ledger.BeginAttemptAsync(key, attempt, call, ct);
+
+    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct) =>
+        ledger.ReadAttemptAsync(provider, stateDigest, subject, call, ct);
+
+    public Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+        CancellationToken ct) => ledger.FinishAttemptAsync(key, attempt, subject, codeDigest, call, ct);
 
     /// <summary>A decision's name as <c>levee_oauth_verdict</c> has it.</summary>
     public static string Label(OAuthDecided decided) => decided.Match(_ => "send", _ => "claimed", _ => "wait", _ => "released", _ => "superseded", _ => "required");

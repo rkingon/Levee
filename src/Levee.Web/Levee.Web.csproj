@@ -32,6 +32,8 @@
   <ItemGroup>
     <!-- The CLI's dev installs a web's packages as its host does. -->
     <Compile Include="../Shared/PackageManager.cs" Link="Vite/PackageManager.cs" />
+    <!-- A consent's browser side, shared with a Host part's. -->
+    <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

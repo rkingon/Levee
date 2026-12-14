@@ -1312,6 +1312,18 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no application name is set, so Data Protection tells this app apart by its directory, …: a node deployed to another directory reads no grant. Fix: name the app, the same on every node and never changed once grants are kept: services.AddDataProtection().SetApplicationName("<your-app>").
 ```
 
+### Authorize cleartext
+
+```text wrap
+…'s authorization endpoint is …, and a consent's state and the user's sign-in at the vendor go through it: it's an absolute https address with no fragment, its query naming none of response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method. Fix: set the setting the AuthorizationCodeClient's authorization endpoint is read from to the vendor's, https://<your-vendor>/<your-authorize-path>.
+```
+
+### Callback shared
+
+```text wrap
+… and … name the same redirect URI path, …, so a consent's callback couldn't be told which provider's it is. Fix: give each provider a callback of its own, https://<your-app>/<your-provider>/callback, and map each with MapLeveeConsent.
+```
+
 ### Clients of both kinds
 
 ```text wrap

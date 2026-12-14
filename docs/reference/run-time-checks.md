@@ -1741,6 +1741,24 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … reached …'s OAuth grant for a connection at a parent's level (Level = ScopeLevel.Parent), where no partition's grant is kept. Fix: send it from an operation in the connection's own partition.
 ```
 
+### Authorize unregistered
+
+```text wrap
+…'s consent was begun, and its AuthorizationCodeClient names no authorization endpoint for Levee to send the user to. Fix: make the client with it, new AuthorizationCodeClient(<yourSettings>.AuthorizeUrl, <yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret, <yourSettings>.RedirectUrl).
+```
+
+### Begin before saved
+
+```text wrap
+…'s consent was begun for …'s OAuth grant before the connection was saved, so no row names it yet. Fix: load the connection and begin from the operation that does, or flush the one it made first, await <yourFlush>.FlushAsync(ct).
+```
+
+### Begin outside a write
+
+```text wrap
+…'s consent was begun …, and its attempt is written in the operation's own transaction. Fix: begin it from the operation that starts connecting (Effects.Write), return await <yourAuthorizationCode>.BeginAsync(<yourConnection>.Grant, ct) through the adapter's port.
+```
+
 ### Billed at parent level
 
 ```text wrap

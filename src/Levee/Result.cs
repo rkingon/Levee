@@ -320,6 +320,13 @@ public static class LeveeErrors
     public const string ProviderConsentSuperseded = "provider.consent_superseded";
 
     /// <summary>
+    /// No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished
+    /// already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again.
+    /// </summary>
+    [LeveeCode(ErrorKind.NotFound)]
+    public const string ProviderConsentUnknown = "provider.consent_unknown";
+
+    /// <summary>
     /// A tenant's endpoint URL (<c>TenantEndpoint.Of(url)</c>) the platform won't send to (not https, user info or a
     /// fragment, an IP literal a tenant may not reach): the tenant gives another.
     /// </summary>
@@ -469,7 +476,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded, FlagOff,
     };
 }

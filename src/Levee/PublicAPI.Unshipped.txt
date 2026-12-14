@@ -168,3 +168,40 @@ const Levee.LeveeClaims.Holder = "levee_holder" -> string!
 Levee.ApiKey.Holder.get -> string?
 Levee.ApiKey.Holder.init -> void
 Levee.IApiKeys.IssueForAsync(System.Guid id, string! holder, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!
+Levee.OAuthConsentCallback
+Levee.OAuthConsentCallback.<Clone>$() -> Levee.OAuthConsentCallback!
+Levee.OAuthConsentCallback.Code.get -> string!
+Levee.OAuthConsentCallback.Code.init -> void
+Levee.OAuthConsentCallback.Deconstruct(out string! Scope, out string! State, out string! Code) -> void
+Levee.OAuthConsentCallback.Equals(Levee.OAuthConsentCallback? other) -> bool
+Levee.OAuthConsentCallback.OAuthConsentCallback(string! Scope, string! State, string! Code) -> void
+Levee.OAuthConsentCallback.Scope.get -> string!
+Levee.OAuthConsentCallback.Scope.init -> void
+Levee.OAuthConsentCallback.State.get -> string!
+Levee.OAuthConsentCallback.State.init -> void
+Levee.OAuthConsentRequest
+Levee.OAuthConsentRequest.<Clone>$() -> Levee.OAuthConsentRequest!
+Levee.OAuthConsentRequest.Authorize.get -> System.Uri!
+Levee.OAuthConsentRequest.Authorize.init -> void
+Levee.OAuthConsentRequest.Callback.get -> System.Uri!
+Levee.OAuthConsentRequest.Callback.init -> void
+Levee.OAuthConsentRequest.Deconstruct(out System.Uri! Authorize, out string! State, out System.Uri! Callback, out string! Scope, out System.DateTimeOffset Until) -> void
+Levee.OAuthConsentRequest.Equals(Levee.OAuthConsentRequest? other) -> bool
+Levee.OAuthConsentRequest.OAuthConsentRequest(System.Uri! Authorize, string! State, System.Uri! Callback, string! Scope, System.DateTimeOffset Until) -> void
+Levee.OAuthConsentRequest.Scope.get -> string!
+Levee.OAuthConsentRequest.Scope.init -> void
+Levee.OAuthConsentRequest.State.get -> string!
+Levee.OAuthConsentRequest.State.init -> void
+Levee.OAuthConsentRequest.Until.get -> System.DateTimeOffset
+Levee.OAuthConsentRequest.Until.init -> void
+const Levee.LeveeErrors.ProviderConsentUnknown = "provider.consent_unknown" -> string!
+override Levee.OAuthConsentCallback.Equals(object? obj) -> bool
+override Levee.OAuthConsentCallback.GetHashCode() -> int
+override Levee.OAuthConsentCallback.ToString() -> string!
+override Levee.OAuthConsentRequest.Equals(object? obj) -> bool
+override Levee.OAuthConsentRequest.GetHashCode() -> int
+override Levee.OAuthConsentRequest.ToString() -> string!
+static Levee.OAuthConsentCallback.operator !=(Levee.OAuthConsentCallback? left, Levee.OAuthConsentCallback? right) -> bool
+static Levee.OAuthConsentCallback.operator ==(Levee.OAuthConsentCallback? left, Levee.OAuthConsentCallback? right) -> bool
+static Levee.OAuthConsentRequest.operator !=(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
+static Levee.OAuthConsentRequest.operator ==(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool

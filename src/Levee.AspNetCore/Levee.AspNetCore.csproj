@@ -11,6 +11,10 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
   </ItemGroup>
   <ItemGroup>
+    <!-- A consent's browser side, shared with a web's. -->
+    <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
     <InternalsVisibleTo Include="Levee.Tests" />
   </ItemGroup>

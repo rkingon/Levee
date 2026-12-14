@@ -171,6 +171,9 @@ How a provider's users' grants are exchanged, as the app's code decides it.
 |---|---|---|---|
 | `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
 | `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place. |
+| `Scope` | `string?` |  | The scope a consent asks for, written into the authorization request as the vendor spells it: space-separated (`files.read offline_access`), comma-separated where the vendor's are (`read,write`). None by default. |
+| `Parameters` | `IDictionary<string, string>` | `new OrderedDictionary&lt;string, string>(StringComparer.Ordinal)` | The vendor's own parameters on each authorization request, in order: Google's `access_type=offline` and `prompt=consent` for a refresh token, Linear's `actor=app`. Never a name Levee writes (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`). |
+| `AttemptLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(10)` | How long a begun consent waits for its callback before it ends: ten minutes, and a minute to an hour. |
 
 ### ClientCredentialsOptions
 

@@ -67,3 +67,12 @@ Levee.Http.DevDelivery.To.get -> System.Collections.Generic.IReadOnlyList<string
 Levee.Http.LeveeDeliveryServiceCollectionExtensions
 static Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<TClient, TBody, TAnswer>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery, System.Func<TBody!, TAnswer>! answer) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<TClient, TBody>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.Http.AuthorizationCode<TClient>.BeginAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.OAuthConsentRequest!>>!
+Levee.Http.AuthorizationCode<TClient>.FinishAsync(Levee.OAuthConsentCallback! callback, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void
+Levee.Http.AuthorizationCodeClient.AuthorizeEndpoint.get -> System.Uri?
+Levee.Http.AuthorizationCodeOptions.AttemptLifetime.get -> System.TimeSpan
+Levee.Http.AuthorizationCodeOptions.AttemptLifetime.set -> void
+Levee.Http.AuthorizationCodeOptions.Parameters.get -> System.Collections.Generic.IDictionary<string!, string!>!
+Levee.Http.AuthorizationCodeOptions.Scope.get -> string?
+Levee.Http.AuthorizationCodeOptions.Scope.set -> void
