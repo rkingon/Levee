@@ -106,7 +106,7 @@ How Levee's webhooks are sent, configured where the app composes its operations 
 | `TurnOffAfter` | `int` | `20` | How many failed attempts in a row, its endpoint's answer or its silence, turn an endpoint off until its tenant turns it on. |
 | `Overlap` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long the secret a rotation replaces still signs beside the new one, while the tenant moves to it. |
 
-## Levee.Identity
+## Levee.Identity.Host
 
 ### LeveeIdentityOptions
 
