@@ -29,9 +29,8 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
     ModuleSchema ISchemaModule.Schema { get; } = new EventsSchema();
 
     /// <summary>
-    /// Each drain the app declared, and what every process composing it needs of one, as <c>AddLeveeEvents</c> registered it up to
-    /// 0.16.0: its data source, its observed side (a buffer, and its delivery) and that source's health. Its committed side is
-    /// the queue's (<see cref="IJobsModule.Jobs"/>).
+    /// Each drain the app declared, and what every process composing it needs of one: its data source, its observed side (a
+    /// buffer, and its delivery) and that source's health. Its committed side is the queue's (<see cref="IJobsModule.Jobs"/>).
     /// </summary>
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
