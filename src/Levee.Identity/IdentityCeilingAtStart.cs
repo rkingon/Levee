@@ -5,10 +5,10 @@ using Npgsql;
 namespace Levee.Identity;
 
 /// <summary>
-/// The identity login's pool, where third-party clients consent or guests merge, as a Host starts: sign-in's sweep holds a
-/// connection for its whole run while it takes another (a guest's turn among them), as a consent does for its turn, so in a pool
-/// of two, the least another login's ceiling leaves, the two wait on each other until the pool's timeout. A guest's merge does
-/// all it does in its turn on the turn's own connection.
+/// The identity login's pool, where third-party clients consent or guests merge, as a Host starts: three at least, so the
+/// sweep's run and a consent's turn, each holding one while it takes another, are admitted beside each other
+/// (<see cref="HeldConnections"/> admits one fewer than the pool), and a guest's turn, which does all it does on its own
+/// connection, still finds one.
 /// </summary>
 internal sealed class IdentityCeilingAtStart : ILeveeStartCheck
 {

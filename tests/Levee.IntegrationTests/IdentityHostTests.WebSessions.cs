@@ -339,6 +339,59 @@ public sealed partial class IdentityHostTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await StoreAsync(at, "connect/web/session", "web", "web-secret", ("key", key))).Status);
             Assert.Equal("version-two-xxxxxxx", (await StoreAsync(at, "connect/web/session", "web", "web-rotated", ("key", key))).Body.GetProperty("record").GetProperty("version").GetString());
         }
+
+        // Read again with the secret just checked: the client's registration and the session, one statement.
+        IReadOnlyList<string> statements;
+        using (var root = Traced.Root())
+        using (var heard = new StatementsHeard(root.TraceId))
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "connect/web/session")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "web", ["client_secret"] = "web-rotated", ["key"] = key }),
+            };
+            request.Headers.Add("traceparent", root.Id);
+            using var warm = await http.SendAsync(request, Ct);
+            Assert.Equal("version-two-xxxxxxx", (await warm.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("record").GetProperty("version").GetString());
+            statements = heard.Statements;
+        }
+        var statement = Assert.Single(statements);
+        Assert.Contains("OpenIddictApplications", statement, StringComparison.Ordinal);
+        Assert.Contains("levee_web_sessions", statement, StringComparison.Ordinal);
+        // A key that isn't one: refused as the client first, then as the request.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await StoreAsync(http, "connect/web/session", "web", "web-secret", ("key", "short"))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await StoreAsync(http, "connect/web/session", "web", "web-rotated", ("key", "short"))).Status);
+        // A client no longer confidential, its secret checked a moment ago, reads nothing.
+        await OwnerAsync(db, "update identity.\"OpenIddictApplications\" set \"ClientType\" = 'public' where \"ClientId\" = 'web'");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await StoreAsync(http, "connect/web/session", "web", "web-rotated", ("key", key))).Status);
+    }
+
+    /// <summary>The SQL Npgsql traced in <paramref name="trace"/>: a request's, its traceparent the test's own.</summary>
+    private sealed class StatementsHeard : IDisposable
+    {
+        private readonly System.Diagnostics.ActivityListener _listener;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _heard = new();
+
+        public StatementsHeard(System.Diagnostics.ActivityTraceId trace)
+        {
+            _listener = new()
+            {
+                // ASP.NET Core's too, so a request's span carries the test's trace into what it runs.
+                ShouldListenTo = source => source.Name is "Npgsql" or "Microsoft.AspNetCore",
+                Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = a =>
+                {
+                    if (a.Source.Name == "Npgsql" && a.TraceId == trace)
+                    {
+                        _heard.Enqueue(string.Join("\n", a.TagObjects.Select(t => $"{t.Value}")));
+                    }
+                },
+            };
+            System.Diagnostics.ActivitySource.AddActivityListener(_listener);
+        }
+
+        public IReadOnlyList<string> Statements => [.. _heard];
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private static async Task<JsonElement> RefreshAsync(HttpClient http, string refresh, string session) =>
