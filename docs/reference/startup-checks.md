@@ -1542,6 +1542,12 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 …, named by LeveeOptions.Webhooks' Deliver, …. Fix: make it from the delivery alone, w.Deliver(d => new …(d.Delivery, d.Scope)).
 ```
 
+### Webhook jobs missing
+
+```text wrap
+… delivers each webhook, and no jobs are registered for Levee's job to send them with, so nothing recorded would be sent. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), in every process that composes the app, a process working a queue among them.
+```
+
 ### Webhook key ring missing
 
 ```text wrap

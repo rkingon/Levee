@@ -132,7 +132,8 @@ internal sealed class PostgresWebhooks(DbContext db, CurrentOperation current, W
             """, delivery, claim.Claim)).SingleOrDefaultAsync(ct);
         if (row is null)
         {
-            // Its claim lapsed, or its endpoint was turned off since: the next claim decides.
+            // Its claim lapsed, or its endpoint was turned off since: given back for the next claim to decide.
+            outcomes.Record(claim.Claim, WebhookOutcome.Unopened);
             return Error.Conflict(LeveeErrors.Conflict, "The delivery is no longer this send's to make.");
         }
         var sealing = Sealing();

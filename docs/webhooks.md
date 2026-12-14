@@ -92,7 +92,7 @@ internal sealed class DeliverEventHandler(IWebhooks webhooks) : IOperationHandle
 (`webhooks.event_unknown`), and a URL the platform doesn't send to (`provider.endpoint_refused`); `IWebhooks` is held to a
 handler of the scope's own operation that no holder sends, a write for a change and never a `[Cached]` read
 ([run-time checks](reference/run-time-checks.md#webhooks)); a delivery operation that isn't internal, in its input's scope and
-`Effects.External` refuses the start ([startup checks](reference/startup-checks.md#webhooks)); only the delivery operation,
+`Effects.External`, or declared where no process adds Levee's jobs, refuses the start ([startup checks](reference/startup-checks.md#webhooks)); only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build
 ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** who may subscribe (the operations'
 access), the names each endpoint takes, and the policy's arm for `WebhookSender`.
@@ -170,7 +170,7 @@ may be what the scope's own callers can't read. Endpoints are the whole scope's:
 ## Sent after the commit
 
 Levee's job (`levee_webhooks_send`, every `Every`, 5 seconds unless set) runs where a process works a queue, on the first
-of its queues, as Levee's own upkeep does. It claims what's due for a lease, sends each through the delivery operation in its
+of its queues, as Levee's own upkeep does. It claims each delivery due as it's about to send it, under a lease, sends each through the delivery operation in its
 scope, through Levee.Http's provider for tenants' endpoints (`levee_webhooks`): the endpoint's host judged as each
 connection is made, a private address refused (`provider.destination_refused`), and each attempt an observed
 `provider.attempt` event. The send is signed by the endpoint's newest secret, and the one before it while a rotation's

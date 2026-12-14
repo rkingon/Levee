@@ -18,7 +18,7 @@ internal sealed class WebhooksSchema : ModuleSchema
 
     public const string Trigger = "levee_webhook_record";
 
-    /// <summary>How long a delivery is kept once it's sent or failed, before the job's sweep removes it with its attempts.</summary>
+    /// <summary>How long a delivery is kept once it was last sent or failed, before the job's sweep removes it with its attempts.</summary>
     public const string Kept = "30 days";
 
     /// <summary>The longest wait between a delivery's attempts.</summary>
@@ -36,6 +36,7 @@ internal sealed class WebhooksSchema : ModuleSchema
         $"{schema}.levee_webhook_turn_on(uuid)", $"{schema}.levee_webhook_list()", $"{schema}.levee_webhook_deliveries(uuid)",
         $"{schema}.levee_webhook_replay(uuid)", $"{schema}.levee_webhook_open(uuid, uuid)",
         $"{schema}.levee_webhook_due(integer, interval)", $"{schema}.levee_webhook_attempted(uuid, uuid, text, boolean, boolean, integer, interval, integer)",
+        $"{schema}.levee_webhook_release(uuid, uuid)",
     ];
 
     private static string Tables(string schema) => $$"""
@@ -73,6 +74,7 @@ internal sealed class WebhooksSchema : ModuleSchema
           claimed_until timestamptz,
           last_outcome text,
           sent_at timestamptz,
+          ended_at timestamptz,
           unique (endpoint, message)
         );
         create index if not exists {{DeliveryTable}}_due on {{schema}}.{{DeliveryTable}} (next_at) where state = 'pending';
@@ -227,7 +229,7 @@ internal sealed class WebhooksSchema : ModuleSchema
           set search_path = {{schema}}, pg_temp
           as $$
           begin
-            update {{schema}}.{{DeliveryTable}} d set state = 'pending', budget = 0, next_at = now(), claim = null, claimed_until = null, sent_at = null
+            update {{schema}}.{{DeliveryTable}} d set state = 'pending', budget = 0, next_at = now(), claim = null, claimed_until = null, sent_at = null, ended_at = null
               where d.id = p_delivery and d.scope = {{schema}}.levee_webhook_scope(true);
             return found;
           end $$;
@@ -284,7 +286,7 @@ internal sealed class WebhooksSchema : ModuleSchema
             perform {{schema}}.levee_webhook_sender(true);
             delete from {{schema}}.{{DeliveryTable}} d where d.ctid = any (array(
               select o.ctid from {{schema}}.{{DeliveryTable}} o
-              where o.state <> 'pending' and o.recorded_at < now() - interval '{{Kept}}' limit 1000 for update skip locked));
+              where o.state <> 'pending' and o.ended_at < now() - interval '{{Kept}}' limit 1000 for update skip locked));
             delete from {{schema}}.{{EndpointTable}} e where e.retired_at is not null
               and not exists (select 1 from {{schema}}.{{DeliveryTable}} d where d.endpoint = e.id);
             return query
@@ -317,11 +319,12 @@ internal sealed class WebhooksSchema : ModuleSchema
             end if;
             insert into {{schema}}.{{AttemptTable}} (delivery, n, outcome, receiver) values (p_delivery, v_n, p_outcome, p_receiver and not p_ok);
             if p_ok then
-              update {{schema}}.{{DeliveryTable}} set state = 'sent', sent_at = now() where id = p_delivery;
+              update {{schema}}.{{DeliveryTable}} set state = 'sent', sent_at = now(), ended_at = now() where id = p_delivery;
               update {{schema}}.{{EndpointTable}} set failures = 0 where id = v_endpoint;
               return true;
             end if;
             update {{schema}}.{{DeliveryTable}} set state = case when v_budget >= p_attempts then 'failed' else 'pending' end,
+                ended_at = case when v_budget >= p_attempts then now() end,
                 next_at = now() + least(p_retry * power(2, greatest(v_budget - 1, 0)), interval '{{LongestWait}}')
               where id = p_delivery;
             if p_receiver then
@@ -334,6 +337,16 @@ internal sealed class WebhooksSchema : ModuleSchema
           end $$;
         revoke all on function {{schema}}.levee_webhook_open(uuid, uuid) from public;
         revoke all on function {{schema}}.levee_webhook_due(integer, interval) from public;
+        -- A claim given back unattempted (its endpoint turned off since, its claim lapsed): its budget untouched, due again.
+        create or replace function {{schema}}.levee_webhook_release(p_delivery uuid, p_claim uuid) returns boolean language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            perform {{schema}}.levee_webhook_sender(true);
+            update {{schema}}.{{DeliveryTable}} d set claim = null, claimed_until = null where d.id = p_delivery and d.claim = p_claim;
+            return found;
+          end $$;
         revoke all on function {{schema}}.levee_webhook_attempted(uuid, uuid, text, boolean, boolean, integer, interval, integer) from public;
+        revoke all on function {{schema}}.levee_webhook_release(uuid, uuid) from public;
         """;
 }

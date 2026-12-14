@@ -142,6 +142,10 @@ internal static class WebhookChecks
     public static readonly StartupCheck WebhookDeliveryUnmade = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: make it from the delivery alone, w.Deliver(d => new {0}(d.Delivery, d.Scope)).");
 
+    public static readonly StartupCheck WebhookJobsMissing = new(Area,
+        "{0} delivers each webhook, and no jobs are registered for Levee's job to send them with, so nothing recorded would be sent. "
+        + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), in every process that composes the app, a process working a queue among them.");
+
     public static readonly StartupCheck WebhookKeyRingMissing = new(Area,
         "Levee's webhooks seal each endpoint's path and its signing secrets, and no Data Protection key ring is registered. "
         + "Fix: services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo<YourStore>(...), the key ring every process shares.");

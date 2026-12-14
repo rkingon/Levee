@@ -18,10 +18,17 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
     public async Task<IReadOnlyList<string>> AtStartAsync(DbContext db, CancellationToken ct)
     {
         List<string> problems = [.. Delivery(webhooks, catalog, known)];
-        // An app that declares no delivery subscribes nothing, so it seals nothing.
-        if (webhooks.Delivery is not null && KeyRing(services.GetService<IDataProtectionProvider>()) is { } ring)
+        // An app that declares no delivery subscribes nothing, so it seals and sends nothing.
+        if (webhooks.Delivery is { } delivery)
         {
-            problems.Add(ring);
+            if (KeyRing(services.GetService<IDataProtectionProvider>()) is { } ring)
+            {
+                problems.Add(ring);
+            }
+            if (Jobs(delivery, services) is { } jobs)
+            {
+                problems.Add(jobs);
+            }
         }
         var schema = db.LeveeSchemaName();
         if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
@@ -87,6 +94,10 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
             ? "doesn't run in its input's scope, which is the delivery's"
         : descriptor.Effects != Effects.External ? "isn't declared Effects.External alone: it sends, and writes nothing"
         : null;
+
+    /// <summary>Why no process this one composes would send a delivery: Levee's jobs aren't added; null where they are.</summary>
+    internal static string? Jobs(WebhookDeliverer delivery, IServiceProvider services) =>
+        services.GetService<IPlatformJobs>() is null ? WebhookChecks.WebhookJobsMissing.Format(delivery.Operation.Name) : null;
 
     /// <summary>Why the key ring can't seal webhooks' endpoints and secrets, or null.</summary>
     internal static string? KeyRing(IDataProtectionProvider? protection)

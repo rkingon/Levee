@@ -194,13 +194,12 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         _wire.Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.NoContent).Answers(HttpStatusCode.NoContent);
         await NotedAsync(dispatcher, tenant, ada, "retried");
 
-        await RunAsync(host);
-        var failed = Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada));
-        Assert.Equal(("Pending", 1, LeveeErrors.ProviderUnexpectedResponse), (failed.State, failed.Attempts, failed.LastOutcome));
+        // Due again at once (RetryAfter is zero here), so the run that failed it sends it again.
         await RunAsync(host);
         var sent = Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada));
         Assert.Equal(("Sent", 2), (sent.State, sent.Attempts));
-        Assert.Equal(2, await postgres.CountAsync("select count(*) from levee_webhook_attempt where delivery = $1", sent.Id));
+        Assert.Equal($"1:{LeveeErrors.ProviderUnexpectedResponse}:true,2:ok:false", await postgres.TextAsync(
+            "select string_agg(n || ':' || outcome || ':' || receiver, ',' order by n) from levee_webhook_attempt where delivery = $1", sent.Id));
 
         Assert.True((await dispatcher.SendAsync(new ReplayHook(sent.Id, tenant), ada, Ct)).Value);
         await RunAsync(host);
@@ -468,6 +467,66 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         await held.ExecuteNonQueryAsync(Ct);
         await using var list = new NpgsqlCommand("select count(*) from levee_webhook_list()", connection, transaction);
         Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => list.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
+    /// <summary>A claim its endpoint was turned off under, before its send, is given back unattempted: its budget untouched, sent once the endpoint is on.</summary>
+    [Fact]
+    public async Task A_delivery_claimed_as_its_endpoint_turned_off_is_given_back_unattempted()
+    {
+        var (host, dispatcher, tenant, ada) = Start(w => w.Attempts = 1);
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        await NotedAsync(dispatcher, tenant, ada, "claimed, then off");
+        var delivery = Guid.Parse(await postgres.TextAsync("select id::text from levee_webhook_delivery where endpoint = $1", endpoint));
+        var claim = Guid.CreateVersion7();
+        await postgres.ExecuteAsync($"update levee_webhook_delivery set claim = '{claim}', claimed_until = now() + interval '5 minutes' where id = '{delivery}'; "
+            + $"update levee_webhook_endpoint set off_at = now(), off_reason = 'by hand' where id = '{endpoint}'");
+        var worker = ActivatorUtilities.CreateInstance<SendWebhooksWorker>(host.Services);
+        var options = host.Services.GetRequiredService<WebhookOptions>();
+
+        await worker.ProcessAsync(options.Delivery!, new SendWebhooksWorker.Due { Id = delivery, Scope = tenant, Claim = claim }, Ct);
+
+        Assert.Empty(_wire.Sent);
+        Assert.Equal("pending|0|0|", await postgres.TextAsync(
+            "select state || '|' || attempts || '|' || budget || '|' || coalesce(claim::text, '') from levee_webhook_delivery where id = $1", delivery));
+        Assert.True((await dispatcher.SendAsync(new TurnHookOn(endpoint, tenant), ada, Ct)).Value);
+        Assert.Equal(1, await RunAsync(host));
+        Assert.Equal("Sent", Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada)).State);
+    }
+
+    /// <summary>A delivery is kept for its retention from when it was last sent or failed, never from when it was recorded.</summary>
+    [Fact]
+    public async Task A_delivery_is_kept_from_when_it_ended_not_from_when_it_was_recorded()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        await NotedAsync(dispatcher, tenant, ada, "long held");
+        await NotedAsync(dispatcher, tenant, ada, "long ended");
+        await RunAsync(host);
+        await postgres.ExecuteAsync($"update levee_webhook_delivery set recorded_at = now() - interval '40 days' where endpoint = '{endpoint}'; "
+            + $"update levee_webhook_delivery set ended_at = now() - interval '40 days' where endpoint = '{endpoint}' and body -> 'data' -> 'input' ->> 'body' = 'long ended'");
+
+        await RunAsync(host);
+
+        var kept = Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada));
+        Assert.Equal("Sent", kept.State);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_webhook_delivery where endpoint = $1 and body -> 'data' -> 'input' ->> 'body' = 'long held'", endpoint));
+    }
+
+    [Fact]
+    public void A_delivery_with_no_jobs_to_send_it_refuses_the_start()
+    {
+        var delivery = new WebhookOptions().Deliver(d => new DeliverHookEvent(d.Delivery, d.Scope)).Delivery!;
+        var bare = new ServiceCollection().BuildServiceProvider();
+        var (host, _, _, _) = Start();
+        using var _ = host;
+
+        Assert.Contains("no jobs are registered", WebhooksCheck.Jobs(delivery, bare), StringComparison.Ordinal);
+        using var scope = host.Services.CreateScope();
+        Assert.Null(WebhooksCheck.Jobs(delivery, scope.ServiceProvider));
     }
 
     [Fact]

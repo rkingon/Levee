@@ -32,7 +32,13 @@ internal sealed record WebhookClaim(Guid Delivery, Guid Claim)
 }
 
 /// <summary>How a claimed attempt's send ended, as the provider call answered it: kept for the job to record, once, whatever the handler then returned.</summary>
-internal sealed record WebhookOutcome(bool Ok, string Outcome, bool Receiver);
+internal sealed record WebhookOutcome(bool Ok, string Outcome, bool Receiver)
+{
+    /// <summary>Not attempted: its endpoint was turned off, or its claim lapsed, after it was claimed. Given back, its budget untouched.</summary>
+    public bool Skipped { get; init; }
+
+    public static WebhookOutcome Unopened { get; } = new(false, "webhooks.unopened", Receiver: false) { Skipped = true };
+}
 
 internal sealed class WebhookOutcomes
 {
@@ -60,19 +66,21 @@ internal sealed class WebhookOutcomes
 internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookOptions options, WebhookOutcomes outcomes, ILogger<SendWebhooksWorker> log)
     : IWorker<SendWebhooks>
 {
-    /// <summary>How many deliveries a claim takes, and how long it holds them: past every attempt of a send, its waits included.</summary>
-    internal const int Batch = 100;
+    /// <summary>
+    /// How long a claim holds its delivery: past a send's every attempt and its waits (Levee.Http's whole call, 30 seconds unless
+    /// configured), so a delivery is claimed again only once its sender is surely done with it.
+    /// </summary>
+    internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
 
-    internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    /// <summary>How long one run claims more: within Oxbow's timeout for a job, so a run never outlives its own.</summary>
+    internal static readonly TimeSpan Run = TimeSpan.FromSeconds(45);
 
-    public async Task WorkAsync(Job<SendWebhooks> job, CancellationToken cancellationToken)
-    {
-        while (await RunAsync(cancellationToken) == Batch)
-        {
-        }
-    }
+    public Task WorkAsync(Job<SendWebhooks> job, CancellationToken cancellationToken) => RunAsync(cancellationToken);
 
-    /// <summary>One claim's deliveries, each sent and its attempt recorded: how many it claimed.</summary>
+    /// <summary>
+    /// Every delivery due, one claimed as it's about to be sent, until none is due or the run's time is up: how many it sent or
+    /// tried. A claim is taken one at a time so none waits out its lease behind the sends ahead of it.
+    /// </summary>
     internal async Task<int> RunAsync(CancellationToken ct)
     {
         // Without a delivery nothing is subscribed, so nothing is ever due.
@@ -80,32 +88,52 @@ internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookO
         {
             return 0;
         }
-        var due = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), WebhookSender.Principal, "webhooks' claim", (services, t) =>
-            Database(services).SqlQuery<Due>(FormattableStringFactory.Create(
-                $"select o_id as \"Id\", o_scope as \"Scope\", o_claim as \"Claim\" from {Schema(services)}.levee_webhook_due({{0}}, {{1}})", Batch, Lease)).ToListAsync(t), ct);
-        foreach (var each in due)
+        var started = TimeProvider.System.GetTimestamp();
+        var done = 0;
+        while (!ct.IsCancellationRequested && TimeProvider.System.GetElapsedTime(started) < Run)
         {
-            (string Code, string Why)? sent;
-            WebhookOutcome? recorded;
-            try
+            var due = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), WebhookSender.Principal, "webhooks' claim", (services, t) =>
+                Database(services).SqlQuery<Due>(FormattableStringFactory.Create(
+                    $"select o_id as \"Id\", o_scope as \"Scope\", o_claim as \"Claim\" from {Schema(services)}.levee_webhook_due(1, {{0}})", Lease)).SingleOrDefaultAsync(t), ct);
+            if (due is null)
             {
-                sent = await SendAsync(delivery, each, ct);
+                break;
             }
-            finally
-            {
-                recorded = outcomes.Take(each.Claim);
-            }
-            var outcome = recorded ?? new WebhookOutcome(false, sent?.Code ?? Unsent, Receiver: false);
-            if (!outcome.Ok && !outcome.Receiver)
-            {
-                LogUnsent(log, each.Id, outcome.Outcome, sent?.Why ?? "the delivery operation sent nothing");
-            }
-            await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), WebhookSender.Principal, "webhooks' attempt", (services, t) =>
-                Database(services).SqlQuery<bool>(FormattableStringFactory.Create(
-                    $"select {Schema(services)}.levee_webhook_attempted({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}) as \"Value\"",
-                    each.Id, each.Claim, outcome.Outcome, outcome.Ok, outcome.Receiver, options.Attempts, options.RetryAfter, options.TurnOffAfter)).SingleAsync(t), ct);
+            await ProcessAsync(delivery, due, ct);
+            done++;
         }
-        return due.Count;
+        return done;
+    }
+
+    /// <summary>One claimed delivery sent through the app's operation, and its attempt recorded, or its claim given back unattempted.</summary>
+    internal async Task ProcessAsync(WebhookDeliverer delivery, Due due, CancellationToken ct)
+    {
+        (string Code, string Why)? sent;
+        WebhookOutcome? recorded;
+        try
+        {
+            sent = await SendAsync(delivery, due, ct);
+        }
+        finally
+        {
+            recorded = outcomes.Take(due.Claim);
+        }
+        if (recorded is { Skipped: true })
+        {
+            await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), WebhookSender.Principal, "webhooks' release", (services, t) =>
+                Database(services).SqlQuery<bool>(FormattableStringFactory.Create(
+                    $"select {Schema(services)}.levee_webhook_release({{0}}, {{1}}) as \"Value\"", due.Id, due.Claim)).SingleAsync(t), ct);
+            return;
+        }
+        var outcome = recorded ?? new WebhookOutcome(false, sent?.Code ?? Unsent, Receiver: false);
+        if (!outcome.Ok && !outcome.Receiver)
+        {
+            LogUnsent(log, due.Id, outcome.Outcome, sent?.Why ?? "the delivery operation sent nothing");
+        }
+        await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), WebhookSender.Principal, "webhooks' attempt", (services, t) =>
+            Database(services).SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select {Schema(services)}.levee_webhook_attempted({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}) as \"Value\"",
+                due.Id, due.Claim, outcome.Outcome, outcome.Ok, outcome.Receiver, options.Attempts, options.RetryAfter, options.TurnOffAfter)).SingleAsync(t), ct);
     }
 
     /// <summary>What an attempt the delivery operation never sent is recorded as.</summary>
@@ -128,7 +156,7 @@ internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookO
 
     private static string Schema(IServiceProvider services) => services.GetRequiredService<DbContext>().LeveeSchemaName();
 
-    private sealed class Due
+    internal sealed class Due
     {
         public Guid Id { get; init; }
         public string Scope { get; init; } = "";
