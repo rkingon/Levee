@@ -79,7 +79,7 @@ internal static class ConsentRoutes
         return finished.IsSuccess
             ? Results.Redirect(ReturnAddress.Local(correlation.Return))
             : Page(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), Retryable(finished.Error)
-                ? "The connection didn't finish yet. Try the same link again in a moment."
+                ? "The connection may not have finished. Try the same link again in a moment."
                 : "The connection didn't finish. Begin again.");
     }
 

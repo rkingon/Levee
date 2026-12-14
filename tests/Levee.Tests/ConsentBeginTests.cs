@@ -210,7 +210,7 @@ public sealed class ConsentBeginTests : IDisposable
         _tokens.Issues("a-1", "r-1");
         var begun = (await BeginAsync()).Value;
         using var leaving = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        // A store that answered as the caller left: the lookup's token was never cancelled.
+        // A store that answers regardless as the caller leaves: only the check before the spend stands between them.
         _held.AfterRead(deadline ? () => _time.Advance(TimeSpan.FromSeconds(6)) : leaving.Cancel);
 
         var finishing = FinishAsync(begun, "code-1", leaving.Token, deadline ? _time.GetUtcNow().AddSeconds(5) : null);
