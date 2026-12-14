@@ -324,7 +324,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         _ => Entry.App,
     };
 
-    /// <summary>Where observed product events go, where the process drains them (Levee.Events, with Levee's jobs); null when it doesn't.</summary>
+    /// <summary>Where observed product events go, where the app drains them (Levee.Events); null when it doesn't.</summary>
     internal ObservedEvents? Events { get; set; }
 
     /// <summary>Where what each call did goes under <c>dotnet levee dev</c>; null in every other Host, which then captures nothing.</summary>

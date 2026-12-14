@@ -413,6 +413,11 @@ public static partial class LeveeSchema
             """;
     }
 
+    private static string EventsUninstalled(string schema, string role) => $"""
+        raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'
+                    using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
+        """;
+
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), and the tables and functions each Levee module installed here
@@ -423,11 +428,6 @@ public static partial class LeveeSchema
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
     /// the app's and reads none of its tables.
     /// </summary>
-    private static string EventsUninstalled(string schema, string role) => $"""
-        raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'
-                    using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
-        """;
-
     public static string DrainGrants(string role, string schema = "public")
     {
         Identifier(role, nameof(role));
