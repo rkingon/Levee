@@ -209,6 +209,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 await RetireAsync(http, older);
             }
             await ReadSelectedAsync(http, session);
+            if (Options.Cookie.Name is { } earlier && http.Request.Cookies.ContainsKey(earlier))
+            {
+                // An earlier release's whole session beside a credential of this one's never outranks it: only its weight is left.
+                DeleteLegacy(http);
+            }
             return session;
         }
         if (Options.Cookie.Name is { } legacyName && Options.CookieManager.GetRequestCookie(http, legacyName) is { Length: > 0 } legacy)

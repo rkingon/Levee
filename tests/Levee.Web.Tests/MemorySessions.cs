@@ -9,8 +9,6 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     private readonly ConcurrentDictionary<string, WebSessionRecord> _records = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
-    public int Writes { get; private set; }
-
     public Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct) =>
         Task.FromResult(_records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null);
 
@@ -24,7 +22,6 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
                 return Task.FromResult(false);
             }
             _records[key] = record;
-            Writes++;
             return Task.FromResult(true);
         }
     }

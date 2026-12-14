@@ -585,9 +585,6 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     /// <summary>Set on a request whose sign-in found the browser's session changed since it was read: nothing was written.</summary>
     internal static readonly object Unbegun = new();
 
-    /// <summary>Why the session ends as it's signed out here: <see cref="WebSessions.EndedHere"/> unless the request says otherwise.</summary>
-    internal static readonly object EndReason = new();
-
     private AuthenticationTicket? _signedIn;
 
     async Task<AuthenticateResult> IAuthenticationHandler.AuthenticateAsync() =>
@@ -639,10 +636,10 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     protected override async Task HandleSignOutAsync(AuthenticationProperties? properties)
     {
         _signedIn = null;
-        var reason = Context.Items[EndReason] as string ?? WebSessions.EndedHere;
         try
         {
-            await WebSessions.Of(Context).EndAsync(Context, reason);
+            // Only the guard signs out through the scheme; a person's sign-out ends its session as signed out itself.
+            await WebSessions.Of(Context).EndAsync(Context, WebSessions.EndedHere);
         }
         catch (Exception e) when (e is not OperationCanceledException || !Context.RequestAborted.IsCancellationRequested)
         {
