@@ -75,7 +75,8 @@ public sealed partial class IdentityHostTests
         using var refused = await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null, options => authenticator.Get(options, "https://localhost"));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         RefusingUpdates.Accounts.TryRemove(account, out _);
-        using var admitted = await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null, options => authenticator.Get(options, "https://localhost"));
+        using var admitted = await MovedAsync(http,
+            await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null, options => authenticator.Get(options, "https://localhost")));
 
         Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
         Assert.Contains("That passkey didn't sign you in", await TextAsync(refused), StringComparison.Ordinal);

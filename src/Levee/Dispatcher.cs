@@ -84,9 +84,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
     /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
     /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an
-    /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs. A write only.
+    /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs, and one after the
+    /// claim was burned (<see cref="BurnOnceAsync"/>) is answered <see cref="OnceSent.Burned"/>. A write only.
+    /// <paramref name="alone"/> holds it to its own transaction: a write its handler sends, which would commit on its own, is
+    /// refused, so a claim not committed means nothing of it did.
     /// </summary>
-    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string partition, string once, CancellationToken ct)
+    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string partition, string once, CancellationToken ct,
+        bool alone = false)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
@@ -101,21 +105,33 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
-        var claim = new SentOnce(once, partition);
+        var claim = new SentOnce(once, partition, alone);
         observed.Once = claim;
-        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, once, observed, ct);
-        if (observed.Claim is IdempotencyClaim.Kept or IdempotencyClaim.Replayed or IdempotencyClaim.Mismatch)
+        if (alone)
         {
-            return new OnceSent.DoneBefore();
+            observed.Within = partition;
+        }
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, once, observed, ct);
+        switch (observed.Claim)
+        {
+            case IdempotencyClaim.Mismatch:
+                return new OnceSent.Burned();
+            case IdempotencyClaim.Kept or IdempotencyClaim.Replayed:
+                return new OnceSent.DoneBefore();
         }
         if (result.IsSuccess)
         {
             return new OnceSent.Done();
         }
         // Refused before its claim was read (an admission that reads what the first send made, an input whose wire resolves
-        // another scope now): whether one committed is the claim's to say, in the partition it's kept in, never the refusal's.
-        return observed.Claim is null && await SentOnceAsync(principal, partition, once, ct)
-            ? new OnceSent.DoneBefore()
+        // another scope now): whether one committed, or the claim was burned, is the claim's to say, never the refusal's.
+        return observed.Claim is null
+            ? await SentOnceStateAsync(principal, partition, once, ct) switch
+            {
+                SentOnceState.Committed => new OnceSent.DoneBefore(),
+                SentOnceState.Burned => new OnceSent.Burned(),
+                _ => new OnceSent.Failed(result.Error),
+            }
             : new OnceSent.Failed(result.Error);
     }
 
@@ -123,67 +139,54 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// Whether a once-send under <paramref name="once"/> committed in <paramref name="partition"/>, as
     /// <see cref="SendOnceAsync"/> claims it: so a send that won't run now still acknowledges one that did.
     /// </summary>
-    internal Task<bool> SentOnceAsync(Principal principal, string partition, string once, CancellationToken ct)
+    internal async Task<bool> SentOnceAsync(Principal principal, string partition, string once, CancellationToken ct) =>
+        await SentOnceStateAsync(principal, partition, once, ct) == SentOnceState.Committed;
+
+    /// <summary>
+    /// What <paramref name="once"/>'s claim in <paramref name="partition"/> holds: nothing, a send that committed, or a burn;
+    /// read in a transaction that commits nothing.
+    /// </summary>
+    internal async Task<SentOnceState> SentOnceStateAsync(Principal principal, string partition, string once, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentException.ThrowIfNullOrEmpty(partition);
         ArgumentException.ThrowIfNullOrEmpty(once);
-        return ClaimedAsync(new WorkScope(partition, ReadOnly: false), principal, new SentOnce(once, partition), ct);
-    }
-
-    /// <summary>Whether <paramref name="claim"/> was committed in <paramref name="scope"/>: asked in a transaction that commits nothing.</summary>
-    private Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct) =>
-        ClaimedAsync(scope, principal, claim.Key(principal), ct);
-
-    private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, IdempotencyKey key, CancellationToken ct)
-    {
         await using var services = OwnedScope.Of(scopes, log, OnceSent.Operation);
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-        await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
-        return await unit.ClaimAsync(key, ct) is not IdempotencyClaim.Claimed;
+        await using var unit = await factory.BeginAsync(new WorkScope(partition, ReadOnly: false), principal, Unwitnessed.Instance, ct);
+        return await unit.ClaimAsync(new SentOnce(once, partition).Key(principal), ct) switch
+        {
+            IdempotencyClaim.Claimed => SentOnceState.Absent,
+            IdempotencyClaim.Mismatch => SentOnceState.Burned,
+            _ => SentOnceState.Committed,
+        };
     }
 
     /// <summary>
-    /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, string?, CancellationToken)"/> under <paramref name="key"/>,
-    /// a write in <paramref name="partition"/>, and whether nothing committed for it, known rather than guessed: this send
-    /// refused for a reason that won't pass, its own transaction rolled back or never opened, no write its handler sent (each
-    /// commits on its own) and no external effect its handler ran, and no earlier send under the key committed, its claim taken fresh here or, refused before its
-    /// claim was read (an admission that reads what a first send made), none found under it.
+    /// <paramref name="once"/>'s claim in <paramref name="partition"/> taken for nothing, committed, so no send under it ever
+    /// runs: the refusal of what it would have done, fenced where its success would commit. Answers the claim as it now is:
+    /// burned, here or before, or a send that committed first.
     /// </summary>
-    internal async Task<(Result<TResult> Answer, bool NothingCommitted)> SendKeyedAsync<TResult>(IOperation<TResult> operation, Principal principal, string key,
-        string partition, CancellationToken ct)
+    internal async Task<SentOnceState> BurnOnceAsync(Principal principal, string partition, string once, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
-        ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentException.ThrowIfNullOrEmpty(partition);
-        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        ArgumentException.ThrowIfNullOrEmpty(once);
+        await using var services = OwnedScope.Of(scopes, log, OnceSent.Operation);
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        await using var unit = await factory.BeginAsync(new WorkScope(partition, ReadOnly: false), principal, Unwitnessed.Instance, ct);
+        var burn = SentOnce.Burn(once, principal);
+        switch (await unit.ClaimAsync(burn, ct))
         {
-            return (Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."), true);
+            case IdempotencyClaim.Claimed:
+                unit.Keep(burn, null);
+                await unit.CommitAsync(ct);
+                return SentOnceState.Burned;
+            case IdempotencyClaim.Mismatch:
+                return SentOnceState.Committed;
+            default:
+                return SentOnceState.Burned;
         }
-        if (descriptor.ReadOnly)
-        {
-            throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent keyed for what it committed.");
-        }
-        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
-        // Held to the partition as the operation reads back from its wire, which is what runs: the caller judged the one it made.
-        observed.Within = partition;
-        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key, observed, ct);
-        if (result.IsSuccess)
-        {
-            return ((TResult)result.Value!, false);
-        }
-        // What an external effect did, its rollback doesn't undo.
-        var nothing = !result.Error.Transient && observed.Transaction is null or TransactionOutcome.RolledBack && observed.Keyed?.SentAny != true
-            && !(observed.HandlerRan && descriptor.Effects.HasFlag(Effects.External))
-            && observed.Claim switch
-            {
-                IdempotencyClaim.Claimed => true,
-                null => !await ClaimedAsync(new WorkScope(partition, ReadOnly: false), principal,
-                    new IdempotencyKey(principal.Subject, descriptor.Name, key, [], options.IdempotencyKeyLifetime, Replayable: false), ct),
-                _ => false,
-            };
-        return (result.Error, nothing);
     }
 
     /// <summary>
@@ -675,6 +678,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it. One a
             // keyed write's handler sends is that write's child, kept by its place below, whoever it's sent as.
             var parent = observed.SentBy?.Keyed;
+            if (parent is { Alone: true } && !descriptor.ReadOnly)
+            {
+                throw new InvalidOperationException(OnceChecks.AloneSendsWrite.Format(observed.SentBy!.Descriptor.Name, descriptor.Name));
+            }
             if (!descriptor.ReadOnly)
             {
                 parent?.Sending();
@@ -983,7 +990,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // What its handler sends that commits on its own is kept under keys of this one's, so a retry finds each.
             if (claimed is not null)
             {
-                context.Keyed = observed.Keyed = new KeyedSend(claimed, scope, seal);
+                context.Keyed = observed.Keyed = new KeyedSend(claimed, scope, seal, observed.Once?.Alone == true);
             }
             // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
             if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
@@ -1228,10 +1235,31 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
 
 /// <summary>The claim a once-send takes, kept for good, and the partition it's held to.</summary>
-internal sealed record SentOnce(string Once, string Partition)
+internal sealed record SentOnce(string Once, string Partition, bool Alone = false)
 {
     public IdempotencyKey Key(Principal principal) =>
         new(principal.Subject, OnceSent.Operation, Once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Once)), Lifetime: null, Replayable: true);
+
+    /// <summary>The claim taken for nothing: its key, under a hash no send's input has, so every send under it is a mismatch.</summary>
+    public static IdempotencyKey Burn(string once, Principal principal) =>
+        new(principal.Subject, OnceSent.Operation, once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("burned\n" + once)),
+            Lifetime: null, Replayable: false);
+}
+
+/// <summary>What holds a once-send to its own transaction.</summary>
+internal static class OnceChecks
+{
+    public static readonly RunTimeCheck AloneSendsWrite = new("Sign-in",
+        "{0} moves a guest's work, and sent {1}, a write that would commit on its own: a move is one transaction, so a refusal of it is "
+        + "known to have left nothing. Fix: make {1}'s change in {0}'s handler, through its ports, or enqueue a job for it there.");
+}
+
+/// <summary>What a once-send's claim holds (<see cref="Dispatcher.SentOnceStateAsync"/>).</summary>
+internal enum SentOnceState
+{
+    Absent,
+    Committed,
+    Burned,
 }
 
 /// <summary>What a once-send came to (<see cref="Dispatcher.SendOnceAsync"/>), read from its claim, never from an answer.</summary>
@@ -1250,6 +1278,9 @@ internal abstract record OnceSent
     /// <summary>One under the same claim committed before, so this one ran nothing.</summary>
     public sealed record DoneBefore : OnceSent;
 
+    /// <summary>The claim was burned before (<see cref="Dispatcher.BurnOnceAsync"/>), so this one ran nothing.</summary>
+    public sealed record Burned : OnceSent;
+
     /// <summary>Nothing committed under the claim: what the send answered.</summary>
     public sealed record Failed(Error Error) : OnceSent;
 }
@@ -1264,8 +1295,11 @@ internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);
 /// another child), never by its input, which a retry builds anew (an id, a time). Matched by place, not by intent: a retry
 /// whose sends branch differently is answered, in that place, what an earlier attempt's send committed.
 /// </summary>
-internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultSeal? seal)
+internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultSeal? seal, bool alone = false)
 {
+    /// <summary>Held to its own transaction (<see cref="SentOnce.Alone"/>): no write of its handler's may commit on its own.</summary>
+    public bool Alone => alone;
+
     private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
 
     private volatile bool _sentAny;

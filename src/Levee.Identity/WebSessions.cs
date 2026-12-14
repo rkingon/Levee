@@ -33,8 +33,11 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
     /// <summary>As much as a session's ticket takes, several times over: a web's state is never near it.</summary>
     private const int MostState = 256 * 1024;
 
-    /// <summary>A browser-session record outlives no sign-in's lifetime a web would choose.</summary>
-    private static readonly TimeSpan Longest = TimeSpan.FromDays(400);
+    /// <summary>
+    /// A browser-session record outlives no sign-in's lifetime a web would choose, a day past it for a web whose clock runs ahead
+    /// of the provider's: a sign-out's record kept for its tokens to revoke asks for the longest.
+    /// </summary>
+    private static readonly TimeSpan Longest = TimeSpan.FromDays(401);
 
     public static async Task<IResult> ReadAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
     {
@@ -99,7 +102,13 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
         }
     }
 
-    public static async Task<IResult> WriteAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
+    /// <summary>
+    /// A web's write, over the version it read or over none; one that signs a session out names the identity token of the ticket
+    /// it clears (<c>ends</c>), and that sign-in ends with the write, in its transaction: every token of it refused from then, a
+    /// rotation the web never received included, with nothing waiting on the browser or the provider's revocation.
+    /// </summary>
+    public static async Task<IResult> WriteAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment, GuestStore guests,
+        LeveeIdentityOptions options, IOptionsMonitor<OpenIddict.Server.OpenIddictServerOptions> server)
     {
         var (web, refused) = await clients.AuthenticateAsync(http, environment);
         if (web is null)
@@ -117,9 +126,21 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
                 "A write names the session's key, the version it replaces (or none), its own version, its state and when it expires, within 400 days.");
         }
+        // The sign-in the write ends, proved by its identity token as the web was issued it: refused unread otherwise.
+        (string Subject, string Session)? ending = null;
+        if (form["ends"].ToString() is { Length: > 0 } ends)
+        {
+            if (await GuestMerges.SignInAsync(server.CurrentValue, ends, GuestMerges.Issuer(http, options), web.Client, guestsOnly: false) is not { } signIn)
+            {
+                return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a sign-in of this web's.");
+            }
+            ending = signIn;
+        }
+        await using var connection = await sessions._identity.OpenConnectionAsync(http.RequestAborted);
+        await using var transaction = await connection.BeginTransactionAsync(http.RequestAborted);
         // Over the version the web read, or over none: an expired record is none, and a version is the web's random choice, so
         // one written before a record expired never matches the one written after.
-        await using var command = sessions._identity.CreateCommand(expected.Length == 0
+        await using var command = new NpgsqlCommand(expected.Length == 0
             ? """
               insert into identity.levee_web_sessions (client_id, key, version, state, expires_at) values ($1, $2, $3, $4, $5)
               on conflict (client_id, key) do update set version = excluded.version, state = excluded.state, expires_at = excluded.expires_at
@@ -128,7 +149,7 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
             : """
               update identity.levee_web_sessions set version = $3, state = $4, expires_at = $5
               where client_id = $1 and key = $2 and expires_at > $6 and version = $7
-              """);
+              """, connection, transaction);
         command.Parameters.Add(new() { Value = web.Client });
         command.Parameters.Add(new() { Value = key });
         command.Parameters.Add(new() { Value = version });
@@ -140,6 +161,11 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
             command.Parameters.Add(new() { Value = expected });
         }
         var written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
+        if (written && ending is var (subject, session))
+        {
+            await guests.EndSessionAsync(subject, session, null, http.RequestAborted, within: new GuestWrite(connection, transaction));
+        }
+        await transaction.CommitAsync(http.RequestAborted);
         return Results.Json(new Dictionary<string, object> { ["written"] = written });
     }
 

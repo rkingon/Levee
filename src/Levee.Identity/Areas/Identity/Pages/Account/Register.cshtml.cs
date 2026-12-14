@@ -59,14 +59,14 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (channel is { } routed ? await routes.AskAsync(routed, address, ct) : AddressRoute.Open)
         {
             case AddressRoute.To(var scheme):
-                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+                return await AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
             case AddressRoute.Unavailable:
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();
         }
-        // Read before anything is made or sent: an account made for a sign-in that can't go on yet would hold its name against the retry.
+        // Read before anything is made or sent: an account made for a sign-in that can't go on would hold its name against the retry.
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Pending)
+        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
             return Done(SignedIn.Unpromoted);
         }
@@ -83,26 +83,15 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         if (channel is { } send)
         {
-            // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
-            // check above would otherwise find the code it may yet be given back to superseded.
-            var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
-            IssuedCode? issued;
-            await using (turn)
-            {
-                if (pending)
-                {
-                    await registrations.DiscardAsync(user.Id, ct);
-                    return Done(SignedIn.Unpromoted);
-                }
-                issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                    methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
-                new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
-            }
+            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(send, issued.Code, ct);
             }
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
         return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));
     }
@@ -118,9 +107,9 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             return BadRequest("That username is taken, or empty.");
         }
         // Before the authenticator makes a credential the sign-up would then refuse to keep.
-        if (await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is BrowserGuest.Pending)
+        if (await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
-            return BadRequest("What you made couldn't be kept just now. Try again in a moment.");
+            return BadRequest(LoginModel.Crowded);
         }
         return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = Guid.NewGuid().ToString(), Name = name, DisplayName = name }),
             "application/json", Encoding.UTF8);
@@ -135,7 +124,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Pending)
+        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
             return Done(SignedIn.Unpromoted);
         }
@@ -175,17 +164,14 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Addresses.Local(ReturnUrl));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Undecided:
-                Error = "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.";
+            case SignedIn.Unpromoted:
+                Error = LoginModel.Crowded;
                 return Page();
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;
-                return Page();
-            case SignedIn.Unmerged:
-                Error = LoginModel.Unmerged;
                 return Page();
             default:
                 Error = "This account can't sign in yet.";

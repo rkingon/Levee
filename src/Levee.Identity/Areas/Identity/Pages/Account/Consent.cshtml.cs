@@ -1,7 +1,8 @@
-using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -12,7 +13,6 @@ namespace Levee.Identity.Pages.Account;
 /// returns to, how it became known (neither way verifies who runs it), what it would be allowed (each access word, by its
 /// line) and the partition it would act in. The answer goes back to the authorization endpoint with the request it was asked for, answered once.
 /// </summary>
-[Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
     IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
 {
@@ -53,7 +53,13 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         // Never inside another site's frame, where a click could be borrowed.
         Response.Headers.XFrameOptions = "DENY";
         Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
-        if (await users.GetUserAsync(User) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted) is not { } asked
+        // Asked of the person a sign-in carrying a guest proved, where it does: their consent is its last step.
+        var moving = GuestMoveFlow.Named(HttpContext);
+        if (moving is null && !(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded)
+        {
+            return Challenge(IdentityConstants.ApplicationScheme);
+        }
+        if (await PersonAsync(id, moving) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted, moving) is not { } asked
             || await applications.FindByClientIdAsync(asked.ClientId, HttpContext.RequestAborted) is not { } application
             || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)
             || !asked.Request.TryGetValue(Parameters.Resource, out var named) || resources.Find(named) is not { } resource)
@@ -80,5 +86,22 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         Words = [.. lines.Select(l => (l.Word, l.Line!))];
         Names = await names.OfAsync(user.Id, Partitions, HttpContext.RequestAborted);
         return Page();
+    }
+
+    private async Task<IdentityUser?> PersonAsync(Guid id, string? moving)
+    {
+        if (moving is null)
+        {
+            return await users.GetUserAsync(User);
+        }
+        // The move this page names, for the authorization request its ask was made for.
+        var ct = HttpContext.RequestAborted;
+        if (await HttpContext.RequestServices.GetRequiredService<GuestMoveStore>().FindAsync(moving, ct) is not { } move
+            || await store.AskedAsync(id, move.Member, ct, moving) is not { } asked)
+        {
+            return null;
+        }
+        return await HttpContext.RequestServices.GetRequiredService<GuestMoveFlow>().CallerAsync(HttpContext, GuestMoveFlow.Authorize(asked.Request
+            .Select(p => new KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>(p.Key, p.Value))), ct, moving) is var (_, person) ? person : null;
     }
 }

@@ -29,6 +29,13 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     /// <summary>Awaited before a read of the key it's given: a test holds a request here, before it reads that record.</summary>
     public Func<string, Task>? OnRead { get; set; }
 
+    public Task<IReadOnlyList<string>> RevokingAsync(CancellationToken ct)
+    {
+        Observe(ct);
+        var now = time.GetUtcNow();
+        return Task.FromResult<IReadOnlyList<string>>([.. _records.Where(r => r.Value.Revoking && r.Value.Expires > now).Select(r => r.Key)]);
+    }
+
     public async Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
     {
         BeforeRead?.Invoke();

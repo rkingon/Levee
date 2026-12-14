@@ -46,7 +46,10 @@ internal enum SignedIn
     /// <summary>The account can't sign in yet (Identity's options ask for a confirmation it lacks).</summary>
     NotAllowed,
 
-    /// <summary>The guest's work didn't move to the member, so no one was signed in: the page says so, and asks again.</summary>
+    /// <summary>
+    /// The browser carries as many sign-ins waiting on their last step as it may, so this one's proof wasn't taken: the page asks
+    /// to finish or close one first.
+    /// </summary>
     Unpromoted,
 
     /// <summary>
@@ -61,80 +64,20 @@ internal enum SignedIn
     /// </summary>
     Unadmitted,
 
-    /// <summary>Whether the app admits the person to the client couldn't be decided just now: no one was signed in, the guest kept.</summary>
-    Undecided,
-
-    /// <summary>
-    /// The app's <c>Guests(...)</c> operation refused the guest's work: no one was signed in, and the guest is undecided again,
-    /// its cookie, tokens and work as they were.
-    /// </summary>
-    Unmerged,
-}
-
-/// <summary>What finishing a guest's decided promotion came to.</summary>
-internal enum Finished
-{
-    /// <summary>The guest's work is its member's, here or by a finisher before.</summary>
-    Done,
-
-    /// <summary>The app refused it, here or to a finisher before: the guest is undecided again.</summary>
-    Refused,
-
-    /// <summary>Not finished now: decided still, for a finisher after.</summary>
-    Unfinished,
-
-    /// <summary>The guest went with another decision since, finished by a finisher before: nothing of this one's to finish.</summary>
-    Gone,
-
-    /// <summary>
-    /// Decided longer ago than any finisher sends it (<see cref="PromotionSent.Stranded"/>), found so in the guest's turn, where
-    /// no send that could still undo it is in flight: an operator's to finish.
-    /// </summary>
-    Stranded,
-
-    /// <summary>
-    /// The guest's session the attempt carried it by ended first (another guest replaced it there, or it signed out): nothing
-    /// decided, the guest as it was.
-    /// </summary>
-    Ended,
-}
-
-/// <summary>What ending a session came to (<see cref="Accounts.EndSessionAsync"/>).</summary>
-internal enum SessionEnd
-{
-    /// <summary>
-    /// Ended, now or before, as asked: an outright end however it ended (the provider's end of it, idempotent), a replacement
-    /// where it ended the session or that same replacement did before, its leave to write that successor over the browser's.
-    /// </summary>
-    Ended,
-
-    /// <summary>Nothing ended: the guest's merge is decided and unresolved, and a refusal gives the guest back to this session.</summary>
-    Pending,
-
-    /// <summary>
-    /// Ended before, outright (a sign-out) or by another successor, where a replacement asks: nothing is written, since the
-    /// browser may hold another's session since.
-    /// </summary>
-    Over,
 }
 
 /// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync(HttpContext, CancellationToken)"/>).</summary>
 internal abstract record BrowserGuest
 {
-    /// <summary>No guest the sign-in carries: none, a web's, or one whose promotion has ended without it.</summary>
+    /// <summary>No guest the sign-in carries: none, a web's, or one moved or gone.</summary>
     public sealed record None : BrowserGuest;
 
     /// <summary>
-    /// A live guest, undecided: merged into whoever signs in, while <paramref name="Session"/>, the cookie's sign-in that carries
-    /// it, holds. Null where the cookie names no session.
+    /// A live guest: moved into whoever signs in, at the end of their sign-in, while <paramref name="Session"/>, the cookie's
+    /// sign-in that carries it, holds; <paramref name="Until"/> when the cookie stops, whatever renews it, if it does (a native
+    /// app's guest's). Null where the cookie names no session.
     /// </summary>
-    public sealed record Live(IdentityUser User, string? Session) : BrowserGuest;
-
-    /// <summary>
-    /// A guest whose promotion is decided and unresolved (another finisher's send in flight, or one that may have committed):
-    /// no one signs in on this browser until it is, since a refusal then gives the guest back to this cookie.
-    /// </summary>
-    public sealed record Pending : BrowserGuest;
+    public sealed record Live(IdentityUser User, string? Session, DateTimeOffset? Until = null) : BrowserGuest;
 }
 
 /// <summary>
@@ -155,10 +98,9 @@ internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, str
 /// account's cookie is issued, never after; then the cookie, carrying when and how it was proved, which stays as the stamp is
 /// checked on each page. An address is only ever stored confirmed, and only one account holds a confirmed one.
 /// </summary>
-internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
-    IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions,
-    HeldConnections held)
+internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestMoveStore moves, GuestMoveFlow flow,
+    TimeProvider time, SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
+    Provisionings provisionings, HeldConnections held)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -177,36 +119,18 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
-    /// <summary>The guest this browser is signed in as, read before anything signs anyone in.</summary>
+    /// <summary>The guest this browser is signed in as, read before anything signs anyone in: read, never changed.</summary>
     public async Task<BrowserGuest> GuestAsync(HttpContext http, CancellationToken ct)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         // A web's server-made guest is that web's cookie's alone: never one a browser signed in here carries in.
-        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null } row)
+        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null, Live: true })
         {
             return new BrowserGuest.None();
         }
-        return await GuestAsync(user, row, ct, cookie.Properties?.Items.TryGetValue(SignInId, out var session) == true && session is { Length: > 0 } ? session : null);
-    }
-
-    /// <summary>
-    /// The guest <paramref name="row"/> keeps, as a browser holding <paramref name="user"/> carries it into a sign-in by
-    /// <paramref name="session"/>.
-    /// </summary>
-    public async Task<BrowserGuest> GuestAsync(IdentityUser user, GuestRow row, CancellationToken ct, string? session = null)
-    {
-        if (row is { Live: true, Member: not null })
-        {
-            // A promotion decided and not finished: finish it, so nothing is lost. One the app refused leaves the guest undecided,
-            // still this browser's; one still unresolved keeps the browser the guest's until it is.
-            return await FinishAsync(row, user, ct) switch
-            {
-                Finished.Refused => new BrowserGuest.Live(user, session),
-                Finished.Unfinished => new BrowserGuest.Pending(),
-                _ => new BrowserGuest.None(),
-            };
-        }
-        return row.Live ? new BrowserGuest.Live(user, session) : new BrowserGuest.None();
+        var items = cookie.Properties?.Items;
+        return new BrowserGuest.Live(user, items?.TryGetValue(SignInId, out var session) == true && session is { Length: > 0 } ? session : null,
+            items?.TryGetValue(Until, out var until) == true && long.TryParse(until, out var seconds) ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null);
     }
 
     /// <summary>
@@ -237,23 +161,18 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         channel != CodeChannel.Email || Levee.Addresses.Email(holder.Email) == address;
 
     /// <summary>
-    /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>; a <paramref name="guest"/> on this browser that
-    /// isn't them is merged into them, its work moved by the app's operation, its account removed, its tokens revoked: last,
-    /// once nothing else can refuse the sign-in, so a refused one leaves the guest as it was, nothing decided. A guest another
-    /// attempt decided meanwhile (another browser, by its link) goes where that one decided, finished here, and this sign-in
-    /// goes on without it; one whose promotion is still unresolved (<see cref="BrowserGuest.Pending"/>) signs no one in.
-    /// <paramref name="returnUrl"/> is
-    /// where the sign-in goes on to, which names the client the app is asked about. <paramref name="existing"/> says the
-    /// branch proved an account that was there before: only that sign-in, of an established person, takes a login this
-    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
+    /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>, going on to <paramref name="returnUrl"/>. Where the
+    /// browser holds a guest that isn't them, nothing about the guest is decided here: the proof is recorded as its move
+    /// (<see cref="GuestMoves"/>), the guest's cookie left as it is, and the sign-in goes on to its last step, which moves the
+    /// guest once nothing can refuse it any more: the authorization request it returns to, a device's approval, or, for the
+    /// provider's own pages, Finish. <paramref name="move"/> names that move where the proof is one its flow can be asked for
+    /// again (a code's), so asking again finds the same one. <paramref name="existing"/> says the branch proved an account that
+    /// was there before: only that sign-in, of an established person, takes a login this browser chose to link
+    /// (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, BrowserGuest guest, string method, string proof, string returnUrl, CancellationToken ct,
-        bool existing = false, string? login = null, UserLoginInfo? provisions = null)
+        bool existing = false, string? login = null, UserLoginInfo? provisions = null, (string Id, byte[] Secret)? move = null)
     {
-        if (guest is BrowserGuest.Pending)
-        {
-            return SignedIn.Unpromoted;
-        }
         // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
         {
@@ -271,49 +190,115 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
-        var session = Guid.NewGuid().ToString("N");
-        if (guest is BrowserGuest.Live(var live, var carried) && live.Id != user.Id)
+        if (guest is BrowserGuest.Live(var live, { } carried, var until) && live.Id != user.Id)
         {
-            // Asked as the client will ask, before the work moves: once it's the person's, a client refusing them would leave
-            // it where this browser can't reach it.
-            switch (await decisions.AdmitsAsync(http, returnUrl, new SignInAttempt(user.Id, "", method, SignInEvidence.Read(login)) { Session = session }, ct))
-            {
-                case Admission.Refused:
-                    return SignedIn.Unadmitted;
-                case Admission.Unanswered:
-                    return SignedIn.Undecided;
-            }
-            // One finished already is another attempt's, its work kept: nothing to finish again, and this sign-in goes on without it.
-            switch (await MergeAsync(live, user.Id, proof, carried, ct))
-            {
-                case (_, null) or (Finished.Unfinished or Finished.Stranded or Finished.Ended, _):
-                    return SignedIn.Unpromoted;
-                case (Finished.Refused, _):
-                    return SignedIn.Unmerged;
-            }
+            return await MoveAsync(http, user, live, carried, until, method, login, returnUrl, existing, move, ct);
         }
-        var signedIn = await CookieAsync(http, user, method, login: login, session: session);
-        if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
+        await EndRawGuestAsync(http, ct);
+        var signedIn = await CookieAsync(http, user, method, login: login);
+        Bind(http, existing && await EstablishedAsync(user, ct), user.Id, signedIn);
+        return SignedIn.Yes;
+    }
+
+    // A login this browser chose to link, bound to the established person's sign-in, or ended.
+    private static void Bind(HttpContext http, bool established, string subject, string signedIn)
+    {
+        if (established && PendingLogin.Read(http) is { Subject: null } pending && (pending with { Subject = subject, SignIn = signedIn }).Keep(http))
         {
-            if ((pending with { Subject = user.Id, SignIn = signedIn }).Keep(http))
-            {
-                http.Items[PendingLogin.Bound] = true;
-            }
-            else
-            {
-                PendingLogin.End(http);
-            }
+            http.Items[PendingLogin.Bound] = true;
         }
         else
         {
             PendingLogin.End(http);
         }
+    }
+
+    /// <summary>How long a proof waits for its sign-in's last step.</summary>
+    public static readonly TimeSpan MoveLifetime = TimeSpan.FromHours(1);
+
+    private static readonly object MoveNext = new();
+
+    private async Task<SignedIn> MoveAsync(HttpContext http, IdentityUser user, IdentityUser guest, string carried, DateTimeOffset? until, string method, string? login,
+        string returnUrl, bool existing, (string Id, byte[] Secret)? keyed, CancellationToken ct)
+    {
+        if (GuestMoveFlow.Full(http))
+        {
+            return SignedIn.Unpromoted;
+        }
+        var (id, secret) = keyed ?? GuestMoveStore.New();
+        var now = time.GetUtcNow();
+        // One whose client can't be read is refused before anything's recorded, as its decision would refuse it.
+        if (GuestMoveFlow.DestinationOf(http.Request.PathBase, returnUrl) is not { } destination)
+        {
+            return SignedIn.Unadmitted;
+        }
+        var expires = until is { } deadline && deadline < now + MoveLifetime ? deadline : now + MoveLifetime;
+        var move = await moves.RecordAsync(new GuestMove(id, guest.Id, carried, user.Id, await users.GetSecurityStampAsync(user), Guid.NewGuid().ToString("N"), now,
+            method, login, destination, System.Security.Cryptography.SHA256.HashData(secret), null, null, null, GuestMove.Pending, expires), ct);
+        flow.Keep(http, move.Id, secret, move.ExpiresAt);
+        // A login to link waits for the person's cookie, which only a sign-in on the provider's own pages writes (Finish binds it).
+        if (!(existing && destination.StartsWith("local:", StringComparison.Ordinal) && await EstablishedAsync(user, ct)))
+        {
+            PendingLogin.End(http);
+        }
+        http.Items[MoveNext] = destination.StartsWith("local:", StringComparison.Ordinal)
+            ? $"{SignInPages.Finish}?{GuestMoveFlow.Parameter}={Uri.EscapeDataString(move.Id)}&returnUrl={Uri.EscapeDataString(returnUrl)}"
+            : GuestMoveFlow.Carry(returnUrl, move.Id);
         return SignedIn.Yes;
     }
 
-    /// <summary>Where a sign-in goes on to: the confirmation of a login this browser chose to link to the account, or back.</summary>
+    /// <summary>
+    /// Where a sign-in goes on to: its move's last step, the confirmation of a login this browser chose to link to the account,
+    /// or back.
+    /// </summary>
     public static string Next(HttpContext http, string returnUrl) =>
-        http.Items.ContainsKey(PendingLogin.Bound) ? $"{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
+        http.Items.TryGetValue(MoveNext, out var moving) && moving is string next ? next
+        : http.Items.ContainsKey(PendingLogin.Bound) ? $"{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
+
+    /// <summary>
+    /// The person's cookie a move done on the provider's own pages ends in (<see cref="SignInPages.Finish"/>): its own sign-in,
+    /// proved when and how its proof was, then a login this browser chose to link, bound to it.
+    /// </summary>
+    public async Task FinishedCookieAsync(HttpContext http, IdentityUser user, GuestMove move, CancellationToken ct)
+    {
+        var properties = Properties(move.Method, login: move.Evidence, session: move.MemberSession);
+        properties.Items[AuthTime] = move.ProvedAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await signIn.SignInAsync(user, properties, move.Method);
+        Bind(http, await EstablishedAsync(user, ct), user.Id, move.MemberSession);
+    }
+
+    /// <summary>
+    /// The guest's sign-in a cookie about to be written replaces, ended first, where the browser presents one no longer live (its
+    /// guest moved or gone, or its session ended): so a move's last step sent before this, and answered after, writes nothing over it.
+    /// </summary>
+    public async Task EndRawGuestAsync(HttpContext http, CancellationToken ct)
+    {
+        if (RawSignIn.Guest(http) is var (subject, session))
+        {
+            await guests.EndSessionAsync(subject, session, null, ct);
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>),
+    /// and, a guest's, what its moves became: every person's session they made or may make, since a sign-out sent while the browser
+    /// still held the guest never leaves the person signed in; pending ones cancelled.
+    /// </summary>
+    public async Task SignOutAsync(string subject, string session, CancellationToken ct)
+    {
+        // One transaction, so no stop between them leaves the guest's sign-in ended and what its moves made going on.
+        await using var together = await guests.BeginAsync(ct);
+        foreach (var (member, memberSession) in await moves.SignedOutAsync(session, together, ct))
+        {
+            await guests.EndSessionAsync(member, memberSession, null, ct, within: together);
+        }
+        await guests.EndSessionAsync(subject, session, null, ct, within: together);
+        await together.CommitAsync(ct);
+    }
+
+    /// <summary>A session ended (<see cref="GuestStore.EndSessionAsync"/>): a revocation's, a grant's, or a web's replacement.</summary>
+    public Task<SessionEnd> EndSessionAsync(string subject, string session, CancellationToken ct, string? replacement = null) =>
+        guests.EndSessionAsync(subject, session, replacement, ct);
 
     /// <summary>A person whose account was there before: no live guest, no registration still waiting on its code.</summary>
     private async Task<bool> EstablishedAsync(IdentityUser user, CancellationToken ct) =>
@@ -363,187 +348,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
         await transaction.CommitAsync(ct);
         return new(ClaimOutcome.Made, user);
-    }
-
-    /// <summary>
-    /// Decides <paramref name="guest"/>'s merge into <paramref name="member"/> on <paramref name="proof"/> and finishes it, in the
-    /// guest's turn, while <paramref name="session"/>, the guest's session the attempt carried it by, holds (<see cref="Finished.Ended"/>
-    /// otherwise). The attempt that makes the decision sends it first, so it alone can undo it once the app refused it with
-    /// nothing committed; a finisher after can't tell its send's refusal from one after an earlier send that committed. Answers
-    /// the decision as it now is (another attempt's, perhaps), null where none could be made, or its turn didn't come.
-    /// </summary>
-    public async Task<(Finished Outcome, GuestRow? Decided)> MergeAsync(IdentityUser guest, string member, string proof, string? session, CancellationToken ct)
-    {
-        GuestRow? decided;
-        Finished? settled;
-        await using (var turn = await guests.TurnAsync(guest.Id, ct))
-        {
-            if (turn is null)
-            {
-                return (Finished.Unfinished, null);
-            }
-            (decided, var here, var ended) = await turn.DecideAsync(member, proof, session, ct);
-            if (decided is null)
-            {
-                return (ended ? Finished.Ended : Finished.Unfinished, null);
-            }
-            if (!decided.Live)
-            {
-                return (decided.Member == member && decided.Proof == proof ? Finished.Done : Finished.Gone, decided);
-            }
-            settled = await SendInTurnAsync(turn, decided, guest, here, ct);
-        }
-        return (settled ?? await CompleteAsync(guest, ct), decided);
-    }
-
-    /// <summary>
-    /// The browser's <paramref name="guest"/> held in its turn while what's done for the browser could take it from the guest
-    /// (another guest's cookie written over it, a code that supersedes the one it signs in by), so no merge of it is decided
-    /// until that's done: one decided before, the session it's carried by ended since, or a turn that didn't come, is
-    /// <c>Pending</c>, the turn let go, and nothing is done.
-    /// </summary>
-    public async Task<(GuestTurn? Turn, bool Pending)> HoldAsync(BrowserGuest.Live guest, CancellationToken ct)
-    {
-        // Read first, so a decision whose send holds the turn is refused at once rather than waited on.
-        if (await guests.FindAsync(guest.User.Id, ct) is { Live: true, Member: not null })
-        {
-            return (null, true);
-        }
-        var turn = await guests.TurnAsync(guest.User.Id, ct);
-        if (turn is null)
-        {
-            return (null, true);
-        }
-        try
-        {
-            if (await turn.FindAsync(ct) is { Live: true, Member: not null } || guest.Session is { } session && await turn.EndedAsync(session, ct))
-            {
-                await turn.DisposeAsync();
-                return (null, true);
-            }
-            return (turn, false);
-        }
-        catch
-        {
-            await turn.DisposeAsync();
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached, <paramref name="replacement"/>
-    /// the session replacing it on its browser, if one is: a guest's in its turn, as a page replacing it ends it
-    /// (<see cref="GuestTurn.EndSessionAsync"/>), so a merge it carries is decided before the end or never.
-    /// </summary>
-    public async Task<SessionEnd> EndSessionAsync(string subject, string session, CancellationToken ct, string? replacement = null)
-    {
-        if (await guests.FindAsync(subject, ct) is not { Live: true } row || await users.FindByIdAsync(subject) is not { } guest)
-        {
-            return await guests.EndSessionAsync(subject, session, replacement, ct) ? SessionEnd.Ended : SessionEnd.Over;
-        }
-        await using var turn = await UndecidedAsync(guest, row, ct);
-        if (turn is null)
-        {
-            return SessionEnd.Pending;
-        }
-        return await turn.EndSessionAsync(session, replacement, ct) ? SessionEnd.Ended : SessionEnd.Over;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="subject"/>, a guest, has no merge decided and unresolved just now, read in its turn: what's ended
-    /// of a guest outside a session of its own (a grant the app no longer admits) waits on a merge that could still give it back.
-    /// </summary>
-    public async Task<bool> UndecidedAsync(string subject, CancellationToken ct)
-    {
-        if (await guests.FindAsync(subject, ct) is not { Live: true } row || await users.FindByIdAsync(subject) is not { } guest)
-        {
-            return true;
-        }
-        await using var turn = await UndecidedAsync(guest, row, ct);
-        return turn is not null;
-    }
-
-    // The guest's turn, with no merge of it decided and unresolved (one stranded past every send is an operator's); null otherwise.
-    // A decision found is refused at once, never waited out: one the app then refuses gives the guest back to what asked.
-    private async Task<GuestTurn?> UndecidedAsync(IdentityUser guest, GuestRow row, CancellationToken ct)
-    {
-        if (row is { Member: not null } && !promotions.Stranded(row))
-        {
-            return null;
-        }
-        var turn = await guests.TurnAsync(guest.Id, ct);
-        if (turn is null)
-        {
-            return null;
-        }
-        try
-        {
-            if (await turn.FindAsync(ct) is { Live: true, Member: not null } decided && !promotions.Stranded(decided))
-            {
-                await turn.DisposeAsync();
-                return null;
-            }
-            return turn;
-        }
-        catch
-        {
-            await turn.DisposeAsync();
-            throw;
-        }
-    }
-
-    /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's, and a web's merge's.</summary>
-    public Task<Finished> ResumeAsync(GuestRow decided, IdentityUser guest, CancellationToken ct) => FinishAsync(decided, guest, ct);
-
-    private async Task<Finished> FinishAsync(GuestRow decided, IdentityUser guest, CancellationToken ct)
-    {
-        Finished? settled;
-        await using (var turn = await guests.TurnAsync(guest.Id, ct))
-        {
-            if (turn is null)
-            {
-                return Finished.Unfinished;
-            }
-            settled = await SendInTurnAsync(turn, decided, guest, first: false, ct);
-        }
-        return settled ?? await CompleteAsync(guest, ct);
-    }
-
-    /// <summary>
-    /// In the guest's <paramref name="turn"/>, sends the decided promotion: null once it's committed, to complete after the turn,
-    /// since nothing undoes a promotion that committed and completing it takes connections of its own. Only its
-    /// <paramref name="first"/> send undoes it, refused.
-    /// </summary>
-    private async Task<Finished?> SendInTurnAsync(GuestTurn turn, GuestRow decided, IdentityUser guest, bool first, CancellationToken ct)
-    {
-        // Read again in the turn: a finisher before it may have finished, undone or replaced the decision.
-        var now = await turn.FindAsync(ct);
-        if (now is not { Live: true } || now.Member != decided.Member || now.Proof != decided.Proof || now.DecidedAt != decided.DecidedAt)
-        {
-            return now switch
-            {
-                { Live: false } when now.Member == decided.Member && now.Proof == decided.Proof => Finished.Done,
-                { Live: false } or null => Finished.Gone,
-                { Member: null } => Finished.Refused,
-                _ => Finished.Unfinished,
-            };
-        }
-        return await promotions.SendAsync(decided, ct) switch
-        {
-            PromotionSent.Moved => null,
-            PromotionSent.Refused when first => await turn.UndecideAsync(decided, ct) ? Finished.Refused : Finished.Unfinished,
-            PromotionSent.Stranded => Finished.Stranded,
-            _ => Finished.Unfinished,
-        };
-    }
-
-    /// <summary>A committed promotion finished here: the guest merged and gone.</summary>
-    private async Task<Finished> CompleteAsync(IdentityUser guest, CancellationToken ct)
-    {
-        await RevokeAsync(guest.Id, ct);
-        await guests.MergedAsync(guest.Id, ct);
-        await users.DeleteAsync(guest);
-        return Finished.Done;
     }
 
     /// <summary>A credential the Passkeys or Logins page takes off an account.</summary>
@@ -664,15 +468,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
     }
 
-    private async Task RevokeAsync(string subject, CancellationToken ct)
-    {
-        await foreach (var authorization in authorizations.FindBySubjectAsync(subject, ct))
-        {
-            await authorizations.TryRevokeAsync(authorization, ct);
-        }
-        await tokens.RevokeBySubjectAsync(subject, ct);
-    }
-
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
     public Task GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime, string? session = null) =>
         CookieAsync(http, guest, GuestMethod, lifetime, session: session);
@@ -706,7 +501,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// A native app's guest's cookie, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer, made
-    /// ready to write: its principal read from the store now, so writing it in a guest's turn takes no connection.
+    /// ready to write: its principal read from the store now, so writing it in the replacement's transaction takes no connection.
     /// </summary>
     public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) =>
         ReadyAsync(guest, session => Properties(GuestMethod, HandoffWindow, until: true, session: session));

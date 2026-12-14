@@ -1,23 +1,26 @@
 #nullable enable
+Levee.Web.GuestKey
+Levee.Web.GuestKey.GuestKey() -> void
 Levee.Web.IWebSessionStore
 Levee.Web.IWebSessionStore.ReadAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Web.WebSessionRecord?>!
+Levee.Web.IWebSessionStore.RevokingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
 Levee.Web.IWebSessionStore.WriteAsync(string! key, string? expected, Levee.Web.WebSessionRecord! record, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.Web.WebSessionRecord
 Levee.Web.WebSessionRecord.<Clone>$() -> Levee.Web.WebSessionRecord!
-Levee.Web.WebSessionRecord.Deconstruct(out string! Version, out System.ReadOnlyMemory<byte> State, out System.DateTimeOffset Expires) -> void
+Levee.Web.WebSessionRecord.Deconstruct(out string! Version, out System.ReadOnlyMemory<byte> State, out System.DateTimeOffset Expires, out bool Revoking) -> void
 Levee.Web.WebSessionRecord.Equals(Levee.Web.WebSessionRecord? other) -> bool
 Levee.Web.WebSessionRecord.Expires.get -> System.DateTimeOffset
 Levee.Web.WebSessionRecord.Expires.init -> void
+Levee.Web.WebSessionRecord.Revoking.get -> bool
+Levee.Web.WebSessionRecord.Revoking.init -> void
 Levee.Web.WebSessionRecord.State.get -> System.ReadOnlyMemory<byte>
 Levee.Web.WebSessionRecord.State.init -> void
 Levee.Web.WebSessionRecord.Version.get -> string!
 Levee.Web.WebSessionRecord.Version.init -> void
-Levee.Web.WebSessionRecord.WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires) -> void
+Levee.Web.WebSessionRecord.WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires, bool Revoking = false) -> void
+const Levee.Web.GuestKey.Field = "idempotency-key" -> string!
 override Levee.Web.WebSessionRecord.Equals(object? obj) -> bool
 override Levee.Web.WebSessionRecord.GetHashCode() -> int
 override Levee.Web.WebSessionRecord.ToString() -> string!
 static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
 static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
-Levee.Web.GuestKey
-Levee.Web.GuestKey.GuestKey() -> void
-const Levee.Web.GuestKey.Field = "idempotency-key" -> string!

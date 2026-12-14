@@ -22,7 +22,15 @@ public sealed partial class SignInTests
         http.Request.Headers.Cookie = cookie;
         var sessions = WebSessions.Of(http);
         var session = await sessions.LoadAsync(http);
-        Assert.NotNull(await sessions.UpdateAsync(http, session.Selected!, change));
+        var changed = false;
+        await sessions.UpdateAsync(http, session.Selected!, s => change(s) is { } next ? Changed(next) : null);
+        Assert.True(changed || session.State?.Ticket is null);
+
+        SessionState Changed(SessionState next)
+        {
+            changed = true;
+            return next;
+        }
     }
 
     [Fact]
@@ -76,11 +84,16 @@ public sealed partial class SignInTests
 
         var waiting = SendAsync("/anyone", cookie, htmx: true);
         await Task.Yield();
-        // Past the session's own end, the other replica publishes the refresh it was answered.
+        // Past the session's own end, the other replica publishes the refresh it was answered; landed before the waiting request
+        // reads it again or after it ended the session, the request is answered as ended either way.
         _time.Advance(TimeSpan.FromDays(14));
         await ChangeAsync(cookie, s =>
         {
-            var ticket = TicketSerializer.Default.Deserialize(s.Ticket!)!;
+            if (s.Ticket is null)
+            {
+                return null;
+            }
+            var ticket = TicketSerializer.Default.Deserialize(s.Ticket)!;
             ticket.Properties.UpdateTokenValue("access_token", "published-access");
             ticket.Properties.UpdateTokenValue("expires_at", _time.GetUtcNow().AddMinutes(15).ToString("o", System.Globalization.CultureInfo.InvariantCulture));
             return s with { Ticket = TicketSerializer.Default.Serialize(ticket), Generation = s.Generation + 1, Refreshing = null };

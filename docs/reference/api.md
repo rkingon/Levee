@@ -2563,6 +2563,7 @@ there to write it with.
 **`Levee.Web.IWebSessionStore`**: Where a web keeps its browsers' sessions, which every replica of it shares: a record per key, replaced only over the version the web read, so a response a browser receives late can't put back what a later one replaced. A web whose identity provider is Levee.Identity keeps them there with nothing registered; a web over another provider registers one of its own (`services.AddSingleton<IWebSessionStore, YourStore>()`) over anything with an atomic compare-and-swap its replicas share. Levee seals what it keeps: the store never reads a session.
 
 - `ReadAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Web.WebSessionRecord?>!`: The record kept under `key`, or null for none: every write acknowledged before the read is seen, and a record past its `WebSessionRecord.Expires` is none. A store that can't answer throws.
+- `RevokingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!`: The keys of the records whose latest write is `WebSessionRecord.Revoking`, unexpired: a sign-out's tokens the provider hasn't acknowledged revoking, which every replica asks again, whether or not the browser comes back. A store that can't answer throws.
 - `WriteAsync(string! key, string? expected, Levee.Web.WebSessionRecord! record, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Keeps `record` under `key` only while the record kept there is still the version `expected` (null: none is kept, or it expired), atomically: false when another write came first. A store that can't answer throws, whether or not it kept the record.
 
 **`Levee.Web.LeveeAntiforgery`**: Every request that isn't a GET carries the page's antiforgery token: htmx sends it as a header (the runtime reads it from `<ViteAssets>`'s meta), a plain form as Blazor's `<AntiforgeryToken />` field.
@@ -2723,12 +2724,13 @@ there to write it with.
 - `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
 - `ViteAssets() -> void`
 
-**`Levee.Web.WebSessionRecord`**: A browser's session as a store keeps it: the version the web chose for it, its sealed state, and when it can be dropped.
+**`Levee.Web.WebSessionRecord`**: A browser's session as a store keeps it: the version the web chose for it, its sealed state, when it can be dropped, and whether it holds tokens a sign-out still has to revoke (`IWebSessionStore.RevokingAsync`).
 
 - `Expires { get; init; } -> System.DateTimeOffset`
+- `Revoking { get; init; } -> bool`
 - `State { get; init; } -> System.ReadOnlyMemory<byte>`
 - `Version { get; init; } -> string!`
-- `WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires) -> void`
+- `WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires, bool Revoking = false) -> void`
 
 **`~override Levee.Web.LiveEvent`**
 

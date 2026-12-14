@@ -1,0 +1,13 @@
+@page
+@model FinishModel
+@{
+    ViewData["Title"] = "Signing in";
+}
+@if (Model.Error is not null)
+{
+    <p role="alert">@Model.Error</p>
+}
+@if (Model.Retry is not null)
+{
+    <p><a href="@Model.Retry">Try again</a></p>
+}

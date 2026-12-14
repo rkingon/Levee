@@ -1052,19 +1052,19 @@ token issued to the web, so its work moves even where the provider's own cookie 
 merges one it holds, where a guest the web started needs the web registered for guests. The app's
 operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
 member's cookie is written only once it commits, so what the guest made never goes unkept. Its usual body is
-`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A guest,
+`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's, which it
+grants, never copies. It's one transaction: it declares no external effect (enqueue a job from it instead, which commits
+with it), and a write its handler sends, which would commit on its own, is refused. A guest,
 a web's or any other, is always merged, never promoted in place: a person who verifies for the first time is a new
 account, and the guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
 
-A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one the
-app's operation refuses on its first send (`guest_refused`) is the web's refused page, the guest kept and undecided; one
-decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
-sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
-any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
-without it, logged; one another sign-in's merge holds, not finished, is the failure page until that merge ends (refused,
-the guest is undecided again and the retry merges it); one whose merge was decided longer ago than the dispatcher keeps its
-answer lets the person sign in without it too, logged at Error and left for an operator to finish;
-a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
+A merge that can't settle now is the web's failure page, the guest's session kept, and trying again settles it; one the
+app's operation refuses (`guest_refused`) is the web's refused page, the guest kept, and the next sign-in asks afresh; one
+whose answer was lost is reported done to its retry, never sent twice. The challenge writes a reference to the guest and its
+transfer as it sends the browser off, so a retry from any replica carries it, for an hour from the first try. A guest gone
+or merged by another sign-in lets the person sign in without it, logged; one another sign-in is moving is the failure page
+until that move settles; a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves
+the browser as it is.
 So does a sign-in begun with no guest (a person's, or a guest's start) that comes back to a guest held meanwhile, the web's
 or the provider's, or to a merge still to finish whose guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
 the sign-in path where a page's own request did), and the provider's session the person already had goes on for its other
@@ -1079,15 +1079,16 @@ decision admits only members refuses a first-time person carrying a guest (its w
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
 out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#in-production)). A web's guest has no way back: it's held by that
 browser's cookie alone, so no link is made for it, `/_levee/guest/link` answers 409, and it never reaches the provider's
-cookie or a native app's proof. Its sign-out is the web's alone: its session ended at the provider in its turn, its tokens
+cookie or a native app's proof. Its sign-out is the web's alone: its session ended at the provider with the sign-out's write, its tokens
 revoked and its cookie cleared, no provider sign-in to end. The provider counts the visitor's address the web names (`GuestsPerAddressPerHour`, ten an hour), which
 only a confidential web registered for guests may name: the web's `Connection.RemoteIpAddress`, so behind a proxy it runs
 `ForwardedHeaders` first; a web that names none is counted by its own address. Past the count the web is answered
 `guest.too_many` (429, with its wait), which the app shows; an unanswered decision is `guest.unavailable`, never 429. An
 `IGuestAttestation` is asked for a web's guest too, its `ClientId` the web's and no evidence (the web checks its own, a
-captcha, before it asks). Two first writes at once from a browser with no cookie yet are two visitors to the provider: two
-guests, the browser keeping the last; the other, one request's work, is swept with its tokens after `GuestLifetime`, and
-its partition is the app's to keep or sweep. So the app makes the guest on one action, never on several at once.
+captcha, before it asks). Two first forms at once from one browser are one guest: the web claims it per browser (the
+antiforgery cookie its pages share, a request the check exempted or refused starting none), so the second is told to try again (`guest.unavailable`) before either writes
+under another, and its retry is that guest; a form sent before the browser had the guest's cookie is told the same, never
+given a second.
 
 **Or a link, made in the browser.** A web may still start a guest from a link to `/_levee/guest?returnUrl=/<your-path>`:
 the provider makes it on its own page, signs the provider's cookie in as it, and the browser comes back; verifying through
@@ -1103,60 +1104,57 @@ page tells the guest to keep it to themselves. Nothing a browser's attempt makes
 before its code is its registration's), so two browsers' attempts meet only at the guest's merge: the first admitted
 takes it, and the other signs in without it.
 
-**A sign-in refused keeps the guest.** The guest's work moves last, once nothing else can refuse the sign-in that carries
-it: the account's provisioning committed ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)),
-Identity's own checks passed (not locked out, no confirmation it lacks), and the app's decision (`Decides`) admitting the
-person to the client the sign-in goes back to, asked as that authorization request asks it, on the person's own standing,
-before the guest's work is theirs. A sign-in one of them refuses, or that fails, signs no one in and leaves the guest as it
-was: its cookie, its tokens and its work, with nothing decided for the sweep to finish; signed in again once admitted, the
-guest moves then. A sign-in on the provider's own pages goes back to no client, so no decision is asked there; one for a
-client that isn't registered, read from its registration as it is now, is refused whether or not `Decides` is declared, as
-is one whose return address goes through more of the provider's pages than are followed, or names two. Nothing is attached to a guest: a guest signing up, by a password, a passkey, a
-code or an external login, is merged into the account that sign-up makes, made as it is with no guest on the browser, and
-a refusal leaves that account signed out for its next sign-in. The decision is asked once before the move, so one that
-answers otherwise at the authorization a moment later (unanswered just then, or reading the membership the move granted)
-is past it, and the guest's work is the person's. A merge an admitted sign-in decided and couldn't finish is finished by
-the browser's next page or the sweep, below ([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
-`Guests(...)`'s operation refusing it on that sign-in's own send, with nothing committed (no write it sent, no external
-effect it ran), undoes the decision before anyone else can finish it: no one is signed in, the page says the work couldn't
-be moved, and the guest is as it was, never sent again by the sweep. A refusal answered any later finisher, or one after a
-failure that may pass, leaves it decided: that send can't tell its refusal from one after an earlier send that committed.
-Until a decided merge is finished or undone, a sign-in on the guest's browser (a retry, another tab) signs no one in, the
-page asking to try again, no code is sent there (the one already sent still signs in), nor does a native app's guest or
-another guest's link take that browser: the cookie stays the guest's, so a refusal gives the guest back to it. A handoff,
-a link, a code sent (a sign-in's, a second factor's, a sign-up's) or a code spent holds the browser's guest's turn from its
-last check until it's done, so a merge decided after the page first looked is refused, never raced. A web's session whose
-token expires meanwhile is kept, its requests refused (`session.unavailable`) until its refresh is answered, as is one whose
-refresh is answered only after the token it brings has expired: its new refresh token kept for the next request. One decided
-longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
+**A sign-in refused keeps the guest.** The guest's work moves once, at the very end of the sign-in that carries it, and
+nothing about the guest is decided before. The sign-in page proves the person (a password, a passkey, a code, an external
+login, a sign-up, the login's provisioning committed, Identity's own checks passed) and records the move, nothing more: the
+browser stays the guest, its cookie untouched, and goes on, carrying the move in the address (`levee_move`) and a cookie of
+its own, to the step that ends its sign-in. That's the authorization request it came from, which asks the app's decision
+(`Decides`) for the person and, for a third party, the member's consent, then moves the guest, then issues the person's
+code; a device's approval; or, for a sign-in on the provider's own pages, its Finish page, which moves the guest and then
+writes the person's cookie, only while the browser still presents the guest's sign-in. A client's sign-in that carried a
+guest writes no provider cookie for the person: the provider's cookie is the guest's until the move, and no one's after.
+Refused anywhere before the move (the decision, a consent denied, a device denied, the person's account changed since), it
+moves nothing: the client is answered `access_denied`, and the guest's cookie, tokens and work are as they were; signed in
+again once admitted, the guest moves then. Unanswered just now, or the app's operation failing for a while, the page asks to
+try again: the same request, the same proof, never a new code ([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+A code verified is its flow's until its sign-in is made, so a verification whose answer was lost, asked again by the same
+browser, verifies again. A browser carries up to 16 sign-ins waiting on their last step; past that, a proof isn't taken until
+one is finished, or an hour has passed. Nothing is attached to a guest: a guest signing up is moved into the account that sign-up makes,
+made as it is with no guest on the browser, and a refusal leaves that account for its next sign-in.
 
-**A guest's session and its merge are one transition.** Whatever takes the guest off its browser ends that session of it
-first, in the guest's turn: another guest's handoff or link there, a web's link taken over the web's own guest (the web asks
-the provider, `connect/guest/end`, before it writes the other's cookie), a sign-out (the provider's page, its end-session
-endpoint, a web's `SignOut`) or a refresh token revoked. Each is refused while a merge of the guest is decided and unresolved:
-the page or the web asks to try again (`session.unavailable` on a web), the guest's cookie and tokens kept. A merge is
-decided only while the session that carried it holds: one a replacement ended since decides nothing, the sign-in asking
-to try again with the browser's guest as it is now. So a refused merge always gives the guest back to a browser that still
-holds it, whichever response arrives first. A session's replacement is leave to write that successor alone: one ended
-outright (signed out), or replaced by another successor (another tab's link), is never replaced by a link that began
-before it, `connect/guest/end` answering `guest_ended`, since what the browser holds since may be another guest's only
-credential. An outright end is answered as done however the session ended: it asks only that the session be over.
+**The move is the app's claim.** `Guests(...)`'s operation is sent once under a claim of the move's own, committed in its
+own transaction and kept for good: that claim is the receipt. A refusal burns the claim, committing it for nothing, so the
+operation and its refusal are decided where it commits, whichever comes first, and every finisher (the last step, its
+reload, a web's retry, the sweep) reads the same answer, however long ago the move began: moved, refused, or not yet, sent
+again. Nothing is ever undone or left for an operator. Moved, the guest is marked merged with the move, then its tokens and
+its account go; refused, the guest is as it was. While a move of a guest is under way its tokens wait (its refresh answered
+`temporarily_unavailable`, its grant kept), so nothing it sends after the move began goes through; a web's
+session whose token expires meanwhile is kept, its requests refused (`session.unavailable`) until its refresh is answered.
 
-The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
-on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a
-web's merge, the sweep) in the guest's turn on every replica; a guest's refresh meanwhile answers `temporarily_unavailable`; each sweep visits every one waiting, once, and one
-decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
-after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition, and runs
-there alone: one that names another partition as it's read back from its wire is refused before its handler. A guest
-unused for `GuestLifetime` (30 days) is removed with its tokens, and an account a merge marked removed and didn't delete is
-deleted by the next sweep. What it made in its partition is the app's to keep or sweep
-([the decision](decisions/a-webs-guest-made-server-to-server.md)).
+**A guest's session ends at once.** Whatever takes the guest off its browser ends that session of it, never waiting on a
+move: another guest's handoff or link there, a web's link taken over the web's own guest (the web asks the provider,
+`connect/guest/end`, before it writes the other's cookie), a sign-out (the provider's page, its end-session endpoint, a web's
+`SignOut`) or a refresh token revoked. A move begins only over a session not ended, so an end that lands first moves nothing
+and one after leaves the move to go on. A handoff or a link begun before a move of its guest began (refused since or not)
+writes nothing, its proof unspent and the browser as it was, and asks to try again; one begun after goes on. A sign-out sent
+while the browser still held the guest ends what its moves became too, so a last step answered after it signs no one in. A
+session's replacement is leave to write that successor alone: one ended outright (signed out), or replaced by another
+successor (another tab's link), is never replaced by a link that began before it, `connect/guest/end` answering
+`guest_ended`, since what the browser holds since may be another guest's only credential. An outright end is answered as
+done however the session ended: it asks only that the session be over.
+
+The sweep sends again every move left under way (a Host that stopped, a failure that may pass), and cancels a recorded move
+its browser never finished within an hour. The operation is idempotent, internal, a write in an `IScopedOperation` keyed by
+the guest's partition, and runs there alone: one that names another partition as it's read back from its wire is refused
+before its handler. A guest unused for `GuestLifetime` (30 days) is removed with its tokens, never while a move of it is
+under way, and an account a move marked merged and didn't delete is deleted by the next sweep. What it made in its partition
+is the app's to keep or sweep ([the decision](decisions/a-webs-guest-made-server-to-server.md)).
 
 **Held:** declaring guests with no `[SignedIn(Caller.Guest)]` record fails the build
 ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)), and the dispatcher refuses a guest any
 partition but its own and every scope at once (`scope.guest`), the jobs and processes it starts included; its work moves
-only once provisioning, Identity's checks and the app's decision have each admitted the person, by the app's operation,
-sent once. **You decide:** the operation `Guests(...)` names and what it grants, the one action on which a web makes a
+only at the end of the sign-in, by the app's operation, sent once in one transaction, its outcome the claim it commits; and
+the start refuses that operation declared with an external effect. **You decide:** the operation `Guests(...)` names and what it grants, the one action on which a web makes a
 guest, and whether a guest's partition is kept or swept.
 
 ## Staff, and who signs into which web
@@ -1491,7 +1489,7 @@ Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has n
 
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
-none, and is kept), guests unused past their lifetime, promotions decided and not finished, provisionings whose write didn't commit, tokens
+none, and is kept), guests unused past their lifetime, guests' moves left under way (sent again) and those never finished (cancelled), provisionings whose write didn't commit, tokens
 still held by guests that are gone, webs' sessions a day past their end (`identity.levee_web_sessions`) and their
 refreshes' answers once their refresh token can't be presented (`identity.levee_web_refreshes`), and OpenIddict's own
 expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`

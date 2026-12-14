@@ -1482,8 +1482,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   and begins after it, so the late answer is the older credential, retired; once presented, it's the browser's and the
   stale sign-in writes nothing. A credential's cookie is the web's by its exact name, its prefix and a twelve-character
   label, so a web whose name extends another's on the same path (`Acme.Admin` beside `Acme`) never opens or deletes the
-  other's. A sign-out revokes the refresh token of the ticket it cleared, so a refresh its own request made first is the
-  one revoked, and a refresh still on its way as the browser signed out revokes the token it was answered; the provider's
+  other's. A sign-out sent while the browser presents a session that moved on ends what it moved to and the browser
+  hasn't presented, racing that one's first presentation on its own record, so a sign-in's answer delivered after the
+  sign-out signs no one in. Over Levee.Identity's store a sign-out's own write ends the provider's sign-in of the ticket it
+  clears: every token of it is refused from then, a rotation the web never received included. A sign-out revokes the
+  refresh token of the ticket it cleared, so a refresh its own request made first is the one revoked, asked again by every
+  replica until the provider acknowledges it, and a refresh still on its way as the browser signed out revokes the token it
+  was answered; the provider's
   own front-channel sign-out of a person (`/signout-oidc`) signs the browser out, no one from then, never sent to sign in
   again. A session 0.14 kept whole in its cookie is no one's: the cookie is deleted at its first request and the person
   signs in again. A web over Levee.Identity keeps its sessions
@@ -1504,11 +1509,11 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   provider asked for no more than eight seconds, the claim held through the publishing, a minute at most), so a request
   that stops waiting (a tab closed) loses nothing the provider answered; a refusal is kept with the session, and the next request on it is answered
   as ended. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
-  guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
+  guest's move is under way, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
   first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
-  GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be answered starts from it, and the
+  GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be settled starts from it, and the
   page offers it: "Finish signing in", back to the page. A refresh
   refused again ends the session, and so do a cookie that no longer holds (its session over) and a session that holds no
   access token: that request is answered before anything of the app's runs, its cookie cleared, and
@@ -1533,15 +1538,19 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
-  `<AntiforgeryToken />` (an `HxForm` carries one already), tied to the browser's antiforgery cookie; the guest is made
-  under it, so the form sent again from the same browser after its answer was lost is that guest again, its credential
-  written again and its session validated (refreshed if due) as any is, never a second guest, and a page rendered afresh
-  is a new key and a new guest. The endpoint sends the guest's first write under the same key (`GuestKey.Field`), so that
-  write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
-  refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding
-  a session that isn't live (it signed out, its session ended, a sign-in's answer is still on its way) is answered
-  `guest.unavailable` once, with a credential reserved for its guest; the form sent again makes the guest in it, so its
-  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
+  `<AntiforgeryToken />` (an `HxForm` carries one already). The guest is the browser's, claimed under its antiforgery cookie
+  (whose token the start checks itself): every form the browser sends at once converges on one guest, the second answered
+  `guest.unavailable` before any writes and its retry that guest; a form sent again after its answer was lost is that guest
+  again, its credential written again and its session validated (refreshed if due) as any is, never a second guest; one
+  sent before the browser had the guest's cookie is told to try again, and a page rendered after the browser lost that
+  cookie begins a new one. The key is the first write's: the endpoint sends it under the same key (`GuestKey.Field`), so
+  that write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
+  refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding a session that isn't live (it signed out,
+  its session ended, a sign-in's answer is still on its way) is answered `guest.unavailable` once, with a credential
+  reserved for its guest, one per browser so every form it sends goes on into the same one; the form sent again makes the
+  guest in it, so its first write is under a credential the browser held before it, and no answer lost or late on the way
+  can take it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
+  first guest made meanwhile keeps the browser. Signing in carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their cookie is written
   ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)), and a sign-in begun
   before the guest was made, coming back after, writes nothing over it: its try carries the guest. Every replica of the web
   runs this release, as the Host does, before the web makes a guest: an earlier one's callback writes the person's cookie
@@ -1662,9 +1671,13 @@ atomic compare-and-swap (a Redis `WATCH` or script, a SQL row version, a conditi
 record kept under the key, or none once it expired, and `WriteAsync(key, expected, record)` keeps the record only while
 the one kept there is still the version `expected` names (none: none kept), answering false when another write came
 first; a store that can't answer throws, and the request is refused 503 `session.unavailable`, its credential kept.
-Levee seals every record: the store reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There
-a refresh token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been
-lost is never sent again: the session holds while its access token does, then ends.
+`RevokingAsync()` lists the keys of the unexpired records last written with `WebSessionRecord.Revoking`: a sign-out's
+refresh token the provider hasn't acknowledged revoking, which every replica asks again each minute until it does, whether
+or not the browser comes back (the record holding one is written to expire far ahead). Levee seals every record: the store
+reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There a refresh token goes to the provider
+from one replica at a time, claimed in the store, and one whose answer may have been lost is never sent again: the session
+holds while its access token does, then ends. A token the provider rotated and the web never received is the provider's to
+end with its family when the one the web revokes is presented.
 
 **Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
 later session, whatever store keeps it. **You decide:** the store, and where its records live.

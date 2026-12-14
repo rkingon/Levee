@@ -197,41 +197,54 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(api, person, Access(unrefreshable), unrefreshableSubject, NewTransfer(), since));
     }
 
+    /// <summary>
+    /// A web guest's merge whose send failed as one that may pass is under way: the guest's own credential waits, and the
+    /// transfer alone settles it, however long after (past any window the dispatcher keeps an answer for): never stranded.
+    /// </summary>
     [Fact]
-    public async Task A_web_guests_merge_decided_and_not_finished_is_finished_by_its_own_retry_and_left_to_an_operator_past_its_window()
+    public async Task A_web_guests_merge_that_may_pass_is_finished_by_its_own_transfer_however_long_after()
     {
         var db = await DatabaseAsync();
-        await using var host = await HostAsync(db, Guests);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var host = await HostAsync(db, Guests, services: s => s.AddSingleton<TimeProvider>(clock));
         using var api = Client(host);
         var (guest, guestToken) = await WebGuestTokenAsync(api, host);
-        var (stranded, strandedToken) = await WebGuestTokenAsync(api, host);
-        var since = Now();
+        var (later, laterToken) = await WebGuestTokenAsync(api, host);
+        var since = Now(clock);
         var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
         var member = (await SendAsync(api, "identity.whoami", new { }, person)).Body.GetProperty("subject").GetString()!;
         Outbox.FailingOnce[guest] = true;
-        Outbox.FailingOnce[stranded] = true;
+        Outbox.FailingOnce[later] = true;
         var (transfer, other) = (NewTransfer(), NewTransfer());
 
         Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await MergeAsync(api, person, guestToken, guest, transfer, since));
-        // Decided: the guest's own credential no longer holds, and the transfer alone finishes it.
+        // Under way: the guest's own credential waits, and the transfer alone finishes it.
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(api, "identity.whoami", new { }, guestToken)).Status);
-        Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, guestToken, guest, transfer, since));
+        Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, null, guest, transfer, since));
         Assert.Equal(1, Outbox.Promotions[$"{guest}->{member}"]);
 
-        Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await MergeAsync(api, person, strandedToken, stranded, other, since));
-        await OwnerScalarAsync(db, $"update identity.levee_guests set decided_at = now() - interval '2 days' where subject = '{stranded}'");
-        Assert.Equal((HttpStatusCode.Conflict, "guest_stranded"), await MergeAsync(api, person, null, stranded, other, since));
-        // A finished merge's record forgotten is gone.
+        // A finished merge's guest record forgotten is gone.
         await OwnerScalarAsync(db, $"delete from identity.levee_guests where subject = '{guest}'");
         Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, null, guest, transfer, since));
+
+        // Left under way past any window the dispatcher keeps an answer for, the sweep settles it by its claim.
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await MergeAsync(api, person, laterToken, later, other, since));
+        clock.Advance(host.Services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime + TimeSpan.FromHours(1));
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await IdentitySweep.ResumeAsync(scope.ServiceProvider, clock.GetUtcNow(), Ct);
+        }
+        Assert.Equal(1, Outbox.Promotions[$"{later}->{member}"]);
+        Assert.Null(await FindAsync(host, later));
     }
 
     /// <summary>
-    /// A web guest's merge asked while another transfer's first send is still in flight waits on how that one ends, never told
-    /// the guest is gone: refused, the guest is undecided again, and the retry merges it.
+    /// A web guest's merge asked while another transfer's move of it is under way is answered at once, never told the guest is
+    /// gone: its token waits as the move does, so it's unproved for now, kept for a try; once that move is refused, the guest is
+    /// as it was, and the retry merges it.
     /// </summary>
     [Fact]
-    public async Task A_web_guests_merge_while_another_transfers_send_is_in_flight_is_unfinished_and_merges_once_that_one_is_refused()
+    public async Task A_web_guests_merge_while_another_transfers_move_is_under_way_is_unproved_and_merges_once_that_one_is_refused()
     {
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -247,14 +260,7 @@ public sealed partial class IdentityHostTests
         {
             var deciding = MergeAsync(Client(host), first, guestToken, guest, NewTransfer(), since);
             await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            var meanwhile = MergeAsync(Client(host), second, guestToken, guest, NewTransfer(), since);
-            // It waits for the guest's turn the first send holds, until its patience runs out.
-            while (!meanwhile.IsCompleted)
-            {
-                await Task.WhenAny(meanwhile, Task.Delay(200, Ct));
-                clock.Advance(TimeSpan.FromSeconds(31));
-            }
-            Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await meanwhile);
+            Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(Client(host), second, guestToken, guest, NewTransfer(), since));
             Outbox.RefusingWork[guest] = true;
             gate.Released.SetResult();
             Assert.Equal((HttpStatusCode.Conflict, "guest_refused"), await deciding);
@@ -287,7 +293,7 @@ public sealed partial class IdentityHostTests
 
         // The same transfer twice (a retry while the first is in flight): both merged, sent once.
         var same = await Task.WhenAll(MergeAsync(Client(host), first, sharedToken, shared, transfer, since), MergeAsync(Client(host), first, sharedToken, shared, transfer, since));
-        // Two people's sign-ins on one guest: one takes its work, the other signs in without it.
+        // Two people's sign-ins on one guest: one takes its work, the other never does.
         var racing = await Task.WhenAll(MergeAsync(Client(host), first, contestedToken, contested, NewTransfer(), since),
             MergeAsync(Client(host), second, contestedToken, contested, NewTransfer(), since));
 
@@ -296,7 +302,9 @@ public sealed partial class IdentityHostTests
         var secondMember = (await SendAsync(api, "identity.whoami", new { }, second)).Body.GetProperty("subject").GetString()!;
         Assert.Equal(1, Outbox.Promotions[$"{shared}->{firstMember}"]);
         Assert.Single(racing, answer => answer == (HttpStatusCode.OK, "True"));
-        Assert.Single(racing, answer => answer == (HttpStatusCode.Conflict, "guest_gone"));
+        // The other's token waited as the first move did (kept for a try), its move found the first under way (try again), or it
+        // found the guest moved.
+        Assert.Single(racing, answer => answer is (HttpStatusCode.Conflict, "guest_gone" or "guest_unproved") or (HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"));
         var winner = racing[0].Status == HttpStatusCode.OK ? firstMember : secondMember;
         var loser = winner == firstMember ? secondMember : firstMember;
         Assert.Equal(1, Outbox.Promotions[$"{contested}->{winner}"]);
@@ -393,7 +401,7 @@ public sealed partial class IdentityHostTests
             cookie = string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()])
                 .Select(c => $"{c.Name}={c.Value}"));
             Assert.Null(await scope.ServiceProvider.GetRequiredService<GuestReturns>().MakeAsync(guest, "web", "/", Ct));
-            Assert.Null(await scope.ServiceProvider.GetRequiredService<GuestStore>().HandoffAsync(guest, "funnel", null, DateTimeOffset.UtcNow.AddMinutes(5), Ct));
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<GuestStore>().HandoffAsync(guest, "funnel", null, null, DateTimeOffset.UtcNow.AddMinutes(5), Ct));
         }
 
         foreach (var extra in new[] { "", "&levee_guest=1", "&levee_guest=resume" })
@@ -410,7 +418,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_merged_guest_whose_account_wasnt_removed_is_removed_by_the_sweep_and_its_work_isnt_sent_again()
+    public async Task A_moved_guest_whose_account_wasnt_removed_is_removed_by_the_sweep_and_its_work_isnt_sent_again()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -418,13 +426,13 @@ public sealed partial class IdentityHostTests
         var (guest, _) = await WebGuestTokenAsync(api, host);
         var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
         var member = (await SendAsync(api, "identity.whoami", new { }, person)).Body.GetProperty("subject").GetString()!;
+        // Begun, its operation committed and its move recorded done, and then the Host stopped before the account went.
+        var move = await BegunMoveAsync(host, guest, member);
         using (var scope = host.Services.CreateScope())
         {
-            // Decided, sent and marked finished, and then the Host stopped before the account went.
-            var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
-            var decided = await DecidedAsync(guests, guest, member, "web:funnel:stopped-before-removal");
-            Assert.Equal(PromotionSent.Moved, await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
-            await guests.MergedAsync(guest, Ct);
+            Assert.IsType<OnceSent.Done>(await scope.ServiceProvider.GetRequiredService<Dispatcher>().SendOnceAsync(new KeepGuestWork(guest, member),
+                SignInCaller.Principal, guest, GuestMoves.Once(move.Id), Ct, alone: true));
+            await scope.ServiceProvider.GetRequiredService<GuestMoveStore>().DoneAsync(move, Ct);
         }
         await OwnerScalarAsync(db, $"update identity.levee_guests set deleted_at = now() - interval '2 hours', promoted_at = now() - interval '2 hours' where subject = '{guest}'");
 

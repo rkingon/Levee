@@ -8,12 +8,21 @@ namespace Levee.Identity;
 /// <summary>
 /// A code on its way: which channel and address, what it proves, the challenge it's bound to, the account a password
 /// already proved (a second factor) or a registration holds, and where to go after. Kept in a cookie of the browser that
-/// asked, protected and short-lived, so the code is redeemed only where it was asked for.
+/// asked, protected and short-lived, so the code is redeemed only where it was asked for: one cookie per flow, named by its
+/// challenge, which the page carries (<see cref="Field"/>), so another tab's code never replaces this one's flow.
 /// </summary>
 internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose Purpose, Guid Challenge, string ReturnUrl,
     string? Pending = null, string? Stamp = null)
 {
+    /// <summary>When it was kept: a page naming no flow goes on with the browser's latest.</summary>
+    public DateTimeOffset? Kept { get; init; }
+
     private const string Cookie = ".Levee.Identity.Code";
+
+    /// <summary>The field, and the query's parameter, naming the flow a page goes on with.</summary>
+    public const string Field = "flow";
+
+    private string Name => Cookie + "." + Challenge.ToString("N");
 
     // Not 0.14's purpose: a flow it began, whose verifier signed a registration in with no guest, opens as none.
     private const string Sealing = "Levee.Identity.CodeFlow.Merging";
@@ -23,8 +32,9 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
 
     public void Keep(HttpContext http)
     {
-        var sealedFlow = Protector(http).Protect(JsonSerializer.Serialize(this), SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
-        http.Response.Cookies.Append(Cookie, sealedFlow, new CookieOptions
+        var sealedFlow = Protector(http).Protect(JsonSerializer.Serialize(this with { Kept = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() }),
+            SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
+        http.Response.Cookies.Append(Name, sealedFlow, new CookieOptions
         {
             HttpOnly = true,
             Secure = http.Request.IsHttps,
@@ -34,9 +44,25 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
         });
     }
 
-    public static CodeFlow? Read(HttpContext http)
+    /// <summary>
+    /// The flow this request names (<see cref="Field"/>), or, naming none, the latest the browser holds, unless
+    /// <paramref name="named"/>: then only one it names.
+    /// </summary>
+    public static CodeFlow? Read(HttpContext http, bool named = false)
     {
-        if (!http.Request.Cookies.TryGetValue(Cookie, out var kept) || string.IsNullOrEmpty(kept))
+        var asked = (http.Request.HasFormContentType && http.Request.Form.TryGetValue(Field, out var posted) ? posted : http.Request.Query[Field]) is [{ Length: > 0 } flow]
+            && Guid.TryParse(flow, out var challenge) ? Cookie + "." + challenge.ToString("N") : null;
+        if (named && asked is null)
+        {
+            return null;
+        }
+        return http.Request.Cookies.Where(c => asked is null ? c.Key.StartsWith(Cookie + ".", StringComparison.Ordinal) : c.Key == asked)
+            .Select(c => Open(http, c.Value)).OfType<CodeFlow>().MaxBy(f => f.Kept);
+    }
+
+    private static CodeFlow? Open(HttpContext http, string? kept)
+    {
+        if (string.IsNullOrEmpty(kept))
         {
             return null;
         }
@@ -50,7 +76,17 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
         }
     }
 
-    public static void End(HttpContext http) => http.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/Identity" });
+    /// <summary>This flow ended: its sign-in made, or the browser starting over.</summary>
+    public void End(HttpContext http) => http.Response.Cookies.Delete(Name, new CookieOptions { Path = "/Identity" });
+
+    /// <summary>Every flow this browser holds ended (a sign-out).</summary>
+    public static void EndAll(HttpContext http)
+    {
+        foreach (var name in http.Request.Cookies.Keys.Where(k => k.StartsWith(Cookie + ".", StringComparison.Ordinal) || k == Cookie))
+        {
+            http.Response.Cookies.Delete(name, new CookieOptions { Path = "/Identity" });
+        }
+    }
 }
 
 /// <summary>An address as a person types it, made the one form Levee keeps it in, or null when it isn't one.</summary>

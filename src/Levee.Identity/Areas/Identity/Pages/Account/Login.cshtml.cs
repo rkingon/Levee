@@ -46,7 +46,8 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
 
     public async Task OnGetAsync() => await ShowAsync(null);
 
-    private const string Kept = "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.";
+    /// <summary>A proof not taken: the browser carries as many sign-ins waiting on their last step as it may.</summary>
+    public const string Crowded = "You have too many sign-ins open on this browser, so you weren't signed in. Finish one, or try again within the hour.";
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {
@@ -56,11 +57,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        // Before the password is checked: no code is sent and no failure counted for a sign-in that can't go on yet.
-        if (guest is BrowserGuest.Pending)
-        {
-            return await DoneAsync(SignedIn.Unpromoted, guest);
-        }
         var user = Name is { Length: > 0 } name
             ? (Addresses.Normalize(CodeChannel.Email, name) is { } mailbox ? await accounts.HolderAsync(CodeChannel.Email, mailbox, ct) : null)
                 ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
@@ -107,7 +103,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             {
                 if (routed is not null)
                 {
-                    return AddressRoutes.Challenge(signIn, Url, routed, ReturnUrl);
+                    return await AddressRoutes.Challenge(signIn, Url, routed, ReturnUrl);
                 }
                 await ShowAsync(unknown
                     ? "This account's second code can't be sent just now. Try again in a few minutes."
@@ -115,25 +111,15 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return Page();
             }
             var stamp = await users.GetSecurityStampAsync(user);
-            // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
-            // check above would otherwise find the code it may yet be given back to superseded.
-            var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
-            IssuedCode? issued;
-            await using (turn)
-            {
-                if (pending)
-                {
-                    return await DoneAsync(SignedIn.Unpromoted, guest);
-                }
-                issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                    methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
-                new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
-            }
+            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(channel, issued.Code, ct);
             }
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
         return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct, existing: true), guest);
     }
@@ -149,11 +135,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        // Before the assertion: its signature count isn't moved by a sign-in that can't go on yet.
-        if (guest is BrowserGuest.Pending)
-        {
-            return await DoneAsync(SignedIn.Unpromoted, guest);
-        }
         var asserted = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAssertionAsync(credential) : null;
         if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey } || await accounts.GuestAccountAsync(user.Id, ct))
         {
@@ -184,14 +165,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Undecided:
-                await ShowAsync(Kept, guest);
+            case SignedIn.Unpromoted:
+                await ShowAsync(Crowded, guest);
                 return Page();
             case SignedIn.Unadmitted:
                 await ShowAsync(Unadmitted, guest);
-                return Page();
-            case SignedIn.Unmerged:
-                await ShowAsync(Unmerged, guest);
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.", guest);

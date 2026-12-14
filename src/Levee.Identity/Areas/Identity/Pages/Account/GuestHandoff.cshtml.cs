@@ -48,9 +48,11 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
             Error = "This sign-in can't keep what you made. Go back to the app and try again.";
             return Page();
         }
-        // A guest whose promotion is unresolved keeps this browser, the question answered or not: refused, it's that guest's again.
         var outgoing = await accounts.GuestAsync(HttpContext, ct);
-        if (outgoing is BrowserGuest.Pending)
+        // The guest this browser holds, as this replacement first reads it: a move of it begun since (refused or not), or under way,
+        // makes this write nothing, so a sign-in's refusal never finds its guest replaced by a page that began before it.
+        var observed = outgoing is BrowserGuest.Live seen ? await guests.FindAsync(seen.User.Id, ct) : null;
+        if (observed is { Moving: true })
         {
             return Unkept();
         }
@@ -66,32 +68,27 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
             return Expired();
         }
         var ready = await accounts.ReadyHandoffCookieAsync(guest);
-        // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
-        // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = outgoing is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
-        await using (turn)
+        // The proof spent and the outgoing guest's session ended together, over the revision first read: one failing leaves the
+        // proof for another try and the browser as it is.
+        await using (var both = await guests.BeginAsync(ct))
         {
-            if (pending)
-            {
-                return Unkept();
-            }
-            // The proof spent and the outgoing guest's session ended together: one failing leaves the proof for another try.
-            await using var both = turn is null ? null : await turn.Connection.BeginTransactionAsync(ct);
-            if (!await guests.SpendAsync(Key!, client!, ct, turn))
+            if (!await guests.SpendAsync(Key!, client!, ct, both))
             {
                 return Expired();
             }
-            // Ended before it's replaced: a sign-in still carrying it decides nothing once the browser holds another.
-            if (outgoing is BrowserGuest.Live(_, { } replaced))
+            if (outgoing is BrowserGuest.Live(var held, { } replaced, _)
+                && await guests.EndSessionAsync(held.Id, replaced, ready.Session, ct, observed?.Revision ?? -1, both) != SessionEnd.Ended)
             {
-                await turn!.EndSessionAsync(replaced, ready.Session, ct);
+                return Unkept();
             }
-            if (both is not null)
+            // A guest's cookie that signs no one in any more (its guest moved): ended too, so its sign-in's last step, sent before this, writes nothing over it.
+            if (outgoing is not BrowserGuest.Live && RawSignIn.Guest(HttpContext) is var (rawGuest, rawSession))
             {
-                await both.CommitAsync(ct);
+                await guests.EndSessionAsync(rawGuest, rawSession, ready.Session, ct, within: both);
             }
-            await ready.WriteAsync(HttpContext);
+            await both.CommitAsync(ct);
         }
+        await ready.WriteAsync(HttpContext);
         return Redirect(Request.PathBase + "/" + IdentityEndpoints.Authorize + Request.QueryString);
     }
 

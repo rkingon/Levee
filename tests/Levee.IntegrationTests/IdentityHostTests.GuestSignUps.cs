@@ -12,8 +12,9 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A guest signing up, by a password, a passkey or a code: the account is made apart from the guest, which merges into it
-/// only once the app admits the person to the client; refused, the guest is as it was, and nothing was attached to it.
+/// A guest signing up, by a password, a passkey or a code: the account is made apart from the guest, which moves into it at
+/// the sign-in's last step, only once the app admits the person to the client there; refused, the guest is as it was, and
+/// nothing was attached to it.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -41,18 +42,22 @@ public sealed partial class IdentityHostTests
         var stamp = await StampAsync(app, subject);
         var (name, password) = ($"ada{Guid.NewGuid():N}", "Correct-horse-41");
 
-        using var refused = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("members")));
+        using var refused = await MovedAsync(http,
+            await PostAsync(http, "Identity/Account/Register", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("members"))));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         var account = await AccountNamedAsync(app, name);
         Staffing.FailingClients["members"] = true;
-        using var unanswered = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("members")));
+        using var unanswered = await MovedAsync(http,
+            await PostAsync(http, "Identity/Account/Login", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("members"))));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
-        using var admitted = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("web")));
+        using var admitted = await MovedAsync(http,
+            await PostAsync(http, "Identity/Account/Login", "Password", ("Name", name), ("Password", password), ("ReturnUrl", For("web"))));
 
-        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal("access_denied", ClientError(refused));
         Assert.NotEqual(subject, account);
-        Assert.Contains("couldn't be kept just now", await TextAsync(unanswered), StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Contains("couldn't be finished just now", await TextAsync(unanswered), StringComparison.Ordinal);
+        Assert.Null(ClientError(admitted));
+        Assert.StartsWith(Web, admitted.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
         Assert.Null(await FindAsync(app, subject));
     }
@@ -76,15 +81,16 @@ public sealed partial class IdentityHostTests
         using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-41"),
             ("ReturnUrl", For("members")));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
-        using var refused = await VerifyAsync(http, address);
+        using var refused = await MovedAsync(http, await VerifyAsync(http, address));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         var account = await AccountOfAsync(app, address);
         using var sent = await SendCodeAsync(http, address, For("web"));
-        using var admitted = await VerifyAsync(http, address);
+        using var admitted = await MovedAsync(http, await VerifyAsync(http, address));
 
-        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal("access_denied", ClientError(refused));
         Assert.NotEqual(subject, account);
-        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Null(ClientError(admitted));
+        Assert.StartsWith(Web, admitted.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
         Assert.NotNull((await FindAsync(app, account))!.PasswordHash);
     }
@@ -106,16 +112,16 @@ public sealed partial class IdentityHostTests
         var authenticator = new SoftwareAuthenticator("localhost");
         var name = $"bo{Guid.NewGuid():N}";
 
-        var refused = await PasskeyAsync(http, "Identity/Account/Register", "PasskeyOptions", "Passkey", ("Name", name),
-            options => authenticator.Create(options, "https://localhost"), For("members"));
+        using var refused = await MovedAsync(http, await PasskeyAsync(http, "Identity/Account/Register", "PasskeyOptions", "Passkey", ("Name", name),
+            options => authenticator.Create(options, "https://localhost"), For("members")));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         var account = await AccountNamedAsync(app, name);
-        var admitted = await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null,
-            options => authenticator.Get(options, "https://localhost"), For("web"));
+        using var admitted = await MovedAsync(http, await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null,
+            options => authenticator.Get(options, "https://localhost"), For("web")));
 
-        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal("access_denied", ClientError(refused));
         Assert.NotEqual(subject, account);
-        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Null(ClientError(admitted));
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
     }
 
@@ -139,29 +145,29 @@ public sealed partial class IdentityHostTests
         using (var sent = await SendCodeAsync(http, address, For("members")))
         {
         }
-        using var unanswered = await VerifyAsync(http, address);
+        using var unanswered = await MovedAsync(http, await VerifyAsync(http, address));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         var account = await AccountOfAsync(app, address);
         using (var sent = await SendCodeAsync(http, address, For("members")))
         {
         }
-        using var refused = await VerifyAsync(http, address);
+        using var refused = await MovedAsync(http, await VerifyAsync(http, address));
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         using (var sent = await SendCodeAsync(http, address, For("web")))
         {
         }
-        using var admitted = await VerifyAsync(http, address);
+        using var admitted = await MovedAsync(http, await VerifyAsync(http, address));
 
-        Assert.Contains("couldn't be kept just now", await TextAsync(unanswered), StringComparison.Ordinal);
-        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Contains("couldn't be finished just now", await TextAsync(unanswered), StringComparison.Ordinal);
+        Assert.Equal("access_denied", ClientError(refused));
         Assert.NotEqual(subject, account);
-        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Null(ClientError(admitted));
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
         Assert.Null(await FindAsync(app, subject));
     }
 
     [Fact]
-    public async Task A_guests_passkey_sign_up_by_a_code_is_decided_for_the_client_past_the_passkeys_page_and_the_passkey_is_the_accounts()
+    public async Task A_guests_passkey_sign_up_by_a_code_adds_the_passkey_to_its_account_past_the_passkeys_page_and_moves_the_guest_at_the_authorization()
     {
         var db = await DatabaseAsync();
         await MembersWebAsync(db);
@@ -180,23 +186,48 @@ public sealed partial class IdentityHostTests
         using (var sent = await SendCodeAsync(http, address, Adding(For("members"))))
         {
         }
-        using var refused = await VerifyAsync(http, address);
+        // The passkeys page past the code (its add skipped), then the authorization, which refuses: nothing moved.
+        using var refusedAdding = await VerifyAsync(http, address);
+        using var skipped = await http.GetAsync(System.Web.HttpUtility.ParseQueryString(At(refusedAdding).Query)["returnUrl"]!.TrimStart('/'), Ct);
         await StillTheGuestAsync(app, http, guest, subject, stamp);
         using (var sent = await SendCodeAsync(http, address, Adding(For("web"))))
         {
         }
         using var admitted = await VerifyAsync(http, address);
         var authenticator = new SoftwareAuthenticator("localhost");
-        var added = await PasskeyAsync(http, "Identity/Account/Passkeys", "Options", "Add", null, options => authenticator.Create(options, "https://localhost"));
+        using var added = await EnrolledAsync(http, At(admitted), authenticator);
+        using var moved = await MovedAsync(http, added);
         var account = await AccountOfAsync(app, address);
 
-        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Passkeys?add=1", refusedAdding.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("access_denied", ClientError(skipped));
         Assert.StartsWith("/Identity/Account/Passkeys?add=1", admitted.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        Assert.Null(ClientError(moved));
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
         using var scope = app.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
         Assert.Single(await users.GetPasskeysAsync((await users.FindByIdAsync(account))!));
+    }
+
+    /// <summary>
+    /// A passkey added on the Passkeys page a sign-in carrying a guest goes on through (its move named there), to the person it
+    /// proved: the page's own options and add, as its form posts them.
+    /// </summary>
+    private static async Task<HttpResponseMessage> EnrolledAsync(HttpClient http, Uri page, SoftwareAuthenticator authenticator)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(page.Query);
+        (string, string)[] carried = [("Add", "true"), ("ReturnUrl", query["returnUrl"]!), (GuestMoveFlow.Parameter, query[GuestMoveFlow.Parameter]!)];
+        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "Identity/Account/Passkeys?handler=Options")
+        {
+            Content = new FormUrlEncodedContent(carried.Select(c => KeyValuePair.Create(c.Item1, c.Item2))),
+        };
+        request.Headers.Add("RequestVerificationToken", token);
+        using var options = await http.SendAsync(request, Ct);
+        Assert.True(options.IsSuccessStatusCode, await options.Content.ReadAsStringAsync(Ct));
+        var credential = authenticator.Create(JsonDocument.Parse(await options.Content.ReadAsStringAsync(Ct)).RootElement, "https://localhost");
+        return await PostAsync(http, "Identity/Account/Passkeys", "Add", [.. carried, ("Credential", credential)]);
     }
 
     [Fact]
@@ -221,7 +252,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_sign_in_whose_guest_another_merged_while_it_waited_signs_in_without_it()
+    public async Task A_sign_in_whose_guest_another_moved_before_its_last_step_signs_in_without_it()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Guests);
@@ -232,35 +263,16 @@ public sealed partial class IdentityHostTests
         {
         }
 
-        HttpResponseMessage verified;
-        await using (var row = new NpgsqlConnection(db.Owner))
-        {
-            await row.OpenAsync(Ct);
-            await using var held = await row.BeginTransactionAsync(Ct);
-            await using (var hold = new NpgsqlCommand($"select 1 from identity.levee_guests where subject = '{subject}' for update", row, held))
-            {
-                await hold.ExecuteNonQueryAsync(Ct);
-            }
-            var verifying = VerifyAsync(http, address);
-            await BlockedOnAsync(db, row);
-            // Another browser's sign-in, by the guest's link, merged it meanwhile.
-            await using (var merge = new NpgsqlCommand($"""
-                update identity.levee_guests set member = 'another', proof = 'email:another@example.test', decided_at = now(), promoted_at = now(), deleted_at = now()
-                where subject = '{subject}'
-                """, row, held))
-            {
-                await merge.ExecuteNonQueryAsync(Ct);
-            }
-            await held.CommitAsync(Ct);
-            verified = await verifying;
-        }
+        using var verified = await VerifyAsync(http, address);
+        // Another browser's sign-in, by the guest's link, moved it meanwhile.
+        await OwnerAsync(db, $"update identity.levee_guests set promoted_at = now(), deleted_at = now() where subject = '{subject}'");
+        using var finished = await MovedAsync(http, verified);
 
-        using (verified)
-        {
-            var account = await AccountOfAsync(app, address);
-            Assert.Equal(HttpStatusCode.Redirect, verified.StatusCode);
-            Assert.Equal(account, await SubjectOfAsync(http, await AuthorizedAsync(http)));
-            Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(subject + "->", StringComparison.Ordinal));
-        }
+        var account = await AccountOfAsync(app, address);
+        Assert.StartsWith(SignInPages.Finish, verified.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("/", finished.Headers.Location?.ToString());
+        Assert.Equal(account, await SubjectOfAsync(http, await AuthorizedAsync(http)));
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(subject + "->", StringComparison.Ordinal));
+        Assert.Equal(["cancelled"], await MovesAsync(app, subject));
     }
 }

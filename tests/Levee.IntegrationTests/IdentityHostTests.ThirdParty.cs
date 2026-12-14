@@ -123,8 +123,13 @@ public sealed partial class IdentityHostTests
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
             environment: environment, application: application, settings: settings);
 
-    private HttpClient Connector(WebApplication app) =>
-        new(new Cookies(app.GetTestServer().CreateHandler())) { BaseAddress = new Uri(Origin) };
+    private HttpClient Connector(WebApplication app)
+    {
+        var jar = new Cookies(app.GetTestServer().CreateHandler());
+        var http = new HttpClient(jar) { BaseAddress = new Uri(Origin) };
+        Jars.AddOrUpdate(http, jar);
+        return http;
+    }
 
     private async Task MemberAsync(Database db, string partition, string subject, string role)
     {
