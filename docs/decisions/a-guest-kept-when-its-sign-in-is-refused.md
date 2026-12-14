@@ -33,9 +33,12 @@ lost answer never lets another person be signed in over the work. A guest remove
 retry is answered the same, and the person signs in without it; a session ended first (a sign-out) answers that. A guest's write
 the platform admitted before the move takes a turn against it in the app's database (an advisory lock on the guest, shared by
 its writes, the move's exclusive, taken as each transaction begins, and the guest's standing read again once it's held): it
-commits before the move reads the guest's work, or it's refused. While a move is under way the guest's tokens wait (its refresh
-answered `temporarily_unavailable`, its grant kept). An end of the guest's session never waits on a move: it's ended under the
-guest's row, so a move begins before it or never.
+commits before the move reads the guest's work, or it's refused. A write its handler sends goes in its turn, and the write ends
+only once every write in its turn has, so none outlives the lock it went under. An app's refusal of the move keeps the web's
+transfer, since a try begun before it may still move the guest: that person's next try is answered the same for the hour the
+sign-in is kept, another person's asks afresh. While a move is under way the guest's tokens wait (its refresh answered
+`temporarily_unavailable`, its grant kept). An end of the guest's session never waits on a move: it's ended under the guest's
+row, so a move begins before it or never.
 
 **The guarantee.** On the web's own sign-in path, under any single lost, delayed or reordered response (the browser's, or the
 merge's own answer to the web) and any second tab of the same browser, the guest's work moves **exactly once**, to the person

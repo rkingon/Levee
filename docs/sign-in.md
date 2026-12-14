@@ -1120,9 +1120,10 @@ A move begins only while the web that asked is registered to take it, read as it
 its tokens wait (its refresh answered `temporarily_unavailable`, its grant kept), so nothing it sends after the move began goes
 through; and a write of the guest's already past its authentication takes a turn against the move in the app's database (a
 transaction advisory lock on the guest, shared by its writes, the move's exclusive): it commits before the move reads the
-guest's work, or, its turn coming after, it's refused (`unauthenticated`); a web's session whose token expires meanwhile is
-kept, its requests refused (`session.unavailable`) until its refresh is answered. Whatever ends the guest's session (the web's
-sign-out, a refresh token revoked) ends it at once, never waiting on a move: a move begins only over a session not ended.
+guest's work, or, its turn coming after, it's refused (`unauthenticated`); a write its handler sends goes in its turn, and the
+write ends only once that one has; a web's session whose token expires meanwhile is kept, its requests refused
+(`session.unavailable`) until its refresh is answered. Whatever ends the guest's session (the web's sign-out, a refresh token
+revoked) ends it at once, never waiting on a move: a move begins only over a session not ended.
 
 The sweep sends again every move left under way (a Host that stopped, a failure that may pass), and cancels a recorded move
 that never began within an hour. The operation is idempotent, internal, a write in an `IScopedOperation` keyed by

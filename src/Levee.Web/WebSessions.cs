@@ -1469,7 +1469,18 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             }
             return s with { Reference = reference };
         });
-        return written is not null ? reference : kept;
+        if (written is null)
+        {
+            return kept;
+        }
+        // The browser's guest claim, where it names this session, written anew: a form claiming over it that read it before this
+        // finds its version moved, reads it again, and finds the sign-in it carries outstanding.
+        var stored = KeyOf("browser\n" + BrowserOf(http) + "\n");
+        if (BrowserOf(http).Length > 0 && await store.ReadAsync(stored, http.RequestAborted) is { } slot && OpenKey(slot)?.Credential == credential.Id)
+        {
+            await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, http.RequestAborted);
+        }
+        return reference;
     }
 
     /// <summary>

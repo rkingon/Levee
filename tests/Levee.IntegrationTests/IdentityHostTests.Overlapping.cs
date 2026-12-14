@@ -57,8 +57,10 @@ public sealed partial class IdentityHostTests
         Assert.Equal([key], Outbox.MovedNotes[guest]);
     }
 
-    [Fact]
-    public async Task A_guests_write_its_handler_sent_and_didnt_wait_for_holds_the_move_off_until_it_commits()
+    [Theory]
+    [InlineData("identity.guest_note_unawaited")]
+    [InlineData("identity.guest_note_sent_unawaited")]
+    public async Task A_guests_write_its_handler_sent_and_didnt_wait_for_holds_the_move_off_until_it_commits(string operation)
     {
         var db = await DatabaseAsync();
         var gate = new Outbox.Gate();
@@ -69,9 +71,9 @@ public sealed partial class IdentityHostTests
         var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
         var note = Guid.CreateVersion7();
 
-        // Its handler sends the note and returns; the note's own transaction is held as it's admitted.
+        // Its handler sends the note (or a write that sends it) and returns; the note's own transaction is held as it's admitted.
         GatedNoteAdmission.Armed = guest;
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.guest_note_unawaited", new { tenant = guest, note }, guestToken)).Status);
+        var sending = SendAsync(Client(host), operation, new { tenant = guest, note }, guestToken);
         await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var merging = MergeAsync(Client(host), person, guestToken, guest, NewTransfer(), since);
         for (var tries = 0; tries < 300 && await WaitingLocksAsync(db) == 0; tries++)
@@ -82,6 +84,7 @@ public sealed partial class IdentityHostTests
         gate.Released.SetResult();
         await Outbox.Unawaited[guest].WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
+        Assert.Equal(HttpStatusCode.OK, (await sending.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Status);
         Assert.Equal((1L, false), waited);
         Assert.Equal((HttpStatusCode.OK, "True"), await merging);
         Assert.Equal(new HashSet<Guid> { note }, await NotesInAsync(db, guest));
@@ -115,6 +118,22 @@ public sealed partial class IdentityHostTests
 public sealed record GuestNoteUnawaited(string Tenant, Guid Note) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>A guest's write whose handler sends, without waiting, a write that itself sends the note and waits for it.</summary>
+[Operation("identity.guest_note_sent_unawaited", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GuestNoteSentUnawaited(string Tenant, Guid Note) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class GuestNoteSentUnawaitedHandler(Dispatcher dispatcher) : IOperationHandler<GuestNoteSentUnawaited, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(GuestNoteSentUnawaited operation, OperationContext context, CancellationToken ct)
+    {
+        Outbox.Unawaited[operation.Tenant] = dispatcher.SendAsync(new GuestNoteSent(operation.Tenant, operation.Note), context.Principal, CancellationToken.None);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
 }
 
 internal sealed class GuestNoteUnawaitedHandler(Dispatcher dispatcher) : IOperationHandler<GuestNoteUnawaited, Unit>

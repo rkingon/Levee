@@ -842,10 +842,10 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Keep(IdempotencyKey key, string? result);
 
     /// <summary>
-    /// Takes this transaction's turn against <paramref name="guest"/>'s move, held until it ends: shared for the guest's writes,
+    /// Takes this transaction's turn against <paramref name="guest"/>'s move, held until it ends: shared for the guest's write,
     /// exclusive for the move, so a write either commits before the move reads the guest's work or waits for it.
     /// </summary>
-    Task HoldGuestAsync(string guest, GuestHold hold, CancellationToken ct) => Task.CompletedTask;
+    Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>
     /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:

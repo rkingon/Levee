@@ -89,4 +89,42 @@ public sealed partial class SignInTests
         Assert.Null(await WebSessions.Of(marking).MarkAsync(marking, epoch, "second-transfer-00"));
         Assert.NotNull(await WebSessions.Of(marking).MarkAsync(marking, epoch, "first-transfer-000"));
     }
+
+    [Fact]
+    public async Task A_form_claiming_the_browser_as_its_guests_sign_in_is_kept_finds_that_sign_in_and_starts_no_other_guest()
+    {
+        _provider = _ => Task.FromResult(GuestAnswer());
+        await WebAsync();
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+        var cookie = SessionCookie(started);
+        // Presented once, then a form rendered past it from a tab that lost the guest's cookie: one that may claim the browser anew.
+        using (await SendAsync("/caller", cookie))
+        {
+        }
+        _time.Advance(WebSessions.ClockSkew + TimeSpan.FromSeconds(1));
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = Browsed(cookie).Header;
+        var sessions = WebSessions.Of(http);
+        var session = await sessions.LoadAsync(http);
+        var (key, principal) = (session.Selected!.Key, session.Ticket!.Principal);
+        var asked = GuestsAsked;
+        // The form has read the guest's record twice (the browser's outstanding sign-ins, then its claim's own); on its third read,
+        // another tab's challenge keeps its sign-in with the guest's session.
+        var reads = 0;
+        _sessions!.OnRead = async read =>
+        {
+            if (read == key && Interlocked.Increment(ref reads) == 3)
+            {
+                Assert.NotNull(await sessions.KeepReferenceAsync(http, new MergeReference(principal.FindFirst("sub")!.Value, principal.FindFirst("sid")!.Value,
+                    "kept-meanwhile-0000", _time.GetUtcNow().AddHours(1))));
+            }
+        };
+
+        using var form = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+        _sessions.OnRead = null;
+
+        Assert.NotEqual(HttpStatusCode.OK, form.StatusCode);
+        Assert.Equal(asked, GuestsAsked);
+    }
 }

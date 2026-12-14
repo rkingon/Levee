@@ -843,7 +843,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-        GuestTurn? turned = null;
         try
         {
             await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, principal, services.ServiceProvider, ct));
@@ -851,8 +850,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 return unentitled;
             }
-            Error? moved;
-            (moved, turned) = await GuestTurnAsync(principal, scope, unit, observed, services.ServiceProvider, ct);
+            var (moved, turned, entered) = await GuestTurnAsync(principal, scope, unit, observed, services.ServiceProvider, ct);
+            // Disposed before the unit: its rollback releases the turn's lock only once every write in the turn has ended.
+            await using var ending = new GuestTurn.Ending(turned, entered);
             if (moved is not null)
             {
                 return moved;
@@ -1097,8 +1097,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 await committing(services.ServiceProvider, ct);
             }
-            // Closed before it commits: a write it sent that outlives it asks about the guest once it holds its own turn.
-            turned?.Close();
+            // Every write in its turn ended before it commits, releasing the turn's lock.
+            if (turned is not null)
+            {
+                await turned.CloseAsync();
+            }
             await unit.CommitAsync(ct);
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
             if (keeping is { } keeper && keep is { } keptResult && !context.ReadsBeyondItsPartition)
@@ -1115,10 +1118,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return error.Code == LeveeErrors.UndeclaredWrite
                 ? Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads.")
                 : error;
-        }
-        finally
-        {
-            turned?.Close();
         }
     }
 

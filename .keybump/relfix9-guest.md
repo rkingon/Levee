@@ -32,8 +32,7 @@ bump: patch
 - **A guest's write admitted before its move is ordered against it:** a guest's write takes a shared transaction advisory lock
   on the guest in the app's database and its standing is read again once it holds it; the move's operation takes it
   exclusively. So a write commits before the move reads the guest's work, or it's refused (`unauthenticated`), even under a
-  `Guests(...)` operation that moves the records present when it runs. A write a guest's handler sends takes a turn of its own
-  beside its sender's, which the move waits for too, however long it outlives the sender.
+  `Guests(...)` operation that moves the records present when it runs. A write a guest's handler sends goes in its sender's turn, and the sender ends only once it has, so none outlives the lock it went under.
 
 ## Docs
 - **A guest's sign-in states its guarantee** (docs/sign-in.md § Guests and the decision): exactly once, to the person who proved

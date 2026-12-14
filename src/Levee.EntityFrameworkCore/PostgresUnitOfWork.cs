@@ -227,22 +227,10 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
-    // Advisory locks: no table, no grant, and the server's own ordering, so every replica's writes and one move queue alike. Two
-    // keys: a write sent from inside a guest's write takes its own, never queuing behind a move that waits on its sender, and the
-    // move takes both, in turn, so it waits for every write however long one outlives the call that sent it.
-    public async Task HoldGuestAsync(string guest, GuestHold hold, CancellationToken ct)
-    {
-        foreach (var (key, exclusive) in hold switch
-        {
-            GuestHold.Write => [("levee.guest\n", false)],
-            GuestHold.Sent => [("levee.guest.sent\n", false)],
-            _ => new[] { ("levee.guest\n", true), ("levee.guest.sent\n", true) },
-        })
-        {
-            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
-                $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", key + guest), ct);
-        }
-    }
+    // An advisory lock: no table, no grant, and the server's own ordering, so every replica's writes queue behind one move.
+    public async Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
+            $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", "levee.guest\n" + guest), ct);
 
     public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
 

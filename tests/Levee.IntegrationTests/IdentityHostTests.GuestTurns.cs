@@ -137,6 +137,7 @@ public sealed partial class IdentityHostTests
         {
             await Task.Delay(50, Ct);
         }
+        Assert.Equal(1L, await WaitingLocksAsync(db));
         gate.Released.SetResult();
         // Its note, sent as a write of its own, never queues behind the move that waits on its sender.
         var wrote = await writing.WaitAsync(TimeSpan.FromSeconds(30), Ct);

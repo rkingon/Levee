@@ -10,30 +10,68 @@ internal interface IGuestWrites
     Task<bool> HoldsAsync(string guest, CancellationToken ct);
 }
 
-/// <summary>How a transaction holds its turn against a guest's move (<see cref="IUnitOfWork.HoldGuestAsync"/>).</summary>
-internal enum GuestHold
-{
-    /// <summary>A guest's own write: shared, the move waiting for it.</summary>
-    Write,
-
-    /// <summary>
-    /// A guest's write sent from inside a call that holds the guest's turn: shared, beside that one rather than behind a move
-    /// already waiting on it, and holding the move until it ends however long it outlives its sender.
-    /// </summary>
-    Sent,
-
-    /// <summary>The move: exclusive, after every write that holds a turn, sent ones included.</summary>
-    Move,
-}
-
-/// <summary>A call's turn against its guest's move, open while its transaction is: what a write it sends goes in.</summary>
+/// <summary>
+/// A call's turn against its guest's move, held by its transaction: a guest's write sent from inside the call goes in it, with no
+/// lock of its own, and the call ends (commits or rolls back, releasing the lock) only once every write in it has ended, so none
+/// outlives the turn it went in.
+/// </summary>
 internal sealed class GuestTurn(string guest)
 {
-    private volatile bool _open = true;
+    private readonly Lock _lock = new();
+    private int _inside;
+    private bool _closed;
+    private TaskCompletionSource? _drained;
 
     public string Guest => guest;
 
-    public bool Open => _open;
+    /// <summary>A write sent from inside the call goes in its turn: false once the call is ending, when it takes a turn of its own.</summary>
+    public bool TryEnter()
+    {
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                return false;
+            }
+            _inside++;
+            return true;
+        }
+    }
 
-    public void Close() => _open = false;
+    /// <summary>A write that went in the turn has ended.</summary>
+    public void Exit()
+    {
+        TaskCompletionSource? drained = null;
+        lock (_lock)
+        {
+            if (--_inside == 0)
+            {
+                drained = _drained;
+            }
+        }
+        drained?.TrySetResult();
+    }
+
+    /// <summary>No write goes in it from now, once every write that went in it has ended.</summary>
+    public Task CloseAsync()
+    {
+        lock (_lock)
+        {
+            _closed = true;
+            return _inside == 0 ? Task.CompletedTask : (_drained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
+    /// <summary>The call's end of the turn, before its transaction's: its own turn closed, then its place in its sender's given up.</summary>
+    public sealed class Ending(GuestTurn? own, GuestTurn? entered) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            if (own is not null)
+            {
+                await own.CloseAsync();
+            }
+            entered?.Exit();
+        }
+    }
 }
