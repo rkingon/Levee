@@ -159,6 +159,25 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_address_a_guest_0_14_left_promoting_in_place_holds_confirmed_is_refused_the_Tool()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Seeded);
+        var guest = await NewGuestAsync(app);
+        var phone = Phone();
+        // As 0.14 left it: the address confirmed on the guest, and its Host stopped before the guest was the person's.
+        await OwnerAsync(db, $"""
+            update identity."AspNetUsers" set "PhoneNumber" = '{phone}', "PhoneNumberConfirmed" = true where "Id" = '{guest}';
+            update identity.levee_guests set member = subject, proof = 'sms:{phone}', decided_at = now() where subject = '{guest}';
+            """);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, phone));
+
+        Assert.StartsWith($"The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {guest} holds confirmed", refused.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Two_spellings_of_one_mailbox_are_one_claim()
     {
         var db = await DatabaseAsync();

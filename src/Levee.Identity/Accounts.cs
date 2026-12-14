@@ -135,9 +135,6 @@ internal abstract record BrowserGuest
     /// no one signs in on this browser until it is, since a refusal then gives the guest back to this cookie.
     /// </summary>
     public sealed record Pending : BrowserGuest;
-
-    /// <summary>The live guest, if it's one.</summary>
-    public IdentityUser? LiveUser => (this as Live)?.User;
 }
 
 /// <summary>

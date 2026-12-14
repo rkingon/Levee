@@ -206,6 +206,16 @@ public static class LeveeIdentitySetup
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
                 }
+                // A guest 0.14 confirmed the address on and stopped before it was the person's: no one signs into it.
+                await using (var guest = new NpgsqlCommand(
+                    "select exists (select from identity.levee_guests where subject = $1 and (promoted_at is null or deleted_at is not null))", connection, transaction))
+                {
+                    guest.Parameters.Add(new() { Value = holder });
+                    if ((bool)(await guest.ExecuteScalarAsync(ct))!)
+                    {
+                        throw new InvalidOperationException(IdentitySetupChecks.AddressHeldByGuest.Format(holder));
+                    }
+                }
                 await transaction.CommitAsync(ct);
                 return holder;
             }
@@ -333,6 +343,10 @@ internal static class IdentitySetupChecks
     public static readonly RunTimeCheck AddressHeldAs = new("Security",
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. "
         + "Fix: seed the persona as the address that account holds, or a mailbox of its own, \"<your-persona>@example.test\".");
+
+    public static readonly RunTimeCheck AddressHeldByGuest = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {0} holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. "
+        + "Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, \"<your-persona>@example.test\".");
 
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "

@@ -23,7 +23,8 @@ bump: minor
 - **A browser's 0.14 session isn't carried: it signs in again,** through the provider (which asks nothing where its own
   sign-in still holds). Its whole cookie (`.Levee.SignIn.<app>`) is
   no one's, deleted at its first request; keep a proxy's raised header limit ([Deploying](docs/deploying.md#every-replica))
-  for a session's lifetime after the upgrade, so that request reaches the web, then it's no longer needed. Every replica
+  for at least a session's lifetime after the upgrade, so that request reaches the web (a browser left open longer, its
+  0.14 cookie still sent, recovers by clearing the site's cookies once the limit is lowered). Every replica
   of a web runs this release.
 - **A refused refresh is asked once,** where it was asked again a moment later: Levee.Identity answers a web's refresh
   token presented again for its session alike, so two replicas at once keep one session, and over another provider one

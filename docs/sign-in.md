@@ -1381,8 +1381,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
 ```
 <!-- end-snippet -->
 
-The provider's last answer is kept with the login it came with and ends with it (removed, or stripped from a guest that
-became someone else), and the app's delegate judges it each time an invitation is matched, so trust withdrawn or narrowed
+The provider's last answer is kept with the login it came with and ends with it, and the app's delegate judges it each time an invitation is matched, so trust withdrawn or narrowed
 holds at once. What the provider says is learned when the login signs in: a later answer replaces the one kept, one
 issued before the login was attached never does, and one that can't be told apart from the answer kept or from the
 attachment (a ticket's time is whole seconds) and disagrees vouches for nothing. A scheme

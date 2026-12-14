@@ -13,7 +13,8 @@ bump: patch
 - **A code 0.14 sent, or a password registration it began, starts over:** a code's flow 0.14 sealed opens as none (a code it
   sent, a password registration it began on a guest), a credential it attached to a guest signs no one in, and a guest's
   promotion it decided in place and didn't finish is never sent again or removed, logged at Error for an operator (its
-  send may have committed; a web's merge of that guest answers `guest_stranded`). What it finished stays: a guest it
+  send may have committed; a web's merge of that guest answers `guest_stranded`, and the Tool's `PersonAsync` refuses an
+  address it confirmed on that guest). What it finished stays: a guest it
   promoted in place is the person's
   ([a 0.14 session signs in again](docs/decisions/a-0-14-session-signs-in-again.md)). Every 0.14 process is stopped
   before the upgrade ([Deploying](docs/deploying.md#from-014-to-015)).

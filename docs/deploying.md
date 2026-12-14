@@ -196,8 +196,9 @@ from the moment the Tool commits. In order:
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
   still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request
   deletes it, past a proxy's default 8 KB: nginx answers it `400 Request Header Or Cookie Too Large`, and the request
-  never reaches the web to delete it. Keep the limit raised for a session's lifetime (`SessionLifetime`, 14 days) after
-  the upgrade, in nginx:
+  never reaches the web to delete it. Keep the limit raised after the upgrade for at least a session's lifetime
+  (`SessionLifetime`, 14 days); 0.14 wrote its cookie for as long as the browser runs, so one left open longer still sends
+  it, and once the limit is lowered that browser recovers by clearing the site's cookies. In nginx:
 
   ```nginx
   large_client_header_buffers 4 16k;  # a request's Cookie header

@@ -1031,6 +1031,12 @@ The drain … filters by type, and … is neither an operation in the catalog no
 The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. Fix: seed the persona as the address that account holds, or a mailbox of its own, "<your-persona>@example.test".
 ```
 
+### Address held by guest
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest … holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, "<your-persona>@example.test".
+```
+
 ### At parent write
 
 ```text wrap
