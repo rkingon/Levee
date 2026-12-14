@@ -96,6 +96,9 @@ public sealed class GenerateAdapterTests : IDisposable
         var http = Directory.GetFiles(AppContext.BaseDirectory, "*.dll")
             .Where(f => Path.GetFileName(f) is var n && (n == "Levee.Http.dll" || n.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal) || n.StartsWith("Polly", StringComparison.Ordinal)))
             .ToList();
+        // The tool references ASP.NET Core's shared framework, which then serves Microsoft.Extensions.* instead of the output.
+        var shared = Path.GetDirectoryName(typeof(Microsoft.Extensions.DependencyInjection.IHttpClientBuilder).Assembly.Location)!;
+        http.AddRange(Directory.GetFiles(shared, "Microsoft.Extensions.*.dll").Where(f => !http.Any(h => Path.GetFileName(h) == Path.GetFileName(f))));
         foreach (var project in Directory.GetFiles(_dir, "*.csproj", SearchOption.AllDirectories).Where(p => File.ReadAllText(p).Contains("<LeveeRole>Adapter</LeveeRole>", StringComparison.Ordinal)))
         {
             using var build = new Generated();
