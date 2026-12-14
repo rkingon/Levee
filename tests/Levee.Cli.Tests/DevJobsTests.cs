@@ -9,8 +9,9 @@ namespace Levee.Cli.Tests;
 
 /// <summary>
 /// The queue through the checkout's collector: Oxbow's states as a person debugging the Worker asks after them, stuck jobs
-/// found however many run, one job's attempts with nothing a handler wrote, a retry as Oxbow answers it, behind the run's
-/// token and a browser's origin and antiforgery; and dotnet levee dev jobs reading it.
+/// found however many run, one job's attempts with nothing a handler wrote, a retry as Oxbow answers it (a stuck job's, a
+/// rescue asked for the attempt read), behind the run's token and a browser's origin and antiforgery; and dotnet levee
+/// dev jobs reading it.
 /// </summary>
 public sealed class DevJobsTests : IAsyncLifetime
 {
@@ -287,14 +288,86 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_retry_oxbow_answers_running_is_refused_saying_what_takes_a_stuck_job_back()
+    public async Task A_retry_of_a_stuck_job_asks_oxbows_rescuer_for_the_attempt_seen_and_is_accepted()
     {
-        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
+        var attempted = Now.AddMinutes(-10);
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: attempted));
+
+        var response = await Send(Request(HttpMethod.Post, $"/jobs/4/retry?attemptedAt={Uri.EscapeDataString(attempted.ToString("O", System.Globalization.CultureInfo.InvariantCulture))}"));
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var job = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal("running", job["state"]!.GetValue<string>());
+        Assert.NotNull(job["rescueRequestedAt"]);
+        Assert.Equal([(4L, attempted, DevJobs.StuckAfter)], _queue.Client.Rescues);
+    }
+
+    [Fact]
+    public async Task A_retry_of_a_stuck_job_without_the_attempt_seen_asks_for_the_one_running()
+    {
+        var attempted = Now.AddMinutes(-10);
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: attempted));
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Request(HttpMethod.Post, "/jobs/4/retry"))).StatusCode);
+        Assert.Equal(attempted, _queue.Client.Rescues.Single().AttemptedAt);
+    }
+
+    [Fact]
+    public async Task A_retry_of_a_job_heard_from_lately_requests_no_rescue_and_says_it_isnt_stuck()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddSeconds(-30)));
 
         var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry"));
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("RescueStuckJobsAfter", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("isn't stuck and no rescue was requested", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(_queue.Client.Rows.Single().RescueRequestedAt);
+    }
+
+    [Fact]
+    public async Task A_retry_asked_for_an_attempt_thats_no_longer_running_requests_no_rescue_and_says_a_new_one_started()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10), attempt: 2));
+        var earlier = Uri.EscapeDataString(Now.AddMinutes(-30).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+
+        var response = await Send(Request(HttpMethod.Post, $"/jobs/4/retry?attemptedAt={earlier}"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("started a new attempt", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(_queue.Client.Rows.Single().RescueRequestedAt);
+    }
+
+    [Fact]
+    public async Task A_stuck_job_gone_before_its_rescue_is_asked_for_is_not_found()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
+        _queue.Client.Rescued = _ => null;
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Post, "/jobs/4/retry"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_rescue_answered_with_the_job_moved_on_shows_it_as_oxbow_left_it()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
+        _queue.Client.Rescued = _ => Row(4, JobState.Completed);
+
+        var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("completed", JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task An_attempt_asked_after_that_isnt_a_time_is_refused_saying_what_it_takes()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
+
+        var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry?attemptedAt=yesterday"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("as GET /jobs/{id} serves it", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Empty(_queue.Client.Rescues);
     }
 
     [Fact]
@@ -303,6 +376,7 @@ public sealed class DevJobsTests : IAsyncLifetime
         _queue.Client.Rows.Add(Row(5, JobState.Retryable));
 
         _queue.Client.Retried = _ => Row(5, JobState.Running);
+        _queue.Client.Rescued = _ => Row(5, JobState.Running);
         Assert.Equal(HttpStatusCode.Conflict, (await Send(Request(HttpMethod.Post, "/jobs/5/retry"))).StatusCode);
         _queue.Client.Retried = _ => null;
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Post, "/jobs/5/retry"))).StatusCode);
@@ -543,14 +617,44 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Dev_jobs_retry_of_a_running_job_says_why_not()
+    public async Task Dev_jobs_retry_of_a_running_job_heard_from_lately_says_why_not()
     {
         _queue.Client.Rows.Add(Row(4, JobState.Running));
 
         var (code, _, error) = await Cli("retry", "4");
 
         Assert.Equal(1, code);
-        Assert.Contains("Oxbow's retry leaves a running job alone", error, StringComparison.Ordinal);
+        Assert.Contains("isn't stuck and no rescue was requested", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dev_jobs_retry_of_a_stuck_job_asks_for_a_rescue_of_the_attempt_it_read_and_says_who_applies_it()
+    {
+        var attempted = Now.AddMinutes(-10);
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: attempted));
+
+        var (code, output, _) = await Cli("retry", "4");
+
+        Assert.Equal(0, code);
+        Assert.StartsWith("Job 4 (CreateNote) is stuck on attempt 1 of 3: rescue requested; the app's leader applies it within ~30 s, once the app's Host runs and leads the queue",
+            output, StringComparison.Ordinal);
+        Assert.Equal(attempted, _queue.Client.Rescues.Single().AttemptedAt);
+
+        (code, output, _) = await Cli("4");
+
+        Assert.Equal(0, code);
+        Assert.Contains("  rescue requested; the app's leader applies it", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet levee dev jobs retry 4", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dev_jobs_with_a_stuck_jobs_id_says_a_retry_asks_the_rescuer()
+    {
+        _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
+
+        var (_, output, _) = await Cli("4");
+
+        Assert.Contains("dotnet levee dev jobs retry 4 asks Oxbow's rescuer to take it back.", output, StringComparison.Ordinal);
     }
 
     private static string Inspected(DevDatabase.Names names, bool running = true) => $$"""
@@ -594,6 +698,11 @@ public sealed class DevJobsTests : IAsyncLifetime
 
         public Func<long, JobRow?>? Retried { get; set; }
 
+        public List<(long Id, DateTimeOffset AttemptedAt, TimeSpan QuietFor)> Rescues { get; } = [];
+
+        /// <summary>What Oxbow answers a rescue with, given the job its retry left; by default, as Oxbow records one over <see cref="Rows"/>.</summary>
+        public Func<JobRow?, JobRow?>? Rescued { get; set; }
+
         public Exception? Failing { get; set; }
 
         public Task<JobListResult> ListAsync(JobListQuery query, CancellationToken cancellationToken = default)
@@ -629,6 +738,24 @@ public sealed class DevJobsTests : IAsyncLifetime
             Retries++;
             return Task.FromResult<JobRow?>(row.State == JobState.Running ? row : Row(row.Id, JobState.Available, row.Kind, row.Args.GetRawText(), row.Metadata.GetRawText(),
                 errors: row.Errors, attempt: row.Attempt));
+        }
+
+        public Task<JobRow?> RequestRescueAsync(long id, DateTimeOffset attemptedAt, TimeSpan quietFor, CancellationToken cancellationToken = default)
+        {
+            Rescues.Add((id, attemptedAt, quietFor));
+            var at = Rows.FindIndex(r => r.Id == id);
+            var row = at < 0 ? null : Rows[at];
+            if (Rescued is { } rescued)
+            {
+                return Task.FromResult(rescued(row));
+            }
+            if (row is not { State: JobState.Running } || row.AttemptedAt != attemptedAt || DevJobs.LastSeen(row) is not { } seen || DateTimeOffset.UtcNow - seen < quietFor)
+            {
+                return Task.FromResult(row);
+            }
+            var request = $$$"""{"oxbow:rescue_requested":{"attempted_at":"{{{attemptedAt:O}}}","quiet_since":"{{{seen:O}}}","at":"{{{DateTimeOffset.UtcNow:O}}}"}}""";
+            Rows[at] = Row(row.Id, row.State, row.Kind, row.Args.GetRawText(), request, row.AttemptedAt, row.Errors, row.Attempt);
+            return Task.FromResult<JobRow?>(Rows[at]);
         }
 
         public Task<InsertResult> InsertAsync<TArgs>(TArgs args, InsertOptions? options = null, CancellationToken cancellationToken = default)

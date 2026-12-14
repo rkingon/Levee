@@ -14,11 +14,12 @@ namespace Levee.Cli;
 /// <param name="Operation">The operation an unsealed job of Levee's runs; null for a sealed one, whose input is encrypted.</param>
 /// <param name="Process">The process an unsealed process job of Levee's runs, by its type's full name.</param>
 /// <param name="Stuck">Running and quiet (no attempt started, no heartbeat) past <see cref="DevJobs.StuckAfter"/>: a suspect, not proof its run is gone.</param>
+/// <param name="RescueRequestedAt">When a rescue of its running attempt was asked for, while the request stands: Oxbow's leader applies it on its next pass.</param>
 /// <param name="LinkedCallId">The call that enqueued it, which several jobs can share; each attempt is a call of its own, linked to it.</param>
 /// <param name="Attempts">Each failed attempt, oldest first: only on one job's answer.</param>
 internal sealed record DevJob(int V, long Id, string Kind, string? Operation, string? Process, string Queue, DevJobState State, bool Stuck,
     int Attempt, int MaxAttempts, DateTimeOffset CreatedAt, DateTimeOffset ScheduledAt, DateTimeOffset? AttemptedAt, DateTimeOffset? LastSeenAt,
-    DateTimeOffset? FinalizedAt, string? LinkedCallId, IReadOnlyList<DevJobAttempt>? Attempts = null);
+    DateTimeOffset? RescueRequestedAt, DateTimeOffset? FinalizedAt, string? LinkedCallId, IReadOnlyList<DevJobAttempt>? Attempts = null);
 
 /// <param name="Exception">The type of what it threw, never its message.</param>
 /// <param name="Code">One of Levee's own codes, where Levee ended it with one; an app's code is its call's, in its trace.</param>
@@ -94,7 +95,7 @@ internal static partial class DevJobs
     public static DevJob Shown(JobRow row, DateTimeOffset now, bool attempts = false) =>
         new(DevShapes.Version, row.Id, row.Kind, Named(row, "levee_operation", "operation", OperationName()), Named(row, "levee_process", "process", ProcessName()),
             row.Queue, Of(row.State), Stuck(row, now), row.Attempt, row.MaxAttempts, row.CreatedAt, row.ScheduledAt, row.AttemptedAt, LastSeen(row),
-            row.FinalizedAt, LinkedCall(row.Metadata),
+            row.RescueRequestedAt, row.FinalizedAt, LinkedCall(row.Metadata),
             attempts ? [.. row.Errors.OrderBy(e => e.Attempt).ThenBy(e => e.At).Select(Attempt)] : null);
 
     private static DevJobAttempt Attempt(AttemptError error)
@@ -190,10 +191,15 @@ internal static partial class DevJobs
             (int)StuckAfter.TotalSeconds, truncated);
     }
 
-    public static string RunningRefusal(long id) =>
-        $"Job {id.ToString(CultureInfo.InvariantCulture)} is running, and Oxbow's retry leaves a running job alone. Once it's been quiet past RescueStuckJobsAfter (an hour by default) "
-        + "it's eligible for the rescuer, which a leader runs, subject to the job's timeout and any attempt holding it: retried, cancelled or discarded as its attempts "
-        + "and cancel mark decide. A Worker stopped while a run honors its token hands that run back as it stops.";
+    /// <summary>Why a running job's rescue wasn't requested: the attempt the caller saw is no longer the one running, or it was heard from lately.</summary>
+    public static string RunningRefusal(long id, DateTimeOffset? seen, JobRow row)
+    {
+        var job = id.ToString(CultureInfo.InvariantCulture);
+        return row.AttemptedAt != seen
+            ? $"Job {job} started a new attempt since the one asked after, so no rescue was requested for it. Fix: dotnet levee dev jobs {job} reads it again; retry it once it's stuck."
+            : $"Job {job} is running and was heard from (its attempt starting or a heartbeat) within {StuckAfter.TotalMinutes.ToString(CultureInfo.InvariantCulture)} minutes, "
+              + "so it isn't stuck and no rescue was requested. Fix: retry it once dotnet levee dev jobs --stuck lists it; a Worker stopped while a run honors its token hands that run back as it stops.";
+    }
 }
 
 /// <summary>Why the collector can't answer from the queue: its status and what to do.</summary>
@@ -372,8 +378,9 @@ internal static class DevJobsRoutes
         routes.MapGet("/jobs/{id:long}", (long id, CancellationToken ct) => AnswerAsync(collector, async client =>
             await client.GetAsync(id, ct) is { } row ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served) : Missing(id), ct));
         // Not bearer-only: the UI retries from a browser, held to the collector's origin and its session's antiforgery header.
-        routes.MapPost("/jobs/{id:long}/retry", (long id, CancellationToken ct) => AnswerAsync(collector, async client =>
+        routes.MapPost("/jobs/{id:long}/retry", (long id, string? attemptedAt, CancellationToken ct) => AnswerAsync(collector, async client =>
         {
+            var asked = Seen(attemptedAt);
             JobRow? row;
             try
             {
@@ -384,9 +391,18 @@ internal static class DevJobsRoutes
                 return Refused(StatusCodes.Status409Conflict,
                     $"Job {id.ToString(CultureInfo.InvariantCulture)} wasn't retried: a live job holds the unique key it would take back. Fix: let that one finish, or cancel it, first.");
             }
-            // What Oxbow answered decides it: the job can have started, or gone, since it was last read.
+            // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt the caller saw.
+            DateTimeOffset? seen = null;
+            if (row is { State: JobState.Running, AttemptedAt: { } running })
+            {
+                seen = asked ?? running;
+                row = await client.RequestRescueAsync(id, seen.Value, DevJobs.StuckAfter, ct);
+            }
+            // What Oxbow answered decides it: the job can have started, moved on, or gone since it was last read.
             return row is null ? Missing(id)
-                : row.State == JobState.Running ? Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id))
+                : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == seen
+                    ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
+                : row.State == JobState.Running ? Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, seen, row))
                 : Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served);
         }, ct));
     }
@@ -408,6 +424,13 @@ internal static class DevJobsRoutes
                 $"The checkout's queue isn't reached as the jobs role ({e.GetType().Name}{(e is PostgresException p ? $" {p.SqlState}" : "")}). Fix: dotnet levee dev starts its Postgres; run it again if it stopped.");
         }
     }
+
+    /// <summary><c>?attemptedAt=</c>, the running attempt a rescue is asked for, as a job's <c>attemptedAt</c> is served.</summary>
+    private static DateTimeOffset? Seen(string? attemptedAt) =>
+        attemptedAt is null ? null
+        : DateTimeOffset.TryParse(attemptedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at
+        : throw new DevQueueRefused(StatusCodes.Status400BadRequest,
+            $"?attemptedAt={attemptedAt} isn't a time. Fix: the job's attemptedAt as GET /jobs/{{id}} serves it, URL-encoded and to the microsecond.");
 
     private static IResult Missing(long id) => Refused(StatusCodes.Status404NotFound, $"There's no job {id.ToString(CultureInfo.InvariantCulture)} in the checkout's queue.");
 
