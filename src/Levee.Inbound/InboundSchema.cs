@@ -10,7 +10,7 @@ namespace Levee.Inbound;
 internal sealed class InboundSchema : ModuleSchema
 {
     /// <summary>The module's name, as its package declares it.</summary>
-    public const string Name = "inbound";
+    public const string Name = InboundComposedAtStart.InboundModuleName;
 
     /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
     public const int Version = 1;

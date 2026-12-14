@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-[assembly: Levee.LeveeModuleHost("inbound")]
+[assembly: Levee.LeveeModuleHost(Levee.InboundComposedAtStart.InboundModuleName)]
 
 namespace Levee.AspNetCore;
 
