@@ -22,9 +22,9 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         string connection, string subject, string payload, string queue, int maxAttempts, CancellationToken ct)
     {
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}})::text as \"Value\"",
+            $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, {{14}})::text as \"Value\"",
             jobs, id, source, binding.Namespace, keyKind, key, connection, subject, Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), payload, queue,
-            maxAttempts)).SingleAsync(ct);
+            maxAttempts, Text(binding.Holder))).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("id").GetGuid(), row.GetProperty("duplicate").GetBoolean(), row.TryGetProperty("reopened", out var reopened) && reopened.GetBoolean());
@@ -116,10 +116,10 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         var page = JsonSerializer.Serialize(events.Select(e => new { id = e.Id, kind = e.KeyKind, key = e.Key, payload = e.Payload }));
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}::interval, {{8}}::jsonb, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, "
-            + "{14}, {15})::text as \"Value\"",
+            + "{14}, {15}, {16})::text as \"Value\"",
             jobs, source, binding.Namespace, child, claim.Token, Text(claim.Cursor), Text(next),
             wait is { } after ? after : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Interval }, page, connection, subject,
-            Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
+            Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), queue, maxAttempts, Text(binding.Holder))).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32(),
@@ -156,9 +156,9 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         string? next, Guid id, string key, string payload, string connection, string subject, string queue, int maxAttempts, CancellationToken ct)
     {
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_socket_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, {{14}}, {{15}})::text as \"Value\"",
+            $"select {Schema}.levee_inbound_socket_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, {{14}}, {{15}}, {{16}})::text as \"Value\"",
             jobs, source, binding.Namespace, claim, Text(from), Text(next), id, key, payload, connection, subject, Text(binding.Scope), Text(binding.Parent),
-            Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
+            Text(binding.Partition), queue, maxAttempts, Text(binding.Holder))).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return row.GetProperty("held").GetBoolean()
@@ -229,7 +229,7 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         return new InboundReceipt(row.GetProperty("id").GetGuid(), Text("source")!, Text("namespace")!, Text("key_kind")!, Text("event_key")!,
             Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("bound_partition"), Text("payload"), Text("state")!,
             row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset(),
-            Text("via") ?? "webhook") { HandedTo = Text(InboundSchema.InboundHandedColumn) };
+            Text("via") ?? "webhook") { HandedTo = Text(InboundSchema.InboundHandedColumn), Holder = Text(InboundSchema.InboundHolderColumn) };
     }
 }
 
@@ -243,7 +243,7 @@ internal static class InboxChecksAtStart
     /// <summary>
     /// What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted. A
     /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's, 0.11.0's fan-out and 0.12.0's cursor
-    /// per child, a held socket 0.11.0's.
+    /// per child, a held socket 0.11.0's; every one 0.17.0's holder, which its accepts write.
     /// </summary>
     public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, bool polled, bool held, CancellationToken ct)
     {
@@ -252,10 +252,13 @@ internal static class InboxChecksAtStart
             return null;
         }
         var schema = db.LeveeSchemaName();
-        var functions = InboundSchema.InboundFunctions(schema);
-        string[] polls = polled ? InboundSchema.InboundPollFunctions(schema) : [];
+        // Each version's own, apart: 0.17.0's holder accepts are looked for after all of what came before them.
+        var holders = InboundSchema.InboundHolderFunctions(schema);
+        var functions = InboundSchema.InboundFunctions(schema).Except(holders).ToArray();
+        string[] polls = polled ? [.. InboundSchema.InboundPollFunctions(schema).Except(holders)] : [];
         string[] fanOut = polled ? InboundSchema.InboundPollLegacy(schema)[..1] : [];
-        string[] sockets = held ? InboundSchema.InboundSocketFunctions(schema) : [];
+        string[] sockets = held ? [.. InboundSchema.InboundSocketFunctions(schema).Except(holders)] : [];
+        string[] holding = [holders[0], .. polled ? new[] { holders[1] } : [], .. held ? new[] { holders[2] } : []];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{schema}}.{{InboundSchema.InboundTable}}') is null then 'missing'
@@ -291,16 +294,24 @@ internal static class InboxChecksAtStart
                 or ({{(held ? "true" : "false")}} and not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
                   and c.conname = '{{InboundSchema.InboundViaCheck}}'))
                 then 'unheld'
-              when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
+              -- Last, so an inbox from before is named for the oldest of what it lacks.
+              when not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and a.attname = '{{InboundSchema.InboundHolderColumn}}' and not a.attisdropped)
+                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and c.conname = '{{InboundSchema.InboundHolderCheck}}' and c.convalidated and pg_get_constraintdef(c.oid) = '{{InboundSchema.InboundHolderCheckDefinition}}')
+                or exists (select 1 from unnest({4}::text[]) f where to_regprocedure(f) is null)
+                then 'unholding'
+              when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[] || {4}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
-            """, new object[] { functions, polls, sockets, fanOut })).SingleAsync(ct);
+            """, new object[] { functions, polls, sockets, fanOut, holding })).SingleAsync(ct);
         var named = string.Join(", ", sources);
         return found switch
         {
             "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {InboundSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
             "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes, and hands a platform's delivery to one partition"),
+            "unholding" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.17.0, which binds a delivery to the holder its root's row is held by"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "stranding" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer"),
             "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),

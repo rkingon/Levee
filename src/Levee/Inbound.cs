@@ -163,8 +163,22 @@ public sealed record InboundBinding
             : new(@namespace, null, null, partition);
     }
 
+    /// <summary>
+    /// The holder its scope's writes run as (<see cref="IHeldPrincipal"/>): its root's row's, where its table is held by holder; null
+    /// otherwise. Levee's alone: only a root's row names one.
+    /// </summary>
+    internal string? Holder { get; init; }
+
+    /// <summary>What follows a held connection's row and key in its namespace, before its holder; an unheld one's has none.</summary>
+    internal const string HolderMark = "holder:";
+
+    /// <summary>Whether a kept namespace is a held connection's: what follows its row's key is its holder.</summary>
+    internal static bool Held(string @namespace) => @namespace.IndexOf('@', StringComparison.Ordinal) is var at and >= 0
+        && @namespace.AsSpan(at + 1).StartsWith(HolderMark, StringComparison.Ordinal);
+
     /// <summary>A binding as the inbox kept it.</summary>
-    internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition) => new(@namespace, scope, parent, partition);
+    internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition, string? holder = null) =>
+        new(@namespace, scope, parent, partition) { Holder = holder };
 }
 
 /// <summary>
@@ -415,14 +429,15 @@ public enum InboundSignatureText
     Shape = "A [Credential] record ([property: Secret] string Secret) as Sealed<TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect.",
     Index = "`o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection",
     Doc = "docs/inbound.md#From a connection")]
-public sealed record ConnectionInScope : Principal, IScopedPrincipal
+public sealed record ConnectionInScope : Principal, IScopedPrincipal, IHeldPrincipal
 {
-    internal ConnectionInScope(string source, string row, Guid connection, string scope)
+    internal ConnectionInScope(string source, string row, Guid connection, string scope, string? holder = null)
         : base(ConnectionSubject.Of(source, row, connection))
     {
         Source = source;
         Connection = connection;
         Scope = scope;
+        Holder = holder ?? "";
     }
 
     /// <summary>The inbound source the delivery came to, as it's registered.</summary>
@@ -432,6 +447,15 @@ public sealed record ConnectionInScope : Principal, IScopedPrincipal
     public Guid Connection { get; }
 
     public string Scope { get; }
+
+    /// <summary>
+    /// The holder the root's row is held by (<c>EnableScopeHolderIsolation</c>), its deliveries run as inside <see cref="Scope"/>;
+    /// blank for a row held by none.
+    /// </summary>
+    // Out of the read cache's serialized caller: its key holds the holder already, by the scope and the delivery's binding, so an
+    // unheld connection's key is what it was before holders.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Holder { get; }
 
     /// <summary>No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.</summary>
     public override SubjectKind Kind => SubjectKind.System;
@@ -630,12 +654,21 @@ internal sealed record PolledChild(Guid Root, string Name, DateTimeOffset? Age);
 internal interface IInboundRoots
 {
     /// <summary>
-    /// The connection the root keyed <paramref name="key"/> is; null when there's none (no row, one <c>where</c> leaves out,
-    /// or, as a webhook's, no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>;
-    /// they're required only when <paramref name="keyed"/>. When <paramref name="locking"/>, the row is held for share until
-    /// the transaction ends, before anything of it is read, so it can't change under what's decided from it.
+    /// Whether the root's table is held by holder (<c>EnableScopeHolderIsolation</c>), as proven: its rows are then found only in a
+    /// unit reaching every holder, and its keys opened only in one holding the row's own holder. Proven in this transaction when
+    /// <paramref name="fresh"/>, never taken from what this process proved before: a listing that sweeps what it doesn't list never
+    /// takes a table held since for one that isn't.
     /// </summary>
-    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct);
+    Task<bool> HeldAsync(string source, InboundRoot root, bool fresh, CancellationToken ct);
+
+    /// <summary>
+    /// The connection the root keyed <paramref name="key"/> is; null when there's none (no row, one <c>where</c> leaves out,
+    /// or, as a webhook's, no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>,
+    /// and only where the unit may open its row's (<c>HeldOpen</c>); they're required only when <paramref name="keyed"/>. When <paramref name="locking"/>, the row is held for share until
+    /// the transaction ends, before anything of it is read, so it can't change under what's decided from it. Bound otherwise than
+    /// <paramref name="expected"/>, when given (what it was found as, reaching every holder), it's no connection, and nothing of it is opened.
+    /// </summary>
+    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct, InboundBinding? expected = null);
 
     /// <summary>Every connection of the root <c>where</c> takes, key set or not: what a poll's fan-out reaches.</summary>
     Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct);

@@ -15,7 +15,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A vendor's deliveries as a module of Levee's own: its schema installed by the owner's module step and granted by the grants
-/// alone, its jobs read from the sources however late they're registered, its start checks its own, a held root refused as such.
+/// alone, its jobs read from the sources however late they're registered, its start checks its own, a held root refused over a partition alone.
 /// </summary>
 public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -192,39 +192,46 @@ public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture
 
         await ExecuteAsync(owner, PostgresFixture.Modules);
 
-        Assert.Equal(1, await ScalarAsync(owner, "select version from levee_module where name = 'inbound'"));
+        Assert.Equal(InboundSchema.Version, await ScalarAsync(owner, "select version from levee_module where name = 'inbound'"));
         Assert.Equal(true, await ScalarAsync(owner, "select to_regclass('public.levee_inbound') is not null and to_regclass('public.levee_inbound_socket') is not null"));
     }
 
     /// <summary>
-    /// A root whose table is held by holder isn't bound yet, and says so; one whose policies are only like Levee's is still no
-    /// isolation, said as it was.
+    /// A root whose table is held by holder over its scope's isolation starts, bound to each row's holder; one held over a
+    /// partition's is refused, its holder could write in none of the partition's subscopes; one whose policies are only like
+    /// Levee's is still no isolation, said as it was.
     /// </summary>
     [Fact]
-    public async Task A_root_held_by_holder_is_refused_as_held_and_one_with_a_policy_of_its_own_as_unisolated()
+    public async Task A_root_held_by_holder_starts_over_a_scope_and_is_refused_over_a_partition_and_one_with_a_policy_of_its_own_as_unisolated()
     {
         await postgres.ExecuteAsync("""
             create table if not exists held_crews (id uuid primary key, tenant text not null, agent text);
             create table if not exists held_hands (id uuid primary key, crew_id uuid not null, tenant text not null);
+            create table if not exists partitioned_crews (id uuid primary key, tenant text not null, agent text);
+            create table if not exists partitioned_hands (id uuid primary key, crew_id uuid not null, tenant text not null);
             create table if not exists loose_crews (id uuid primary key, tenant text not null);
             create table if not exists loose_hands (id uuid primary key, crew_id uuid not null, tenant text not null);
             """);
         await postgres.ExecuteAsync($"""
             {LeveeSchema.Isolation("held_crews", "tenant")}
             {LeveeSchema.HolderIsolation("held_crews", "agent")}
+            {LeveeSchema.PartitionIsolation("partitioned_crews", "tenant")}
+            {LeveeSchema.HolderIsolation("partitioned_crews", "agent")}
             alter table loose_crews enable row level security;
             alter table loose_crews force row level security;
             drop policy if exists mine on loose_crews;
             create policy mine on loose_crews using (tenant = current_setting('levee.scope', true));
-            grant select, insert, update, delete on held_crews, held_hands, loose_crews, loose_hands to app;
+            grant select, insert, update, delete on held_crews, held_hands, partitioned_crews, partitioned_hands, loose_crews, loose_hands to app;
             """);
 
         var held = await ProblemsAsync<HeldCrewsDb>();
+        var partitioned = await ProblemsAsync<PartitionedCrewsDb>();
         var loose = await ProblemsAsync<LooseCrewsDb>();
 
-        Assert.Contains(held, p => p.StartsWith("The inbound source crews connects from Crew, whose table", StringComparison.Ordinal)
-            && p.Contains("held_crews", StringComparison.Ordinal) && p.Contains("is held by holder in agent", StringComparison.Ordinal));
-        Assert.DoesNotContain(held, p => p.Contains("isn't isolated as Levee's own policies", StringComparison.Ordinal));
+        Assert.DoesNotContain(held, p => p.Contains("The inbound source crews", StringComparison.Ordinal));
+        Assert.Contains(partitioned, p => p.StartsWith("The inbound source crews connects from Crew, whose table", StringComparison.Ordinal)
+            && p.Contains("partitioned_crews", StringComparison.Ordinal) && p.Contains("is isolated by partition and held by holder in agent", StringComparison.Ordinal));
+        Assert.DoesNotContain(partitioned, p => p.Contains("isn't isolated as Levee's own policies", StringComparison.Ordinal));
         Assert.Contains(loose, p => p.StartsWith("The inbound source crews connects from Crew, but its table", StringComparison.Ordinal)
             && p.Contains("loose_crews", StringComparison.Ordinal) && p.Contains("isn't isolated", StringComparison.Ordinal));
         Assert.DoesNotContain(loose, p => p.Contains("held by holder", StringComparison.Ordinal));
@@ -280,8 +287,11 @@ public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture
     }
 }
 
-/// <summary>Its crews held by holder, inside their scope's isolation: no delivery is bound to one yet.</summary>
+/// <summary>Its crews held by holder, inside their scope's isolation: each delivery bound to its row's holder.</summary>
 internal sealed class HeldCrewsDb(DbContextOptions<HeldCrewsDb> options) : CrewsDb(options, "held_crews", "held_hands");
+
+/// <summary>Its crews held by holder inside their partition's isolation: no holder writes in a partition's subscopes.</summary>
+internal sealed class PartitionedCrewsDb(DbContextOptions<PartitionedCrewsDb> options) : CrewsDb(options, "partitioned_crews", "partitioned_hands");
 
 /// <summary>Its crews under a policy of the table's own, only like Levee's.</summary>
 internal sealed class LooseCrewsDb(DbContextOptions<LooseCrewsDb> options) : CrewsDb(options, "loose_crews", "loose_hands");

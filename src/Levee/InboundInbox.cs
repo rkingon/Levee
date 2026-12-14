@@ -46,8 +46,9 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
     /// <summary>
     /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the row of <paramref name="root"/>
     /// Levee reads, in a read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when
-    /// <paramref name="accepting"/>, and required only when <paramref name="keyed"/> (a webhook's). Null when there's none; a
-    /// throw when it can't be read now.
+    /// <paramref name="accepting"/>, and required only when <paramref name="keyed"/> (a webhook's). A root held by holder is read in
+    /// two: found reaching every holder, its keys never opened there, then read again and opened holding only its row's holder,
+    /// bound as it was found or no connection. Null when there's none; a throw when it can't be read now.
     /// </summary>
     public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, InboundRoot? root, bool accepting, bool keyed,
         CancellationToken ct)
@@ -61,8 +62,23 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         {
             return null;
         }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
-            await Roots(unit, root).ReadAsync(Name, root, key, accepting, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null, ct);
+        var (held, read) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
+            await Roots(unit, root).HeldAsync(Name, root, fresh: false, token)
+                ? (true, null)
+                : (false, await Roots(unit, root).ReadAsync(Name, root, key, accepting, keyed, locking: false, token)), ct);
+        if (held)
+        {
+            read = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = true }, Reader, "a vendor's connection", (unit, token) =>
+                Roots(unit, root).ReadAsync(Name, root, key, accepting: false, keyed, locking: false, token), ct);
+            if (accepting && read is { Binding: var found })
+            {
+                var opening = found.Holder is { } holder ? new WorkScope(found.Scope!, ReadOnly: true) { Holder = holder } : new WorkScope(null, ReadOnly: true);
+                // Moved, reassigned or given a holder since it was found: not the connection that was, and nothing of it opened.
+                read = await dispatcher.InUnitAsync(opening, Reader, "a vendor's connection", (unit, token) =>
+                    Roots(unit, root).ReadAsync(Name, root, key, accepting: true, keyed, locking: false, token, expected: found), ct);
+            }
+        }
+        return read is null ? null : read with { Root = root, Key = key };
     }
 
     /// <summary>
@@ -81,7 +97,8 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         {
             return (null, false);
         }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
+        // A held connection's row is found only reaching every holder; an unheld one's as it always was.
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = InboundBinding.Held(kept) }, Reader, "a vendor's connection", async (unit, token) =>
         {
             foreach (var root in Options.Roots)
             {
@@ -379,6 +396,11 @@ internal static class InboundChecks
         "The inbound source {0}'s connection is bound to the platform, but its caller, a {1}, isn't the system: a vendor account the platform holds acts for no tenant or member. "
         + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"<vendor account>\")), where the app composes.");
 
+    public static readonly RunTimeCheck HolderUnbound = new(Area,
+        "The inbound source {0}'s connection makes its caller a {1} holding {2}, and binds its deliveries to {3}: a delivery runs as the holder its root's row is held by, "
+        + "and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by "
+        + "migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.");
+
     public static readonly RunTimeCheck HandedFromTenant = new(Area,
         "A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to {0}: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. "
         + "Fix: send its operations where its binding holds them, each naming its scope in its input; hand a delivery off only from a connection bound to the platform.");
@@ -417,16 +439,18 @@ internal static class InboundChecks
 
 /// <summary>
 /// A delivery's binding as a job or a process it enqueued or started keeps it, so the run is held where the delivery was:
-/// never handed, since a delivery handed to a partition enqueues nothing.
+/// never handed, since a delivery handed to a partition enqueues nothing. Its holder is left out where there's none, so an unheld
+/// delivery's job args, and their unique key, are as they were.
 /// </summary>
-internal sealed record DeliveryBound(string Namespace, string? Scope, string? Parent, string? Partition, string? HandedTo)
+internal sealed record DeliveryBound(string Namespace, string? Scope, string? Parent, string? Partition, string? HandedTo,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Holder = null)
 {
     public static DeliveryBound? Of(Principal principal) => Dispatcher.DeliveryBinding(principal) is { } binding
-        ? new(binding.Namespace, binding.Scope, binding.Parent, binding.Partition, binding.HandedTo)
+        ? new(binding.Namespace, binding.Scope, binding.Parent, binding.Partition, binding.HandedTo, binding.Holder)
         : null;
 
     public void Hold(Principal principal) =>
-        Dispatcher.BindToDelivery(principal, InboundBinding.Kept(Namespace, Scope, Parent, Partition) with { HandedTo = HandedTo });
+        Dispatcher.BindToDelivery(principal, InboundBinding.Kept(Namespace, Scope, Parent, Partition, Holder) with { HandedTo = HandedTo });
 }
 
 public sealed partial class Dispatcher
@@ -483,6 +507,7 @@ public sealed partial class Dispatcher
                 : (scope.Platform || scope.Unscoped) && (descriptor.ReadOnly || binding.HandedTo is null)
             : binding.Scope is { } key
                 ? scope.Key == key && !scope.Unscoped && scope.Parent is null
+                  && (binding.Holder is null || (scope.Holder == binding.Holder && !scope.EveryHolder))
                 : binding.Partition is { } partition
                 ? scope.Partition == partition && !scope.Unscoped && scope.Parent is null
                 : principal is IParentScopedPrincipal held && held.ParentKey == binding.Parent
@@ -490,7 +515,8 @@ public sealed partial class Dispatcher
         return fits
             ? scoped
             : Error.Forbidden(LeveeErrors.ScopeViolation,
-                $"{descriptor.Name} would run {(scope.Key is { } where ? $"in {where}" : scope.Parent is { } parent ? $"at {parent}'s level" : scope.Unscoped ? "in no one's scope" : "across every scope")}, "
+                $"{descriptor.Name} would run {(scope.Key is { } where ? $"in {where}" : scope.Parent is { } parent ? $"at {parent}'s level" : scope.Unscoped ? "in no one's scope" : "across every scope")}"
+                + $"{(scope.Holder is { } holder ? $" holding {holder}" : scope.EveryHolder ? " reaching every holder" : "")}, "
                 + (binding.HandedTo is not null ? "outside the partition its vendor's delivery was handed to." : "outside where its vendor's delivery was accepted."));
     }
 }

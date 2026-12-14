@@ -37,7 +37,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     internal async Task<PollListing> ListAsync(InboundSource source, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's connections", async (unit, token) =>
+        return await Listing(dispatcher, source, Inbox, "a vendor's connections", async (unit, token) =>
         {
             var targets = new List<PollTarget>();
             foreach (var polled in source.Options.Roots)
@@ -106,7 +106,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         InboundAcceptor.Fits(source, polled.Caller, polled.Binding);
         if (child is not null)
         {
-            var found = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's connection", (unit, token) =>
+            var found = await dispatcher.InUnitAsync(Reaching(polled.Binding, readOnly: true), Inbox, "a vendor's connection", (unit, token) =>
                 Roots(unit, source, polledRoot).ChildAsync(source.Name, polledRoot, connection, polled.Binding, child, locking: false, token), ct);
             if (found is null || Wait(source, found, time.GetUtcNow()) is null)
             {
@@ -170,7 +170,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                 var (kind, key) = InboxEntry.Key(e.EventId, e.Body, byBody: false);
                 return (Guid.CreateVersion7(), kind, key, InboxEntry.Payload(seal, e.Body));
             }).ToList();
-            (kept, accepted, duplicates, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
+            (kept, accepted, duplicates, reopened) = await dispatcher.InUnitAsync(Reaching(polled.Binding), Inbox, "a vendor's poll", async (unit, token) =>
             {
                 if (await HeldAsync(unit, source, polled, child, token) is not (true, var wait))
                 {
@@ -251,7 +251,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// that changed since is the fan-out's to sweep.
     /// </summary>
     private Task<bool> BackOffAsync(InboundSource source, Connected polled, string? child, PollClaim claim, CancellationToken ct) =>
-        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
+        dispatcher.InUnitAsync(Reaching(polled.Binding), Inbox, "a vendor's poll", async (unit, token) =>
         {
             if (await HeldAsync(unit, source, polled, child, token) is not (true, var wait))
             {
@@ -284,6 +284,31 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             ? (true, source.Options.Poll!.Cadence.Aged ? due : null)
             : (false, null);
     }
+
+    /// <summary>
+    /// <paramref name="list"/> in a read-only unit of Levee's own, as the platform: in the one that proved the source's roots afresh
+    /// when none is held by holder, otherwise in one reaching every holder, so a warm Host never lists a held table as unheld and
+    /// sweeps what it didn't see.
+    /// </summary>
+    internal static async Task<T> Listing<T>(Dispatcher dispatcher, InboundSource source, Principal platform, string what,
+        Func<IServiceProvider, CancellationToken, Task<T>> list, CancellationToken ct)
+    {
+        var (held, listed) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), platform, what, async (unit, token) =>
+        {
+            foreach (var root in source.Options.Roots)
+            {
+                if (await Roots(unit, source, root).HeldAsync(source.Name, root, fresh: true, token))
+                {
+                    return (true, default(T));
+                }
+            }
+            return (false, await list(unit, token));
+        }, ct);
+        return held ? await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = true }, platform, what, list, ct) : listed!;
+    }
+
+    /// <summary>A unit of Levee's own, as the platform, reaching every holder's rows only where <paramref name="binding"/> is a held row's.</summary>
+    internal static WorkScope Reaching(InboundBinding binding, bool readOnly = false) => new(null, readOnly) { EveryHolder = binding.Holder is not null };
 
     /// <summary>The root alone held, as <see cref="HeldAsync(IServiceProvider, InboundSource, Connected, string, CancellationToken)"/> holds it: a held socket's.</summary>
     internal static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, CancellationToken ct) =>

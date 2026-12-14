@@ -13,7 +13,7 @@ internal sealed class InboundSchema : ModuleSchema
     public const string Name = InboundComposedAtStart.InboundModuleName;
 
     /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     public override string Install(string schema) => Inbox(schema);
 
@@ -129,6 +129,15 @@ internal sealed class InboundSchema : ModuleSchema
                   check ({{InboundHandedColumn}} is null or (bound_scope is null and bound_parent is null and {{InboundPartitionColumn}} is null));
               end if;
             end $levee$;
+            -- The holder its root's row was held by (0.17.0), inside its scope's binding alone: none for an unheld row, and for
+            -- every delivery from before, which is processed as it was.
+            alter table {{schema}}.{{InboundTable}} add column if not exists {{InboundHolderColumn}} text;
+            do $levee$
+            begin
+              if not exists (select 1 from pg_constraint c where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.conname = '{{InboundHolderCheck}}') then
+                alter table {{schema}}.{{InboundTable}} add constraint {{InboundHolderCheck}} check ({{InboundHolderColumn}} is null or bound_scope is not null);
+              end if;
+            end $levee$;
             create index if not exists {{InboundTable}}_job on {{schema}}.{{InboundTable}} (job_table, job_id) where job_id is not null;
             create index if not exists {{InboundTable}}_pending on {{schema}}.{{InboundTable}} (source) where state = 'pending';
             create table if not exists {{schema}}.{{InboundDecisionTable}} (
@@ -238,16 +247,17 @@ internal sealed class InboundSchema : ModuleSchema
             -- so a later copy, verified as it arrived, takes its place and is processed afresh (0.9.0): what kept the first from
             -- reading (the app's mapping, fixed since) needn't lose the event. Its row's lock decides which copy reopens it.
             drop function if exists {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer, text);
+            drop function if exists {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text);
             create or replace function {{schema}}.levee_inbound_keep(p_jobs regclass, p_id uuid, p_source text, p_namespace text, p_key_kind text,
               p_key text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_payload text, p_queue text, p_max_attempts integer,
-              p_via text)
+              p_via text, p_holder text)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_id uuid;
               begin
                 insert into {{schema}}.{{InboundTable}} (id, source, namespace, key_kind, event_key, connection, subject, bound_scope, bound_parent,
-                  {{InboundPartitionColumn}}, payload, max_attempts, via)
-                  values (p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent, p_partition, p_payload, p_max_attempts, p_via)
+                  {{InboundPartitionColumn}}, {{InboundHolderColumn}}, payload, max_attempts, via)
+                  values (p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent, p_partition, p_holder, p_payload, p_max_attempts, p_via)
                   on conflict (source, namespace, key_kind, event_key) do nothing
                   returning id into v_id;
                 if v_id is not null then
@@ -255,7 +265,7 @@ internal sealed class InboundSchema : ModuleSchema
                   return jsonb_build_object('id', v_id, 'duplicate', false, 'reopened', false);
                 end if;
                 update {{schema}}.{{InboundTable}} i set payload = p_payload, via = p_via, connection = p_connection, subject = p_subject,
-                    bound_scope = p_scope, bound_parent = p_parent, {{InboundPartitionColumn}} = p_partition, state = 'pending', attempts = 0, max_attempts = p_max_attempts, code = null,
+                    bound_scope = p_scope, bound_parent = p_parent, {{InboundPartitionColumn}} = p_partition, {{InboundHolderColumn}} = p_holder, state = 'pending', attempts = 0, max_attempts = p_max_attempts, code = null,
                     reason = null, settled_at = null, last_attempted_at = null, last_received_at = clock_timestamp(),
                     {{InboundReopenedColumn}} = i.{{InboundReopenedColumn}} + 1
                   where i.source = p_source and i.namespace = p_namespace and i.key_kind = p_key_kind and i.event_key = p_key
@@ -275,21 +285,28 @@ internal sealed class InboundSchema : ModuleSchema
                 -- Swept between the insert and here: kept as new after all.
                 if v_id is null then
                   return {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent,
-                    p_partition, p_payload, p_queue, p_max_attempts, p_via);
+                    p_partition, p_payload, p_queue, p_max_attempts, p_via, p_holder);
                 end if;
                 return jsonb_build_object('id', v_id, 'duplicate', true, 'reopened', false);
               end $$;
-            -- A webhook's verified delivery.
+            -- A webhook's verified delivery, bound to its root's row's holder (0.17.0), or to none.
             drop function if exists {{schema}}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer);
             create or replace function {{schema}}.levee_inbound_accept(p_jobs regclass, p_id uuid, p_source text, p_namespace text, p_key_kind text,
-              p_key text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_payload text, p_queue text, p_max_attempts integer)
+              p_key text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_payload text, p_queue text, p_max_attempts integer,
+              p_holder text)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
                 perform {{schema}}.levee_inbound_guard();
                 return {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent,
-                  p_partition, p_payload, p_queue, p_max_attempts, 'webhook');
+                  p_partition, p_payload, p_queue, p_max_attempts, 'webhook', p_holder);
               end $$;
+            -- As a Host from before 0.17.0 calls it through a rolling deploy: bound to no holder.
+            create or replace function {{schema}}.levee_inbound_accept(p_jobs regclass, p_id uuid, p_source text, p_namespace text, p_key_kind text,
+              p_key text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_payload text, p_queue text, p_max_attempts integer)
+              returns jsonb language sql security definer set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_inbound_accept(p_jobs, p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent,
+                p_partition, p_payload, p_queue, p_max_attempts, null) $$;
             -- A source's cursors, each its row's version, read in the snapshot its roots are listed in, for its fan-out's sweep.
             create or replace function {{schema}}.levee_inbound_poll_cursors(p_source text) returns setof jsonb
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
@@ -389,7 +406,7 @@ internal sealed class InboundSchema : ModuleSchema
             drop function if exists {{schema}}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, integer);
             create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
               p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
-              p_max_attempts integer)
+              p_max_attempts integer, p_holder text)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare e jsonb;
@@ -404,7 +421,7 @@ internal sealed class InboundSchema : ModuleSchema
                 end if;
                 for e in select * from jsonb_array_elements(p_events) loop
                   v_kept := {{schema}}.levee_inbound_keep(p_jobs, (e ->> 'id')::uuid, p_source, p_namespace, e ->> 'kind', e ->> 'key', p_connection, p_subject,
-                    p_scope, p_parent, p_partition, e ->> 'payload', p_queue, p_max_attempts, 'poll');
+                    p_scope, p_parent, p_partition, e ->> 'payload', p_queue, p_max_attempts, 'poll', p_holder);
                   if (v_kept ->> 'duplicate')::boolean then
                     v_duplicates := v_duplicates + 1;
                   else
@@ -419,11 +436,18 @@ internal sealed class InboundSchema : ModuleSchema
                   where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child and c.claim = p_claim;
                 return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates, 'reopened', v_reopened);
               end $$;
+            -- 0.12.0's, as a Host from before 0.17.0 calls it through a rolling deploy: bound to no holder.
+            create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
+              p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
+              p_max_attempts integer)
+              returns jsonb language sql security definer set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_inbound_poll_accept(p_jobs, p_source, p_namespace, p_child, p_claim, p_from, p_next, p_wait, p_events, p_connection,
+                p_subject, p_scope, p_parent, p_partition, p_queue, p_max_attempts, null) $$;
             create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_claim uuid, p_from text,
               p_next text, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text, p_max_attempts integer)
               returns jsonb language sql security definer set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_inbound_poll_accept(p_jobs, p_source, p_namespace, '', p_claim, p_from, p_next, null, p_events, p_connection, p_subject,
-                p_scope, p_parent, p_partition, p_queue, p_max_attempts) $$;
+                p_scope, p_parent, p_partition, p_queue, p_max_attempts, null) $$;
             -- A refused poll's connection backed off, fenced as an accept is: twice as long after each refusal in a row, from
             -- p_every to an hour (or p_every, if longer).
             create or replace function {{schema}}.levee_inbound_poll_refused(p_source text, p_namespace text, p_child text, p_claim uuid, p_from text, p_every interval)
@@ -539,7 +563,7 @@ internal sealed class InboundSchema : ModuleSchema
             -- a superseded holder is answered nothing it could acknowledge, its duplicate included.
             create or replace function {{schema}}.levee_inbound_socket_accept(p_jobs regclass, p_source text, p_namespace text, p_claim uuid, p_from text,
               p_next text, p_id uuid, p_key text, p_payload text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
-              p_max_attempts integer)
+              p_max_attempts integer, p_holder text)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundSocketTable}};
@@ -554,12 +578,19 @@ internal sealed class InboundSchema : ModuleSchema
                   return jsonb_build_object('held', false);
                 end if;
                 v_kept := {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, 'vendor', p_key, p_connection, p_subject, p_scope, p_parent,
-                  p_partition, p_payload, p_queue, p_max_attempts, 'socket');
+                  p_partition, p_payload, p_queue, p_max_attempts, 'socket', p_holder);
                 if p_next is not null then
                   update {{schema}}.{{InboundSocketTable}} c set cursor = p_next, at = clock_timestamp() where c.source = p_source and c.namespace = p_namespace;
                 end if;
                 return v_kept || jsonb_build_object('held', true);
               end $$;
+            -- As a Host from before 0.17.0 calls it through a rolling deploy: bound to no holder.
+            create or replace function {{schema}}.levee_inbound_socket_accept(p_jobs regclass, p_source text, p_namespace text, p_claim uuid, p_from text,
+              p_next text, p_id uuid, p_key text, p_payload text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
+              p_max_attempts integer)
+              returns jsonb language sql security definer set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_inbound_socket_accept(p_jobs, p_source, p_namespace, p_claim, p_from, p_next, p_id, p_key, p_payload, p_connection,
+                p_subject, p_scope, p_parent, p_partition, p_queue, p_max_attempts, null) $$;
             -- A holder's end with no successor: its claim given up, so the next take needn't wait for it to lapse.
             create or replace function {{schema}}.levee_inbound_socket_release(p_source text, p_namespace text, p_claim uuid) returns void
               language plpgsql security definer set search_path = {{schema}}, pg_temp
@@ -646,7 +677,7 @@ internal sealed class InboundSchema : ModuleSchema
                 end if;
               end $$;
             -- A write the delivery's processing sends, held in its own transaction to the job's attempt and to the binding the
-            -- delivery was accepted under: its subject, and its scope, a scope of its partition, a partition of its parent, or,
+            -- delivery was accepted under: its subject, and its scope (as its holder, where its root's row was held), a scope of its partition, a partition of its parent, or,
             -- bound to the platform, as the system, no tenant's scope and no parent's level until it's handed to a partition,
             -- and a scope of that partition after. A platform's write at no tenant's level holds the delivery's row for share
             -- until it commits, so no handoff passes it, and leaves its mark, its transaction's own, so none follows it.
@@ -667,6 +698,9 @@ internal sealed class InboundSchema : ModuleSchema
                 perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
                 if r.subject is distinct from current_setting('levee.subject', true)
                    or (r.bound_scope is not null and r.bound_scope is distinct from {{schema}}.levee_scope())
+                   -- Held, as its holder alone, compared as the holder's policy compares: never a sibling, none, or every holder.
+                   or (r.{{InboundHolderColumn}} is not null and ({{schema}}.levee_holders_any()
+                       or r.{{InboundHolderColumn}} is distinct from (nullif({{schema}}.levee_holder(), '') collate "C")))
                    or (r.bound_parent is not null and r.bound_parent is distinct from {{schema}}.levee_parent())
                    or (r.{{InboundPartitionColumn}} is not null
                        and ({{schema}}.levee_scope() = '' or split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) <> r.{{InboundPartitionColumn}}))
@@ -832,15 +866,21 @@ internal sealed class InboundSchema : ModuleSchema
                 delete from {{schema}}.{{InboundTable}} i
                   where i.source = p_source and i.state <> 'pending' and i.payload is null and i.last_received_at <= clock_timestamp() - p_retain;
               end $$;
+            -- Whether the transaction holds a delivery's holder: none bound, or exactly its, or every holder's.
+            create or replace function {{schema}}.levee_inbound_holds(r {{schema}}.{{InboundTable}}) returns boolean
+              language sql stable security definer set search_path = {{schema}}, pg_temp
+              as $$ select r.{{InboundHolderColumn}} is null or {{schema}}.levee_holders_any()
+                       or r.{{InboundHolderColumn}} = (nullif({{schema}}.levee_holder(), '') collate "C") $$;
             -- Whether the transaction may see a delivery: the platform; the delivery's scope, or a scope of its partition; or, at
-            -- its parent's level, its parent's.
+            -- its parent's level, its parent's. A held one only by its holder, or reaching every holder, as a held row is seen.
             create or replace function {{schema}}.levee_inbound_visible(r {{schema}}.{{InboundTable}}) returns boolean
               language sql stable security definer set search_path = {{schema}}, pg_temp
-              as $$ select {{schema}}.levee_platform()
+              as $$ select ({{schema}}.levee_platform()
                        or (r.bound_scope is not null and r.bound_scope = {{schema}}.levee_scope())
                        or (r.{{InboundPartitionColumn}} is not null and {{schema}}.levee_scope() <> ''
                            and r.{{InboundPartitionColumn}} = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1))
-                       or (r.bound_parent is not null and {{schema}}.levee_parent_level() and r.bound_parent = {{schema}}.levee_parent()) $$;
+                       or (r.bound_parent is not null and {{schema}}.levee_parent_level() and r.bound_parent = {{schema}}.levee_parent()))
+                     and {{schema}}.levee_inbound_holds(r) $$;
             -- A source's deliveries the transaction may see, received since p_since, oldest first; never a payload.
             create or replace function {{schema}}.levee_inbound_list(p_source text, p_since timestamptz, p_take integer) returns setof jsonb
               language sql stable security definer set search_path = {{schema}}, pg_temp
@@ -851,7 +891,7 @@ internal sealed class InboundSchema : ModuleSchema
                     limit greatest(p_take, 0) $$;
             -- A delivery that didn't process, processed again: a new budget of attempts, what its writes committed and what it
             -- decided kept, so it resumes where it was. Only in its own scope or a scope of its partition, or by the platform (a
-            -- parent's delivery, since a parent's level writes nothing); its queue the source's, from p_queues.
+            -- parent's delivery, since a parent's level writes nothing), and a held one by its holder; its queue the source's, from p_queues.
             create or replace function {{schema}}.levee_inbound_replay(p_receipt uuid, p_jobs regclass, p_queues jsonb) returns text
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -862,6 +902,7 @@ internal sealed class InboundSchema : ModuleSchema
                   where i.id = p_receipt and ({{schema}}.levee_platform() or (i.bound_scope is not null and i.bound_scope = {{schema}}.levee_scope())
                     or (i.{{InboundPartitionColumn}} is not null and {{schema}}.levee_scope() <> ''
                         and i.{{InboundPartitionColumn}} = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)))
+                    and {{schema}}.levee_inbound_holds(i)
                   for update;
                 if not found then
                   return 'not_found';
@@ -884,7 +925,8 @@ internal sealed class InboundSchema : ModuleSchema
             revoke all on function {{schema}}.levee_inbound_enqueue(regclass, uuid, text, integer) from public;
             revoke all on function {{schema}}.levee_inbound_attempt({{schema}}.{{InboundTable}}, regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_inbound_visible({{schema}}.{{InboundTable}}) from public;
-            revoke all on function {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text) from public;
+            revoke all on function {{schema}}.levee_inbound_holds({{schema}}.{{InboundTable}}) from public;
+            revoke all on function {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_held(text, text, text, uuid, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_guard() from public;
             revoke all on function {{schema}}.levee_inbound_socket_guard() from public;
@@ -917,6 +959,15 @@ internal sealed class InboundSchema : ModuleSchema
     internal const string InboundHandedCheckDefinition =
         "CHECK (((handed_to IS NULL) OR ((bound_scope IS NULL) AND (bound_parent IS NULL) AND (bound_partition IS NULL))))";
 
+    /// <summary>The holder a delivery's root's row was held by (0.17.0), in its scope's binding alone: an inbox without it binds no holder.</summary>
+    internal const string InboundHolderColumn = "bound_holder";
+
+    /// <summary>The inbox's check that a delivery bound to a holder is bound to a scope (0.17.0).</summary>
+    internal const string InboundHolderCheck = "levee_inbound_holder";
+
+    /// <summary>That check's definition, as Postgres prints it.</summary>
+    internal const string InboundHolderCheckDefinition = "CHECK (((bound_holder IS NULL) OR (bound_scope IS NOT NULL)))";
+
     /// <summary>Each transaction a platform's delivery wrote in at the platform's level (0.10.0): it's never handed to a partition after.</summary>
     internal const string InboundPlatformWriteTable = "levee_inbound_platform_write";
 
@@ -937,6 +988,7 @@ internal sealed class InboundSchema : ModuleSchema
     [
         .. InboundPollFanOut(schema),
         $"{schema}.levee_inbound_poll_claim(text, text, text, text, interval)",
+        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, text, uuid)",
@@ -977,6 +1029,7 @@ internal sealed class InboundSchema : ModuleSchema
     [
         $"{schema}.levee_inbound_socket_take(text, text, text, uuid, interval, interval)",
         $"{schema}.levee_inbound_socket_renew(text, text, uuid, interval)",
+        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_socket_release(text, text, uuid)",
         $"{schema}.levee_inbound_socket_holders(text)",
@@ -990,9 +1043,18 @@ internal sealed class InboundSchema : ModuleSchema
     /// <summary>Oxbow's attempts past a delivery's own, for runs that crash before Levee decides: the delivery's count is what ends it.</summary>
     internal const int InboundAttemptMargin = 3;
 
+    /// <summary>The accepts that bind a delivery to its root's row's holder (0.17.0), beside those a Host from before calls.</summary>
+    internal static string[] InboundHolderFunctions(string schema) =>
+    [
+        $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text)",
+        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text)",
+        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)",
+    ];
+
     /// <summary>What the runtime role is granted of a vendor's deliveries: every one of their functions it calls.</summary>
     internal static string[] InboundFunctions(string schema) =>
     [
+        $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_hold(uuid, regclass, bigint, timestamptz)",
         $"{schema}.levee_inbound_load(regclass, bigint, timestamptz)",

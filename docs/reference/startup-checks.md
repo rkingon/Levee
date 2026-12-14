@@ -431,10 +431,10 @@ The inbound sources … keep what they accept in Levee's inbox, and …, so the 
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
 ```
 
-### Root held
+### Root held in partition
 
 ```text wrap
-The inbound source … connects from …, whose table … is held by holder in … (EnableScopeHolderIsolation): a vendor's delivery isn't bound to one holder's row yet, which a later 0.17 change brings, so its deliveries would be kept and processed across holders. Fix: until then, connect the source from a root whose table is isolated by scope, partition, parent or the platform alone, with no EnableScopeHolderIsolation on it.
+The inbound source … connects from …, whose table … is isolated by partition and held by holder in …: a held row's delivery runs as its holder, which acts only in its own scope's key, so it could write in none of the partition's subscopes it's bound to. Fix: hold a holder's connections in a table isolated by scope, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") then EnableScopeHolderIsolation("<your_table>", "<YourHolderColumn>"), or leave a partition's root unheld.
 ```
 
 ### Root key not uuid

@@ -43,7 +43,8 @@ Its parts:
 - **Until the holder is carried further,** a held call's read isn't kept (nor any read it's part of), its change signals
   carry no key (a sibling watching the scope hears only that something changed), and a job it enqueues runs holding none.
   A table held by holder isn't yet a root a vendor's delivery is bound to, nor one a long step's credential is handed
-  over from: each refuses it at start or as it's read.
+  over from: each refuses it at start or as it's read (both built since: [a holder carried wherever the scope goes](a-holder-carried-wherever-the-scope-goes.md),
+  [a vendor's delivery bound to a held root](a-vendors-delivery-bound-to-a-held-root.md)).
 
 **What follows, built on this contract** (0.17's `holder-propagation`,
 [a holder carried wherever the scope goes](a-holder-carried-wherever-the-scope-goes.md)):

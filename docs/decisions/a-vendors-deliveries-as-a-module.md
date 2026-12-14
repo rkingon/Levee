@@ -26,7 +26,8 @@ route per source the app's to choose. What an app's code names stays in `Levee` 
   roots and children at start. A Host with a source and no module, or a webhook mapped with none, doesn't start.
 - **Its jobs are the module's:** the workers, and where the process works a queue, the settling, each polled source's fan-out
   and each held source's supervisor, read from the sources however late the app registers them.
-- **A root held by holder stays refused at start**, now named as such: binding a delivery to one holder's row is the next step.
+- **A root held by holder** was refused at start, named as such, until a delivery carried its holder:
+  [a vendor's delivery bound to a held root](a-vendors-delivery-bound-to-a-held-root.md) built it.
 
 Not taken:
 - **`AddLeveeInbound` as the module's options** (`o.Inbound(...)`): each source is a registration of its own, generic over its
@@ -39,31 +40,9 @@ Not taken:
 **Why:** an app that takes no vendor's deliveries got the inbox's tables, its jobs and its start checks from core all the
 same. As a module they come where the app composes it, and an installation's deliveries, cursors and claims carry on.
 
-## Next: a delivery bound to a held root
+## Since: a delivery bound to a held root
 
-A root whose table is held by holder (`EnableScopeHolderIsolation`) is refused at start (`InboundRootChecks.RootHeld`) until
-a delivery carries its root's holder. What that takes, and where each part lands after this extraction:
-
-- **The inbox's receipt carries the holder** (`InboundSchema`, module): a `bound_holder` column, null for none, so 0.16's
-  rows read as unheld; `levee_inbound_hold` compares it with `levee_holder()` as it compares the scope, so a superseded or
-  foreign attempt's write rolls back. The accept, poll-accept and socket-accept functions take the holder as a new overload;
-  the old signatures stay, binding none, for a 0.16 Host through a rolling deploy, and the module's version rises to 2.
-- **The namespace carries the holder** (`PostgresInboundRoots.Bind`, module): `…@scope:{owner}` gains the row's holder, so a
-  delivery's dedupe (`(source, namespace, key_kind, event_key)`), a poll's cursor and a socket's claim, each keyed by the
-  namespace, are one holder's; a row moved to another holder is another namespace, as a reassigned row is today.
-- **The root read in two steps** (`InboundSource.ConnectAsync`, core, and `PostgresInboundRoots.ReadAsync`, module): first,
-  reaching every holder (`WorkScope.EveryHolder`), the row's owner and holder alone; then its keys read and opened in a unit
-  holding exactly that holder in that scope, under `SealedSlot.PurposesHeldTo(origin, holder)`. Never opened while reaching
-  every holder: manage ≠ use (`HeldOpen.Refusal`). The proof (`InboundRootIsolation.ProveAsync`) and the locking rereads
-  (`TableAsync`, `LockAsync`, listing and children) prove with `held: true`.
-- **The caller holds it** (core): `ConnectionInScope` an `IHeldPrincipal` (public API), its `Holder` the row's, so the
-  dispatcher's unit sets `levee.holder` and #294's cache key, idempotency key, audit and job binding follow from
-  `HeldBy(principal)`; `InboundBinding` and `DeliveryBound` gain the holder (a nullable job arg, written only when set, so
-  queued jobs keep their unique key), and `Dispatcher.HoldToBinding` and `InboundReceipt.Binds` compare it.
-- **Children** (`PostgresInboundRoots.ChildrenAsync`/`ChildAsync` and `Fits`, module): a child's table held by holder fits its
-  root only under the root's holder; an unheld child under a held root is the scope's, read as today.
-- **A held root on a partition-isolated table stays refused** (`InboundAtStartChecks`, module): a held caller acts only in its
-  own scope's key (`Dispatcher.HolderRefused`), so a partition's delivery couldn't write into the partition's subscopes. A
-  parent's is refused already, as a holder is inside a scope's or a partition's isolation.
-- **Proof:** a webhook, a poll and a held socket bound to a held root, processed as its holder; a write into a sibling
-  holder's rows refused; the same event id under two holders two deliveries; a 0.16 receipt processed as unheld.
+Built in [a vendor's delivery bound to a held root](a-vendors-delivery-bound-to-a-held-root.md), as this extraction left each part:
+the receipt's holder and the accepts' overloads in the module's schema (version 2), the namespace in its roots, the root read in
+two steps across core and the module, the caller an `IHeldPrincipal` and the binding's holder in core, and a held root over a
+partition's table refused by the module's start check.

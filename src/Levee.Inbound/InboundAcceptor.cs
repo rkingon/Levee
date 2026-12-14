@@ -28,13 +28,16 @@ internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, 
     /// <summary>A webhook's connection still needs a key to be its connection; a poll's or a socket's needs only its root and <c>where</c>.</summary>
     public bool Keyed => Via == "webhook";
 
+    /// <summary>Its root's row's holder as it was accepted (0.17.0); null for none, as every delivery from before.</summary>
+    public string? Holder { get; init; }
+
     /// <summary>The binding it was accepted under: what its processing is held to, whatever its connection binds now.</summary>
-    public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition);
+    public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition, Holder);
 
     // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as. One
     // accepted before a partition's root bound the partition whole binds it still, held as it was to the partition's own key.
     public bool Binds(Principal caller, InboundBinding binding) =>
-        caller.Subject == Subject && binding.Namespace == Namespace && binding.Parent == Parent
+        caller.Subject == Subject && binding.Namespace == Namespace && binding.Parent == Parent && binding.Holder == Holder
         && (binding.Scope == Scope && binding.Partition == Partition || binding.Partition is { } partition && Partition is null && Scope == partition)
         && (!binding.AtPlatform || caller is SystemPrincipal);
 }
@@ -261,6 +264,12 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         if (binding.AtPlatform && caller is not SystemPrincipal)
         {
             throw new InvalidOperationException(InboundChecks.PlatformNotSystem.Format(source.Name, caller.GetType().Name));
+        }
+        // Both ways: a held caller on an unheld binding would run held while its receipt reads as the scope's.
+        if (Dispatcher.HeldBy(caller) is var holding && (holding != binding.Holder || (holding is not null && (caller as IScopedPrincipal)?.ScopeKey != binding.Scope)))
+        {
+            throw new InvalidOperationException(InboundChecks.HolderUnbound.Format(source.Name, caller.GetType().Name, holding ?? "none",
+                binding.Holder is { } holder ? $"{holder} in {binding.Scope}" : "no holder"));
         }
     }
 
