@@ -320,4 +320,36 @@ public sealed partial class IdentityHostTests
             Assert.Equal("version-two-xxxxxxx", (await StoreAsync(at, "connect/web/session", "web", "web-rotated", ("key", key))).Body.GetProperty("record").GetProperty("version").GetString());
         }
     }
+
+    private static async Task<JsonElement> RefreshAsync(HttpClient http, string refresh, string session) =>
+        await TokenAsync(http, ("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", "funnel"), ("client_secret", "funnel-secret"),
+            ("levee_session", session));
+
+    [Fact]
+    public async Task A_webs_refresh_token_presented_again_for_its_session_is_answered_alike_and_one_two_refreshes_behind_moves_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        using var api = Client(host);
+        var (_, guest) = await WebGuestAsync(api);
+        var session = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData("a browser"u8));
+        var first = guest.GetProperty("refresh_token").GetString()!;
+
+        var answered = await RefreshAsync(api, first, session);
+        // Its answer lost, say: the same refresh token, from any replica, gets the same answer, and the session lives on.
+        var again = await RefreshAsync(api, first, session);
+        var second = answered.GetProperty("refresh_token").GetString()!;
+        var third = (await RefreshAsync(api, second, session)).GetProperty("refresh_token").GetString()!;
+        var fourth = (await RefreshAsync(api, third, session)).GetProperty("refresh_token").GetString()!;
+        // A request with the first, delayed past two refreshes since: answered that the session moved, nothing redeemed or revoked.
+        var late = await RefreshAsync(api, first, session);
+        var after = await RefreshAsync(api, fourth, session);
+
+        Assert.Equal(answered.GetProperty("access_token").GetString(), again.GetProperty("access_token").GetString());
+        Assert.Equal(second, again.GetProperty("refresh_token").GetString());
+        Assert.True(again.GetProperty("expires_in").GetInt64() <= answered.GetProperty("expires_in").GetInt64());
+        Assert.Equal("levee_session_moved", late.GetProperty("error").GetString());
+        Assert.True(after.TryGetProperty("access_token", out _), after.ToString());
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, after.GetProperty("access_token").GetString())).Status);
+    }
 }
