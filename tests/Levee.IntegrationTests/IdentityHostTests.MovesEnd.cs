@@ -123,4 +123,30 @@ public sealed partial class IdentityHostTests
         Assert.Equal(["done"], await MovesAsync(app, subject));
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{await AccountOfAsync(app, address)}"]);
     }
+
+    [Fact]
+    public async Task A_codes_last_try_whose_answer_was_lost_verifies_again_for_its_own_flow()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()));
+        using var http = Client(app);
+        var subject = await SubjectOfAsync(http, await GuestAsync(http));
+        var address = Address();
+        using (var sent = await SendCodeAsync(http, address, For("web")))
+        {
+        }
+        for (var wrong = 1; wrong < Levee.Identity.SignInCodeStore.Attempts; wrong++)
+        {
+            using var _ = await VerifyAsync(http, address, "000000" == Outbox.Last(address) ? "111111" : "000000");
+        }
+
+        using var lost = await LostAsync(http, () => VerifyAsync(http, address));
+        using var again = await VerifyAsync(http, address);
+        using var finished = await MovedAsync(http, again);
+
+        Assert.NotNull(MoveOf(lost));
+        Assert.Equal(MoveOf(lost), MoveOf(again));
+        Assert.Single(Outbox.Codes[address]);
+        Assert.Equal(["done"], await MovesAsync(app, subject));
+    }
 }
