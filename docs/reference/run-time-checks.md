@@ -957,6 +957,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
 ```
 
+### Holder column type
+
+```text wrap
+… declares its holder in …, stored as …: a holder is text, so its column holds a string, or a Guid as a uuid, null for a row no holder holds. Fix: HasScopeHolderIsolation(e => e.<YourHolderProperty>) on a string property (a typed id converted to one), or a Guid.
+```
+
 ### Isolation untargeted
 
 ```text wrap

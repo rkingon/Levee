@@ -247,10 +247,11 @@ public sealed partial class OperationGenerator
             + (op.Result is { IsReferenceType: true, NullableAnnotation: not NullableAnnotation.NotAnnotated } ? ", resultNullable: true" : "");
         // Where it takes null below its own place, which no type holds at run time: only where it has a place below.
         var nulls = ContractShape.Nulls(op.Result) is { Length: > 1 } below ? $".HoldingResult({Literal(below)})" : "";
+        var holders = op.EveryHolder ? ".ReachingEveryHolder()" : "";
         return (op.Streams
             ? $"global::Levee.OperationDescriptor.CreateSubscription<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, {flags})"
             : $"global::Levee.OperationDescriptor.{(joins ? "CreateJoining" : "Create")}<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
-                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls;
+                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls + holders;
     }
 
     /// <summary>

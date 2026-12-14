@@ -24,7 +24,8 @@ internal enum RootLevel
 /// A root's table's isolation, proven from its policies: the level, the column that names the owner (none for the platform's)
 /// and its type, and whether only platform operations write its rows, so the caller a row binds can read it and never write it.
 /// </summary>
-internal sealed record RootIsolation(RootLevel Level, string? Column, bool OnlyPlatformWrites, string? Type = null);
+/// <param name="Holder">The column its rows' holder is in, where its scope's isolation is narrowed by holder (<c>levee_holder</c>).</param>
+internal sealed record RootIsolation(RootLevel Level, string? Column, bool OnlyPlatformWrites, string? Type = null, string? Holder = null);
 
 /// <summary>
 /// A connection root read by Levee, in the read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one
@@ -516,11 +517,59 @@ internal static class InboundRootIsolation
 
     /// <param name="platformOnly">Whether <c>EnablePlatformOnly</c>'s policy is an isolation too: a credential handed in a long step's own read is
     /// read as its caller, whom that policy shows no row unless it's the platform; no delivery is bound to such a table.</param>
-    public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct, bool platformOnly = false)
+    /// <param name="held">Whether a holder's policy (<c>EnableScopeHolderIsolation</c>) over a scope's or a partition's isolation is one
+    /// too: only where what reads the table reads it as its rows' holder, which binding a delivery or handing a credential over doesn't yet.</param>
+    /// <param name="oid">The table by its oid, where the role reaches it only through a view in a schema it can't name.</param>
+    public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct, bool platformOnly = false,
+        bool held = false, long? oid = null)
     {
-        var (problem, policies, platform, scope, parent) = await ReadAsync(db, relation, ct);
-        return problem is not null ? (null, problem) : Judge(policies, platform, scope, parent, platformOnly);
+        var (problem, policies, platform, scope, parent) = await ReadAsync(db, relation, ct, oid);
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+        if (policies.FirstOrDefault(p => p.Name == LeveeSchema.HolderPolicy) is not { } holder)
+        {
+            return Judge(policies, platform, scope, parent, platformOnly);
+        }
+        if (!held)
+        {
+            return (null, $"its rows are held by holder ({LeveeSchema.HolderPolicy}), which this doesn't read as their holder");
+        }
+        if (!IsHolder(holder, await HolderFunctionsAsync(db, ct)))
+        {
+            return (null, $"its {LeveeSchema.HolderPolicy} policy isn't the one EnableScopeHolderIsolation writes");
+        }
+        var (isolation, beneath) = Judge([.. policies.Where(p => p != holder)], platform, scope, parent, platformOnly: false);
+        return isolation is { Level: RootLevel.Scope or RootLevel.Partition, OnlyPlatformWrites: false }
+            ? (isolation with { Holder = holder.Columns[0] }, "")
+            : (null, isolation is null ? beneath : "a holder is inside a scope's or a partition's isolation, and its other policies are another's");
     }
+
+    /// <summary>The oids of this installation's holder functions, <c>levee_holder()</c> and <c>levee_holders_any()</c>; none where it predates them.</summary>
+    private static async Task<long[]> HolderFunctionsAsync(DbContext db, CancellationToken ct)
+    {
+        var levee = db.LeveeSchemaName();
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = """
+            select coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_holder()')::oid::int8, 0),
+              coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_holders_any()')::oid::int8, 0)
+            """;
+        command.Parameters.Add(new NpgsqlParameter<string>("levee", levee));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return [reader.GetInt64(0), reader.GetInt64(1)];
+    }
+
+    // Restrictive, for every command, its check its using, over one column of a key's type, reading Levee's two holder functions alone.
+    private static bool IsHolder(Policy p, long[] functions) =>
+        functions.All(f => f != 0) && p is { Command: "*", Permissive: false, Public: true, Plain: true, Columns: [_], Printed: [var printed], Types: [var type] }
+        && IsKeyType(type) && p.Using == Holder(printed, type) && p.Check == p.Using && p.Functions.Order().SequenceEqual(functions.Order());
+
+    /// <summary>The predicate <see cref="LeveeSchema.HolderIsolation"/> writes for a holder column of <paramref name="type"/>, as Postgres prints it.</summary>
+    private static string Holder(string column, string type) =>
+        $"(levee_holders_any() OR ({column} IS NULL) OR ({(type == "text" ? column : $"({column})::text")} = (NULLIF(levee_holder(), ''::text) COLLATE \"C\")))";
 
     /// <summary>
     /// Each policy on the table <paramref name="oid"/> names that's named as one of Levee's comparing a key (its scope's, its

@@ -330,6 +330,10 @@ internal static partial class MigrationTables
                     ? Evidence.Of<ParentsView?>(new(partition, parent), source)
                     : Evidence.Unknown<ParentsView?>(branched ?? $"{id} names its columns at run time"), all => all.Parents = Evidence.Unknown<ParentsView?>(all.Taint!));
                 return;
+            // Narrows the table's scope by holder; the isolation it's drawn with is its scope's.
+            case "EnableScopeHolderIsolation" when Has("table") && Has("column"):
+                Fact(Arg("table"), context, id, _ => { }, _ => { });
+                return;
             case "EnableFeed" when Has("table"):
                 Fact(Arg("table"), context, id, t => t.Feed = branched is null ? Evidence.Of(true, source) : Evidence.Unknown<bool>(branched),
                     all => all.Feed = Evidence.Unknown<bool>(all.Taint!));

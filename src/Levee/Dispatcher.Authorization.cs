@@ -355,6 +355,7 @@ public sealed partial class Dispatcher
             var scoped = descriptor.Level == ScopeLevel.Parent
                 ? AtParent(descriptor, operation, principal)
                 : Scoping(descriptor, operation, caller);
+            scoped = scoped.IsSuccess ? Holding(descriptor, operation, principal, scoped.Value) : scoped;
             // Only a person becomes a member: a guest verifies first, and a credential or the platform is granted by the policy.
             return descriptor.Joins != Join.None && principal is not IMemberPrincipal && scoped.IsSuccess
                 ? principal is AnonymousPrincipal
@@ -391,7 +392,59 @@ public sealed partial class Dispatcher
                     // A guest reaches its own partition and what's in no one's, whatever the policy grants it.
                     : Guests.Confined(principal) && !at.Unscoped && at.Partition != principal.Subject
                         ? Error.Forbidden(LeveeErrors.GuestElsewhere, $"{what} runs {(at.Platform ? "across every scope" : "in another partition")}, and its caller is a guest, held to its own.")
-                        : null;
+                        : HolderRefused(what, principal, at);
+
+    /// <summary>
+    /// A held caller (<see cref="IHeldPrincipal"/>) acts only in its own scope's key, as that key's holder, or in no one's: a key
+    /// alone doesn't say whose holder it is, since another tenant may use the same one. Never every holder's rows.
+    /// </summary>
+    private static Error? HolderRefused(string what, Principal principal, WorkScope at)
+    {
+        if (HeldBy(principal) is not { } holder)
+        {
+            return null;
+        }
+        var bound = (principal as IScopedPrincipal)?.ScopeKey;
+        return at.EveryHolder
+                ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{what} reaches every holder's rows, and its caller holds {holder}.")
+            : at.Unscoped ? null
+            : string.IsNullOrWhiteSpace(bound)
+                ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{what} runs in a scope, and its caller holds {holder} in none: a holder is inside its caller's scope (IScopedPrincipal).")
+            : at.Key != bound
+                ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{what} runs {(at.Key is { } key ? $"in {key}" : at.Parent is not null ? "at a parent's level" : "across every scope")}, and its caller holds {holder} in {bound} alone.")
+                : null;
+    }
+
+    /// <summary>The holder <paramref name="principal"/>'s credentials give it, or null where it's held to none.</summary>
+    internal static string? HeldBy(Principal principal) => principal is IHeldPrincipal { Holder: var holder } && !string.IsNullOrWhiteSpace(holder) ? holder : null;
+
+    /// <summary>The platform itself, or a job it enqueued: the only callers whose input may name a holder.</summary>
+    private static bool Platforms(Principal principal) => principal is SystemPrincipal or JobPrincipal { System: true };
+
+    /// <summary>
+    /// <paramref name="scope"/> with its holder: its caller's, or for the platform's own work, its input's; every holder for an
+    /// operation declaring <see cref="Holders.Any"/>, which names none. One state at a time: none, one, or every one.
+    /// </summary>
+    private static Result<WorkScope> Holding(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope)
+    {
+        var every = descriptor.Holders == Holders.Any;
+        if (operation is IHeldOperation named)
+        {
+            if (!Platforms(principal))
+            {
+                return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names its holder in its input, which only the platform's own work does: a caller's holder is its credentials'.");
+            }
+            if (named.HolderKey is { Length: > 0 } key)
+            {
+                return string.IsNullOrWhiteSpace(key) ? Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} names a blank holder.")
+                    : every ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} reaches every holder's rows, and its input names one.")
+                    : scope.Key is null ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names a holder, and runs in no partition's scope, where none is.")
+                    : scope with { Holder = key };
+            }
+        }
+        // Refused, if it must be, where every caller is judged (HolderRefused); in no one's scope it holds nothing.
+        return scope with { Holder = scope.Unscoped ? null : HeldBy(principal), EveryHolder = every };
+    }
 
     private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, Principal principal)
     {

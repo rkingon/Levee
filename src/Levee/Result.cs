@@ -170,6 +170,14 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string GuestElsewhere = "scope.guest";
 
+    /// <summary>
+    /// A holder where none may be: a caller held to one (<see cref="IHeldPrincipal"/>) outside its own scope's key or reaching every
+    /// holder (<see cref="Holders.Any"/>), an input naming one (<see cref="IHeldOperation"/>) sent by anyone but the platform, or
+    /// named outside a partition; or a stream's caller now holding another. Nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string HolderElsewhere = "scope.holder";
+
     /// <summary>The member's role doesn't grant the access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string RoleRefused = "scope.role";
@@ -451,7 +459,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,

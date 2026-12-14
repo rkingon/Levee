@@ -55,6 +55,9 @@ public static partial class LeveeSchema
               -- Here too, for an installation whose schema an app's migration made once and never upgrades.
             {ScopeFunctionsClosed(schema)}
               execute 'grant execute on function {schema}.levee_scope(), {schema}.levee_platform() to {role}';
+              if to_regprocedure('{schema}.levee_holder()') is not null then
+                execute 'grant execute on function {schema}.levee_holder(), {schema}.levee_holders_any() to {role}';
+              end if;
               execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) to {role}';
               -- An installation from before alpha.5 audits no aggregates until the owner upgrades it (LeveeSchema.Upgrade).
               if to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb)') is not null then

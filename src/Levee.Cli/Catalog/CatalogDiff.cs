@@ -198,6 +198,14 @@ internal static class CatalogDiff
             Change(true, $"scoped by {CatalogNames.Of(now.Scope)}, was {CatalogNames.Of(was.Scope)}. Whose rows a call sees, and where a queued job runs, move with it, so a call or a job "
                 + "runs somewhere else or is refused. Fix: an operation of its own in the new scope, beside this one.");
         }
+        if (was.Holders != now.Holders)
+        {
+            Change(true, now.Holders == Holders.Any
+                ? "now reaches every holder's rows in its scope (Holders = Holders.Any), and reached its caller's holder's: a caller holding one is refused it now. "
+                    + "Fix: an operation of its own that reaches every holder, beside this one."
+                : "now reaches its caller's holder's rows alone, and reached every holder's (Holders = Holders.Any): a caller that managed every holder's "
+                    + "rows through it sees none held now. Fix: keep Holders = Holders.Any; an operation of its own for one holder's, beside this one.");
+        }
         if (was.Effects != now.Effects || was.Idempotency != now.Idempotency)
         {
             var declared = $"declares {Declared(now)}, was {Declared(was)}";

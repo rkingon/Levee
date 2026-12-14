@@ -771,6 +771,12 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 …'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Holder unheld
+
+```text wrap
+A table the app's role reaches is held by holder otherwise than Levee holds it: …. A holder's policy narrows its scope's isolation, so it's held only over exactly one scope's or partition's policy, and only as Levee's installer writes it. Fix: in a migration, the table's scope (migrationBuilder.EnableScopeIsolation or EnableScopePartitionIsolation) and no other policy, then migrationBuilder.EnableScopeHolderIsolation("<your_table>", "<YourHolderColumn>"); for a table its mapping declares held (HasScopeHolderIsolation), migrationBuilder.EnableDeclaredIsolation(TargetModel).
+```
+
 ### Internal service provider
 
 ```text wrap

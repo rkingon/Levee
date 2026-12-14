@@ -516,6 +516,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var unscoped = named.TryGetValue("Unscoped", out var un) && un is true;
         var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var joins = named.TryGetValue("Joins", out var jn) && jn is int join ? join : 0;
+        var everyHolder = named.TryGetValue("Holders", out var hd) && hd is 1;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -600,13 +601,18 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 : platform ? "across every scope" : "with no scope declared"));
         }
 
+        if (!@internal && type.AllInterfaces.Any(i => Known.Is(i, "IHeldOperation", 0)))
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.HolderFromInput, location, name, type.Name));
+        }
+
         if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1, namesParent && parentLevel && scopes == 1, joins == 1) is { } unfit)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
         }
 
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins };
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder };
     }
 
     /// <summary>
@@ -721,6 +727,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         bool ParentLevel, Location Location)
     {
         public int Joins { get; init; }
+
+        /// <summary>It declares <c>Holders = Holders.Any</c>.</summary>
+        public bool EveryHolder { get; init; }
     }
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>

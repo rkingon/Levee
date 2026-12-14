@@ -53,3 +53,17 @@ Levee.TenantSettingsAttribute
 Levee.TenantSettingsAttribute.Name.get -> string!
 Levee.TenantSettingsAttribute.TenantSettingsAttribute(string! name) -> void
 const Levee.LeveeErrors.FlagOff = "flag.off" -> string!
+const Levee.LeveeErrors.HolderElsewhere = "scope.holder" -> string!
+Levee.Holders
+Levee.Holders.Any = 1 -> Levee.Holders
+Levee.Holders.Own = 0 -> Levee.Holders
+Levee.IHeldOperation
+Levee.IHeldOperation.HolderKey.get -> string?
+Levee.IHeldPrincipal
+Levee.IHeldPrincipal.Holder.get -> string!
+Levee.OperationAttribute.Holders.get -> Levee.Holders
+Levee.OperationAttribute.Holders.set -> void
+Levee.OperationDescriptor.Holders.get -> Levee.Holders
+Levee.OperationDescriptor.ReachingEveryHolder() -> Levee.OperationDescriptor!
+Levee.WorkScope.Holder.get -> string?
+Levee.WorkScope.Holder.init -> void

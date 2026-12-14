@@ -44,6 +44,30 @@ public sealed partial class PipelineTests
     }
 
     [Fact]
+    public async Task A_held_calls_signal_names_no_row_to_the_scopes_watchers()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (acme, ada) = NewTenant();
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var watch = (await dispatcher.SubscribeAsync(new WatchSignals(acme), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
+        async Task<string> Next()
+        {
+            Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            return watch.Current;
+        }
+        Assert.Equal("ready", await Next());
+
+        // A sibling agent watching the project would otherwise learn the key of a row only its holder sees.
+        Assert.True((await dispatcher.SendAsync(new SignalProbe(acme, "agent-row", Refuse: false), new TenantAgent($"agent-1@{acme}", acme, "agent:1"), Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new SignalProbe(acme, "member-row", Refuse: false), ada, Ct)).IsSuccess);
+
+        Assert.Equal("*", await Next());
+        Assert.Equal("member-row", await Next());
+        await watching.CancelAsync();
+    }
+
+    [Fact]
     public async Task A_subscription_reads_again_when_the_listening_connection_comes_back()
     {
         using var host = Build();

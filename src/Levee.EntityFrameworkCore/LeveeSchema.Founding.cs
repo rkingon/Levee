@@ -29,7 +29,7 @@ public static partial class LeveeSchema
             -- Whether anything was ever written in partition p_partition that a founding must not take over: an audited write
             -- in it (one from before generations were counted included), a billed send or a once marker committed beside a write
             -- that rolled back, or a row of it in any table this installation's levee_scope() isolates (a platform's write,
-            -- whose audit names no scope, a backfill's, raw SQL's). Read as the platform for the probe alone: the settings are
+            -- whose audit names no scope, a backfill's, raw SQL's), any holder's. Read as the platform for the probe alone: the settings are
             -- put back on the way out, and an error rolls them back with the statement. Answers yes or no, nothing of what it found.
             create index if not exists {{AuditTable}}_partition on {{schema}}.{{AuditTable}} (split_part(scope, '{{WorkScope.PartitionSeparator}}', 1));
             create or replace function {{schema}}.levee_partition_written(p_partition text) returns boolean
@@ -38,12 +38,14 @@ public static partial class LeveeSchema
               as $$
               declare v_membered text := coalesce(current_setting('levee.membered', true), '');
               declare v_platform text := coalesce(current_setting('levee.platform', true), '');
+              declare v_holders text := coalesce(current_setting('levee.holders', true), '');
               declare v_after text := replace(replace(replace(p_partition, '\', '\\'), '%', '\%'), '_', '\_') || '{{WorkScope.PartitionSeparator}}%';
               declare v_written boolean;
               declare v_table record;
               begin
                 perform set_config('levee.membered', 'off', true);
                 perform set_config('levee.platform', 'on', true);
+                perform set_config('levee.holders', 'any', true);
                 v_written := exists (select 1 from {{schema}}.{{AuditTable}} a
                     where split_part(a.scope, '{{WorkScope.PartitionSeparator}}', 1) = p_partition)
                   or exists (select 1 from {{schema}}.{{BilledSendTable}} b where b.scope = p_partition or b.scope like v_after)
@@ -74,6 +76,7 @@ public static partial class LeveeSchema
                   end if;
                 end loop;
                 perform set_config('levee.platform', v_platform, true);
+                perform set_config('levee.holders', v_holders, true);
                 perform set_config('levee.membered', v_membered, true);
                 return v_written;
               end $$;

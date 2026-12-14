@@ -899,6 +899,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
+            // A kept read's key names no holder, so nothing a held call is part of keeps what it read.
+            if (scope.Holder is not null || scope.EveryHolder)
+            {
+                context.ReadsBeyondEveryPartition();
+            }
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
             var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
@@ -1348,6 +1353,9 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
     WorkScope Scope)
 {
+    /// <summary>Where its opener held its holder (its scope's key, the holder); null where it held none.</summary>
+    public (string? Scope, string Holder)? Held { get; init; }
+
     /// <summary>Whether one of <see cref="Items"/> is where the handler starts following what changes, not an item.</summary>
     public static bool IsFollowing(JsonElement item) => item.ValueKind == JsonValueKind.Undefined;
 }

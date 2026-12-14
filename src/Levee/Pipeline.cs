@@ -406,6 +406,16 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     public string? Parent { get; init; }
 
+    /// <summary>
+    /// The holder inside the scope it runs for (an app's agent, a source), opaque to Levee and never part of <see cref="Key"/>:
+    /// its caller's (<see cref="IHeldPrincipal"/>) or, for the platform's own work, its input's (<see cref="IHeldOperation"/>).
+    /// A table held by holder (<c>EnableScopeHolderIsolation</c>) shows it its own rows and every unheld one; null holds none.
+    /// </summary>
+    public string? Holder { get; init; }
+
+    /// <summary>It declares <see cref="Holders.Any"/>: every holder's rows in its scope, and no holder of its own.</summary>
+    internal bool EveryHolder { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 

@@ -133,6 +133,19 @@ public abstract class OperationDescriptor
     /// <summary>How a person who isn't yet a member joins its partition as its unit of work opens; <see cref="Join.None"/> for most.</summary>
     public Join Joins { get; }
 
+    /// <summary>Whose held rows it reaches, as its contract declares (<see cref="OperationAttribute.Holders"/>).</summary>
+    public Holders Holders { get; private set; }
+
+    /// <summary>
+    /// It declares <see cref="Holders.Any"/>, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor ReachingEveryHolder()
+    {
+        Holders = Holders.Any;
+        return this;
+    }
+
     /// <summary>The platform's own: never projected to a client.</summary>
     public bool Internal { get; }
 

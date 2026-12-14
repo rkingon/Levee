@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Examples.Adapters;
 
-// What a migration of an app whose partitions read a plan the platform sets, and belong to organizations, installs. No
+// What a migration of an app whose partitions read a plan the platform sets, belong to organizations, and hold agents' rows, installs. No
 // migration of the docs' runs it: their tests write each partition's parent into Levee's mapping themselves, which a
 // table naming the parents would keep in step with its own rows.
 internal static class PartitionPolicies
@@ -20,6 +20,12 @@ internal static class PartitionPolicies
         migrationBuilder.EnableScopePartitionReadOnly("projects", "Id");
         migrationBuilder.EnableScopeParents("projects", "Id", "OrganizationId");
         migrationBuilder.EnableScopeParentIsolation("organization_members", "OrganizationId");
+        // end-snippet
+
+        // begin-snippet: holder-migration
+        // Each agent's connections in its project: the project's scope first, then the holder inside it. A row with no holder is the project's.
+        migrationBuilder.EnableScopeIsolation("agent_connections", "Project");
+        migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
         // end-snippet
     }
 }

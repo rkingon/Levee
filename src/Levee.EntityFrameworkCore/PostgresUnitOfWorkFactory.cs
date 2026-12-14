@@ -193,6 +193,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             refusals.AddRange(await ChildScopesAsync(ct));
             refusals.AddRange(await AggregatesUnheldAsync(ct));
             refusals.AddRange(await DeclaredIsolationUnheldAsync(ct));
+            refusals.AddRange(await HoldersUnheldAsync(names, theirs, ct));
             refusals.AddRange(await KeysInexactAsync(names, theirs, ct));
         }
         // Before 0.15.0's upgrade, a membership's owner was counted through its partition respelled as the parent mapping's
@@ -733,7 +734,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "", bool sent = false) => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
@@ -741,6 +742,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
           set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
+          set_config('levee.holder', {holder}, true), set_config('levee.holders', {(everyHolder ? "any" : "")}, true),
           case when {sent} then set_config('lock_timeout',
             (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
@@ -1010,7 +1012,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
             var relation = string.Join(".", table.Split('.').Select(Quote));
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
             // A Guid's column is a uuid, whose text is the one spelling Guid.ToString() gives its key; as text it could hold another.
             if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && isolation.Type != "uuid"))
             {
@@ -1022,6 +1024,66 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
         }
         return problems;
+    }
+
+    /// <summary>
+    /// Each table the role reaches with a holder's policy, and each the model declares held (HasScopeHolderIsolation), held by
+    /// exactly Levee's holder policy over exactly one scope's or partition's isolation, on the declared column; an aggregate's
+    /// root among them with its holder never null, since a child's key over a null column holds it to no root's holder.
+    /// </summary>
+    private async Task<List<string>> HoldersUnheldAsync(string[] names, string[] theirs, CancellationToken ct)
+    {
+        static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        var tables = await db.Database.SqlQuery<KeyedRelation>(System.Runtime.CompilerServices.FormattableStringFactory.Create(Reached + $$"""
+            select distinct c.oid::int8 as "Oid", c.oid::regclass::text as "Name" from reached
+            join pg_catalog.pg_class c on c.oid = reached.oid
+            where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
+              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname = '{{LeveeSchema.HolderPolicy}}')
+            """, names, theirs, LeveeSchema.OwnPoliced(Schema))).ToListAsync(ct);
+        var problems = new List<string>();
+        var proven = new Dictionary<long, RootIsolation>();
+        foreach (var table in tables.OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, "", ct, held: true, oid: table.Oid);
+            if (isolation is null)
+            {
+                problems.Add($"{table.Name.Replace("\"", "", StringComparison.Ordinal)} ({problem})");
+                continue;
+            }
+            proven[table.Oid] = isolation;
+        }
+        var language = AggregateLanguage.Of(db.Model);
+        foreach (var (declared, table, column, _) in DeclaredHolders.Of(db.Model))
+        {
+            var relation = string.Join(".", table.Split('.').Select(Quote));
+            var oid = await db.Database.SqlQuery<long>($"select coalesce(pg_catalog.to_regclass({relation})::oid::int8, 0) as \"Value\"").SingleAsync(ct);
+            if (!proven.TryGetValue(oid, out var isolation))
+            {
+                if (!tables.Any(t => t.Oid == oid))
+                {
+                    problems.Add($"{table} (declared held by {column} in {declared.ClrType.Name}'s mapping, with no {LeveeSchema.HolderPolicy} policy)");
+                }
+                continue;
+            }
+            if (isolation.Holder != column)
+            {
+                problems.Add($"{table} (declared held by {column} in {declared.ClrType.Name}'s mapping, held by {isolation.Holder})");
+            }
+        }
+        foreach (var root in db.Model.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && language.PartsOf(e).Any()).OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            var relation = AuditedAggregate.RelationOf(root);
+            var held = await db.Database.SqlQuery<string>($"""
+                select a.attname::text as "Value" from pg_catalog.pg_policy p
+                join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                  and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid and d.refobjsubid > 0
+                join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
+                where p.polrelid = to_regclass({relation}) and p.polname = {LeveeSchema.HolderPolicy} and not a.attnotnull
+                """).ToListAsync(ct);
+            problems.AddRange(held.Distinct(StringComparer.Ordinal).Select(c =>
+                $"{relation.Replace("\"", "", StringComparison.Ordinal)} ({root.ClrType.Name}'s aggregate holds parts, and its holder {c} may be null: a part's key to it can't hold it to its root's holder; make {c} not null)"));
+        }
+        return problems.Count == 0 ? [] : [PostgresChecks.HolderUnheld.Format(string.Join("; ", problems))];
     }
 
     /// <summary>
@@ -1188,7 +1250,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
                 join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
                 DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
-                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check });
+                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder);
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
