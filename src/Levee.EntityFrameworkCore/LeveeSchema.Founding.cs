@@ -29,7 +29,7 @@ public static partial class LeveeSchema
             -- Whether anything was ever written in partition p_partition that a founding must not take over: an audited write
             -- in it (one from before generations were counted included), a billed send or a once marker committed beside a write
             -- that rolled back, or a row of it in any table this installation's levee_scope() isolates (a platform's write,
-            -- whose audit names no scope, a backfill's, raw SQL's). Read as the platform for the probe alone: the settings are
+            -- whose audit names no scope, a backfill's, raw SQL's), any holder's. Read as the platform for the probe alone: the settings are
             -- put back on the way out, and an error rolls them back with the statement. Answers yes or no, nothing of what it found.
             create index if not exists {{AuditTable}}_partition on {{schema}}.{{AuditTable}} (split_part(scope, '{{WorkScope.PartitionSeparator}}', 1));
             create or replace function {{schema}}.levee_partition_written(p_partition text) returns boolean

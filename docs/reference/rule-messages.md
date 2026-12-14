@@ -1146,7 +1146,9 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 ## LEVEE215: A holder named by the input is the platform's own operation's
 
 ```text wrap
-… takes its holder from its input (… is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. Fix: a client's holder is its caller's: take IHeldOperation off … and make the caller an IHeldPrincipal (string Holder from its credentials); the platform's own work for one holder is [Operation("…", "<your-access>", Internal = true)]
+… takes its holder from its input (… is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. Fix: a client's holder is its caller's: take IHeldOperation off … and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); the platform's own work for one holder is [Operation("…", "<your-access>", Internal = true)]
+```
+
 ## LEVEE235: An invitation's acceptance is composed with Levee's invitations
 
 ```text wrap
