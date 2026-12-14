@@ -570,6 +570,21 @@ public sealed partial class IdentityHostTests
             drop function levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz, text);
             drop function levee_api_key_reach(text);
             alter table levee_api_key drop column holder;
+            create or replace function levee_api_key_issue(p_id uuid, p_lead text, p_prefix text, p_hash bytea, p_access text[], p_expires timestamptz)
+              returns void language plpgsql volatile security definer set search_path = public, pg_temp
+              as $$
+              declare v_scope text := public.levee_api_key_scope();
+              begin
+                insert into public.levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by, expires_at)
+                  values (p_id, p_lead, p_prefix, p_hash, v_scope, p_access, current_setting('levee.subject', true), p_expires);
+              end $$;
+            create or replace function levee_api_key_revoke(p_id uuid) returns boolean language plpgsql volatile security definer
+              set search_path = public, pg_temp
+              as $$
+              begin
+                update public.levee_api_key k set revoked_at = now() where k.id = p_id and k.scope_key = public.levee_api_key_scope() and k.revoked_at is null;
+                return found;
+              end $$;
             create or replace function levee_api_key_resolve(p_lead text, p_prefix text)
               returns table (id uuid, hash bytea, scope_key text, access text[], last_used_at timestamptz)
               language sql stable security definer set search_path = public, pg_temp

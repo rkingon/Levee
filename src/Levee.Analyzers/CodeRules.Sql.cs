@@ -175,7 +175,7 @@ public sealed partial class CodeRules
     /// <summary>
     /// A statement that calls one of the functions the runtime role writes the audit, a key or a job's end through, however its name is
     /// put together: what can do harm is the call, since the role holds no privilege on the tables themselves. SQL is text
-    /// that begins as a statement does (a query, a CTE, a DO block, a <c>VALUES</c>), wherever it's written (a helper's, a
+    /// that begins as a statement does (a query, a CTE, a write, a DO block, a <c>VALUES</c>), wherever it's written (a helper's, a
     /// constant); a message that names one, as a call or not, doesn't begin that way.
     /// </summary>
     private static bool CallsLevee(string text)
@@ -212,8 +212,8 @@ public sealed partial class CodeRules
     private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
-    // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).
-    private static readonly Regex Statement = new(@"^\s*(?:(?:select|with)\b|do\s*[$'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).
+    private static readonly Regex Statement = new(@"^\s*(?:(?:select|with|insert|update|delete|merge)\b|do\s*[$'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // pg_settings is the view set_config writes through.
     private static readonly Regex PgSettingsWrite = new(@"\bupdate\s+(?:pg_catalog\s*\.\s*)?pg_settings\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

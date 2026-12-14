@@ -107,7 +107,12 @@ public sealed partial class IdentityHostTests
         // A member issues a holder's key from the write that manages every holder's, never from one reaching none of them.
         var unheld = await dispatcher.SendAsync(new IssueOwnHolderKey(Guid.CreateVersion7(), "acme:live", "agent:1", ["integration"]), ada, Ct);
         Assert.Equal(LeveeErrors.HolderElsewhere, unheld.Error?.Code);
-        Assert.True((await dispatcher.SendAsync(new IssueProbeClient(Guid.CreateVersion7(), "acme:live", ["integration"]), ada, Ct)).IsSuccess);
+        var client = await dispatcher.SendAsync(new IssueProbeClient(Guid.CreateVersion7(), "acme:live", ["integration"]), ada, Ct);
+        Assert.True(client.IsSuccess);
+        // A client holds no holder, so a held call manages none: it lists none and revokes none.
+        Assert.Empty((await SendAsync(http, "identity.clients_list", new { scope = "acme:live" }, one.Key)).Body.EnumerateArray());
+        Assert.False((await SendAsync(http, "identity.clients_revoke", new { id = client.Value.Id, scope = "acme:live" }, one.Key)).Body.GetBoolean());
+        Assert.Single((await dispatcher.SendAsync(new ListProbeClients("acme:live"), ada, Ct)).Value);
 
         // Its own keys alone: never a sibling's, nor the scope's own, nor what a member's write reaching none of them lists.
         var listed = await SendAsync(http, "identity.keys_list", new { scope = "acme:live" }, one.Key);
