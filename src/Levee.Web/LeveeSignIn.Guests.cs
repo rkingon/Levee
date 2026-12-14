@@ -60,6 +60,13 @@ public static partial class LeveeSignIn
             return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no key. "
                 + "Fix: render <GuestKey /> inside it, beside <AntiforgeryToken /> (an HxForm carries one already).");
         }
+        if (WebSessions.BrowserOf(http) is not { Length: > 0 })
+        {
+            LogGuestKeyMissing(log);
+            return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no antiforgery cookie to tie its key to its "
+                + "browser. Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint "
+                + "with DisableAntiforgery().");
+        }
         var sessions = WebSessions.Of(http);
         var session = await sessions.LoadAsync(http);
         if (session.Status == SessionStatus.Unavailable)
@@ -77,13 +84,18 @@ public static partial class LeveeSignIn
         var (claimed, credential, made) = await KeyedAsync(sessions, http, key, reserved ?? WebSessions.NewId(), reserved is not null, log);
         if (made)
         {
-            // The form sent again after its answer was lost: the guest it made, given back, never a second one. The browser's
-            // next try presents it, and is that guest.
-            if (!await ResumedAsync(sessions, http, credential!, log))
+            // The form sent again after its answer was lost: the guest it made, given back, never a second one, and this request
+            // that guest once its session holds as any does (refreshed if due); otherwise its next try, presenting it, is.
+            if (await ResumedAsync(sessions, http, credential!, log) is not { } resumed)
             {
                 return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
             }
-            return Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
+            if (!await SessionCookies.ResumeAsync(http, resumed))
+            {
+                return Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
+            }
+            Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
+            return Caller.Guest;
         }
         // A reservation is used under its own credential, which a key claimed for another can't be.
         if (!claimed || reserved is not null && credential != reserved)
@@ -128,7 +140,7 @@ public static partial class LeveeSignIn
         }
     }
 
-    private static async Task<bool> ResumedAsync(WebSessions sessions, HttpContext http, string made, ILogger log)
+    private static async Task<AuthenticationTicket?> ResumedAsync(WebSessions sessions, HttpContext http, string made, ILogger log)
     {
         try
         {
@@ -137,7 +149,7 @@ public static partial class LeveeSignIn
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
             LogStoreUnavailable(log, e);
-            return false;
+            return null;
         }
     }
 
@@ -691,6 +703,32 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     internal const string EndedHereItem = "levee.ended_here";
 
     private AuthenticationTicket? _signedIn;
+
+    /// <summary>
+    /// A guest its form's key gave back, as this request's session: validated as any session is as it's authenticated (its
+    /// end, its token refreshed if due), then what the rest of the request authenticates as. False where it doesn't hold.
+    /// </summary>
+    internal static async Task<bool> ResumeAsync(HttpContext http, AuthenticationTicket ticket)
+    {
+        return await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
+            is SessionCookies cookies && await cookies.ValidateResumedAsync(ticket);
+    }
+
+    private async Task<bool> ValidateResumedAsync(AuthenticationTicket ticket)
+    {
+        if (ticket.Properties.ExpiresUtc is { } expires && expires < TimeProvider.GetUtcNow())
+        {
+            return false;
+        }
+        var validating = new CookieValidatePrincipalContext(Context, Scheme, Options, new AuthenticationTicket(ticket.Principal.Clone(), ticket.Properties.Clone(), Scheme.Name));
+        await Events.ValidatePrincipal(validating);
+        if (validating.Principal is null || LeveeSignIn.UnrefreshedThisRequest(Context) || LeveeSignIn.EndedThisRequest(Context))
+        {
+            return false;
+        }
+        _signedIn = new AuthenticationTicket(validating.Principal, validating.Properties, Scheme.Name);
+        return true;
+    }
 
     async Task<AuthenticateResult> IAuthenticationHandler.AuthenticateAsync() =>
         _signedIn is { } ticket ? AuthenticateResult.Success(ticket) : await AuthenticateAsync();

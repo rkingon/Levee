@@ -66,6 +66,32 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_refresh_another_replica_publishes_after_the_sessions_end_ends_the_session_this_one_waited_on()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var now = _time.GetUtcNow();
+        await ChangeAsync(cookie, s => s with { Refreshing = new("another-replica", now + TimeSpan.FromMinutes(1)) });
+
+        var waiting = SendAsync("/anyone", cookie, htmx: true);
+        await Task.Yield();
+        // Past the session's own end, the other replica publishes the refresh it was answered.
+        _time.Advance(TimeSpan.FromDays(14));
+        await ChangeAsync(cookie, s =>
+        {
+            var ticket = TicketSerializer.Default.Deserialize(s.Ticket!)!;
+            ticket.Properties.UpdateTokenValue("access_token", "published-access");
+            ticket.Properties.UpdateTokenValue("expires_at", _time.GetUtcNow().AddMinutes(15).ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            return s with { Ticket = TicketSerializer.Default.Serialize(ticket), Generation = s.Generation + 1, Refreshing = null };
+        });
+        using var answer = await WhileTimePassesAsync(waiting);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, answer.StatusCode);
+        Assert.Equal(0, _ran);
+    }
+
+    [Fact]
     public async Task A_refresh_another_replica_publishes_while_this_one_waits_is_what_this_request_goes_on_with()
     {
         await WebAsync();

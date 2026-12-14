@@ -889,7 +889,7 @@ there to write it with.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
 - `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
 - `const GuestElsewhere = "scope.guest" -> string!`: An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants.
-- `const GuestKeyMissing = "guest.key_missing" -> string!`: The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s): nothing was made, since a resubmission couldn't be told from a second visitor.
+- `const GuestKeyMissing = "guest.key_missing" -> string!`: The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s), or no antiforgery cookie to tie it to its browser: nothing was made, since a resubmission couldn't be told from a second visitor.
 - `const GuestRefused = "guest.refused" -> string!`: The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no.
 - `const GuestUnavailable = "guest.unavailable" -> string!`: The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.
 - `const GuestsTooMany = "guest.too_many" -> string!`: The visitor's address started its hour's guests already (the provider's `GuestsPerAddressPerHour`): try again after `Error.RetryAfter`. 429 over HTTP: the visitor's own rate, not the provider down.

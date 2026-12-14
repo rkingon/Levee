@@ -26,8 +26,8 @@ makes for a browser that holds a session that isn't live goes into a credential 
 `guest.unavailable` and writes it, the try after makes the guest in it, so the guest's first write is under a credential
 the browser held before it, and no answer lost or late on the way takes it or signs it back in after a sign-out. A
 visitor with no credential at all starts its guest in one request, under its form's key (`<GuestKey />`, an `HxForm`'s):
-the form sent again from the same browser after its answer was lost gets that guest's credential back, never a second
-guest, and its first write, sent under the same key, is made once.
+the form sent again from the same browser (the key is tied to its antiforgery cookie) after its answer was lost is that
+guest again, never a second, and its first write, sent under the same key, is made once.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call.

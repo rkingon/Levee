@@ -61,6 +61,10 @@ public sealed partial class IdentityHostTests
     /// </summary>
     private async Task<string> StartedAsync(WebApplication host, HttpClient browser)
     {
+        // The page that renders the form: its antiforgery cookie, which the form's key is tied to.
+        using (await browser.GetAsync("https://web.test/form", Ct))
+        {
+        }
         var key = Guid.CreateVersion7().ToString();
         async Task<HttpResponseMessage> StartAsync()
         {

@@ -1533,11 +1533,12 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
-  `<AntiforgeryToken />` (an `HxForm` carries one already); the guest is made under it, so the form sent again from the
-  same browser after its answer was lost gets that guest's credential back (`guest.unavailable`, try again: the next try
-  is that guest, its session validated as any is), never a second guest, and a page rendered afresh is a new key and a new
-  guest. The endpoint sends the guest's first write under the same key (`GuestKey.Field`), so that write is made once too.
-  A start with no key, or one that isn't a form's own, is refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding
+  `<AntiforgeryToken />` (an `HxForm` carries one already), tied to the browser's antiforgery cookie; the guest is made
+  under it, so the form sent again from the same browser after its answer was lost is that guest again, its credential
+  written again and its session validated (refreshed if due) as any is, never a second guest, and a page rendered afresh
+  is a new key and a new guest. The endpoint sends the guest's first write under the same key (`GuestKey.Field`), so that
+  write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
+  refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding
   a session that isn't live (it signed out, its session ended, a sign-in's answer is still on its way) is answered
   `guest.unavailable` once, with a credential reserved for its guest; the form sent again makes the guest in it, so its
   first write is under a credential the browser held before it, and no answer lost or late on the way can take it. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written

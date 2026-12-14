@@ -84,6 +84,8 @@ public sealed partial class SignInTests : IAsyncDisposable
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
         builder.Services.AddSingleton<IWebSessionStore>(_sessions = new MemorySessions(_time));
+        // The antiforgery cookie a guest start's key is tied to; not checked here, as a web's own UseAntiforgery would.
+        builder.Services.AddAntiforgery();
         services?.Invoke(builder.Services);
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
         {
@@ -212,9 +214,11 @@ public sealed partial class SignInTests : IAsyncDisposable
 
     /// <summary>
     /// A request with <paramref name="cookie"/>; a guest start (<c>POST /start</c>) carries its form's key, <paramref name="guestKey"/>,
-    /// else a fresh one as a newly rendered form's, or none at all with <c>""</c>.
+    /// else a fresh one as a newly rendered form's, or none at all with <c>""</c>, and the browser's antiforgery cookie
+    /// (<paramref name="browser"/>, none with null).
     /// </summary>
-    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null, string? guestKey = null)
+    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null, string? guestKey = null,
+        string? browser = "the-browsers")
     {
         using var client = _web!.GetTestClient();
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
@@ -222,9 +226,19 @@ public sealed partial class SignInTests : IAsyncDisposable
         {
             request.Headers.Add("Cookie", cookie);
         }
-        if (path.StartsWith("/start", StringComparison.Ordinal) && (guestKey ?? Guid.CreateVersion7().ToString()) is { Length: > 0 } key)
+        if (path.StartsWith("/start", StringComparison.Ordinal))
         {
-            request.Headers.Add("Idempotency-Key", key);
+            if ((guestKey ?? Guid.CreateVersion7().ToString()) is { Length: > 0 } key)
+            {
+                request.Headers.Add("Idempotency-Key", key);
+            }
+            // The browser's antiforgery cookie, as the page that rendered the form set it, unless the request names its own.
+            var antiforgery = _web!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value.Cookie.Name!;
+            if (cookie?.Contains(antiforgery + "=", StringComparison.Ordinal) != true && browser is not null)
+            {
+                request.Headers.Remove("Cookie");
+                request.Headers.Add("Cookie", cookie is null ? $"{antiforgery}={browser}" : $"{cookie}; {antiforgery}={browser}");
+            }
         }
         if (htmx)
         {

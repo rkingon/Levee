@@ -69,7 +69,7 @@ A `Levee.Web` web's own answers to a browser, never an operation's: no catalog l
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
 | `antiforgery.invalid` | Validation | 400 | no | A request other than a GET without its page's antiforgery token, or with a stale one (a sign-in since): reload the page. |
-| `guest.key_missing` | Validation | 400 | no | The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s): nothing was made, since a resubmission couldn't be told from a second visitor. |
+| `guest.key_missing` | Validation | 400 | no | The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s), or no antiforgery cookie to tie it to its browser: nothing was made, since a resubmission couldn't be told from a second visitor. |
 | `guest.refused` | Forbidden | 403 | no | The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no. |
 | `guest.too_many` | Unavailable | 429 | yes | The visitor's address started its hour's guests already (the provider's `GuestsPerAddressPerHour`): try again after `RetryAfter`. 429 over HTTP: the visitor's own rate, not the provider down. |
 | `guest.unavailable` | Unavailable | 503 | yes | The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again. |

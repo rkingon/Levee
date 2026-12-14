@@ -788,10 +788,19 @@ public static partial class LeveeSignIn
         return TicketSerializer.Default.Deserialize(current.Ticket);
     }
 
-    /// <summary>This request goes on as <paramref name="adopted"/>, unless its token expired by the time it was answered: refused, the session kept.</summary>
+    /// <summary>
+    /// This request goes on as <paramref name="adopted"/>, unless the session's own end has passed (ended), or its token expired
+    /// by the time it was answered (refused, the session kept).
+    /// </summary>
     private static void LeaveAdopted(CookieValidatePrincipalContext context, AuthenticationTicket adopted, DateTimeOffset answered)
     {
-        var (expires, _, _) = Times(adopted.Properties);
+        var (expires, _, ends) = Times(adopted.Properties);
+        if (answered >= ends)
+        {
+            context.HttpContext.Items[KeptThisRequest] = false;
+            context.RejectPrincipal();
+            return;
+        }
         if (expires != DateTimeOffset.MinValue && expires <= answered)
         {
             context.HttpContext.Items[KeptThisRequest] = Unrefreshed;

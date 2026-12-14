@@ -166,8 +166,8 @@ public sealed partial class SignInTests
 
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, late.StatusCode);
-        // The guest the provider made for it, which nothing holds, revoked; the reservation that lost for good retired.
-        Assert.True(RevokedAny("guest-refresh-1"));
+        // The reservation was retired as the browser presented its live session: no guest asked for, its cookie deleted.
+        Assert.Equal(0, GuestsAsked);
         Assert.True(Cleared(late));
         Assert.Empty(_notes);
         Assert.Equal("Person", await CallerAsync(jar.Header));
@@ -422,8 +422,8 @@ public sealed partial class SignInTests
         using var notAKey = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: "same-for-everyone");
 
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
-        // Its own credential given back, and the request isn't run as it: the next one, presenting it, is the guest.
-        Assert.All(new[] { again, andAgain }, r => Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode));
+        // Its own credential given back, and the request run as it, its session holding as any does.
+        Assert.All(new[] { again, andAgain }, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
         Assert.Equal(Credential(made), Credential(again));
         Assert.Equal(Credential(made), Credential(andAgain));
         Assert.Equal("Guest:guest-access", await presented.Content.ReadAsStringAsync(Ct));
@@ -435,7 +435,8 @@ public sealed partial class SignInTests
         Assert.Equal((HttpStatusCode.BadRequest, LeveeErrors.GuestKeyMissing), (keyless.StatusCode, Code(await keyless.Content.ReadAsStringAsync(Ct))));
         Assert.Equal(HttpStatusCode.BadRequest, notAKey.StatusCode);
         Assert.Equal(2, GuestsAsked);
-        Assert.Equal(["g1", "g1", "g2"], _notes.Order());
+        // Each try ran as the one guest, the endpoint's write keyed by the form as the example's is; the new form, another.
+        Assert.Equal(["g1", "g1", "g1", "g1", "g2"], _notes.Order());
     }
 
     [Fact]
@@ -448,20 +449,19 @@ public sealed partial class SignInTests
 
         using var made = await SendAsync("/start", $"{antiforgery}=browser-a", method: HttpMethod.Post, guestKey: key);
         using var elsewhere = await SendAsync("/start", $"{antiforgery}=browser-b", method: HttpMethod.Post, htmx: true, guestKey: key);
-        using var unbound = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key);
+        using var unbound = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key, browser: null);
         using var back = await SendAsync("/start", $"{antiforgery}=browser-a", method: HttpMethod.Post, htmx: true, guestKey: key);
-        // A browser with no antiforgery cookie can't be told from another: its guest is made, and never given back by its key.
-        var lone = Guid.CreateVersion7().ToString();
-        using var bare = await SendAsync("/start", cookie: null, method: HttpMethod.Post, guestKey: lone);
-        using var bareAgain = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: lone);
+        // A browser with no antiforgery cookie can't be told from another: no guest is made under a key it couldn't give back.
+        using var bare = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: Guid.CreateVersion7().ToString(), browser: null);
 
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
-        Assert.All(new[] { elsewhere, unbound }, r => Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, elsewhere.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unbound.StatusCode);
         Assert.All(new[] { elsewhere, unbound }, r => Assert.Null(SessionCookie(r)));
         Assert.Equal(Credential(made), Credential(back));
-        Assert.Equal(HttpStatusCode.OK, bare.StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, bareAgain.StatusCode);
-        Assert.Null(SessionCookie(bareAgain));
+        Assert.Equal((HttpStatusCode.BadRequest, LeveeErrors.GuestKeyMissing), (bare.StatusCode, Code(await bare.Content.ReadAsStringAsync(Ct))));
+        Assert.Null(SessionCookie(bare));
+        Assert.Equal(1, GuestsAsked);
     }
 
     [Fact]
@@ -579,6 +579,126 @@ public sealed partial class SignInTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
         Assert.Equal(0, GuestsAsked);
         Assert.Empty(_notes);
+    }
+
+    [Fact]
+    public async Task A_callback_paused_after_its_sessions_turn_takes_nothing_from_a_later_one_that_finished()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var (jar, _) = await MovedOnAsync();
+        var writes = 0;
+        var paused = new TaskCompletionSource();
+        var resume = new TaskCompletionSource();
+        // The first callback writes its session and takes the moved session's turn, then waits before taking anything over.
+        _sessions!.BeforeWrite = async () =>
+        {
+            if (Interlocked.Increment(ref writes) == 3)
+            {
+                _sessions.BeforeWrite = null;
+                paused.SetResult();
+                await resume.Task;
+            }
+        };
+        var first = SignInFromAsync(jar.Header, await EpochAsync(jar.Header), begins: false);
+        await paused.Task.WaitAsync(Ct);
+        // A later challenge, bound to the turn the first one took, finishes; only its answer reaches the browser.
+        var later = await SignInFromAsync(jar.Header, await EpochAsync(jar.Header));
+        resume.SetResult();
+        _ = await first;
+        jar.Apply(later);
+
+        Assert.Equal("Person", await CallerAsync(jar.Header));
+    }
+
+    [Fact]
+    public async Task A_reservation_a_stale_tab_made_beside_a_live_session_is_retired_and_its_guest_start_makes_nothing()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        var signedOut = jar.Header;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        jar.Apply(await SignInFromAsync(jar.Header, await EpochAsync(jar.Header)));
+        // A tab's form, sent with the signed-out session alone, answered after the person signed in: a reservation beside them.
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var reserving = await SendAsync("/start", signedOut, method: HttpMethod.Post);
+        jar.Apply(reserving);
+        var stale = signedOut + "; " + Kept(reserving);
+
+        using var signedIn = await SendAsync("/caller", jar.Header);
+        using var late = await SendAsync("/start", stale, method: HttpMethod.Post);
+        jar.Apply(late);
+
+        Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, late.StatusCode);
+        Assert.Equal(0, GuestsAsked);
+        Assert.Empty(_notes);
+        Assert.Equal("Person", await CallerAsync(jar.Header));
+    }
+
+    [Fact]
+    public async Task A_form_key_moves_to_a_reservation_only_once_the_credential_it_named_can_no_longer_be_written()
+    {
+        var gate = new TaskCompletionSource();
+        var grants = 0;
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref grants) == 1)
+            {
+                await gate.Task;
+            }
+            return await Guests(form);
+        };
+        await WebAsync();
+        var key = Guid.CreateVersion7().ToString();
+        // The form's first try, with no credential, slow at the provider.
+        var slow = SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key);
+        await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
+        // Meanwhile the browser holds a reservation, and the same form is sent again with it past the first try's claim.
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
+        _time.Advance(TimeSpan.FromMinutes(3));
+        using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
+        gate.SetResult();
+        using var late = await slow;
+
+        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, late.StatusCode);
+        Assert.Null(SessionCookie(late));
+        Assert.Equal([await MeAsync(jar.Header)], _notes);
+    }
+
+    [Fact]
+    public async Task A_guest_written_into_its_reservation_with_its_answer_lost_and_unread_is_never_revoked()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
+        var writes = 0;
+        // The guest start's third write is the reservation's own: kept, its answer lost, the store then unable to say so.
+        _sessions!.AfterWrite = () =>
+        {
+            if (Interlocked.Increment(ref writes) == 3)
+            {
+                _sessions.BeforeRead = () => throw new HttpRequestException("The store went away.");
+                throw new HttpRequestException("The store's answer was lost.");
+            }
+        };
+
+        using var unsure = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
+        (_sessions.AfterWrite, _sessions.BeforeRead) = (null, null);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unsure.StatusCode);
+        Assert.False(RevokedAny("guest-refresh"));
+        Assert.Equal("g1", await MeAsync(jar.Header));
     }
 
     [Fact]
