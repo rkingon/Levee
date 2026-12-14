@@ -224,6 +224,25 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Single(sink.Events, e => e.Scope == "waiting");
     }
 
+    [Fact]
+    public async Task A_record_from_before_0_17_drains_holding_none_before_and_after_the_upgrade_and_a_held_one_after_carries_its_holder()
+    {
+        var owner = await DrainedAsync("holder");
+        var (sink, name) = (new RecordingDrain(), $"d{Guid.CreateVersion7():N}");
+        using var host = Drainer(owner, name, sink);
+        var drains = host.Services.GetRequiredService<DrainEventsWorker>();
+        await OwnerAsync(owner, $"begin; {Written("drained-before")} commit;");
+        await drains.RunAsync(name, Ct);
+        await OwnerAsync(owner, $"begin; {Written("kept-before")} commit;");
+
+        await OwnerAsync(owner, Deployed());
+        await OwnerAsync(owner, $"begin; select set_config('levee.holder', 'agent:1', true); {Written("held-after")} commit;");
+        await drains.RunAsync(name, Ct);
+
+        Assert.Equal([("drained-before", null), ("kept-before", null), ("held-after", "agent:1")],
+            sink.Events.Select(e => (e.Scope, e.Holder)).Where(e => e.Scope is "drained-before" or "kept-before" or "held-after"));
+    }
+
     private static async Task<long> ScalarAsync(string owner, string sql)
     {
         await using var connection = new NpgsqlConnection(owner);

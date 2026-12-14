@@ -391,6 +391,33 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
     }
 
     [Fact]
+    public async Task A_held_calls_events_carry_its_holder_committed_and_observed_and_an_unheld_calls_carry_none()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (other, _) = NewTenant();
+        var agent = new TenantAgent($"agent-1@{tenant}", tenant, "agent:1");
+
+        Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "by the agent"), agent, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "by ada"), ada, Ct)).IsSuccess);
+        await dispatcher.SendAsync(new ListNotes(tenant), agent, Ct);
+        await dispatcher.SendAsync(new ListNotes(other), agent, Ct);
+        await RunAsync(host, name);
+        await ObserveAsync(host, name);
+
+        var written = drain.Events.Where(e => e.Source == "committed" && e.Scope == tenant).ToList();
+        Assert.Equal(["agent:1", "agent:1"], written.Where(e => e.Subject == agent.Subject).Select(e => e.Holder));
+        Assert.Equal([null, null], written.Where(e => e.Subject == ada.Subject).Select(e => e.Holder));
+        Assert.Equal("agent:1", Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Scope == tenant).Holder);
+        // Refused another tenant before it had a scope: a holder names no one outside its scope.
+        var refused = Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Subject == agent.Subject && e.Outcome == "refused");
+        Assert.Equal((null, null), (refused.Scope, refused.Holder));
+    }
+
+    [Fact]
     public async Task A_host_that_works_no_queue_drains_what_it_observes_and_leaves_what_committed_to_the_one_that_does()
     {
         var (reads, writes) = (new RecordingDrain(), new RecordingDrain());

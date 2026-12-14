@@ -429,7 +429,8 @@ The holder goes wherever the scope goes ([the decision](decisions/a-holder-carri
   sending the same key. A key claimed before holders holds none, and replays to its caller as before.
 - **The audit, a billed send's record and a once marker** carry the holder and whether the call reached every holder; the
   app's role reads a held call's record as it reads that call's rows: its holder's own and the project's plain ones, every
-  holder's to an operation reaching them. A drain's role reads them all, `holder` among the audit's columns.
+  holder's to an operation reaching them. A drain's role reads them all, and each product event carries its
+  call's `holder` ([Product events](events.md#two-sources)).
 - **A job** carries its enqueuer's holder (`JobPrincipal.Holder`), a process the holder it was started in; each runs
   holding exactly that, its target and a process's steps compared by holder as by scope, and the queue's guard holds
   its row to the transaction's holder ([Jobs](jobs.md#an-operation-as-a-job)).

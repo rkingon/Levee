@@ -318,38 +318,39 @@ internal static class DrainSql
         await end.ExecuteNonQueryAsync(ct);
     }
 
-    // Where the audit has its ui column (0.0.1-alpha.6), by connection and schema: once it has, it keeps it.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> WithUi = new(StringComparer.Ordinal);
+    // Where the audit has every column a batch reads, by connection and schema: once it has, it keeps them.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Upgraded = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// What a batch reads of each record. An installation whose owner hasn't upgraded it yet has no <c>ui</c> column: it's
-    /// drained as before, every <c>ui</c> null, rather than not at all.
+    /// What a batch reads of each record. An installation whose owner hasn't upgraded it yet has no <c>ui</c> column
+    /// (0.0.1-alpha.6) or no <c>holder</c> (0.17.0): it's drained as before, each one it lacks null, rather than not at all.
     /// </summary>
     private static async Task<string> ColumnsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, CancellationToken ct)
     {
         var installation = $"{connection.ConnectionString}|{schema}";
-        if (!WithUi.ContainsKey(installation))
+        if (Upgraded.ContainsKey(installation))
         {
-            await using var has = new NpgsqlCommand($"""
-                select exists (select 1 from pg_catalog.pg_attribute
-                  where attrelid = to_regclass('{schema}.levee_audit') and attname = 'ui' and not attisdropped)
-                """, connection, transaction);
-            if (!(bool)(await has.ExecuteScalarAsync(ct))!)
-            {
-                return Columns(schema, "null");
-            }
-            WithUi.TryAdd(installation, true);
+            return Columns(schema, "a.ui::text", "a.holder");
         }
-        return Columns(schema, "a.ui::text");
+        await using var has = new NpgsqlCommand($"""
+            select coalesce(array_agg(attname::text), array[]::text[]) from pg_catalog.pg_attribute
+              where attrelid = to_regclass('{schema}.levee_audit') and attname in ('ui', 'holder') and not attisdropped
+            """, connection, transaction);
+        var columns = (string[])(await has.ExecuteScalarAsync(ct))!;
+        if (columns.Length == 2)
+        {
+            Upgraded.TryAdd(installation, true);
+        }
+        return Columns(schema, columns.Contains("ui") ? "a.ui::text" : "null", columns.Contains("holder") ? "a.holder" : "null");
     }
 
-    private static string Columns(string schema, string ui) => $"""
+    private static string Columns(string schema, string ui, string holder) => $"""
         select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
           a.trace_id, a.app_version, a.events::text,
           (select jsonb_agg(jsonb_build_object('schema', g.root_schema, 'table', g.root_table, 'id', g.root_id,
              'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
            from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text,
-          a.http::text, {ui}
+          a.http::text, {ui}, {holder}
         from {schema}.levee_audit a
         """;
 
@@ -389,7 +390,7 @@ internal static class DrainSql
         {
             string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
             rows.Add(new AuditRow(reader.GetGuid(0), Text(1), reader.GetFieldValue<DateTimeOffset>(2), Text(3), reader.GetString(4), reader.GetString(5),
-                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14), Text(15), Text(16)));
+                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14), Text(15), Text(16), Text(17)));
         }
         return rows;
     }
@@ -618,7 +619,7 @@ internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid,
 
 internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
     string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates, string? Http,
-    string? Ui)
+    string? Ui, string? Holder)
 {
     /// <summary>
     /// The record's events: the operation's, unless it declares it's none, then each it tracked, in order. A record from before
@@ -637,6 +638,7 @@ internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string
             At = At,
             Operation = Operation,
             Scope = Scope,
+            Holder = Holder,
             Subject = Subject,
             SubjectKind = SubjectKind,
             Credential = Credential,

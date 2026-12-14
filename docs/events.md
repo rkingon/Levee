@@ -15,7 +15,7 @@ Where every operation's events go, and the facts no operation says.
 ### Product analytics
 
 Nothing to track for what an operation does: every operation the dispatcher runs is already its event, under its catalog
-name, with its caller's subject and kind, its scope and how it ended. What you write is where they go: the drains,
+name, with its caller's subject and kind, its scope (and holder) and how it ended. What you write is where they go: the drains,
 declared where the app composes its operations (`o.Events(e => e.Drain(...))`), each from where it starts, with a filter
 of its own. They're Levee's events module, a module of Levee's own: `Levee.Events`, referenced from the project that
 declares the app's context, its tables installed by the owner's `LeveeSchema.Modules(LeveeComposition.Modules)` with
@@ -175,6 +175,12 @@ never reached the dispatcher is telemetry. A job's or a process's event says how
 (`credential`), kept with the job as it's enqueued, and that it came by `job`, or by `process` for an operation a
 process sent.
 
+A call held inside its scope ([A holder inside a scope](postgres.md#a-holder-inside-a-scope)) carries its `holder`, opaque
+as its scope is: what it ran holding, a committed write's read from its audit record, the platform's own work for a holder
+its input's. It's null for a call holding none, one refused before it had a scope (a holder names no one outside it), one
+reaching every holder's rows, and every record from before 0.17.0, which kept none. A drain's process from before 0.17.0
+reads no holder, so every process draining it is upgraded before its events carry one.
+
 An operation a web sent through `Levee.Client` carries the web, the page and the element it came from on its event's
 `ui`: the web's application name (`web`, `IHostEnvironment.ApplicationName`, so an app's webs are told apart), the page's
 route template (`/orders/{id}`, never its path or query, which carry what the user sent) and the htmx trigger's `id` and
@@ -265,6 +271,10 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A number's unit said where none was | no | |
 | A number's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else: held at each number it counts, a member's, a list's items (`amounts[]`), and every place a value object's type is carried. Where it's said (the member, or its value object's type) is no change. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
+
+The event's own fields (`scope`, `subject`, `holder`, ...) are Levee's, not the catalog's: Levee adds one as a result's
+member is added, null wherever it's unknown and left out of the line while it is, so a reader built before reads past it
+and an event written before reads as null; `diff` has nothing to hold.
 
 **Held:** a declared event is a public sealed record in Contracts, in the contract language
 ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)); a `[Unit]` that names nothing, is on what
@@ -451,6 +461,11 @@ mapping from surrogate to person lives only in the app's database, where it can 
 mapping, and every event already sent becomes facts about no one anyone can name. That holds as far as the marks are right:
 a value that identifies a person and isn't marked `[Personal]` (a free-text field) is sent as it is, so mark it where the
 contract declares it.
+
+The holder is sent as it is, never `"[personal]"`, whatever marks the input that named it: it's the app's own key for an
+agent or a source (`agent:42`), which Levee only compares and can't tell from a person's address. So key it by a row id,
+never a person's name or address, and erasing the row behind it leaves the events about no one anyone can name, as the
+subject's does.
 
 ## What holds it
 

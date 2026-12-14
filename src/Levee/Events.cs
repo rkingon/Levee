@@ -43,6 +43,12 @@ public sealed record ProductEvent
     /// <summary>The scope it ran in; null at platform scope, in no scope, or before it had one.</summary>
     public string? Scope { get; init; }
 
+    /// <summary>
+    /// The holder it ran as inside its scope (<see cref="IHeldPrincipal"/>), opaque as the scope is: the app's own key
+    /// (<c>agent:42</c>). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
+    /// </summary>
+    public string? Holder { get; init; }
+
     /// <summary>The principal's subject: a surrogate id, never a person's name or address.</summary>
     public string? Subject { get; init; }
 
@@ -833,6 +839,7 @@ internal static class ObservedFacts
             At = at,
             Operation = caller?.Operation,
             Scope = caller?.Scope.Key,
+            Holder = HolderOf(caller?.Scope),
             Subject = caller?.Principal.Subject,
             SubjectKind = caller is null ? null : EventFacts.Name(Dispatcher.KindOf(caller.Principal)),
             Credential = EventFacts.Name(caller?.Credential),
@@ -864,6 +871,12 @@ internal static class ObservedFacts
             }
             : null;
 
+    /// <summary>
+    /// What its transaction held, as the audit keeps it of a write: the platform's own work for a holder holds its input's. A
+    /// call refused before it had a scope held nothing, whatever its credentials give it: a holder names no one outside its scope.
+    /// </summary>
+    private static string? HolderOf(WorkScope? scope) => scope is { EveryHolder: false } held ? held.Holder : null;
+
     private static ProductEvent Base(OperationDescriptor operation, string name, Principal? principal, CredentialKind? credential, WorkScope? scope, Entry entry,
         string? traceId, string? appVersion) => new()
         {
@@ -874,6 +887,7 @@ internal static class ObservedFacts
             At = default,
             Operation = operation.Name,
             Scope = scope?.Key,
+            Holder = HolderOf(scope),
             Subject = principal?.Subject,
             SubjectKind = principal is null ? null : EventFacts.Name(Dispatcher.KindOf(principal)),
             Credential = EventFacts.Name(credential),
