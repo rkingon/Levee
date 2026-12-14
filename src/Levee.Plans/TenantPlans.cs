@@ -71,14 +71,17 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
         var kept = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select value::text as \"Value\" from {reader.Schema}.{PlansSchema.Settings} where partition = {{0}} and name = {{1}}", partition, name))
             .SingleOrDefaultAsync(ct);
+        TSettings? read;
         try
         {
-            return JsonSerializer.Deserialize<TSettings>(kept ?? "{}", LeveeJson.Options)!;
+            read = JsonSerializer.Deserialize<TSettings>(kept ?? "{}", LeveeJson.Options);
         }
         catch (Exception e) when (e is JsonException or NotSupportedException)
         {
             throw new InvalidOperationException(PlansChecks.SettingsUnread.Format(partition, name, typeof(TSettings).Name, e.GetType().Name), e);
         }
+        // A kept JSON null reads as no record at all: never handed on for a handler to fill in its own.
+        return read ?? throw new InvalidOperationException(PlansChecks.SettingsUnread.Format(partition, name, typeof(TSettings).Name, "null"));
     }
 
     public async Task<Result<Unit>> SetPlanAsync(string partition, string plan, CancellationToken ct)
@@ -175,11 +178,12 @@ internal sealed class GatedAdmission(PlanReader reader, PlanDeclarations declare
 }
 
 /// <summary>A quota counted by scope held to its partition's plan's limit, where the plan sets one.</summary>
-internal sealed class PlanLimits(PlanReader reader, PlanDeclarations declared) : IQuotaLimits
+internal sealed class PlanLimits(PlanReader reader) : IQuotaLimits
 {
     public async ValueTask<int?> LimitAsync(QuotaAttribute quota, OperationContext context, CancellationToken ct)
     {
-        if (!declared.Limiting || quota.By != QuotaBy.Scope || context.Scope.Partition is not { } partition)
+        // Read whether or not any plan limits now: a partition kept on a plan no longer declared fails, never falls back.
+        if (quota.By != QuotaBy.Scope || context.Scope.Partition is not { } partition)
         {
             return null;
         }

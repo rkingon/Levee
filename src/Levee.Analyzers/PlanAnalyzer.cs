@@ -46,7 +46,8 @@ public sealed class PlanAnalyzer : DiagnosticAnalyzer
             start.RegisterSymbolAction(c =>
             {
                 var type = (INamedTypeSymbol)c.Symbol;
-                if (Known.IsOperation(type))
+                // One the catalog lists: an abstract base implementing IOperation puts no assembly among the catalog's.
+                if (!type.IsAbstract && type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute))
                 {
                     Interlocked.Increment(ref operations);
                 }

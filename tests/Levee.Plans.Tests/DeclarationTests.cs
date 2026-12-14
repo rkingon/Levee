@@ -50,7 +50,6 @@ public sealed class DeclarationTests
         Assert.Empty(declared.Problems);
         Assert.Equal("free", declared.Default!.Name);
         Assert.Equal(2, declared.Default.Limits["lookups"]);
-        Assert.True(declared.Limiting);
         Assert.Equal("exports.csv", declared.Flag(typeof(Fixture.CsvExports)));
         Assert.Equal("branding", declared.Settings(typeof(Fixture.Branding)));
         Assert.Contains("Undefaulted is a tenant's settings, but a member has no default",
@@ -59,15 +58,19 @@ public sealed class DeclarationTests
     }
 
     [Fact]
-    public async Task With_no_plan_declared_a_quota_holds_to_its_own_limit_and_no_plan_is_read()
+    public void With_no_plan_declared_no_partition_is_on_one()
     {
         var declared = new PlanDeclarations([Of<Fixture.Lookup>("probe.lookup")], []);
 
         Assert.Empty(declared.Problems);
         Assert.Null(declared.Default);
-        Assert.False(declared.Limiting);
-        // No plan sets a limit, so none is read: the reader's context is never touched.
-        var limits = new PlanLimits(null!, declared);
-        Assert.Null(await limits.LimitAsync(Operations[0].Quota!, null!, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void A_missing_default_is_said_rather_than_read_as_no_plan()
+    {
+        var declared = new PlanDeclarations([Of<Fixture.Lookup>("probe.lookup")], [typeof(Fixture.Pro)]);
+
+        Assert.Contains("none of them is the Default", Assert.Throws<InvalidOperationException>(() => declared.Default).Message, StringComparison.Ordinal);
     }
 }

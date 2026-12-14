@@ -120,17 +120,13 @@ internal sealed partial class PlanDeclarations
         _flags = flags.Where(f => f.Name is not null).ToFrozenDictionary(f => f.Type, f => f.Name);
         _settings = settings.Where(s => s.Name is not null).ToFrozenDictionary(s => s.Type, s => s.Name);
         _default = defaults.Count == 1 ? defaults[0].Plan.Name : null;
-        Limiting = _plans.Values.Any(p => p.Limits.Count > 0);
     }
 
     /// <summary>Every problem in how they're declared, each with its fix; none where they hold.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    /// <summary>Whether any plan sets a quota's limit: where none does, no call reads a plan for its quota.</summary>
-    public bool Limiting { get; }
-
     /// <summary>The plan a partition the platform set none for is on; null where no plan is declared.</summary>
-    public DeclaredPlan? Default => _default is null ? null : Held()._plans[_default];
+    public DeclaredPlan? Default => Held()._default is { } name ? _plans[name] : null;
 
     public DeclaredPlan? Plan(string name) => Held()._plans.GetValueOrDefault(name);
 

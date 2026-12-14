@@ -246,6 +246,17 @@ public sealed class PlansTests
     }
 
     [Fact]
+    public async Task A_tenants_settings_kept_as_JSON_null_fail_rather_than_read_as_nothing()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await postgres.ExecuteAsync($"insert into public.levee_tenant_settings (partition, name, value) values ('{tenant}', 'branding', 'null'::jsonb)", Ct);
+
+        Assert.Equal(LeveeErrors.Internal, (await Send(host, new ReadBranding(tenant), new Member("ada", tenant))).Error!.Code);
+    }
+
+    [Fact]
     public async Task A_table_whose_isolation_was_replaced_stops_the_Host()
     {
         await using var postgres = await StartAsync();

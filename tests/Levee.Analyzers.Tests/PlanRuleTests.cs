@@ -114,6 +114,18 @@ public sealed class PlanRuleTests
     }
 
     [Fact]
+    public async Task An_abstract_operation_the_catalog_never_lists_doesnt_count_as_one()
+    {
+        var output = await Compile("Contracts", """
+            namespace App;
+            [Plan("free", Default = true)] public sealed record Free;
+            public abstract record Ping : IOperation<int>;
+            """);
+
+        Assert.StartsWith("Free is a [Plan] in a project that declares no operation", Message(Assert.Single(output.Errors, e => e.Id == "LEVEE240")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_declaration_in_a_project_with_no_operation_is_refused()
     {
         var output = await Compile("Contracts", """
