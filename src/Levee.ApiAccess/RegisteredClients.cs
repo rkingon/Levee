@@ -7,7 +7,7 @@ namespace Levee.ApiAccess;
 /// <summary>
 /// Registered clients through Levee's functions, in the operation's own transaction: a scope's write, or a member's at a parent's
 /// level, issues, hands over and revokes its own clients, so a write rolled back leaves no client anywhere; its read lists them;
-/// the runtime role reaches the table not at all.
+/// the runtime role reaches the table not at all. A client holds no holder, so a held call manages none, as it manages no key of the scope's own.
 /// </summary>
 internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IRegisteredClients
 {
@@ -20,7 +20,10 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
 
     public async Task<bool> HandOverAsync(Guid id, CancellationToken ct)
     {
-        InScope("hand over a client", write: true);
+        if (InScope("hand over a client", write: true).Scope.Holder is not null)
+        {
+            return false;
+        }
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_registered_client_hand_over({{0}}) as \"Value\"", id))
             .SingleAsync(ct);
     }
@@ -29,6 +32,11 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
     {
         ArgumentNullException.ThrowIfNull(access);
         var context = InScope("register a client", write: true);
+        // A client's token names no holder, so one registered by a held call would drop the holder its caller is kept to.
+        if (context.Scope.Holder is { } holder)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{context.Descriptor.Name} holds {holder}, and a registered client holds none.");
+        }
         var issuable = CredentialLimits.Issuable(access, context, catalog, options, "A client");
         if (!issuable.IsSuccess)
         {
@@ -45,7 +53,10 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
 
     public async Task<bool> RevokeAsync(Guid id, CancellationToken ct)
     {
-        InScope("revoke a client", write: true);
+        if (InScope("revoke a client", write: true).Scope.Holder is not null)
+        {
+            return false;
+        }
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_registered_client_revoke({{0}}) as \"Value\"", id))
             .SingleAsync(ct);
     }
@@ -59,6 +70,10 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
             throw new InvalidOperationException(RegisteredClientChecks.ListCached.Format(context.Descriptor.Name));
         }
         context.ReadsBeyondEveryPartition();
+        if (context.Scope.Holder is not null)
+        {
+            return [];
+        }
         var rows = await db.Database.SqlQuery<ClientRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", client_id as \"ClientId\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
             + $"activated_at as \"ActivatedAt\", revoked_at as \"RevokedAt\", handed_over_at as \"HandedOverAt\" from {Schema}.levee_registered_client_listed()")).ToListAsync(ct);

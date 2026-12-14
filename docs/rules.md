@@ -162,7 +162,10 @@ membership or an invitation, a partition's or a parent's (`levee_membership_*`, 
 `levee_parent_membership_*`, `levee_parent_invitation_*`): the app's SQL could otherwise grant a role no declaration names,
 pass a top role of its own past the last owner's hold, or accept an invitation for an address its caller never verified.
 Only `IWebhooks` and Levee's webhooks job reach a tenant's webhooks (`levee_webhook_*`): the app's SQL could otherwise claim,
-open or settle a tenant's delivery. SQL that does (text that begins as a statement does, `select`, `with`, a `DO` block or a `VALUES`, wherever it's written) is
+open or settle a tenant's delivery.
+Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a client (`levee_api_key_*`,
+`levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
+SQL that does (text that begins as a statement does, `select`, `with`, a write (`insert`, `update`, `delete`, `merge`), a `DO` block or a `VALUES`, wherever it's written) is
 refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the
@@ -1781,6 +1784,12 @@ couldn't make the record or couldn't choose one:
   (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
   person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
   made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
+  A client's record may take the holder a key was issued for, `string Holder`, after its access words, and is then an
+  `IHeldPrincipal` too, its `ScopeKey` and `Holder` each the positional parameter's own, so no record holds the caller to
+  another scope or holder than its key's; a key of the scope's own makes it holding none (`""`). A record that's an
+  `IHeldPrincipal` without taking it, or of another kind, is refused: only a key is issued for a holder. A client's record
+  that doesn't take it makes no caller of a key issued for one (401), and no other kind is made from a token naming a holder
+  ([A key issued for a resource](sign-in.md#a-key-issued-for-a-resource)).
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1816,9 +1825,11 @@ Right: one record of each kind, the mapping generated.
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
 [SignedIn(Caller.Client)]
-internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal

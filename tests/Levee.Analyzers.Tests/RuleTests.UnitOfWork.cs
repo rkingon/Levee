@@ -115,6 +115,13 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select * from levee_webhook_due(100, '10 minutes')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_webhook_" + "replay(gen_random_uuid())");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_webhook_open() refused the delivery");""", null)]
+    // A key or a client issued around IApiKeys and IRegisteredClients would skip the words its caller holds.
+    [InlineData("""Db.ExecuteSqlRaw("select 1 from levee_api_key_issue(gen_random_uuid(), 'acmek_', 'abc', sha256('s'), array['admin'], null, 'agent:2')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_registered_client_" + "issue(gen_random_uuid(), 'acme_x', sha256('s'), array['admin'], true)");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_api_key_issue() refused the key");""", null)]
+    [InlineData("""Db.ExecuteSqlRaw("insert into issued (id) select 1 from levee_api_key_issue(gen_random_uuid(), 'acmek_', 'abc', sha256('s'), array['admin'], null, null)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("update notes set text = 'x' where levee_registered_client_revoke(gen_random_uuid())");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("insert into notes (id, text) values (gen_random_uuid(), 'levee_api_key list')");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

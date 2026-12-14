@@ -349,7 +349,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
                     await owner.OpenAsync(ct);
                     // A statement naming a table that isn't there fails as it's planned: each shape asks only what it may name.
                     await using var read = new NpgsqlCommand({{(apiAccess ? ApiAccessRead : CoreRead)}}, owner);
-                    Assert.Equal("{{(apiAccess ? "1 acmebilling_,acmebillingc_,acmebillingk_" : "true")}}", (string?)await read.ExecuteScalarAsync(ct));
+                    Assert.Equal("{{(apiAccess ? "2 acmebilling_,acmebillingc_,acmebillingk_" : "true")}}", (string?)await read.ExecuteScalarAsync(ct));
                 }
             }
             """);

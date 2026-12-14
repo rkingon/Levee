@@ -5,7 +5,7 @@
 
 namespace Levee.IntegrationTests;
 
-public sealed record WhoIs(string Kind, string Subject, string? Scope, string? Session = null, SubjectKind As = SubjectKind.User);
+public sealed record WhoIs(string Kind, string Subject, string? Scope, string? Session = null, SubjectKind As = SubjectKind.User, string? Holder = null);
 
 /// <summary>Who the Host made the caller, from what anyone signed in may ask.</summary>
 [Operation("identity.whoami", "signed-in", Unscoped = true)]
@@ -15,7 +15,8 @@ internal sealed class WhoAmIHandler : IOperationHandler<WhoAmI, WhoIs>
 {
     public Task<Result<WhoIs>> HandleAsync(WhoAmI operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<WhoIs>>(new WhoIs(context.Principal.GetType().Name, context.Principal.Subject, (context.Principal as IScopedPrincipal)?.ScopeKey,
-            context.Principal switch { Person p => p.SessionId, StaffMember s => s.SessionId, Visitor v => v.SessionId, _ => null }, context.Principal.Kind));
+            context.Principal switch { Person p => p.SessionId, StaffMember s => s.SessionId, Visitor v => v.SessionId, _ => null }, context.Principal.Kind,
+            (context.Principal as IHeldPrincipal)?.Holder));
 }
 
 /// <summary>A tenant's read in one scope key: a client's own, and nobody else's.</summary>
@@ -111,7 +112,7 @@ internal sealed class RevokeProbeKeyHandler(IApiKeys keys) : IOperationHandler<R
         await keys.RevokeAsync(operation.Id, ct);
 }
 
-public sealed record ProbeKey(Guid Id, string Prefix, IReadOnlyList<string> Access, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt);
+public sealed record ProbeKey(Guid Id, string Prefix, IReadOnlyList<string> Access, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt, string? Holder = null);
 
 [Operation("identity.keys_list", "keys")]
 public sealed record ListProbeKeys(string Scope) : IOperation<IReadOnlyList<ProbeKey>>, IScopedOperation
@@ -122,7 +123,7 @@ public sealed record ListProbeKeys(string Scope) : IOperation<IReadOnlyList<Prob
 internal sealed class ListProbeKeysHandler(IApiKeys keys) : IOperationHandler<ListProbeKeys, IReadOnlyList<ProbeKey>>
 {
     public async Task<Result<IReadOnlyList<ProbeKey>>> HandleAsync(ListProbeKeys operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<ProbeKey>>.Success([.. (await keys.ListAsync(ct)).Select(k => new ProbeKey(k.Id, k.Prefix, k.Access, k.LastUsedAt, k.RevokedAt))]);
+        Result<IReadOnlyList<ProbeKey>>.Success([.. (await keys.ListAsync(ct)).Select(k => new ProbeKey(k.Id, k.Prefix, k.Access, k.LastUsedAt, k.RevokedAt, k.Holder))]);
 }
 
 /// <summary>A read the policy grants a credential in any scope: Levee alone holds it to its own.</summary>

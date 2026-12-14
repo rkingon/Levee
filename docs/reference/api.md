@@ -75,6 +75,7 @@ there to write it with.
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
 - `ApiKey(System.Guid Id, string! Prefix, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset? RevokedAt, System.DateTimeOffset? LastUsedAt) -> void`
 - `ExpiresAt { get; init; } -> System.DateTimeOffset?`
+- `Holder { get; init; } -> string?`: The holder it was issued for (`IApiKeys.IssueForAsync`); null for a key of the scope's own.
 - `Id { get; init; } -> System.Guid`
 - `IssuedAt { get; init; } -> System.DateTimeOffset`
 - `IssuedBy { get; init; } -> string!`
@@ -367,8 +368,9 @@ there to write it with.
 **`Levee.IApiKeys`**: The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write, so they're held to the access policy like any write; resolved by the Host's `AddLeveeApiKeys` scheme into the app's `[SignedIn(Caller.Client)]` principal.
 
 - `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
-- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!`: The scope's keys, never their secret or its hash. From an operation in the scope, never a [Cached] one.
-- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the scope's key `id` at once: false when the scope has no such key unrevoked. From a scope's write.
+- `IssueForAsync(System.Guid id, string! holder, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key for `holder` (a source, an agent: `agent:42`, opaque to Levee), whose caller is then that holder in the operation's scope (`IHeldPrincipal`), as `IApiKeys.IssueAsync` issues and limits one otherwise. Only an operation reaching every holder (`Holders.Any`) or a call holding `holder` itself issues one, any other refused with `LeveeErrors.HolderElsewhere`.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!`: The scope's keys within the call's reach, as revoking holds it, never their secret or its hash. From an operation in the scope, never a [Cached] one.
+- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the scope's key `id` at once: false when the scope has no such key unrevoked within the call's reach (a held call, its own holder's keys; an unheld one, the keys issued for no holder; every holder's, any). From a scope's write.
 
 **`Levee.IBilledSends`**: Every send of a billed vendor action (`[ProviderAction(..., Billed = true)]`), as Levee.Http recorded it: each one committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 
@@ -896,6 +898,7 @@ there to write it with.
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
 - `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest` or `delegate`.
 - `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member.
+- `const Holder = "levee_holder" -> string!`: The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
 - `const Parent = "levee_parent" -> string!`: A parent's client's parent, the one it was registered at (an organization's id).
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for; a guest's, its own partition.
@@ -1943,7 +1946,7 @@ there to write it with.
 
 ## Levee.ApiAccess.Host
 
-**`Levee.AspNetCore.LeveeApiKeys`**: API keys, resolved where the Host authenticates: a key presented as `Authorization: Bearer`, under the app's lead for keys, is read by its public id and the lead it was issued under in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the scope's client (`sub` its public id, `levee_caller` client, `levee_scope` its full scope key, a `levee_access` for each word it was issued), so `LeveeSignIn.Principal` makes the app's `[SignedIn(Caller.Client)]` record from it as from a registered client's token.
+**`Levee.AspNetCore.LeveeApiKeys`**: API keys, resolved where the Host authenticates: a key presented as `Authorization: Bearer`, under the app's lead for keys, is read by its public id and the lead it was issued under in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the scope's client (`sub` its public id, `levee_caller` client, `levee_scope` its full scope key, a `levee_access` for each word it was issued, and `levee_holder` for a key issued for a holder), so `LeveeSignIn.Principal` makes the app's `[SignedIn(Caller.Client)]` record from it as from a registered client's token.
 
 - `static AddLeveeApiKeys(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! builder) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Resolves an API key presented as a bearer token. With Levee.Identity's scheme the default, a key is sent here and any other bearer token to OpenIddict, with nothing more to wire.
 - `const Scheme = "Levee.ApiKeys" -> string!`: The scheme a presented API key authenticates with.

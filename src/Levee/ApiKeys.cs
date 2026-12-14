@@ -9,7 +9,7 @@ namespace Levee;
 /// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal.",
+    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder.",
     Index = "`IApiKeys` in the scope's write",
     Doc = "docs/sign-in.md#API keys")]
 public interface IApiKeys
@@ -23,10 +23,21 @@ public interface IApiKeys
     /// </summary>
     Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct);
 
-    /// <summary>Revokes the scope's key <paramref name="id"/> at once: false when the scope has no such key unrevoked. From a scope's write.</summary>
+    /// <summary>
+    /// Issues a key for <paramref name="holder"/> (a source, an agent: <c>agent:42</c>, opaque to Levee), whose caller is then that
+    /// holder in the operation's scope (<see cref="IHeldPrincipal"/>), as <see cref="IssueAsync"/> issues and limits one otherwise.
+    /// Only an operation reaching every holder (<see cref="Holders.Any"/>) or a call holding <paramref name="holder"/> itself issues
+    /// one, any other refused with <see cref="LeveeErrors.HolderElsewhere"/>.
+    /// </summary>
+    Task<Result<IssuedApiKey>> IssueForAsync(Guid id, string holder, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct);
+
+    /// <summary>
+    /// Revokes the scope's key <paramref name="id"/> at once: false when the scope has no such key unrevoked within the call's reach (a
+    /// held call, its own holder's keys; an unheld one, the keys issued for no holder; every holder's, any). From a scope's write.
+    /// </summary>
     Task<bool> RevokeAsync(Guid id, CancellationToken ct);
 
-    /// <summary>The scope's keys, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
+    /// <summary>The scope's keys within the call's reach, as revoking holds it, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct);
 }
 
@@ -38,7 +49,11 @@ public sealed record IssuedApiKey(Guid Id, string Prefix, [property: Secret] str
 
 /// <summary>A key of the scope, as listed: never its secret.</summary>
 public sealed record ApiKey(Guid Id, string Prefix, IReadOnlyList<string> Access, string IssuedBy, DateTimeOffset IssuedAt, DateTimeOffset? ExpiresAt,
-    DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt);
+    DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt)
+{
+    /// <summary>The holder it was issued for (<see cref="IApiKeys.IssueForAsync"/>); null for a key of the scope's own.</summary>
+    public string? Holder { get; init; }
+}
 
 /// <summary>
 /// A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher
@@ -52,7 +67,7 @@ public interface IAccessLimitedPrincipal
 
 
 /// <summary>A key as Levee's key unit reads it, by its public id: only a live one (unrevoked, unexpired) is found.</summary>
-internal sealed record StoredApiKey(Guid Id, byte[] Hash, string ScopeKey, string[] Access, DateTimeOffset? LastUsedAt);
+internal sealed record StoredApiKey(Guid Id, byte[] Hash, string ScopeKey, string[] Access, DateTimeOffset? LastUsedAt, string? Holder = null);
 
 /// <summary>Levee's own read of a presented key, and its hourly record of use: the store's, in Levee's key unit.</summary>
 internal interface IApiKeyStore

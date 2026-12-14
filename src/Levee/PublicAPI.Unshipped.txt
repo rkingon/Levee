@@ -164,3 +164,7 @@ static Levee.WebhookSubscribed.operator ==(Levee.WebhookSubscribed? left, Levee.
 Levee.ProductEvent.Holder.get -> string?
 Levee.ProductEvent.Holder.init -> void
 *REMOVED*Levee.LeveeOptions.Staff() -> Levee.LeveeOptions!
+const Levee.LeveeClaims.Holder = "levee_holder" -> string!
+Levee.ApiKey.Holder.get -> string?
+Levee.ApiKey.Holder.init -> void
+Levee.IApiKeys.IssueForAsync(System.Guid id, string! holder, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!

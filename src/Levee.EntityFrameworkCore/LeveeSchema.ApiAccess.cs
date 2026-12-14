@@ -12,7 +12,7 @@ internal sealed class ApiAccessSchema : ModuleSchema
     public const string Name = "api_access";
 
     /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     public override string Install(string schema) => LeveeSchema.ApiAccess(schema);
 

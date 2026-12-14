@@ -6,16 +6,37 @@ namespace Levee.ApiAccess;
 
 /// <summary>
 /// API keys through Levee's functions, in the operation's own transaction: a scope's write issues and revokes its own keys, a
-/// scope's read lists them, and the runtime role reaches the table not at all.
+/// scope's read lists them, each within the call's holder's reach, and the runtime role reaches the table not at all.
 /// </summary>
 internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IApiKeys
 {
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct)
+    public Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct) =>
+        IssueAsync(id, null, access, expiresAt, ct);
+
+    public Task<Result<IssuedApiKey>> IssueForAsync(Guid id, string holder, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        return IssueAsync(id, holder, access, expiresAt, ct);
+    }
+
+    private async Task<Result<IssuedApiKey>> IssueAsync(Guid id, string? holder, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(access);
         var context = InScope("issue an API key", write: true);
+        if (holder is not null && string.IsNullOrWhiteSpace(holder))
+        {
+            return Error.Validation(LeveeErrors.InvalidInput, "A key is issued for a holder that isn't blank.");
+        }
+        // A key is the holder it's issued for, so issuing one is that holder's own, or its manager's: a held call issuing a key for no
+        // holder, or a sibling, would hand on what its caller is kept from.
+        if (!context.Scope.EveryHolder && holder != context.Scope.Holder)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, holder is null
+                ? $"{context.Descriptor.Name} holds {context.Scope.Holder}, so a key it issues is for {context.Scope.Holder} too."
+                : $"{context.Descriptor.Name} issues a key for {holder}, and {(context.Scope.Holder is { } own ? $"holds {own}" : "holds none")}: a holder's key is issued by that holder, or by an operation reaching every holder (Holders = Holders.Any).");
+        }
         var issuable = CredentialLimits.Issuable(access, context, catalog, options, "A key");
         if (!issuable.IsSuccess)
         {
@@ -26,8 +47,8 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
             ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IApiKeys", CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys)));
         var (prefix, key, hash) = ApiKeyText.Make(lead);
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
-            id, lead, prefix, hash, words, expiresAt?.ToUniversalTime())).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}})",
+            id, lead, prefix, hash, words, expiresAt?.ToUniversalTime(), holder)).SingleAsync(ct);
         return new IssuedApiKey(id, prefix, key);
     }
 
@@ -49,8 +70,8 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         context.ReadsBeyondEveryPartition();
         var rows = await db.Database.SqlQuery<KeyRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", prefix as \"Prefix\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
-            + $"expires_at as \"ExpiresAt\", revoked_at as \"RevokedAt\", last_used_at as \"LastUsedAt\" from {Schema}.levee_api_key_list()")).ToListAsync(ct);
-        return [.. rows.Select(r => new ApiKey(r.Id, r.Prefix, r.Access, r.IssuedBy, r.IssuedAt, r.ExpiresAt, r.RevokedAt, r.LastUsedAt))];
+            + $"expires_at as \"ExpiresAt\", revoked_at as \"RevokedAt\", last_used_at as \"LastUsedAt\", holder as \"Holder\" from {Schema}.levee_api_key_list()")).ToListAsync(ct);
+        return [.. rows.Select(r => new ApiKey(r.Id, r.Prefix, r.Access, r.IssuedBy, r.IssuedAt, r.ExpiresAt, r.RevokedAt, r.LastUsedAt) { Holder = r.Holder })];
     }
 
     private OperationContext InScope(string what, bool write)
@@ -77,6 +98,7 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         public DateTimeOffset? ExpiresAt { get; init; }
         public DateTimeOffset? RevokedAt { get; init; }
         public DateTimeOffset? LastUsedAt { get; init; }
+        public string? Holder { get; init; }
     }
 }
 
@@ -88,9 +110,9 @@ internal sealed class PostgresApiKeyStore(DbContext db) : IApiKeyStore
     public async Task<StoredApiKey?> ResolveAsync(string lead, string prefix, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<StoredRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", access as \"Access\", last_used_at as \"LastUsedAt\" "
-            + $"from {Schema}.levee_api_key_resolve({{0}}, {{1}})", lead, prefix)).ToListAsync(ct);
-        return rows is [var row] ? new StoredApiKey(row.Id, row.Hash, row.ScopeKey, row.Access, row.LastUsedAt) : null;
+            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", access as \"Access\", holder as \"Holder\", last_used_at as \"LastUsedAt\" "
+            + $"from {Schema}.levee_api_key_caller({{0}}, {{1}})", lead, prefix)).ToListAsync(ct);
+        return rows is [var row] ? new StoredApiKey(row.Id, row.Hash, row.ScopeKey, row.Access, row.LastUsedAt, row.Holder) : null;
     }
 
     public Task TouchAsync(Guid id, CancellationToken ct) =>
@@ -102,6 +124,7 @@ internal sealed class PostgresApiKeyStore(DbContext db) : IApiKeyStore
         public byte[] Hash { get; init; } = [];
         public string ScopeKey { get; init; } = "";
         public string[] Access { get; init; } = [];
+        public string? Holder { get; init; }
         public DateTimeOffset? LastUsedAt { get; init; }
     }
 }

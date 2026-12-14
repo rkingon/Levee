@@ -409,6 +409,8 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
             var issued = await PresentedAsync("lvk_bbbbbbbbbbbbbbbb_the-secret");
             Assert.True(issued.Succeeded, issued.Failure?.Message);
             Assert.Equal("bbbbbbbbbbbbbbbb", issued.Principal!.FindFirst(LeveeClaims.Subject)!.Value);
+            // A key of the scope's own, as every key before 0.17.0 is: its caller holds no holder.
+            Assert.Null(issued.Principal.FindFirst(LeveeClaims.Holder));
             Assert.False((await PresentedAsync("acmek_bbbbbbbbbbbbbbbb_the-secret")).Succeeded);
         }
         finally

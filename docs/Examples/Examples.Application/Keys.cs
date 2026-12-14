@@ -26,3 +26,16 @@ internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKey
         Result<IReadOnlyList<KeyView>>.Success([.. (await keys.ListAsync(ct)).Select(k => new KeyView(k.Id, k.Prefix, k.Access, k.LastUsedAt, k.RevokedAt))]);
 }
 // end-snippet
+
+// begin-snippet: resource-keys-handler
+internal sealed class IssueAgentKeyHandler(IApiKeys keys) : IOperationHandler<IssueAgentKey, IssuedKey>
+{
+    // Issued for the agent, a holder in the tenant: its caller holds it, so it reaches the agent's rows and credentials alone, and
+    // what it writes takes the agent from context.Scope.Holder, never its input.
+    public async Task<Result<IssuedKey>> HandleAsync(IssueAgentKey operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await keys.IssueForAsync(operation.Id, $"agent:{operation.Agent}", ["member"], expiresAt: null, ct);
+        return issued.IsSuccess ? new IssuedKey(issued.Value.Id, issued.Value.Key) : issued.Error;
+    }
+}
+// end-snippet

@@ -17,9 +17,13 @@ public sealed record StaffMember(string Subject, string SessionId) : Principal(S
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
-/// <summary>A tenant's server, its client registered for one scope key: one mode of one tenant.</summary>
+/// <summary>
+/// A tenant's server, its client registered for one scope key (one mode of one tenant), or a key issued for one of its holders (a
+/// source, an agent), held to that holder there; none for the scope's own.
+/// </summary>
 [SignedIn(Caller.Client)]
-public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder = "")
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 /// <summary>An organization's server, its client registered at the organization's level: every project under it that a call names.</summary>
 [SignedIn(Caller.ParentClient)]

@@ -16,7 +16,7 @@ namespace Levee.AspNetCore;
 /// API keys, resolved where the Host authenticates: a key presented as <c>Authorization: Bearer</c>, under the app's lead for keys, is read by its
 /// public id and the lead it was issued under in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the
 /// scope's client (<c>sub</c> its public id, <c>levee_caller</c> client, <c>levee_scope</c> its full scope key, a
-/// <c>levee_access</c> for each word it was issued), so <c>LeveeSignIn.Principal</c> makes the app's
+/// <c>levee_access</c> for each word it was issued, and <c>levee_holder</c> for a key issued for a holder), so <c>LeveeSignIn.Principal</c> makes the app's
 /// <c>[SignedIn(Caller.Client)]</c> record from it as from a registered client's token.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
@@ -111,6 +111,10 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         identity.AddClaim(new Claim(LeveeClaims.Subject, prefix));
         identity.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Client)));
         identity.AddClaim(new Claim(LeveeClaims.Scope, key.ScopeKey));
+        if (key.Holder is { } holder)
+        {
+            identity.AddClaim(new Claim(LeveeClaims.Holder, holder));
+        }
         foreach (var word in key.Access)
         {
             identity.AddClaim(new Claim(LeveeClaims.Access, word));

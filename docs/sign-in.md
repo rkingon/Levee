@@ -85,9 +85,11 @@ generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-reco
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
 [SignedIn(Caller.Client)]
-internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
@@ -1682,6 +1684,79 @@ functions alone; the dispatcher holds a key's caller to its words and its scope 
 (`access.not_granted`, `scope.violation`), and a record that could widen them fails the build
 ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)).
 **You decide:** the write that issues a key and who may send it, the access words each is issued, and its expiry.
+
+### A key issued for a resource
+
+What lives inside a tenant and calls in as itself, a source with its own write key or the app's agent with its own, is a
+holder there ([a holder inside a scope](postgres.md#a-holder-inside-a-scope)), and its key is issued for it:
+`IApiKeys.IssueForAsync(id, holder, access, expiresAt)`, the holder the app's own name for it (`agent:{id}`,
+`source/{id}`), from the write that manages every holder's:
+
+<!-- snippet: resource-keys-contract -->
+```csharp
+// An agent's own key: issued by the write that manages every agent's, so its caller is the agent, never the member who issued it.
+[Operation("keys.issue_agent", "member", Summary = "Issues an API key for one of the tenant's agents.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts, Holders = Holders.Any)]
+public sealed record IssueAgentKey(Guid Id, string Tenant, Guid Agent) : IOperation<IssuedKey>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: resource-keys-handler -->
+```csharp
+internal sealed class IssueAgentKeyHandler(IApiKeys keys) : IOperationHandler<IssueAgentKey, IssuedKey>
+{
+    // Issued for the agent, a holder in the tenant: its caller holds it, so it reaches the agent's rows and credentials alone, and
+    // what it writes takes the agent from context.Scope.Holder, never its input.
+    public async Task<Result<IssuedKey>> HandleAsync(IssueAgentKey operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await keys.IssueForAsync(operation.Id, $"agent:{operation.Agent}", ["member"], expiresAt: null, ct);
+        return issued.IsSuccess ? new IssuedKey(issued.Value.Id, issued.Value.Key) : issued.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+Its caller is the scope's client holding that holder: the app's `[SignedIn(Caller.Client)]` record taking `string Holder`
+after its access words, an `IHeldPrincipal` too, made from the key's `levee_holder` claim; a key of the scope's own makes it
+holding none (`""`):
+
+<!-- snippet: held-client -->
+```csharp
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
+[SignedIn(Caller.Client)]
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
+```
+<!-- end-snippet -->
+
+- **The caller is the holder:** named by its key's public id, as any key is (two keys for one agent are two subjects of
+  one holder), and held to its scope key, its words and its holder. Postgres keeps it to its holder's rows and the tenant's
+  unheld ones, and everything the holder goes with (a kept read, an idempotency key, the audit, a job it enqueues, a
+  credential sealed on its row) is its own ([the holder carried](postgres.md#a-holder-inside-a-scope)). A handler takes the
+  holder where Levee carries it, `context.Scope.Holder`, never from its input; a row naming another, in a table held by
+  holder, is refused `scope.violation`.
+- **Issued by its manager, or itself:** a key for a holder comes from an operation reaching every holder's rows
+  (`Holders = Holders.Any`), whose policy says who manages the tenant's agents, or from the holder's own call, for itself;
+  any other is refused `scope.holder`. Its words are within its issuer's, as any key's (`access.beyond_issuer`).
+- **A holder's keys are its own:** a held call lists and revokes its own holder's keys alone, a call holding none the
+  tenant's own keys alone, and an operation reaching every holder all of them. A held call issues no key of the tenant's
+  own, or a sibling's, and registers no client (a client's token holds no holder): `scope.holder`.
+- **Opted into:** a client's record that doesn't take `Holder` makes no caller of a key issued for a holder, 401, never a
+  caller holding none; nor does any other kind's. A Host of a release before 0.17 resolves no such key either.
+
+**Held:** the dispatcher holds a held key's caller to its scope key, its words and its holder, and refuses it every holder's
+rows, `scope.holder`; Postgres holds its rows, and a key's issue, list and revoke, to its holder; a record that could hold the
+caller to another scope or holder fails the build
+([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)), and so does the app's
+SQL calling the key functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** what a
+holder is and its name, the write that issues its key and who may send it, and the words each is issued.
+
+**Not yet:** a registered client issued for a holder: its token is the identity provider's, which names none
+([the decision](decisions/a-key-issued-for-a-resource.md)).
 
 ## Registered clients
 
