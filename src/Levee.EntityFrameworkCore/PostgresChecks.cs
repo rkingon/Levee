@@ -130,12 +130,13 @@ internal static class PostgresChecks
 
     public static readonly StartupCheck ModuleNotInstalled = new(Area,
         "The app composes Levee's module {0}, and {1}'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. "
-        + "Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants): "
-        + "the Tool's deploy step, dotnet levee new's Tool runs both.");
+        + "Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), "
+        + "then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
 
     public static readonly StartupCheck ModuleOlder = new(Area,
         "Levee's module {0} in {1}'s schema is version {2}, and the package the app runs is version {3}, so what it adds isn't there and the app doesn't start. "
-        + "Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations, then LeveeSchema.Grants: the Tool's deploy step.");
+        + "Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations (dotnet levee new's Tool does), "
+        + "then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
 
     public static readonly StartupCheck ModuleUngranted = new(Area,
         "The runtime role isn't granted {1} of Levee's module {0}, so the app doesn't start. "

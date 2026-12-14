@@ -62,6 +62,14 @@ public sealed class CompositionTests
     }
 
     [Fact]
+    public void Options_for_a_module_are_refused_where_the_app_composes_none()
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLevee(LeveeComposition.Catalog, o => o.Tally(t => t.Greeting(n => n))));
+
+        Assert.Equal(ModuleChecks.OptionsUncomposed.Format(nameof(TallyOptions), "tally", "Levee.Fixtures.Tally"), refused.Message);
+    }
+
+    [Fact]
     public void Modules_are_ordered_after_those_they_follow_else_by_name()
     {
         var ordered = ComposedModules.Ordered([new Named("c"), new Named("a", after: ["b"]), new Named("b", requires: ["c"]), new Named("d", after: ["zz"])]);

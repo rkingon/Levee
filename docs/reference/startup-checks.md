@@ -742,13 +742,13 @@ Levee's isolation on what the app's role reaches doesn't compare its key exactly
 ### Module not installed
 
 ```text wrap
-The app composes Levee's module …, and …'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants): the Tool's deploy step, dotnet levee new's Tool runs both.
+The app composes Levee's module …, and …'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Module older
 
 ```text wrap
-Levee's module … in …'s schema is version …, and the package the app runs is version …, so what it adds isn't there and the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations, then LeveeSchema.Grants: the Tool's deploy step.
+Levee's module … in …'s schema is version …, and the package the app runs is version …, so what it adds isn't there and the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Module ungranted

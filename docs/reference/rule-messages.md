@@ -1122,3 +1122,7 @@ AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [D
 ```text wrap
 … composes Levee's module … from …, which keeps tables in the app's database, and the project that declares the app's context doesn't reference …: the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), not from …
 ```
+
+```text wrap
+AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which keeps tables in the app's database, is composed here and not referenced by …, the project that declares …: the Tool, which composes through …, would install nothing of it, and the Host would refuse to start. Fix: reference … from … (<PackageReference Include="…" />)
+```

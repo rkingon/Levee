@@ -21,6 +21,11 @@ public sealed class LeveeModuleTests
         {
             [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeMapsModuleAttribute(Type model) : Attribute { internal Type Model { get; } = model; }
             [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeComposesModuleAttribute(Type module) : Attribute { internal Type Module { get; } = module; }
+            public static class LeveePostgresServiceCollectionExtensions
+            {
+                public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection services)
+                    where TContext : Microsoft.EntityFrameworkCore.DbContext => services;
+            }
         }
         """, "Levee.EntityFrameworkCore", GeneratorTests.Di)).Reference());
 
@@ -94,6 +99,30 @@ public sealed class LeveeModuleTests
         var refused = Assert.Single(composition.Errors, d => d.Id == "LEVEE210");
         Assert.StartsWith("Acme.Composition composes Levee's module tally from Levee.Fixtures.Tally, which keeps tables in the app's database",
             refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_unit_of_works_context_project_references_each_module_with_tables_the_registration_composes()
+    {
+        var package = await Package(schema: 1);
+        var adapters = await Compile("Adapter", "Acme.Adapters", Context, package);
+        var other = await Compile("Adapter", "Acme.Other", "namespace Acme.Other;\npublic sealed class OtherDb : Microsoft.EntityFrameworkCore.DbContext { }");
+        static string Registering(string context) => $$"""
+            using Levee.EntityFrameworkCore;
+            namespace Acme.Composition;
+            internal static class Composed
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services.AddLeveePostgres<{{context}}>();
+            }
+            """;
+
+        var elsewhere = await Compile("Composition", "Acme.Composition", Registering("Acme.Other.OtherDb"), package, adapters.Reference(), other.Reference());
+        var there = await Compile("Composition", "Acme.Composition", Registering("Acme.Adapters.AcmeDb"), package, adapters.Reference(), other.Reference());
+
+        var refused = Assert.Single(elsewhere.Errors, d => d.Id == "LEVEE210");
+        Assert.StartsWith("AddLeveePostgres<OtherDb> makes OtherDb the unit of work, and Levee's module tally",
+            refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain("LEVEE210", there.Ids);
     }
 
     [Fact]

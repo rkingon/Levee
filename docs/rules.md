@@ -4240,9 +4240,10 @@ owner's deploy step, `LeveeSchema.Modules(LeveeComposition.Modules)` in the Tool
 the Tool, `dotnet levee new`'s, composes through the Adapter project that declares the app's context. A module referenced
 from the Composition or the Host alone is one every Host composes and the Tool never installs: each Host then refuses to
 start, its schema missing. So the module's package is referenced where an app's own module with tables is, from the
-Adapter project that declares the app's context, whose generated code publishes it as composed; a composition root
-composing one with tables that no project of the app's context publishes fails the build. A module with no tables may be
-referenced from the root alone.
+Adapter project that declares the app's context, whose generated code publishes it as composed. Wherever
+`AddLeveePostgres<T>()` makes `T` the unit of work, `T`'s project publishes every module with tables the project composes;
+and a composition root composing one with tables that no project of the app's context publishes fails the build. A module
+with no tables may be referenced from the root alone.
 
 ```xml
 <!-- Wrong: the Composition references the module's package, and the context's project doesn't (LEVEE210) -->

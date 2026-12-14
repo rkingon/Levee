@@ -15,6 +15,8 @@ public static class LeveeServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(catalog);
         var options = new LeveeOptions();
         configure?.Invoke(options);
+        // A composition of no module: options configured for one are for a module nothing composes.
+        Uncomposed(options, []);
         return Add(services, catalog, options);
     }
 
@@ -37,10 +39,7 @@ public static class LeveeServiceCollectionExtensions
         var options = new LeveeOptions();
         configure?.Invoke(options);
         var composed = new ComposedModules(modules);
-        foreach (var configured in options.Modules.Where(o => composed.All.All(m => m.Name != o.Module)))
-        {
-            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
-        }
+        Uncomposed(options, composed.All);
         Add(services, catalog, options);
         services.AddSingleton(composed);
         foreach (var module in composed.All)
@@ -48,6 +47,14 @@ public static class LeveeServiceCollectionExtensions
             module.Register(services, configuration, options);
         }
         return services;
+    }
+
+    private static void Uncomposed(LeveeOptions options, IReadOnlyList<LeveeModule> composed)
+    {
+        if (options.Modules.FirstOrDefault(o => composed.All(m => m.Name != o.Module)) is { } configured)
+        {
+            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
+        }
     }
 
     private static IServiceCollection Add(IServiceCollection services, OperationCatalog catalog, LeveeOptions options)

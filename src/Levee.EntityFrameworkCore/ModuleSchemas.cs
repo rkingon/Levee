@@ -88,9 +88,21 @@ internal sealed class ModulesAtStart(ComposedModules? composed = null) : IModule
         List<string> problems = [];
         foreach (var module in (composed?.All ?? []).Where(m => m is ISchemaModule && m.SchemaVersion > 0))
         {
+            // Asked apart from the call: a statement naming a function that isn't there fails whatever branch would call it.
+            var reader = await db.Database.SqlQuery<bool?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select has_function_privilege(to_regprocedure('{schema}.levee_module_version(text)'), 'execute') as \"Value\"")).SingleAsync(ct);
+            if (reader is null)
+            {
+                problems.Add(PostgresChecks.ModuleNotInstalled.Format(module.Name, schema));
+                continue;
+            }
+            if (reader is false)
+            {
+                problems.Add(PostgresChecks.ModuleUngranted.Format(module.Name, $"{schema}.levee_module_version(text)"));
+                continue;
+            }
             var installed = await db.Database.SqlQuery<int?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select case when to_regprocedure('{schema}.levee_module_version(text)') is null then null else {schema}.levee_module_version({{0}}) end as \"Value\"",
-                module.Name)).SingleAsync(ct);
+                $"select {schema}.levee_module_version({{0}}) as \"Value\"", module.Name)).SingleAsync(ct);
             if (installed is not { } version)
             {
                 problems.Add(PostgresChecks.ModuleNotInstalled.Format(module.Name, schema));

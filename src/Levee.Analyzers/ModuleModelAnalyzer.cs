@@ -10,13 +10,14 @@ namespace Levee.Analyzers;
 /// LEVEE186: a module's model reaches the unit of work only through the app's context. An Adapter project referencing a
 /// module's Adapters maps it in every context it declares (each but a library's [SeparateContext] store), by
 /// <c>MapModules()</c> on the ModelBuilder its OnModelCreating is given; and wherever <c>AddLeveePostgres&lt;T&gt;</c> makes
-/// T the unit of work, T maps every module that project sees.
+/// T the unit of work, T maps every module that project sees. LEVEE210: there too, T's project references every module of
+/// Levee's own with tables the project composes, since the Tool composes through it.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.ModuleUnmapped, Descriptors.ModuleUnregistered);
+        ImmutableArray.Create(Descriptors.ModuleUnmapped, Descriptors.ModuleUnregistered, Descriptors.LeveeModuleUnregistered);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -26,12 +27,13 @@ public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
         {
             var role = Roles.Of(start.Options);
             var modules = ModuleModels.Referenced(start.Compilation);
-            if (role == Role.None || Roles.IsTest(role) || modules.Count == 0)
+            var levees = LeveeModules.Referenced(start.Compilation).Where(m => m.Schema > 0).ToList();
+            if (role == Role.None || Roles.IsTest(role) || modules.Count + levees.Count == 0)
             {
                 return;
             }
-            start.RegisterOperationAction(c => OnRegistration(c, modules), OperationKind.Invocation);
-            if (role != Role.Adapter || start.Compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.DbContext") is not { } dbContext)
+            start.RegisterOperationAction(c => OnRegistration(c, modules, levees), OperationKind.Invocation);
+            if (modules.Count == 0 || role != Role.Adapter || start.Compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.DbContext") is not { } dbContext)
             {
                 return;
             }
@@ -127,7 +129,7 @@ public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static void OnRegistration(OperationAnalysisContext context, List<INamedTypeSymbol> modules)
+    private static void OnRegistration(OperationAnalysisContext context, List<INamedTypeSymbol> modules, List<LeveeModules.Module> levees)
     {
         if (context.Operation is not IInvocationOperation { TargetMethod: { Name: "AddLeveePostgres", TypeArguments.Length: 1 } method }
             || method.TypeArguments[0] is not INamedTypeSymbol unit
@@ -145,6 +147,12 @@ public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleUnregistered, context.Operation.Syntax.GetLocation(), unit.Name,
                 module.ContainingAssembly.Name, unit.ContainingAssembly.Name));
+        }
+        var published = LeveeModules.Published(assemblies);
+        foreach (var module in levees.Where(m => !published.Contains(m.Type)))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LeveeModuleUnregistered, context.Operation.Syntax.GetLocation(), unit.Name, module.Name,
+                unit.ContainingAssembly.Name, module.Type.ContainingAssembly.Name));
         }
     }
 }

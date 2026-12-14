@@ -1086,6 +1086,11 @@ internal static class Descriptors
         + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
         + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}");
 
+    public static readonly DiagnosticDescriptor LeveeModuleUnregistered = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "AddLeveePostgres<{0}> makes {0} the unit of work, and Levee's module {1}, which keeps tables in the app's database, is composed here and not referenced by {2}, the project that declares {0}: "
+        + "the Tool, which composes through {2}, would install nothing of it, and the Host would refuse to start. Fix: reference {3} from {2} (<PackageReference Include=\"{3}\" />)");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [

@@ -165,6 +165,40 @@ public sealed class SchemaTests
     }
 
     [Fact]
+    public async Task An_older_install_waiting_on_a_newer_ones_lock_is_refused_once_it_commits()
+    {
+        await using var postgres = await StartAsync([]);
+        await using var newer = new NpgsqlConnection(postgres.Owner);
+        await newer.OpenAsync(Ct);
+        await using var transaction = await newer.BeginTransactionAsync(Ct);
+        await using (var install = new NpgsqlCommand(LeveeSchema.Modules(LeveeComposition.Modules), newer, transaction))
+        {
+            await install.ExecuteNonQueryAsync(Ct);
+        }
+
+        var older = postgres.ExecuteAsync(LeveeSchema.Modules([new TallyModule(1)]), Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+        Assert.False(older.IsCompleted);
+        await transaction.CommitAsync(Ct);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => older);
+        Assert.Contains("from a newer release than this one", refused.MessageText, StringComparison.Ordinal);
+        Assert.Equal(2, await ScalarAsync<int>(postgres.Owner, "select version from public.levee_module where name = 'tally'"));
+    }
+
+    [Fact]
+    public async Task A_recorded_function_since_dropped_grants_nothing_and_a_PUBLIC_executable_definer_is_still_refused()
+    {
+        await using var postgres = await StartAsync(LeveeComposition.Modules);
+
+        await postgres.ExecuteAsync($"drop function public.levee_tally_drained();\n{LeveeSchema.Grants("app")}\n{LeveeSchema.DrainGrants("drain")}", Ct);
+        await postgres.ExecuteAsync("grant execute on function public.levee_tally_count() to public;", Ct);
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.Grants("app"), Ct));
+
+        Assert.Contains("levee_tally_count() (security definer)", refused.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_failed_install_leaves_nothing_of_it()
     {
         await using var postgres = await StartAsync([]);
@@ -206,6 +240,30 @@ public sealed class SchemaTests
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
         Assert.Contains(PostgresChecks.ModuleNotInstalled.Format("tally", "public"), refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_start_refuses_a_module_where_Levees_schema_has_no_module_version_reader()
+    {
+        await using var postgres = await StartAsync([]);
+        await postgres.ExecuteAsync("drop function public.levee_module_version(text);", Ct);
+        using var host = Host(postgres);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains(PostgresChecks.ModuleNotInstalled.Format("tally", "public"), refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_start_refuses_a_module_whose_version_the_runtime_role_cant_read()
+    {
+        await using var postgres = await StartAsync(LeveeComposition.Modules);
+        await postgres.ExecuteAsync("revoke execute on function public.levee_module_version(text) from app;", Ct);
+        using var host = Host(postgres);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains(PostgresChecks.ModuleUngranted.Format("tally", "public.levee_module_version(text)"), refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
