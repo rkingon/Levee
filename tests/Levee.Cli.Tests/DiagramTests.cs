@@ -26,6 +26,14 @@ public sealed class DiagramTests
         {
             public Task<Result<Unit>> HandleAsync(CreateNote operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
         }
+        public sealed class WatchNotesHandler : ISubscriptionHandler<WatchNotes, string>
+        {
+            public async IAsyncEnumerable<string> SubscribeAsync(WatchNotes subscription, SubscriptionContext context, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                await Task.Yield();
+                yield break;
+            }
+        }
         """;
 
     private const string Adapters = """
@@ -88,7 +96,8 @@ public sealed class DiagramTests
         Assert.Equal(Evidence.Of("App.Adapters", "the one adapter of it in the Host's build"), clock.Chosen);
 
         var client = Assert.Single(model.Clients);
-        Assert.Equal(("App.Client", "Client", ["App.Contracts"]), (client.Assembly, client.Role, client.Contracts.ToList()));
+        Assert.Equal(("App.Client", "Client"), (client.Assembly, client.Role));
+        Assert.Equal(["App.Contracts"], client.Contracts);
         Assert.False(client.PackageContracts.Known);
         Assert.False(client.Calls.Known);
 
@@ -156,7 +165,8 @@ public sealed class DiagramTests
             // A reference whose assembly the build doesn't take reaches nothing, and a web reaching nothing of the Host's is another app's.
             Assert.Equal(["App.Site"], model.Roles.Where(r => r.Reached == "solution").Select(r => r.Assembly));
             var site = Assert.Single(model.Clients);
-            Assert.Equal(("App.Site", "Web", true, ["App.Contracts"]), (site.Assembly, site.Role, site.Process, site.Contracts.ToList()));
+            Assert.Equal(("App.Site", "Web", true), (site.Assembly, site.Role, site.Process));
+            Assert.Equal(["App.Contracts"], site.Contracts);
             Assert.DoesNotContain(model.Roles, r => r.Assembly == "App.Tests");
         }
         finally
@@ -261,10 +271,10 @@ public sealed class DiagramTests
         [],
         [new("App.IRates", "App.Application", "Providers:Rates", [new("App.Adapters", "acme", "scoped")], Evidence.Unknown<string>("at run time"))],
         [
-            new("notes", "App.AppDb", "App.Adapters", "001_Notes", Evidence.Of(new IsolationView("scope", "Tenant", "text"), "EnableScopeIsolation in 001_Notes"), null,
+            new("notes", "App.AppDb", "App.Adapters", "001_Notes", Evidence.Of(new IsolationView("scope", "Tenant"), "EnableScopeIsolation in 001_Notes"), null,
                 Evidence.Of<ChildView?>(null, "none"), Evidence.Of<ParentsView?>(null, "none"), Evidence.Of(true, "EnableFeed in 001_Notes"),
                 Evidence.Of(false, "none"), Evidence.Unknown<IReadOnlyList<string>>("writers")),
-            new("notes.archive", "App.AppDb", "App.Adapters", "002_Archive", Evidence.Unknown<IsolationView>("raw SQL in 002_Archive"), new("scope", "Tenant", "text"),
+            new("notes.archive", "App.AppDb", "App.Adapters", "002_Archive", Evidence.Unknown<IsolationView>("raw SQL in 002_Archive"), new("scope", "Tenant"),
                 Evidence.Unknown<ChildView?>("raw SQL"), Evidence.Unknown<ParentsView?>("raw SQL"), Evidence.Unknown<bool>("raw SQL"),
                 Evidence.Unknown<bool>("raw SQL"), Evidence.Unknown<IReadOnlyList<string>>("writers")),
         ],
