@@ -38,7 +38,8 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.All(trace.Sql, s => Assert.DoesNotContain(tenant, s.Text ?? "", StringComparison.Ordinal));
         Assert.Contains(trace.Sql, s => s.Text?.Contains("insert", StringComparison.OrdinalIgnoreCase) == true);
         Assert.Contains(trace.Sql, s => s.Text?.Contains("commit", StringComparison.OrdinalIgnoreCase) == true);
-        Assert.Equal(DevStepName.Commit, trace.Steps[^1].Name);
+        // The commit is the transaction's, from its opening, so it's ordered where the transaction began.
+        Assert.Contains(trace.Steps, s => s.Name == DevStepName.Commit && s.Detail == "committed");
     }
 
     [Fact]
@@ -58,7 +59,8 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(enqueuer.Steps, s => s.Name == DevStepName.Enqueue && s.Detail == "notes.create");
         Assert.Equal(enqueuer.CallId, await postgres.TextAsync($"select metadata ->> '{OxbowSql.Call}' from oxbow_job where args ->> 'operation' = 'notes.create' and args -> 'input' ->> 'id' = $1",
             id.ToString()));
-        var attempt = await Eventually(() => sink.Traces.FirstOrDefault(t => t.Operation == "notes.create" && t.Kind == DevCallKind.Job));
+        // The tenant's own: a job another test left queued in the shared database may run here too.
+        var attempt = await Eventually(() => sink.Traces.FirstOrDefault(t => t.Operation == "notes.create" && t.Kind == DevCallKind.Job && t.Principal.Scope == tenant));
         Assert.Equal(("job", enqueuer.CallId), (attempt.Entry, attempt.LinkedCallId));
         Assert.NotEqual(enqueuer.CallId, attempt.CallId);
         await host.StopAsync(Ct);

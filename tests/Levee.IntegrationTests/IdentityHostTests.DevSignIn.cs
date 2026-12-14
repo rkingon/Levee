@@ -333,7 +333,9 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
 
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => HostAsync(db, m => m.Passwords().ExternalLogins(), identity: o => o.Variables = Handed));
-        await using var plain = await HostAsync(db, m => m.Passwords().ExternalLogins(), environment: "Development");
+        // A real scheme: without the collector nothing stands in, and external logins with none refuse the start.
+        await using var plain = await HostAsync(db, m => m.Passwords().ExternalLogins(), environment: "Development",
+            services: s => s.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("real-client", "real-secret")));
         using var http = Client(plain);
         using var page = await http.GetAsync(DevSignIn.Path.TrimStart('/') + "/anything", Ct);
 
