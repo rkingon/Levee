@@ -13,9 +13,53 @@ public static class LeveeServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
-        RequestSpans.Listen();
         var options = new LeveeOptions();
         configure?.Invoke(options);
+        // A composition of no module: options configured for one are for a module nothing composes.
+        Uncomposed(options, []);
+        return Add(services, catalog, options);
+    }
+
+    /// <summary>
+    /// As <see cref="AddLevee(IServiceCollection, OperationCatalog, Action{LeveeOptions}?)"/>, with the Levee modules the root
+    /// composes, each registered once after the app's options: the generated <c>AddLeveeOperations</c>'s, never the app's (LEVEE020).
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static IServiceCollection AddLeveeComposition(this IServiceCollection services, OperationCatalog catalog, Action<LeveeOptions>? configure,
+        Microsoft.Extensions.Configuration.IConfiguration? configuration, IReadOnlyList<LeveeModule> modules)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(modules);
+        // Its options and its catalog would be another call's: what a module registered would read neither.
+        if (services.Any(d => d.ServiceType == typeof(ComposedModules)))
+        {
+            throw new InvalidOperationException(ModuleChecks.ComposedTwice.Format());
+        }
+        var options = new LeveeOptions();
+        configure?.Invoke(options);
+        var composed = new ComposedModules(modules);
+        Uncomposed(options, composed.All);
+        Add(services, catalog, options);
+        services.AddSingleton(composed);
+        foreach (var module in composed.All)
+        {
+            module.Register(services, configuration, options);
+        }
+        return services;
+    }
+
+    private static void Uncomposed(LeveeOptions options, IReadOnlyList<LeveeModule> composed)
+    {
+        if (options.Modules.FirstOrDefault(o => composed.All(m => m.Name != o.Module)) is { } configured)
+        {
+            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
+        }
+    }
+
+    private static IServiceCollection Add(IServiceCollection services, OperationCatalog catalog, LeveeOptions options)
+    {
+        RequestSpans.Listen();
         // Checked here: a detached teller has no caller to throw to.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CredentialOpeningTimeout, TimeSpan.Zero, nameof(LeveeOptions.CredentialOpeningTimeout));
         services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals, [.. catalog.AccessWords]));

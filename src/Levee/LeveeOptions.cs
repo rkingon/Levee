@@ -43,6 +43,22 @@ public sealed class LeveeOptions
     /// </summary>
     public string? AppVersion { get; set; } = EventFacts.EntryVersion();
 
+    private readonly Dictionary<Type, LeveeModuleOptions> _modules = [];
+
+    /// <summary>A Levee module's options, made the first time its extension or its registration asks.</summary>
+    internal T Module<T>()
+        where T : LeveeModuleOptions, new()
+    {
+        if (!_modules.TryGetValue(typeof(T), out var options))
+        {
+            _modules[typeof(T)] = options = new T();
+        }
+        return (T)options;
+    }
+
+    /// <summary>Every module's options the app configured, or a module asked for.</summary>
+    internal IEnumerable<LeveeModuleOptions> Modules => _modules.Values;
+
     /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
     internal MembershipRoles Roles { get; } = new();
 

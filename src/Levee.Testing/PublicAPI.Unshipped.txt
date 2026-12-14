@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Testing.LeveePostgresOptions.Modules.get -> System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>!
+Levee.Testing.LeveePostgresOptions.Modules.init -> void

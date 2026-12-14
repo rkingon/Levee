@@ -589,6 +589,38 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
 ```
 
+## Modules
+
+### Composed twice
+
+```text wrap
+AddLeveeOperations ran twice on one Host's services, so Levee's modules would be composed twice, each time with other options. Fix: call AddLeveeOperations once, where the app composes; a test's own operations go through AddLeveeTestOperations.
+```
+
+### Cycle
+
+```text wrap
+Levee's modules … each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.
+```
+
+### Options uncomposed
+
+```text wrap
+… configures Levee's module …, which the app doesn't compose, so nothing would read it. Fix: reference … from the project that declares the app's context, or take the call that configures it out of AddLeveeOperations.
+```
+
+### Twice
+
+```text wrap
+… each declare Levee's module …, and a module is composed once. Fix: reference one of them, every Levee package at the same release.
+```
+
+### Unrequired
+
+```text wrap
+Levee's module … needs Levee's module …, which the app doesn't compose. Fix: reference …'s package beside …'s, from the project that declares the app's context.
+```
+
 ## Operations
 
 ### Disagree
@@ -705,6 +737,24 @@ Levee's isolation on what the app's role reaches doesn't compare its key exactly
 
 ```text wrap
 …'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Module not installed
+
+```text wrap
+The app composes Levee's module …, and …'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Module older
+
+```text wrap
+Levee's module … in …'s schema is version …, and the package the app runs is version …, so what it adds isn't there and the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Module ungranted
+
+```text wrap
+The runtime role isn't granted … of Levee's module …, so the app doesn't start. Fix: as the schema's owner, run the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants) after LeveeSchema.Modules.
 ```
 
 ### No connection

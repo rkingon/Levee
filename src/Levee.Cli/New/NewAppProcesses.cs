@@ -162,6 +162,7 @@ internal static partial class NewApp
             files[$"src/{name}.Tool/Program.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
+                using Levee.Generated;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.Hosting;
                 using {{name}}.Adapters;
@@ -182,6 +183,13 @@ internal static partial class NewApp
                 await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Credentials(name)}}.Leads)))
                 {
                     await leads.ExecuteNonQueryAsync();
+                }
+                // The modules of Levee's own the app composes, every run, after its migrations and before its roles' grants: each
+                // installed the first time and brought up to its package's release after. None composed, nothing to run.
+                if (LeveeSchema.Modules(LeveeComposition.Modules) is { Length: > 0 } modules)
+                {
+                    await using var install = owner.CreateCommand(modules);
+                    await install.ExecuteNonQueryAsync();
                 }
                 Console.WriteLine("Migrated.");
 

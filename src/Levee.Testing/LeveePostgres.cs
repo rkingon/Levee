@@ -63,6 +63,12 @@ public sealed record LeveePostgresOptions
     /// <summary>SQL the owner runs after <see cref="Migrate"/>: each table's isolation policy, seed rows.</summary>
     public string? Sql { get; init; }
 
+    /// <summary>
+    /// The modules of Levee's own the app composes (<c>LeveeComposition.Modules</c>), installed after <see cref="Sql"/> and before
+    /// the grants, as the owner's deploy step installs them (<c>LeveeSchema.Modules</c>).
+    /// </summary>
+    public IReadOnlyList<LeveeModule> Modules { get; init; } = [];
+
     /// <summary>SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.</summary>
     public string? Grants { get; init; }
 
@@ -160,6 +166,7 @@ public sealed class LeveePostgres : IAsyncDisposable
                 await migrate(owner, ct).ConfigureAwait(false);
             }
             await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
+            await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.Modules(options.Modules, options.Schema), ct).ConfigureAwait(false);
             // Named before Oxbow's grants would fail on a table they can't find.
             if (options.Jobs && await OwnerSetup.StateAsync(owner, options.Schema, ct).ConfigureAwait(false) is { } migrated
                 && !(migrated.JobsVersion > 0 && migrated.JobsGuard))

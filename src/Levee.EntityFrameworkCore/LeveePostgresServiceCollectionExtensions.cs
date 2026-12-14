@@ -113,6 +113,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<CeilingChecked>();
         StartChecks.Add(services, new CeilingAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
+        ModulesAtStart.Add(services);
         StartChecks.Add(services, new SealedAtStart<TContext>());
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);

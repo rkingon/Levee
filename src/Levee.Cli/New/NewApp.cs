@@ -655,6 +655,7 @@ internal static partial class NewApp
             [$"tests/{name}.PipelineTests/PipelineFixture.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
+                using Levee.Generated;
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
@@ -716,7 +717,9 @@ internal static partial class NewApp
                             },
                             {{(shape.Tool ? "// The app's credential leads, as its Tool writes them after migrating: the declaration the Host composes with."
                                 : "// The app's credential leads, the declaration the Host composes with, as dev writes them until a migration of the\n            // app's does; then this goes, so a migration missing fails here as the Host's start would.")}}
-                            Sql = LeveeSchema.CredentialLeads({{Credentials(name)}}.Leads),{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            Sql = LeveeSchema.CredentialLeads({{Credentials(name)}}.Leads),
+                            // The modules of Levee's own the app composes, as the owner's deploy step installs them.
+                            Modules = LeveeComposition.Modules,{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

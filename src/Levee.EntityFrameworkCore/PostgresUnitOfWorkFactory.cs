@@ -72,7 +72,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
-    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null, CeilingChecked? ceilings = null) : IUnitOfWorkFactory
+    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null, CeilingChecked? ceilings = null,
+    IEnumerable<IModuleCheck>? modules = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -242,6 +243,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (await FeedsUnheldAsync(ct) is { Count: > 0 } feeds)
         {
             refusals.Add(FeedChecks.FeedUnheld.Format(string.Join("; ", feeds.Order(StringComparer.Ordinal))));
+        }
+        foreach (var module in modules ?? [])
+        {
+            refusals.AddRange(await module.IsolationAsync(db, ct));
         }
         if (refusals.Count > 0)
         {
@@ -902,6 +907,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     problems.Add(PostgresChecks.KeysNotInstalled.Format(Schema));
                 }
                 problems.AddRange(await InboundRootsUnheldAsync(ct));
+                foreach (var module in modules ?? [])
+                {
+                    problems.AddRange(await module.AtStartAsync(db, ct));
+                }
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent

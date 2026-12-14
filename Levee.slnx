@@ -22,6 +22,7 @@
     <Project Path="tests/Levee.Tests/Levee.Tests.csproj" />
     <Project Path="tests/Levee.Analyzers.Tests/Levee.Analyzers.Tests.csproj" />
     <Project Path="tests/Levee.IntegrationTests/Levee.IntegrationTests.csproj" />
+    <Project Path="tests/Levee.Modules.Tests/Levee.Modules.Tests.csproj" />
     <Project Path="tests/Levee.Cli.Tests/Levee.Cli.Tests.csproj" />
     <Project Path="tests/Levee.Docs.Tests/Levee.Docs.Tests.csproj" />
     <Project Path="tests/Levee.Web.Tests/Levee.Web.Tests.csproj" />
@@ -49,6 +50,7 @@
   </Folder>
   <Folder Name="/tests/Fixtures/">
     <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+    <Project Path="tests/Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Sample.Contracts/Levee.Web.Sample.Contracts.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Pictured/Levee.Web.Pictured.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Sample/Levee.Web.Sample.csproj" />
