@@ -149,6 +149,7 @@ there to write it with.
 
 - `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
 - `override Credential { get; } -> Levee.CredentialKind?`
+- `Holder { get; } -> string!`: The holder the root's row is held by (`EnableScopeHolderIsolation`), its deliveries run as inside `ConnectionInScope.Scope`; blank for a row held by none.
 - `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
 - `Scope { get; } -> string!`
 - `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
@@ -2588,6 +2589,7 @@ there to write it with.
 **`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
 
 - `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope. Its `table` is the root's table as the database names it, schema first (`public.tenant_connections`), never the entity's name: with the source and the key it's the caller's subject, as Levee makes it.
+- `static InScope(string! source, string! table, System.Guid connection, string! scope, string! holder) -> Levee.ConnectionInScope!`: A delivery to a connection whose row is held by `holder` in its scope (`EnableScopeHolderIsolation`): in that scope, as that holder. Its `table` is the root's table as `InboundCallers.InScope`'s is.
 - `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent. Its `table` is the root's table as `InboundCallers.InScope`'s is.
 
 **`Levee.Testing.InboundHoldEnd`**: How a hold a test drove ended.

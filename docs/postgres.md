@@ -440,6 +440,8 @@ The holder goes wherever the scope goes ([the decision](decisions/a-holder-carri
   an unheld row's keep the purposes they had before holders. A row given a holder in an operation has what it kept sealed
   again under that holder in the same save; an OAuth grant is disconnected first and consented to again as the holder.
   A long step's handover reads a held row as its process's holder.
+- **A vendor's delivery** to a held row runs as its holder: kept, deduped, polled and held over a socket per holder, its keys
+  opened only as that holder ([An agent's own connection](inbound.md#an-agents-own-connection)).
 - **A change signal** a held call raises still names no row: `levee_signals` is one channel every listener of the
   database hears, so a key only its holder may see never travels on it.
 

@@ -50,7 +50,7 @@ internal sealed partial class InboundSocketHolder
             await ReleaseQuietlyAsync(hold);
             throw new InvalidOperationException(InboundChecks.HeldUnderParent.Format(source.Name, source.Options.Root!.Type.Name));
         }
-        WorkScope? scope = (binding.Scope ?? binding.Partition) is { } key ? new WorkScope(key, ReadOnly: false) : null;
+        WorkScope? scope = (binding.Scope ?? binding.Partition) is { } key ? new WorkScope(key, ReadOnly: false) { Holder = binding.Holder } : null;
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ending.CancelAfter(term - Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } left ? left : TimeSpan.Zero);
         var socket = new InboundSocket(this, hold, source.Options.MaxBytes, ending, log);
@@ -109,7 +109,7 @@ internal sealed partial class InboundSocketHolder
             try
             {
                 await Task.Delay(lease / 3, ct);
-                var kept = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's socket", async (unit, token) =>
+                var kept = await dispatcher.InUnitAsync(InboundPoller.Reaching(hold.Connected.Binding), Inbox, "a vendor's socket", async (unit, token) =>
                 {
                     if (hold.Spent || !await InboundPoller.HeldAsync(unit, source, hold.Connected, token))
                     {
@@ -143,9 +143,16 @@ internal sealed partial class InboundSocketHolder
         }
     }
 
-    /// <summary>The claim held for share in the credential's own transaction: a holder superseded or lapsed opens nothing.</summary>
+    /// <summary>
+    /// The claim held for share in the credential's own transaction: a holder superseded or lapsed opens nothing. A held row's root
+    /// held too, still bound as it was taken: one its holder left since (to the scope's, whose rows a holder reads too) opens nothing.
+    /// </summary>
     private static async Task FenceAsync(IServiceProvider unit, SocketHold hold, CancellationToken ct)
     {
+        if (hold.Connected.Binding.Holder is not null && !await InboundPoller.HeldAsync(unit, hold.Source, hold.Connected, ct))
+        {
+            throw new AttemptSuperseded(new InvalidOperationException($"{hold.Source.Name}'s connection {hold.Connection:D} changed since its holder took it."));
+        }
         var inbox = unit.GetRequiredService<IInbox>();
         await inbox.OwnAsync(ct);
         await inbox.SocketFenceAsync(hold.Source.Name, hold.Namespace, hold.Claim, ct);
@@ -174,7 +181,7 @@ internal sealed partial class InboundSocketHolder
         var holding = source.Options.Socket ?? throw new ArgumentException($"The inbound source {source.Name} holds no socket.", nameof(source));
         var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         // The roots and the claims in one snapshot: a claim this sees no root name is swept only as it was then.
-        var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's held sockets", async (unit, token) =>
+        var (listed, rows) = await InboundPoller.Listing(dispatcher, source, Inbox, "a vendor's held sockets", async (unit, token) =>
         {
             var roots = await InboundPoller.Roots(unit, source, source.Options.Root!).ListAsync(source.Name, source.Options.Root!, token);
             var inbox = unit.GetRequiredService<IInbox>();

@@ -205,3 +205,4 @@ static Levee.OAuthConsentCallback.operator !=(Levee.OAuthConsentCallback? left, 
 static Levee.OAuthConsentCallback.operator ==(Levee.OAuthConsentCallback? left, Levee.OAuthConsentCallback? right) -> bool
 static Levee.OAuthConsentRequest.operator !=(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
 static Levee.OAuthConsentRequest.operator ==(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
+Levee.ConnectionInScope.Holder.get -> string!

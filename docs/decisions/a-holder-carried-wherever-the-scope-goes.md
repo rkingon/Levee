@@ -69,7 +69,7 @@ is one more part of "where", never a filter in a handler.
   confinement carry a holder once the binding names one. Binding a vendor's delivery to a held root is D1's: it needs
   the receipt's namespace, its dedupe, poll cursors and socket claims to carry the holder, the root read discovering the
   holder before opening its keys as that holder, and the start proof and locking rereads with `held: true`. Until then a
-  held root stays refused at start.
+  held root stays refused at start. Built: [a vendor's delivery bound to a held root](a-vendors-delivery-bound-to-a-held-root.md).
 
 ## Not taken
 

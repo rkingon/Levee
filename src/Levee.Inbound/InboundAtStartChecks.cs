@@ -8,7 +8,8 @@ namespace Levee.Inbound;
 /// and its functions, with the isolation check (each first operation of a Host never started too), since a delivery is kept and
 /// processed through them; and, at start, each source's roots and children, held to what its deliveries are bound by: each
 /// mapped, every column it names a column, its table isolated as one of Levee's own installers isolates one, so a binding is
-/// never guessed, no two of one source's roots in one table, and a part of an aggregate named by its own key to its own root.
+/// never guessed, held by holder only over a scope's, no two of one source's roots in one table, and a part of an aggregate named
+/// by its own key to its own root.
 /// </summary>
 internal sealed class InboundAtStartChecks(IEnumerable<InboundSource> registered) : IModuleCheck
 {
@@ -52,15 +53,14 @@ internal sealed class InboundAtStartChecks(IEnumerable<InboundSource> registered
                     problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
                 }
                 relations[oid] = root.Type.Name;
-                // Proven as a holder's reader would, so a held table is named as one, not as no isolation at all.
                 var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
                 if (isolation is null)
                 {
                     problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
                 }
-                else if (isolation.Holder is { } holder)
+                else if (isolation is { Holder: { } holder, Level: RootLevel.Partition })
                 {
-                    problems.Add(InboundRootChecks.RootHeld.Format(source.Name, root.Type.Name, relation, holder));
+                    problems.Add(InboundRootChecks.RootHeldInPartition.Format(source.Name, root.Type.Name, relation, holder));
                 }
                 else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
                 {
@@ -108,10 +108,6 @@ internal sealed class InboundAtStartChecks(IEnumerable<InboundSource> registered
         if (isolation is null)
         {
             problems.Add(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
-        }
-        else if (isolation.Holder is { } holder)
-        {
-            problems.Add(InboundRootChecks.RootHeld.Format(source, children.Type.Name, relation, holder));
         }
         return problems;
     }

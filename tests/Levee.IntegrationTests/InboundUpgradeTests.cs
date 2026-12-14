@@ -191,7 +191,7 @@ public sealed class InboundUpgradeTests
 
             Assert.Contains("public's inbox is from before 0.0.1-alpha.6.9", before, StringComparison.Ordinal);
             Assert.Equal("", upgraded);
-            Assert.Equal("inbox_unrelated,levee_inbound_binding,levee_inbound_handed,levee_inbound_partition", await AsOwner(
+            Assert.Equal("inbox_unrelated,levee_inbound_binding,levee_inbound_handed,levee_inbound_holder,levee_inbound_partition", await AsOwner(
                 "select string_agg(conname, ',' order by conname) from pg_constraint where conrelid = 'levee_inbound'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%bound_%'"));
             Assert.Equal("1", await AsOwner("select count(*)::text from levee_inbound where event_key = 'k-old'"));
             Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => AsOwner(
@@ -367,7 +367,7 @@ public sealed class InboundUpgradeTests
 
             Assert.Contains("The app composes Levee's module inbound, and public's schema doesn't hold it", unmoduled?.Message, StringComparison.Ordinal);
             Assert.Equal(before, await installed.OwnerAsync(Kept));
-            Assert.Equal("1", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+            Assert.Equal($"{InboundSchema.Version}", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
             Assert.Contains("page-7", await installed.InboxAsync("select public.levee_inbound_poll_claim('polls', 'p1', '', 'c9', interval '2 minutes')::text"), StringComparison.Ordinal);
             Assert.Contains("seq-7", await installed.InboxAsync(
                 $"select public.levee_inbound_socket_take('sockets', 's1', 'c8', '{claim}'::uuid, interval '1 minute', interval '1 hour')::text"), StringComparison.Ordinal);
@@ -402,6 +402,85 @@ public sealed class InboundUpgradeTests
     }
 
     /// <summary>
+    /// The inbound module's first schema, installed as its owner's deploy installed it, with a delivery waiting: the deploy that
+    /// installs its second keeps every row, bound to no holder, so the delivery is processed as it would have been; the accept a
+    /// Host from before calls through a rolling deploy is still there and granted beside the one that binds a holder.
+    /// </summary>
+    [Fact]
+    public async Task The_modules_first_schema_upgrades_to_holders_with_its_waiting_delivery_kept_and_processed_unheld()
+    {
+        await using var installed = await Installed.StartAsync();
+        await installed.OwnerAsync(LeveeSchema.Upgrade());
+        await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "inbound-1", "module.sql"), Ct));
+        await installed.OwnerAsync(PostgresFixture.Grants);
+        var keys = Directory.CreateTempSubdirectory("levee-inbound-held-upgrade-keys");
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(24);
+        WebApplication Build()
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Configuration["Sample:BannedWords"] = "none";
+            builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(installed.App));
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveePostgres<SampleDbContext>();
+            builder.Services.AddDataProtection().PersistKeysToFileSystem(keys).SetApplicationName("levee-inbound-held-upgrade-tests");
+            builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(installed.Jobs), o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
+                .AddLeveeJobs().AddArgsEncryption(_ => { });
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddLeveeInbound<NoteSource, InboundNote>("notes", o => o.Connect = (_, connection, _) =>
+                ValueTask.FromResult<InboundConnection?>(new InboundConnection(new Member($"{connection}@acme", "acme"), InboundBinding.InScope(connection, "acme"),
+                    new InboundMaterial(key))));
+            var web = builder.Build();
+            web.MapLeveeWebhook<NoteSource>("/webhooks/notes/{connection}");
+            return web;
+        }
+
+        try
+        {
+            var note = Guid.CreateVersion7();
+            string payload;
+            await using (var sealing = Build())
+            {
+                payload = InboxEntry.Payload(sealing.Services.GetRequiredService<IInboundQueue>().Seal!,
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new InboundNote(note.ToString(), "acme", "waited"), System.Text.Json.JsonSerializerOptions.Web));
+            }
+            await installed.InboxAsync(
+                "select public.levee_inbound_accept('public.oxbow_job'::regclass, gen_random_uuid(), 'notes', 'n1', 'vendor', 'evt_waiting', 'n1', 'n1@acme', 'acme', null, null, $1, 'default', 5)::text",
+                payload);
+            Assert.Equal("1", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+
+            await installed.OwnerAsync(Deployed());
+
+            Assert.Equal("2", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+            Assert.Equal("1|0", await installed.OwnerAsync(
+                "select count(*)::text || '|' || count(bound_holder)::text from levee_inbound where event_key = 'evt_waiting'"));
+            foreach (var accept in new[] { "integer", "integer, text" })
+            {
+                Assert.Equal("true", await installed.OwnerAsync(
+                    $"select has_function_privilege('app', 'public.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, {accept})', 'execute')::text"));
+            }
+            await using (var web = Build())
+            {
+                await web.StartAsync(Ct);
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                var state = "";
+                while (state != "processed" && DateTime.UtcNow < deadline)
+                {
+                    state = await installed.OwnerAsync("select state from levee_inbound where event_key = 'evt_waiting'");
+                    await Task.Delay(100, Ct);
+                }
+                await web.StopAsync(Ct);
+                Assert.Equal("processed", state);
+            }
+            Assert.Equal("waited", await installed.OwnerAsync($"select text from notes where id = '{note}'"));
+        }
+        finally
+        {
+            keys.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
     /// An installation that kept a vendor's deliveries before 0.17.0 and composes no inbound module now: its rows stay, as Levee
     /// drops nothing, and the grants no longer give the app's role the inbox's functions.
     /// </summary>
@@ -411,7 +490,8 @@ public sealed class InboundUpgradeTests
         await using var installed = await Installed.StartAsync();
         await installed.InboxAsync(
             "select public.levee_inbound_accept('public.oxbow_job'::regclass, gen_random_uuid(), 'old', 'c1', 'vendor', 'evt_old', 'c1', 'c1@acme', 'acme', null, null, 'sealed', 'default', 5)::text");
-        var accept = InboundSchema.InboundFunctions("public")[0];
+        // As 0.16.0 granted it: the accept that binds no holder.
+        const string accept = "public.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)";
         Assert.Equal("true", await installed.OwnerAsync($"select has_function_privilege('app', '{accept}', 'execute')::text"));
 
         await installed.OwnerAsync($"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"))}");

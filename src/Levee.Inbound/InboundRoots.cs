@@ -11,15 +11,19 @@ using Npgsql;
 namespace Levee.Inbound;
 
 /// <summary>
-/// A connection root read by Levee, in the read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one
-/// snapshot throughout: whether the app's <c>where</c> takes it, then its owner, its account and its keys' ciphertext straight
-/// from its row, by its key. The binding is the owner its table's isolation names; the keys open only under that row's own
-/// slots, and only their bytes leave.
+/// A connection root read by Levee, in a read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one snapshot
+/// throughout: whether the app's <c>where</c> takes it, then its owner, its holder, its account and its keys' ciphertext straight from
+/// its row, by its key. The binding is the owner (and holder) its table's isolation names; the keys open only under that row's own
+/// slots, only where the unit may open the row's (never reaching every holder), and only their bytes leave.
 /// </summary>
 internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecked isolated, ILogger<PostgresInboundRoots> log,
     CredentialOpeningsTold? openings = null) : IInboundRoots
 {
-    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct)
+    public async Task<bool> HeldAsync(string source, InboundRoot root, bool fresh, CancellationToken ct) =>
+        (await TableAsync(source, root, ct, fresh)).Isolation.Holder is not null;
+
+    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct,
+        InboundBinding? expected = null)
     {
         var (sealing, type, schema, table, relation, isolation) = await TableAsync(source, root, ct);
         var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
@@ -35,16 +39,17 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         }
         var slots = root.Slots.Select(s => Column(type, type.FindProperty(s)
             ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, s)))).ToList();
-        var account = root.Account is { } named
+        // Only what opens its keys reads them, and what's beside them: finding a connection reads where it is and whether it's keyed.
+        var account = accepting && root.Account is { } named
             ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
             : null;
-        var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
-        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, endpoint, slots, ct);
-        if (row is null || (keyed && row.Value.Keys.All(k => k is null)))
+        var endpoint = accepting && SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
+        var row = await RowAsync(relation, keyColumn, key, isolation.Column, isolation.Holder, account, endpoint, slots, accepting, ct);
+        if (row is null || (keyed && !row.Value.Keyed))
         {
             return null;
         }
-        if (Bind(source, schema, table, isolation, key, row.Value.Owner) is not var (caller, binding))
+        if (Bind(source, schema, table, isolation, key, row.Value.Owner, row.Value.Holder) is not var (caller, binding) || (expected is not null && binding != expected))
         {
             return null;
         }
@@ -52,7 +57,12 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         {
             return new Connected(caller, binding, null, Owned: false);
         }
-        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), caller);
+        // Manage isn't use: a unit reaching every holder finds a held row, and never opens what's sealed on it.
+        if (HeldOpen.Refusal(((IUnitOfWork)sealing.Work).Scope, row.Value.Holder) is { } refused)
+        {
+            throw new InvalidOperationException($"{source}'s connection {schema}.{table}/{key:D} is read with its keys where they aren't opened: {refused}.");
+        }
+        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), row.Value.Holder, caller);
         return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
     }
 
@@ -64,7 +74,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         var taken = await RootQuery.Of(root.Type).KeysAsync(db, relation, key, root.Where, ct);
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"select {Identifiers.Quote(keyColumn)}, {(isolation.Column is { } owner ? $"{Identifiers.Quote(owner)}::text" : "null::text")} "
+        command.CommandText = $"select {Identifiers.Quote(keyColumn)}, {Text(isolation.Column)}, {Text(isolation.Holder)} "
             + $"from {relation} where {Identifiers.Quote(keyColumn)} = any(@levee_keys)";
         command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_keys", [.. taken]));
         var listed = new List<(Guid, InboundBinding)>();
@@ -72,7 +82,8 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         while (await reader.ReadAsync(ct))
         {
             var row = reader.GetGuid(0);
-            if (Bind(source, schema, table, isolation, row, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1)) is var (_, binding))
+            if (Bind(source, schema, table, isolation, row, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1),
+                    await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2)) is var (_, binding))
             {
                 listed.Add((row, binding));
             }
@@ -80,18 +91,30 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         return listed;
     }
 
-    /// <summary>The root's mapping, where its rows are, and its table's isolation, proven once per database.</summary>
+    /// <summary>A column's text as the database holds it, the policies' own comparison; null where there's none.</summary>
+    private static string Text(string? column) => column is null ? "null::text" : $"{Identifiers.Quote(column)}::text";
+
+    /// <summary>
+    /// The root's mapping, where its rows are, and its table's isolation, proven once per database: in each transaction instead where
+    /// it reaches every holder, or is asked <paramref name="fresh"/>, since a table held by holder since it was proven would otherwise
+    /// be read across holders as one that isn't.
+    /// </summary>
     private async Task<(SealedUnit Sealing, IEntityType Type, string Schema, string Table, string Relation, RootIsolation Isolation)> TableAsync(string source,
-        InboundRoot root, CancellationToken ct)
+        InboundRoot root, CancellationToken ct, bool fresh = false)
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Type.Name} is read for a delivery only in Levee's own unit of work.");
         var type = db.Model.FindEntityType(root.Type) ?? throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, db.GetType().Name));
         var (schema, table, relation) = await WhereAsync(sealing, type, source, root.Type, ct);
-        if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        if (fresh || ((IUnitOfWork)sealing.Work).Scope.EveryHolder || !isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
         {
-            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.RootUnisolated.Format(source, root.Type.Name, relation, problem));
-            isolated.Roots.TryAdd((type, sealing.Target), isolation);
+            isolated.Roots[(type, sealing.Target)] = isolation;
+        }
+        // A held caller acts in its own scope's key alone, so a partition's delivery held by one could write in none of its subscopes.
+        if (isolation is { Holder: { } holder, Level: RootLevel.Partition })
+        {
+            throw new RepeatedBugException(InboundRootChecks.RootHeldInPartition.Format(source, root.Type.Name, relation, holder));
         }
         return (sealing, type, schema, table, relation, isolation);
     }
@@ -142,11 +165,13 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         var type = db.Model.FindEntityType(children.Type)
             ?? throw new RepeatedBugException(InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, db.GetType().Name));
         var (_, _, relation) = await WhereAsync(sealing, type, source, children.Type, ct);
-        if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        // Under a held root, or reaching every holder, proven here: a child table held since would otherwise be read across holders.
+        if (((IUnitOfWork)sealing.Work).Scope.EveryHolder || roots.Values.Any(b => b.Holder is not null)
+            || !isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
         {
-            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
-            isolated.Roots.TryAdd((type, sealing.Target), isolation);
+            isolated.Roots[(type, sealing.Target)] = isolation;
         }
         IProperty PropertyOf(string property) => type.FindProperty(property)
             ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property));
@@ -190,7 +215,8 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
         // The owner as the database holds it, what the table's policies compare; the key as text, only for a log.
         command.CommandText = $"select c.{rootKey}, {(isolation.Column is { } owner ? $"c.{Identifiers.Quote(owner)}::text" : "null::text")}, c.{keyColumn}::text, "
-            + $"c.{nameColumn}, {(ageColumn is null ? "null" : $"c.{ageColumn}")} from {relation} c "
+            + $"c.{nameColumn}, {(ageColumn is null ? "null" : $"c.{ageColumn}")}, {(isolation.Holder is { } holder ? $"c.{Identifiers.Quote(holder)}::text" : "null::text")} "
+            + $"from {relation} c "
             + $"where c.{keyColumn} in ({command.CommandText})" + (held is null ? "" : " and c.tableoid::text || ':' || c.ctid::text = any(@levee_held)")
             + $" order by c.{keyColumn}";
         if (held is not null)
@@ -204,7 +230,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
             while (await reader.ReadAsync(ct))
             {
                 var at = reader.GetGuid(0);
-                if (!Fits(roots[at], isolation, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1)))
+                if (!Fits(roots[at], isolation, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1), await reader.IsDBNullAsync(5, ct) ? null : reader.GetString(5)))
                 {
                     LogChildUnfit(log, source, reader.GetString(2), relation);
                     continue;
@@ -220,23 +246,25 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
     }
 
     /// <summary>
-    /// Whether a child's owner, as its table's isolation names it, is where its root's deliveries are bound: so no tenant's row
-    /// names another's connection to be polled for it.
+    /// Whether a child's owner, as its table's isolation names it, is where its root's deliveries are bound, and, where its table
+    /// is held by holder, its holder exactly its root's (none for none): so no tenant's row, nor a sibling holder's, names another's
+    /// connection to be polled for it.
     /// </summary>
-    internal static bool Fits(InboundBinding root, RootIsolation child, string? owner) =>
-        root.Scope is { } scope ? child.Level == RootLevel.Scope && owner == scope
+    internal static bool Fits(InboundBinding root, RootIsolation child, string? owner, string? holder = null) =>
+        (child.Holder is null || holder == root.Holder) && (root.Scope is { } scope ? child.Level == RootLevel.Scope && owner == scope
         : root.Partition is { } partition ? (child.Level == RootLevel.Partition && owner == partition)
             || (child.Level == RootLevel.Scope && owner is not null && owner.Split(WorkScope.PartitionSeparator)[0] == partition)
         : root.Parent is { } parent ? child.Level == RootLevel.Parent && owner == parent
-        : child.Level == RootLevel.Platform;
+        : child.Level == RootLevel.Platform);
 
     private static string RowName(string schema, string table) => $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
 
     /// <summary>
-    /// Who the row's deliveries run as and where, from the owner its table's isolation names, as the database holds it; null
-    /// when that owner is no scope the isolation admits.
+    /// Who the row's deliveries run as and where, from the owner its table's isolation names, and the holder where it's held by one,
+    /// as the database holds them; null when that owner is no scope the isolation admits, or that holder is blank, which no caller holds.
     /// </summary>
-    private (Principal Caller, InboundBinding Binding)? Bind(string source, string schema, string table, RootIsolation isolation, Guid key, string? owner)
+    private (Principal Caller, InboundBinding Binding)? Bind(string source, string schema, string table, RootIsolation isolation, Guid key, string? owner,
+        string? holder)
     {
         // A partition's key reads as everything before its first ':', so one holding ':' would bind a subscope the row's policy never admits.
         if (isolation.Level != RootLevel.Platform && (string.IsNullOrWhiteSpace(owner) || (isolation.Level == RootLevel.Partition && owner.Contains(WorkScope.PartitionSeparator))))
@@ -244,7 +272,18 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
             LogOwnerUnusable(log, source, $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}/{key:D}", isolation.Column!);
             return null;
         }
+        if (holder is not null && string.IsNullOrWhiteSpace(holder))
+        {
+            LogOwnerUnusable(log, source, $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}/{key:D}", isolation.Holder!);
+            return null;
+        }
         var rowName = RowName(schema, table);
+        if (holder is not null)
+        {
+            // The holder before the owner, escaped: no owner's text, which isn't, can spell a held connection's namespace.
+            return (new ConnectionInScope(source, rowName, key, owner!, holder),
+                InboundBinding.InScope($"{rowName}/{key:D}@{InboundBinding.HolderMark}{Uri.EscapeDataString(holder)}@scope:{owner}", owner!) with { Holder = holder });
+        }
         return isolation.Level switch
         {
             RootLevel.Platform => (new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
@@ -271,7 +310,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
     /// told to the app's <see cref="ICredentialOpenings"/> as the connection's caller, before the delivery's signature is verified.
     /// </summary>
     private List<byte[]> Open(string source, InboundRoot root, SealedUnit sealing, string schema, string table, Guid key, List<string> slots, byte[]?[] ciphertexts,
-        string? origin, Principal caller)
+        string? origin, string? holder, Principal caller)
     {
         var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.NoKeyRingForSealedCredentials.Format(db.GetType().Name));
         var keys = new List<byte[]>();
@@ -283,7 +322,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
                 continue;
             }
             var slot = new SealedSlot(sealing.Database, schema, table, slots[i], key);
-            var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.PurposesHeldTo(origin)).Unprotect(bytes), ciphertext);
+            var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.PurposesHeldTo(origin, holder)).Unprotect(bytes), ciphertext);
             var told = CredentialOpened.Unreadable;
             switch (outcome)
             {
@@ -320,18 +359,14 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
     }
 
     /// <summary>
-    /// The row's owner and account as the database holds them (as text, whatever the model makes of them), its endpoint's text,
-    /// which its keys are held to, and its keys' ciphertext.
+    /// The row's owner, holder and account as the database holds them (as text, whatever the model makes of them), its endpoint's
+    /// text, which its keys are held to, and, when <paramref name="opening"/>, its keys' ciphertext; otherwise only whether any is set.
     /// </summary>
-    private async Task<(string? Owner, string? Account, string? Endpoint, byte[]?[] Keys)?> RowAsync(string relation, string keyColumn, Guid key, string? owner,
-        string? account, string? endpoint, List<string> slots, CancellationToken ct)
+    private async Task<(string? Owner, string? Holder, string? Account, string? Endpoint, byte[]?[] Keys, bool Keyed)?> RowAsync(string relation, string keyColumn,
+        Guid key, string? owner, string? holder, string? account, string? endpoint, List<string> slots, bool opening, CancellationToken ct)
     {
-        var columns = new List<string>
-        {
-            owner is null ? "null::text" : $"{Identifiers.Quote(owner)}::text", account is null ? "null::text" : $"{Identifiers.Quote(account)}::text",
-            endpoint is null ? "null::text" : $"{Identifiers.Quote(endpoint)}::text",
-        };
-        columns.AddRange(slots.Select(Identifiers.Quote));
+        var columns = new List<string> { Text(owner), Text(holder), Text(account), Text(endpoint) };
+        columns.AddRange(opening ? slots.Select(Identifiers.Quote) : [slots.Count == 0 ? "false" : string.Join(" or ", slots.Select(s => $"{Identifiers.Quote(s)} is not null"))]);
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
         command.CommandText = $"select {string.Join(", ", columns)} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key";
@@ -341,14 +376,15 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         {
             return null;
         }
-        var keys = new byte[]?[slots.Count];
+        var keys = new byte[]?[opening ? slots.Count : 0];
         for (var i = 0; i < keys.Length; i++)
         {
-            keys[i] = await reader.IsDBNullAsync(i + 3, ct) ? null : reader.GetFieldValue<byte[]>(i + 3);
+            keys[i] = await reader.IsDBNullAsync(i + 4, ct) ? null : reader.GetFieldValue<byte[]>(i + 4);
         }
-        return (await Text(reader, 0, ct), await Text(reader, 1, ct), await Text(reader, 2, ct), keys);
+        var keyed = opening ? keys.Any(k => k is not null) : reader.GetBoolean(4);
+        return (await Read(reader, 0, ct), await Read(reader, 1, ct), await Read(reader, 2, ct), await Read(reader, 3, ct), keys, keyed);
 
-        static async Task<string?> Text(DbDataReader reader, int at, CancellationToken ct) => await reader.IsDBNullAsync(at, ct) ? null : reader.GetString(at);
+        static async Task<string?> Read(DbDataReader reader, int at, CancellationToken ct) => await reader.IsDBNullAsync(at, ct) ? null : reader.GetString(at);
     }
 
     private static string Column(IEntityType type, IProperty property) =>
@@ -518,10 +554,11 @@ internal static class InboundRootChecks
         "The inbound source {0} connects from {1}, which share one table ({2}): a delivery is resolved to its root by the table its connection is a row of. "
         + "Fix: connect from each table's root once.");
 
-    public static readonly StartupCheck RootHeld = new(Area,
-        "The inbound source {0} connects from {1}, whose table {2} is held by holder in {3} (EnableScopeHolderIsolation): a vendor's delivery isn't bound to one "
-        + "holder's row yet, which a later 0.17 change brings, so its deliveries would be kept and processed across holders. Fix: until then, connect the source from a "
-        + "root whose table is isolated by scope, partition, parent or the platform alone, with no EnableScopeHolderIsolation on it.");
+    public static readonly StartupCheck RootHeldInPartition = new(Area,
+        "The inbound source {0} connects from {1}, whose table {2} is isolated by partition and held by holder in {3}: a held row's delivery runs as its holder, "
+        + "which acts only in its own scope's key, so it could write in none of the partition's subscopes it's bound to. Fix: hold a holder's connections in a "
+        + "table isolated by scope, migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourOwnerColumn>\") then "
+        + "EnableScopeHolderIsolation(\"<your_table>\", \"<YourHolderColumn>\"), or leave a partition's root unheld.");
 
     public static readonly StartupCheck RootUnisolated = new(Area,
         "The inbound source {0} connects from {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A delivery is "

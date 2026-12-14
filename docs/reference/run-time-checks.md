@@ -371,6 +371,12 @@ The inbound sources … and … share a queue between one's socket holders and t
 The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
 ```
 
+### Holder unbound
+
+```text wrap
+The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>(...) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
+```
+
 ### Kept unrooted
 
 ```text wrap

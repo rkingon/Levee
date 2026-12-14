@@ -155,7 +155,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     public async Task The_apps_role_reaches_no_keep_of_a_delivery_but_through_an_accept()
     {
         var refused = await RefusedAsync(() => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5, 'webhook')::text",
+            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5, 'webhook', null)::text",
             Jobs, Guid.CreateVersion7())));
 
         Assert.Equal("42501", refused.SqlState);
