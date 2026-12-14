@@ -41,7 +41,13 @@ other's cookie), a sign-out on either side, a revoked refresh token, a grant the
 is refused while a merge of the guest is decided and unresolved. A merge is decided only while the session that carried it
 holds, so one a replacement ended since decides nothing. Whichever response the browser applies last, a refused merge
 gives the guest back to a browser that still holds it. A link's callback that began before another tab signed its guest
-out writes nothing: the browser may hold another guest's only credential since. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
+out, or replaced it with another successor, writes nothing: the browser may hold another guest's only credential since. A
+replacement is leave to write the successor recorded for it alone, retried as often as it's asked; an outright end is the
+session's end at the provider, answered so however it ended. A web's sign-in over the provider's guest it holds is bound to
+that guest as one over its own guest is, asked afresh and merged by the guest's token, so a provider cookie that lapsed
+loses nothing; one begun with no guest that comes back to a guest held since writes nothing, its try merging it. A web
+whose refresh is refused for its own credentials (`invalid_client`) keeps the session as it does where the provider is
+out of reach, and a guest's link opened past the web's recheck resumes that guest rather than asking it to log in. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
 it is in flight, lets them go on without it. Every finisher does what its turn does on the turn's own connection, so
 finishers and the sweep never all wait on the identity login's pool, and the promotion runs in the guest's partition as
 it's read back from its wire, never another.

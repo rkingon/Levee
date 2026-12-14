@@ -105,15 +105,18 @@ internal enum Finished
 /// <summary>What ending a session came to (<see cref="Accounts.EndSessionAsync"/>).</summary>
 internal enum SessionEnd
 {
-    /// <summary>Ended now, or before: outright where nothing replaces it, by a replacement where one asks.</summary>
+    /// <summary>
+    /// Ended, now or before, as asked: an outright end however it ended (the provider's end of it, idempotent), a replacement
+    /// where it ended the session or that same replacement did before, its leave to write that successor over the browser's.
+    /// </summary>
     Ended,
 
     /// <summary>Nothing ended: the guest's merge is decided and unresolved, and a refusal gives the guest back to this session.</summary>
     Pending,
 
     /// <summary>
-    /// Ended outright before (a sign-out) where a replacement asks: nothing is written, since the browser may hold another's
-    /// session since.
+    /// Ended before, outright (a sign-out) or by another successor, where a replacement asks: nothing is written, since the
+    /// browser may hold another's session since.
     /// </summary>
     Over,
 }
@@ -160,8 +163,7 @@ internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, str
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions,
-    SessionEnds sessions)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -510,8 +512,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     {
         if (await guests.FindAsync(subject, ct) is not { Live: true } row || await users.FindByIdAsync(subject) is not { } guest)
         {
-            await sessions.EndAsync(subject, session, ct);
-            return SessionEnd.Ended;
+            return await guests.EndSessionAsync(subject, session, replacement, ct) ? SessionEnd.Ended : SessionEnd.Over;
         }
         await using var turn = await UndecidedAsync(guest, row, ct);
         if (turn is null)
