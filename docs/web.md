@@ -1367,8 +1367,8 @@ caller signed in, and nothing when they didn't, so what anyone may do goes throu
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
 `Member` of the token's `sub`, as the scaffold writes it, a member of the tenants their memberships name). No web decides who anyone is, and a browser never sends the
 platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
-the app's own. The cookie holding the session's tokens is about 10 KB, past a proxy's default header limit: raise it
-where the web is deployed ([Deploying](deploying.md#every-replica)).
+the app's own. The session's tokens are kept in the web's session store, and the browser holds a small credential cookie for
+them ([In production](#in-production)).
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1466,15 +1466,29 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   ([the decision](decisions/a-provider-error-at-a-webs-callback.md), and
   [an app's start](decisions/a-sign-in-tried-again-from-where-the-app-began-it.md)). An app's own replaces
   `OnRemoteFailure` after `AddLeveeSignIn`.
+- **The session is kept behind a credential.** Its ticket, access token and refresh token live in the web's session
+  store, which every replica shares; the browser holds a credential cookie per session (`.Levee.Session.<app>.<label>`),
+  written once as the session begins and never again. Every update to the session (a renewal, a sign-out, the end of a
+  session whose refresh was refused, a sign-in over it) is a write conditional on the session the request read, so a
+  response the browser receives late, whatever it was for, neither puts back an older session nor takes a later one away:
+  a second tab's sign-out of a guest already signed out, arriving after the browser started the next guest, ends nothing
+  of it ([the decision](decisions/a-webs-session-kept-behind-a-credential.md)). A sign-in's callback writes only over the
+  session its challenge began from: one that comes back to a browser holding another session since (another tab's sign-in,
+  a sign-out, another guest) writes nothing, and its page offers to try again. A web over Levee.Identity keeps its sessions
+  there, with nothing configured: each request presenting a credential reads its session from the Host's provider (one
+  call, the web's client authenticated), and a provider that can't be asked refuses that request 503 `session.unavailable`,
+  the credential kept, even a page that calls the platform for nothing. A web over another provider registers its own store
+  ([A session store of the web's own](#a-session-store-of-the-webs-own)).
 - **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
   its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
   one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of
-  the provider ending it. Requests at once (a page's fragments) share one refresh, and a request sent with the cookie from
-  before it gets the same tokens for thirty seconds after (less for a token that lives less), rather than spending its
-  refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
-  the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
-  for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
+  the provider ending it. Requests on a replica refreshing the session at once share one refresh, published to the store
+  over the generation it refreshed; every request after reads it with the cookie it already had. Levee.Identity answers a
+  session's refresh token presented again alike (another replica at the same instant, an answer the web never received),
+  in the session's turn, so no web needs sticky sessions and no late request replays a spent token; one presented two
+  refreshes behind is answered that the session moved on, which ends nothing. Over another provider, one replica at a
+  time sends a refresh token, claimed in the store, and one whose answer may have been lost is never sent again: the
+  session holds while its access token does, then ends. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
   guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
   first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
@@ -1608,10 +1622,26 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 
 **Held:** an http provider outside Development refuses the first sign-in; its sign-out checks the page's antiforgery
 token, and a `returnUrl` that isn't a path of the web's own is never followed, on any path that takes one: it's `/`; a session whose refresh is refused ends,
-its cookie cleared, before anything of the app's runs. No web decides who anyone is: the Host makes the principal from
+in the session store, before anything of the app's runs; and no response, however late the browser receives it, writes or
+deletes any session but the one it was for. No web decides who anyone is: the Host makes the principal from
 the token ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:**
 the provider and the web's client (`Identity:Authority`, `ClientId`, `ClientSecret`), the sign-in path, whether and
 where a guest is made, and where an endpoint signs its caller out.
+
+### A session store of the web's own
+
+A web whose provider isn't Levee.Identity keeps its sessions in a store it registers before it signs anyone in,
+`builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, over anything every replica of the web shares with an
+atomic compare-and-swap (a Redis `WATCH` or script, a SQL row version, a conditional put): `ReadAsync(key)` answers the
+record kept under the key, or none once it expired, and `WriteAsync(key, expected, record)` keeps the record only while
+the one kept there is still the version `expected` names (none: none kept), answering false when another write came
+first; a store that can't answer throws, and the request is refused 503 `session.unavailable`, its credential kept.
+Levee seals every record: the store reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There
+a refresh token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been
+lost is never sent again: the session holds while its access token does, then ends.
+
+**Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
+later session, whatever store keeps it. **You decide:** the store, and where its records live.
 
 ## Antiforgery
 

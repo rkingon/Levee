@@ -1,1 +1,20 @@
 #nullable enable
+Levee.Web.IWebSessionStore
+Levee.Web.IWebSessionStore.ReadAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Web.WebSessionRecord?>!
+Levee.Web.IWebSessionStore.WriteAsync(string! key, string? expected, Levee.Web.WebSessionRecord! record, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.Web.WebSessionRecord
+Levee.Web.WebSessionRecord.<Clone>$() -> Levee.Web.WebSessionRecord!
+Levee.Web.WebSessionRecord.Deconstruct(out string! Version, out System.ReadOnlyMemory<byte> State, out System.DateTimeOffset Expires) -> void
+Levee.Web.WebSessionRecord.Equals(Levee.Web.WebSessionRecord? other) -> bool
+Levee.Web.WebSessionRecord.Expires.get -> System.DateTimeOffset
+Levee.Web.WebSessionRecord.Expires.init -> void
+Levee.Web.WebSessionRecord.State.get -> System.ReadOnlyMemory<byte>
+Levee.Web.WebSessionRecord.State.init -> void
+Levee.Web.WebSessionRecord.Version.get -> string!
+Levee.Web.WebSessionRecord.Version.init -> void
+Levee.Web.WebSessionRecord.WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires) -> void
+override Levee.Web.WebSessionRecord.Equals(object? obj) -> bool
+override Levee.Web.WebSessionRecord.GetHashCode() -> int
+override Levee.Web.WebSessionRecord.ToString() -> string!
+static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
+static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool

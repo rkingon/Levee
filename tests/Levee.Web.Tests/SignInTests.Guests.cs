@@ -69,7 +69,7 @@ public sealed partial class SignInTests
 
     private static string? SessionCookie(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var set)
-            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.SignIn", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
+            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.Session", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
                 ? $"{cookie.Name}={cookie.Value}"
                 : null
             : null;
@@ -204,7 +204,7 @@ public sealed partial class SignInTests
     }
 
     private static bool Cleared(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn", StringComparison.Ordinal)
+        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Session", StringComparison.Ordinal)
             && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
@@ -215,13 +215,17 @@ public sealed partial class SignInTests
         var person = await SignedInAsync(madeHere: false);
 
         using var left = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
-        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", person, htmx: true, method: HttpMethod.Post);
+        // A sign-out sent with the session it already ended ends nothing more: no one, straight back.
+        using var again = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
+        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", await SignedInAsync(madeHere: false), htmx: true, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("id_token_hint=the-id-token", left.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.True(Cleared(left));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
         Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
+        Assert.Equal("/bye", again.Headers.Location!.ToString());
         // htmx would follow a redirect in place: the whole page goes instead.
         Assert.Equal(HttpStatusCode.OK, htmx.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", htmx.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);
@@ -243,15 +247,15 @@ public sealed partial class SignInTests
         using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", guest, method: HttpMethod.Post);
 
         // A guest the web made has no session at the provider to end: its session ended there first, its refresh token revoked,
-        // its cookie cleared, back.
+        // ended in the store, back.
         Assert.Equal("/bye", local.Headers.Location!.ToString());
         Assert.Equal(2, asked.Count);
         Assert.Contains("id_token=the-id-token", asked[0], StringComparison.Ordinal);
         Assert.Contains("token=the-refresh", asked[1], StringComparison.Ordinal);
-        Assert.True(Cleared(local));
+        Assert.False(Cleared(local));
         Assert.Equal("/bye", noOne.Headers.Location!.ToString());
         Assert.Equal("/", elsewhere.Headers.Location!.ToString());
-        Assert.True(Cleared(elsewhere));
+        Assert.False(Cleared(elsewhere));
     }
 
     [Theory]
@@ -285,7 +289,8 @@ public sealed partial class SignInTests
         using var left = await SendAsync("/leave?returnUrl=%2F%2Fevil.test", person, method: HttpMethod.Post);
 
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
-        Assert.True(Cleared(left));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
         Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
         Assert.Equal("/", ComesBackTo(left));
     }

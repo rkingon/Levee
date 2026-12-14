@@ -221,7 +221,7 @@ public sealed partial class IdentityHostTests
 
     /// <summary>The web's session cookie as the browser holds it, each of its chunks.</summary>
     private static async Task<string[]> SessionCookieAsync(HttpClient browser) =>
-        [.. (await browser.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)).Order()];
+        [.. (await browser.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)).Order()];
 
     [Fact]
     public async Task A_guests_link_whose_callback_names_another_successor_than_the_one_recorded_writes_nothing()

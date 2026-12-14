@@ -94,6 +94,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<GuestStore>();
         services.AddScoped<Registrations>();
         services.AddScoped<GuestReturns>();
+        services.AddScoped<WebSessions>();
+        services.TryAddSingleton<WebClients>();
+        services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
@@ -158,6 +161,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(WebRefreshes.Answered.Descriptor);
+                o.AddEventHandler(WebRefreshes.Record.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(HeldTokens.Introspected);

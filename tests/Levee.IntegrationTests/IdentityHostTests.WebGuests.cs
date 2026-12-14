@@ -453,7 +453,7 @@ public sealed partial class IdentityHostTests
         // Another tab's guest, its session's cookies over the first's; the first gone meanwhile.
         using var tab = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var second = await SubjectAsync(host, (await StartAsync(tab)).Token);
-        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)))
+        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
         {
             sites.Put(new Uri("https://web.test/"), cookie + "; path=/");
         }
@@ -643,7 +643,7 @@ public sealed partial class IdentityHostTests
         using var refused = await VerifyAsync(browser, address);
         var page = await refused.Content.ReadAsStringAsync(Ct);
         // Read as the browser sent it, never refreshed: no renewal of the guest's cookie rides on the refusal.
-        var renewed = refused.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal));
+        var renewed = refused.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal));
         var kept = await SubjectAsync(host, await browser.GetStringAsync("https://web.test/anyone", Ct));
         using var retried = await browser.GetAsync("https://web.test" + WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
         // Asked to sign in afresh, the guest bound to it now.
