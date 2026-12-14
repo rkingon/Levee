@@ -78,6 +78,7 @@ what's still missing as Levee's gap.
 - [A vendor's stand-in on a developer's machine](#a-vendors-stand-in-on-a-developers-machine) → a provider's stand-in: https under a development CA its handler trusts
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
+- [A web's sessions over an identity provider other than Levee.Identity](#a-webs-sessions-over-an-identity-provider-other-than-leveeidentity) → `IWebSessionStore` for a web over another provider
 - [A webhook written once across an organization's projects, its conversation kept where it began](#a-webhook-written-once-across-an-organizations-projects-its-conversation-kept-where-it-began) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent's read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
@@ -366,6 +367,10 @@ what's still missing as Levee's gap.
 - `ConnectionInScope`: A [Credential] record ([property: Secret] string Secret) as Sealed&lt;TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom&lt;TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect. ([A vendor's deliveries: From a connection](../inbound.md#from-a-connection))
 - `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.ConnectFrom&lt;TRoot, TKey>(...)) where the app composes, mapped in the Host by MapLeveeWebhook&lt;TSource>. Never a signature checked in the operation, or operations sent from the request. ([A vendor's deliveries: You write](../inbound.md#you-write))
 - `LeveeWebhookEndpointRouteBuilderExtensions`: app.MapLeveeWebhook&lt;TSource>("/webhooks/&lt;vendor>/{connection}") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape. ([A vendor's deliveries: You write](../inbound.md#you-write))
+
+### A web's sessions over an identity provider other than Levee.Identity
+
+- `IWebSessionStore`: builder.Services.AddSingleton&lt;IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version); a web over Levee.Identity registers none. ([Webs: In production](../web.md#in-production))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
 

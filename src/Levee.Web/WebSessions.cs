@@ -24,6 +24,10 @@ namespace Levee.Web;
 /// one of its own (<c>services.AddSingleton&lt;IWebSessionStore, YourStore&gt;()</c>) over anything with an atomic
 /// compare-and-swap its replicas share. Levee seals what it keeps: the store never reads a session.
 /// </summary>
+[Brief("A web's sessions over an identity provider other than Levee.Identity",
+    Shape = "builder.Services.AddSingleton<IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version); a web over Levee.Identity registers none.",
+    Index = "`IWebSessionStore` for a web over another provider",
+    Doc = "docs/web.md#In production")]
 public interface IWebSessionStore
 {
     /// <summary>
