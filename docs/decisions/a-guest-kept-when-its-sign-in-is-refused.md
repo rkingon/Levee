@@ -58,10 +58,11 @@ other person signed in over a moved guest before its member.
 Out of its scope: a browser that deletes its own cookies (a session's or the antiforgery one); a cold browser's first pages,
 loaded in two tabs before either has an antiforgery cookie, which are two browsers to the web until one cookie wins (each may
 start a guest, and the one whose credential loses is retired); two or more independent faults at once; a browser's explicit
-sign-out, which ends the guest it held; a job the guest enqueued, which runs as the guest in its partition whenever it runs;
-an operator removing the web's client or the guest's rows; clocks further apart than the 5 seconds the merge allows a
-challenge's start. A browser whose guest went to one person is that person's to sign in on for the hour its sign-in is kept,
-or until it signs out: another person's sign-in is refused meanwhile.
+sign-out, which ends the guest it held; a job the guest enqueued, which runs as the guest in its partition whenever it runs; a
+write a guest's handler sends without waiting for it that itself waits on its sender's commit (its sender waits for it first, so
+neither ends); an operator removing the web's client or the guest's rows; clocks further apart than the 5 seconds the merge
+allows a challenge's start. A browser whose guest went to one person is that person's to sign in on for the hour its sign-in is
+kept, or until it signs out: another person's sign-in is refused meanwhile.
 
 **Why:** a guest's work is what the person came to keep; a refusal should cost them the sign-in, not the work. Every round
 of the design that decided the guest early left a refusal after the move, or a move nobody could resolve. Moving it at the

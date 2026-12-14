@@ -13,7 +13,8 @@ bump: patch
 - **One sign-in carries one transfer, recovered by its member alone:** two challenges at once share the guest's transfer; a
   callback is held to it; the session a merged sign-in moved on from keeps it until the browser presents the person's, so a lost
   last answer is recovered by that person's next sign-in, and another person's is refused (`guest_moved`), the browser as it was.
-  A form starts no new guest while it's outstanding: `SignInAsGuestAsync` answers `unauthenticated`, and the browser signs in.
+  A form starts no new guest while it's outstanding (the browser's guest claim is marked before the transfer is kept anywhere):
+  `SignInAsGuestAsync` answers `unauthenticated`, and the browser signs in.
   An app's refusal (`guest_refused`) keeps it too, since a try begun before may still move the guest: that person's next try
   is answered the same while the sign-in is kept, another person's asks afresh. An explicit sign-out drops it and frees the
   browser for anyone's sign-in.

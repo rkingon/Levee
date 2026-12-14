@@ -1062,9 +1062,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     /// <summary>
     /// A browser's guest claim: the credential its guest begins under, the browser it's for (a digest of its antiforgery
-    /// cookie), and since when it's claimed (none: released).
+    /// cookie), since when it's claimed (none: released), and until when a sign-in carrying that credential's guest may still
+    /// be answered (<see cref="KeepReferenceAsync"/>), which no form claims over.
     /// </summary>
-    private sealed record KeyedGuest(string Credential, string Browser, DateTimeOffset? Claimed, string? From = null);
+    private sealed record KeyedGuest(string Credential, string Browser, DateTimeOffset? Claimed, string? From = null, DateTimeOffset? Carried = null);
 
     /// <summary>
     /// What this browser's guest start, from what it presents now (none, or the reservation it holds), names: claimed now (make
@@ -1086,9 +1087,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             var now = time.GetUtcNow();
             var record = await store.ReadAsync(stored, ct);
             var kept = record is null ? null : OpenKey(record);
-            // A sign-in carrying the guest the claim names, still to be answered, is answered first: no form claims over it.
-            if (kept is not null && await store.ReadAsync(new Credential(kept.Credential, "", default).Key, ct) is { } carrying
-                && Open(carrying)?.Reference is { } carried && carried.Until > now)
+            // A sign-in carrying the guest the claim names, still to be answered, is answered first: no form claims over it. Marked on
+            // the claim before its reference is kept anywhere, so this claim's own write, made over the version read here, loses to it.
+            if (kept is not null && await CarriedAsync(kept, now, ct))
             {
                 return (false, null, false);
             }
@@ -1445,7 +1446,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// <summary>
     /// The merge reference kept with the session the request read, conditional on its epoch and on none kept since: one kept since
     /// for the same guest's session (another tab's challenge, at once) is the one this sign-in carries, so one sign-in is one
-    /// transfer. Null where none can be carried (the session changed, or another guest's is kept).
+    /// transfer. The browser's guest claim, where it names this session, is marked as carrying it first: so no form claims over
+    /// it once any challenge can see the reference. Null where none can be carried (the session changed, or another guest's is kept).
     /// </summary>
     public async Task<MergeReference?> KeepReferenceAsync(HttpContext http, MergeReference reference)
     {
@@ -1454,6 +1456,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             return null;
         }
+        if (read.Reference is { } live && live.Until > time.GetUtcNow())
+        {
+            return live.Guest == reference.Guest && live.Session == reference.Session ? live : null;
+        }
+        await CarryAsync(http, credential, reference.Until);
         var epoch = read.Epoch;
         MergeReference? kept = null;
         var written = await UpdateAsync(http, credential, s =>
@@ -1462,25 +1469,41 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 return null;
             }
-            if (s.Reference is { } live && live.Until > time.GetUtcNow())
+            if (s.Reference is { } current && current.Until > time.GetUtcNow())
             {
-                kept = live.Guest == reference.Guest && live.Session == reference.Session ? live : null;
+                kept = current.Guest == reference.Guest && current.Session == reference.Session ? current : null;
                 return null;
             }
             return s with { Reference = reference };
         });
-        if (written is null)
+        return written is not null ? reference : kept;
+    }
+
+    /// <summary>
+    /// The browser's guest claim marked as carrying <paramref name="credential"/>'s guest into a sign-in until <paramref name="until"/>,
+    /// over the version read: where it names another credential (a form claimed the browser anew before), nothing.
+    /// </summary>
+    private async Task CarryAsync(HttpContext http, Credential credential, DateTimeOffset until)
+    {
+        if (BrowserOf(http) is not { Length: > 0 } browser)
         {
-            return kept;
+            return;
         }
-        // The browser's guest claim, where it names this session, written anew: a form claiming over it that read it before this
-        // finds its version moved, reads it again, and finds the sign-in it carries outstanding.
-        var stored = KeyOf("browser\n" + BrowserOf(http) + "\n");
-        if (BrowserOf(http).Length > 0 && await store.ReadAsync(stored, http.RequestAborted) is { } slot && OpenKey(slot)?.Credential == credential.Id)
+        var stored = KeyOf("browser\n" + browser + "\n");
+        for (var tries = 0; tries < 8; tries++)
         {
-            await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, http.RequestAborted);
+            if (await store.ReadAsync(stored, http.RequestAborted) is not { } slot || OpenKey(slot) is not { } claim || claim.Credential != credential.Id
+                || claim.Carried >= until)
+            {
+                return;
+            }
+            var carried = _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(claim with { Carried = until }, Json));
+            if (await store.WriteAsync(stored, slot.Version, slot with { Version = NewId(), State = carried }, http.RequestAborted))
+            {
+                return;
+            }
         }
-        return reference;
+        throw new InvalidOperationException("The web's session store kept answering that another write came first.");
     }
 
     /// <summary>
@@ -1495,14 +1518,33 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             return true;
         }
-        var from = session.Reservation is { State.Reserved.From: { } reserved } ? reserved
-            : session.Selected is null && BrowserOf(http) is { Length: > 0 } browser && http.Items[IssuedKey] is null
-                && await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), http.RequestAborted) is { } slot && OpenKey(slot) is { Browser: var named } kept
-                && named == browser
-                ? kept.Credential
-                : null;
-        return from is not null && await store.ReadAsync(new Credential(from, "", default).Key, http.RequestAborted) is { } record
-            && Open(record)?.Reference is { } carried && carried.Until > time.GetUtcNow();
+        if (session.Reservation is { State.Reserved.From: { } reserved })
+        {
+            return await store.ReadAsync(new Credential(reserved, "", default).Key, http.RequestAborted) is { } record
+                && Open(record)?.Reference is { } carried && carried.Until > time.GetUtcNow();
+        }
+        return session.Selected is null && BrowserOf(http) is { Length: > 0 } browser && http.Items[IssuedKey] is null
+            && await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), http.RequestAborted) is { } slot && OpenKey(slot) is { Browser: var named } kept
+            && named == browser && await CarriedAsync(kept, time.GetUtcNow(), http.RequestAborted);
+    }
+
+    /// <summary>
+    /// Whether the session a guest claim names is still being carried into a sign-in: its merge reference live and the browser
+    /// not yet holding what that sign-in moved it to (it presented the successor), or the claim marked as carrying it and the
+    /// session, still the guest's, about to keep its reference. Signed out, answered for good, or lapsed: not.
+    /// </summary>
+    private async Task<bool> CarriedAsync(KeyedGuest claim, DateTimeOffset now, CancellationToken ct)
+    {
+        if (await store.ReadAsync(new Credential(claim.Credential, "", default).Key, ct) is not { } record || Open(record) is not { } state)
+        {
+            return false;
+        }
+        if (state.Reference is { } reference)
+        {
+            return reference.Until > now
+                && !(state.MovedTo is { Length: > 0 } to && await store.ReadAsync(new Credential(to, "", default).Key, ct) is { } moved && Open(moved) is { Seen: true });
+        }
+        return claim.Carried > now && state is { Ticket: not null, Ended: null, MovedTo: null };
     }
 
     /// <summary>The browser's guest claim as a browser with no session holds it (its version, "-" for none): what a sign-in it begins is bound to.</summary>
@@ -1643,7 +1685,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     {
         if ((await LoadAsync(http)).Selected is { } credential)
         {
-            await UpdateAsync(http, credential, s => s.Epoch == marked && s.Reference?.Transfer == transfer ? s with { Reference = null } : null);
+            // Lapsed rather than dropped: a claim marked as carrying it reads it as answered.
+            await UpdateAsync(http, credential, s => s.Epoch == marked && s.Reference is { } kept && kept.Transfer == transfer
+                ? s with { Reference = kept with { Until = time.GetUtcNow() } } : null);
         }
     }
 
