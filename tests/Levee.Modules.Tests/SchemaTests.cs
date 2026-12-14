@@ -40,7 +40,7 @@ public sealed class SchemaTests
         {
             public override string Install(string schema) => "";
 
-            public override IReadOnlyList<ModuleTable> Tables(string schema) => [table];
+            public override IReadOnlyList<ModuleTable> GrantedTables(string schema) => [table];
         }
     }
 

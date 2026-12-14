@@ -16,7 +16,7 @@ internal sealed class EventsSchema : ModuleSchema
         [.. Replay(schema).Select(f => new ModuleFunction(ModuleRole.Drain, f))];
 
     // The cursor moves; a rejection is added, and settled only through the replay's function, as the owner.
-    public override IReadOnlyList<ModuleTable> Tables(string schema) =>
+    public override IReadOnlyList<ModuleTable> GrantedTables(string schema) =>
     [
         new(ModuleRole.Drain, $"{schema}.{LeveeSchema.EventCursorTable}", TablePrivileges.Select | TablePrivileges.Insert | TablePrivileges.Update),
         new(ModuleRole.Drain, $"{schema}.{LeveeSchema.EventRejectedTable}", TablePrivileges.Select | TablePrivileges.Insert),

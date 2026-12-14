@@ -35,7 +35,7 @@ internal abstract class ModuleSchema
     /// the whole of what <see cref="LeveeSchema.DrainGrants"/> lets it hold of them, through any grant. The runtime role
     /// reaches a module's table through Levee's isolation policies instead, which its grants and the isolation check judge.
     /// </summary>
-    public virtual IReadOnlyList<ModuleTable> Tables(string schema) => [];
+    public virtual IReadOnlyList<ModuleTable> GrantedTables(string schema) => [];
 
     /// <summary>
     /// <paramref name="isolation"/> (<see cref="LeveeSchema.PartitionIsolation"/>, <see cref="LeveeSchema.Isolation"/>, …) on the

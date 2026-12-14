@@ -68,7 +68,7 @@ public static partial class LeveeSchema
             {
                 Signature(function.Signature);
             }
-            var tables = m.Schema.Tables(schema);
+            var tables = m.Schema.GrantedTables(schema);
             foreach (var table in tables)
             {
                 Granted(m.Name, table);
