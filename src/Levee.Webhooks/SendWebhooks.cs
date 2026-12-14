@@ -85,8 +85,17 @@ internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookO
                 $"select o_id as \"Id\", o_scope as \"Scope\", o_claim as \"Claim\" from {Schema(services)}.levee_webhook_due({{0}}, {{1}})", Batch, Lease)).ToListAsync(t), ct);
         foreach (var each in due)
         {
-            var sent = await SendAsync(delivery, each, ct);
-            var outcome = outcomes.Take(each.Claim) ?? new WebhookOutcome(false, sent?.Code ?? Unsent, Receiver: false);
+            (string Code, string Why)? sent;
+            WebhookOutcome? recorded;
+            try
+            {
+                sent = await SendAsync(delivery, each, ct);
+            }
+            finally
+            {
+                recorded = outcomes.Take(each.Claim);
+            }
+            var outcome = recorded ?? new WebhookOutcome(false, sent?.Code ?? Unsent, Receiver: false);
             if (!outcome.Ok && !outcome.Receiver)
             {
                 LogUnsent(log, each.Id, outcome.Outcome, sent?.Why ?? "the delivery operation sent nothing");
