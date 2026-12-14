@@ -30,10 +30,15 @@ the form sent again from the same browser (the key is tied to its antiforgery co
 guest again, never a second, and its first write, sent under the same key, is made once.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
-`connect/web/session` with the web's own client, its secret checked against the registration as it is on every call.
+`connect/web/session` with the web's own client, its secret checked against the registration as it is on every call:
+the registration and the session read in one statement, the session only beside the stored secret the client's was last
+found to match, so a secret rotated or a client removed is refused at once on every replica, and nothing is cached.
 A refresh naming its session is answered alike however often its refresh token is presented, from any replica, the
 redemption and its answer committed together in the session's turn, and a refresh token two refreshes behind is answered
-`levee_session_moved`, before it's read, so a delayed or retried request ends nothing. A web over another provider
+`levee_session_moved`, before it's read, so a delayed or retried request ends nothing. The turn holds a connection while
+the refresh's checks take another, so it's admitted before it takes the first, with the rest of sign-in's work that holds
+one (the sweep, a consent's turn, a way in removed under its lock), one fewer at once than the identity login's pool: at
+a ceiling's least, refreshes at once take turns rather than all waiting on the pool. A web over another provider
 registers its own store (`IWebSessionStore`: read, and write over the version read, atomically), and there a refresh
 token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been lost is
 never sent again: the session holds while its access token does, then ends. A refresh is claimed, asked and published by

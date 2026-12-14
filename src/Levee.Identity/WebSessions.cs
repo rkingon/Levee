@@ -38,34 +38,60 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
 
     public static async Task<IResult> ReadAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
     {
-        var (web, refused) = await clients.AuthenticateAsync(http, environment);
-        if (web is null)
+        var (asked, refused) = await WebClients.ReceiveAsync(http, environment);
+        if (asked is null)
         {
             return refused!;
         }
-        if (Key(web.Form) is not { } key)
+        if (Key(asked.Form) is not { } key)
         {
-            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The session's key is 43 characters of base64url, a SHA-256.");
+            return (await clients.AuthenticateAsync(http, asked)).Refused
+                ?? Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The session's key is 43 characters of base64url, a SHA-256.");
         }
-        await using var command = sessions._identity.CreateCommand(
-            "select version, state, expires_at from identity.levee_web_sessions where client_id = $1 and key = $2 and expires_at > $3");
-        command.Parameters.Add(new() { Value = web.Client });
-        command.Parameters.Add(new() { Value = key });
-        command.Parameters.Add(new() { Value = sessions._time.GetUtcNow() });
-        await using var reader = await command.ExecuteReaderAsync(http.RequestAborted);
-        if (!await reader.ReadAsync(http.RequestAborted))
+        var ct = http.RequestAborted;
+        // The client's registration and its session in one statement, the session only beside the stored secret this client's was
+        // last found to match: warm, that's the read; otherwise the secret is checked against what the statement found, and read
+        // again beside it, so a session is never answered beside a registration other than the one just checked.
+        var verified = clients.Warm(asked);
+        for (var tries = 0; ; tries++)
         {
-            return Results.Json(new Dictionary<string, object?> { ["record"] = null });
-        }
-        return Results.Json(new Dictionary<string, object?>
-        {
-            ["record"] = new Dictionary<string, object>
+            await using var command = sessions._identity.CreateCommand("""
+                select a."ClientSecret", s.version, s.state, s.expires_at from identity."OpenIddictApplications" a
+                left join identity.levee_web_sessions s on a."ClientSecret" = $3 and s.client_id = a."ClientId" and s.key = $4 and s.expires_at > $5
+                where a."ClientId" = $1 and a."ClientType" = $2
+                """);
+            command.Parameters.Add(new() { Value = asked.Client });
+            command.Parameters.Add(new() { Value = ClientTypes.Confidential });
+            command.Parameters.Add(new() { Value = (object?)verified ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+            command.Parameters.Add(new() { Value = key });
+            command.Parameters.Add(new() { Value = sessions._time.GetUtcNow() });
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct) || reader.IsDBNull(0) || reader.GetString(0) is not { Length: > 0 } stored)
             {
-                ["version"] = reader.GetString(0),
-                ["state"] = Convert.ToBase64String(reader.GetFieldValue<byte[]>(1)),
-                ["expires"] = reader.GetFieldValue<DateTimeOffset>(2).ToUnixTimeMilliseconds(),
-            },
-        });
+                return WebClients.Unauthorized();
+            }
+            if (stored == verified)
+            {
+                // Expired as the statement waited is none.
+                var live = !reader.IsDBNull(1) && reader.GetFieldValue<DateTimeOffset>(3) > sessions._time.GetUtcNow();
+                return Results.Json(new Dictionary<string, object?>
+                {
+                    ["record"] = !live ? null : new Dictionary<string, object>
+                    {
+                        ["version"] = reader.GetString(1),
+                        ["state"] = Convert.ToBase64String(reader.GetFieldValue<byte[]>(2)),
+                        ["expires"] = reader.GetFieldValue<DateTimeOffset>(3).ToUnixTimeMilliseconds(),
+                    },
+                });
+            }
+            await reader.DisposeAsync();
+            // Rotated again between the check and the read: the web asks again.
+            if (tries > 0 || !await clients.VerifyAsync(http, asked, stored, ct))
+            {
+                return WebClients.Unauthorized();
+            }
+            verified = stored;
+        }
     }
 
     public static async Task<IResult> WriteAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
@@ -152,11 +178,13 @@ internal sealed class WebClients
 
     public sealed record Web(IFormCollection Form, string Client);
 
-    /// <summary>The client and its form, or what refuses it.</summary>
-    public async Task<(Web? Web, IResult? Refused)> AuthenticateAsync(HttpContext http, IHostEnvironment environment)
+    /// <summary>A client's request as it came, its secret not yet checked.</summary>
+    public sealed record Asked(IFormCollection Form, string Client, string Secret, byte[] Presented);
+
+    /// <summary>The request's client, form and secret, or what refuses it unread.</summary>
+    public static async Task<(Asked? Asked, IResult? Refused)> ReceiveAsync(HttpContext http, IHostEnvironment environment)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var ct = http.RequestAborted;
         // Credentials in the body: refused unread over a connection anyone between could read, as OpenIddict's own endpoints are.
         if (!http.Request.IsHttps && !environment.IsDevelopment())
         {
@@ -166,38 +194,53 @@ internal sealed class WebClients
         {
             return (null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request is a form post."));
         }
-        var form = await http.Request.ReadFormAsync(ct);
+        var form = await http.Request.ReadFormAsync(http.RequestAborted);
         var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
         if (client.Length == 0 || secret.Length == 0)
         {
             return (null, Unauthorized());
         }
-        string stored;
-        await using (var command = http.RequestServices.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login).CreateCommand(
-            "select \"ClientSecret\" from identity.\"OpenIddictApplications\" where \"ClientId\" = $1 and \"ClientType\" = $2"))
-        {
-            command.Parameters.Add(new() { Value = client });
-            command.Parameters.Add(new() { Value = ClientTypes.Confidential });
-            if (await command.ExecuteScalarAsync(ct) is not string kept || kept.Length == 0)
-            {
-                return (null, Unauthorized());
-            }
-            stored = kept;
-        }
-        var presented = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
-        if (_verified.TryGetValue(client, out var known) && known.Stored == stored && CryptographicOperations.FixedTimeEquals(known.Presented, presented))
-        {
-            return (new(form, client), null);
-        }
-        if (!await http.RequestServices.GetRequiredService<SecretComparison>().MatchesAsync(secret, stored, ct))
-        {
-            return (null, Unauthorized());
-        }
-        _verified[client] = (stored, presented);
-        return (new(form, client), null);
+        return (new(form, client, secret, SHA256.HashData(Encoding.UTF8.GetBytes(secret))), null);
     }
 
-    private static IResult Unauthorized() => Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential one, or its secret is wrong.");
+    /// <summary>The client and its form, or what refuses it.</summary>
+    public async Task<(Web? Web, IResult? Refused)> AuthenticateAsync(HttpContext http, IHostEnvironment environment)
+    {
+        var (asked, refused) = await ReceiveAsync(http, environment);
+        return asked is null ? (null, refused) : await AuthenticateAsync(http, asked);
+    }
+
+    public async Task<(Web? Web, IResult? Refused)> AuthenticateAsync(HttpContext http, Asked asked)
+    {
+        await using var command = http.RequestServices.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login).CreateCommand(
+            "select \"ClientSecret\" from identity.\"OpenIddictApplications\" where \"ClientId\" = $1 and \"ClientType\" = $2");
+        command.Parameters.Add(new() { Value = asked.Client });
+        command.Parameters.Add(new() { Value = ClientTypes.Confidential });
+        return await command.ExecuteScalarAsync(http.RequestAborted) is string { Length: > 0 } stored && await VerifyAsync(http, asked, stored, http.RequestAborted)
+            ? (new(asked.Form, asked.Client), null)
+            : (null, Unauthorized());
+    }
+
+    /// <summary>The stored value this client's secret was last found to match, where the request presents that secret again.</summary>
+    public string? Warm(Asked asked) =>
+        _verified.TryGetValue(asked.Client, out var known) && CryptographicOperations.FixedTimeEquals(known.Presented, asked.Presented) ? known.Stored : null;
+
+    /// <summary>Whether the request's secret matches <paramref name="stored"/>, the client's as just read.</summary>
+    public async Task<bool> VerifyAsync(HttpContext http, Asked asked, string stored, CancellationToken ct)
+    {
+        if (_verified.TryGetValue(asked.Client, out var known) && known.Stored == stored && CryptographicOperations.FixedTimeEquals(known.Presented, asked.Presented))
+        {
+            return true;
+        }
+        if (!await http.RequestServices.GetRequiredService<SecretComparison>().MatchesAsync(asked.Secret, stored, ct))
+        {
+            return false;
+        }
+        _verified[asked.Client] = (stored, asked.Presented);
+        return true;
+    }
+
+    public static IResult Unauthorized() => Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential one, or its secret is wrong.");
 
     private static IResult Answer(int status, string error, string description) =>
         Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);
