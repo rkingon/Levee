@@ -1044,7 +1044,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var proven = new Dictionary<long, RootIsolation>();
         foreach (var table in tables.OrderBy(t => t.Name, StringComparer.Ordinal))
         {
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, table.Name, ct, held: true);
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, "", ct, held: true, oid: table.Oid);
             if (isolation is null)
             {
                 problems.Add($"{table.Name.Replace("\"", "", StringComparison.Ordinal)} ({problem})");

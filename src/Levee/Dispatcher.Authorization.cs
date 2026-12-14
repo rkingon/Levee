@@ -400,13 +400,14 @@ public sealed partial class Dispatcher
     /// </summary>
     private static Error? HolderRefused(string what, Principal principal, WorkScope at)
     {
-        if (HeldBy(principal) is not { } holder || at.Unscoped)
+        if (HeldBy(principal) is not { } holder)
         {
             return null;
         }
         var bound = (principal as IScopedPrincipal)?.ScopeKey;
         return at.EveryHolder
                 ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{what} reaches every holder's rows, and its caller holds {holder}.")
+            : at.Unscoped ? null
             : string.IsNullOrWhiteSpace(bound)
                 ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{what} runs in a scope, and its caller holds {holder} in none: a holder is inside its caller's scope (IScopedPrincipal).")
             : at.Key != bound
@@ -442,9 +443,7 @@ public sealed partial class Dispatcher
             }
         }
         // Refused, if it must be, where every caller is judged (HolderRefused); in no one's scope it holds nothing.
-        return HeldBy(principal) is { } holder ? scope.Unscoped ? scope : scope with { Holder = holder, EveryHolder = every }
-            : every ? scope with { EveryHolder = true }
-            : scope;
+        return scope with { Holder = scope.Unscoped ? null : HeldBy(principal), EveryHolder = every };
     }
 
     private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, Principal principal)

@@ -1116,7 +1116,7 @@ internal static class Descriptors
         "LEVEE215", "A holder named by the input is the platform's own operation's",
         "{0} takes its holder from its input ({1} is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, "
         + "so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. "
-        + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IHeldPrincipal (string Holder from its credentials); "
+        + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); "
         + "the platform's own work for one holder is [Operation(\"{0}\", \"<your-access>\", Internal = true)]");
     public static readonly DiagnosticDescriptor InvitationsUncomposed = Rule(
         "LEVEE235", "An invitation's acceptance is composed with Levee's invitations",

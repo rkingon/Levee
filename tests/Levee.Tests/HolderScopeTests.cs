@@ -19,6 +19,14 @@ public sealed record EveryHolderRead(string Tenant) : IOperation<string>, IScope
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.every_holder_unscoped", "member", Unscoped = true, Holders = Holders.Any)]
+public sealed record EveryHolderUnscoped : IOperation<string>;
+
+internal sealed class EveryHolderUnscopedHandler : IOperationHandler<EveryHolderUnscoped, string>
+{
+    public Task<Result<string>> HandleAsync(EveryHolderUnscoped operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<string>>(context.Scope.Holder ?? "");
+}
+
 [Operation("probe.held_for", "member", Internal = true)]
 public sealed record HeldFor(string Tenant, string? Holder) : IOperation<string>, IScopedOperation, IHeldOperation
 {
@@ -110,11 +118,13 @@ public sealed class HolderScopeTests
 
         var elsewhere = await dispatcher.SendAsync(new HolderRead("globex"), agent, Ct);
         var everyHolder = await dispatcher.SendAsync(new EveryHolderRead("acme"), agent, Ct);
+        var everyHolderUnscoped = await dispatcher.SendAsync(new EveryHolderUnscoped(), agent, Ct);
         var unbound = await dispatcher.SendAsync(new HolderRead("acme"), new Unbound("agent-2", "agent:2"), Ct);
         var unscoped = await dispatcher.SendAsync(new HolderUnscoped(), agent, Ct);
 
         Assert.Equal(LeveeErrors.HolderElsewhere, elsewhere.Error?.Code);
         Assert.Equal(LeveeErrors.HolderElsewhere, everyHolder.Error?.Code);
+        Assert.Equal(LeveeErrors.HolderElsewhere, everyHolderUnscoped.Error?.Code);
         Assert.Equal(LeveeErrors.HolderElsewhere, unbound.Error?.Code);
         Assert.Equal("", unscoped.Value);
         Assert.Equal(new WorkScope(null, ReadOnly: true) { Unscoped = true }, Assert.Single(_store.Begun));
