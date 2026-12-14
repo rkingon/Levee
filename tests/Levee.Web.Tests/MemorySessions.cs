@@ -12,10 +12,17 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     /// <summary>Run before each read: a test throws here, as a store that can't answer would.</summary>
     public Action? BeforeRead { get; set; }
 
-    public Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
+    /// <summary>Awaited before a read of the key it's given: a test holds a request here, before it reads that record.</summary>
+    public Func<string, Task>? OnRead { get; set; }
+
+    public async Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
     {
         BeforeRead?.Invoke();
-        return Task.FromResult(_records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null);
+        if (OnRead is { } reading)
+        {
+            await reading(key);
+        }
+        return _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null;
     }
 
     /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>

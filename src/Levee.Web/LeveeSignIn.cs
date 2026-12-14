@@ -794,6 +794,9 @@ public static partial class LeveeSignIn
     /// </summary>
     private static void LeaveAdopted(CookieValidatePrincipalContext context, AuthenticationTicket adopted, DateTimeOffset answered)
     {
+        // As of now, past whatever reads it took to adopt it, and never earlier than when it was answered.
+        var now = Now(context.HttpContext);
+        answered = now > answered ? now : answered;
         var (expires, _, ends) = Times(adopted.Properties);
         if (answered >= ends)
         {

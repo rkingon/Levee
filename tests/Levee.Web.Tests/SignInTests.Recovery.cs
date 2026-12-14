@@ -702,6 +702,122 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_recovery_never_follows_a_takeover_a_recovery_from_another_session_made()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var (jar, person) = await MovedOnAsync();
+        var origin = jar.Header;
+        var moved = new Jar();
+        moved.Apply(person);
+        // A first recovery from the old session takes the person's unpresented sign-in over; its own answer is lost.
+        var takenOver = Base64UrlEncoderKey((await StateAsync(origin))!.MovedTo!);
+        _ = await SignInFromAsync(origin, await EpochAsync(origin));
+        // A second, from the same session, held as it follows the first's takeover, before it reads what the first wrote.
+        var held = new TaskCompletionSource();
+        var reached = new TaskCompletionSource();
+        var following = false;
+        _sessions!.OnRead = async key =>
+        {
+            if (key == takenOver)
+            {
+                following = true;
+            }
+            else if (following && !reached.Task.IsCompleted)
+            {
+                reached.SetResult();
+                await held.Task;
+            }
+        };
+        var second = SignInFromAsync(origin, await EpochAsync(origin), begins: false);
+        await reached.Task.WaitAsync(Ct);
+        _sessions.OnRead = null;
+        // Meanwhile the browser presents the person's sign-in after all, and recovers from it.
+        Assert.Equal("none", await CallerAsync(moved.Header));
+        var fromMoved = await SignInFromAsync(moved.Header, await EpochAsync(moved.Header));
+        held.SetResult();
+        _ = await second;
+        moved.Apply(fromMoved);
+
+        Assert.Equal("Person", await CallerAsync(moved.Header));
+    }
+
+    private static string Base64UrlEncoderKey(string id) =>
+        Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
+
+    [Fact]
+    public async Task A_form_key_retires_the_unused_reservation_it_named_before_it_names_another()
+    {
+        var gate = new TaskCompletionSource();
+        var grants = 0;
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref grants) == 1)
+            {
+                await gate.Task;
+            }
+            return await Guests(form);
+        };
+        await WebAsync();
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        var signedOut = jar.Header;
+        using var first = await SendAsync("/start", signedOut, method: HttpMethod.Post);
+        using var second = await SendAsync("/start", signedOut, method: HttpMethod.Post);
+        var (withFirst, withSecond) = ($"{signedOut}; {Kept(first)}", $"{signedOut}; {Kept(second)}");
+        var key = Guid.CreateVersion7().ToString();
+
+        var slow = SendAsync("/start", withFirst, method: HttpMethod.Post, htmx: true, guestKey: key);
+        await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
+        _time.Advance(TimeSpan.FromMinutes(3));
+        using var made = await SendAsync("/start", withSecond, method: HttpMethod.Post, guestKey: key);
+        BrowserSession firstRead;
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = Kept(first);
+            firstRead = await WebSessions.Of(http).LoadAsync(http);
+        }
+        gate.SetResult();
+        using var late = await slow;
+
+        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
+        // The reservation the key named first, retired before the key moved: no guest start can use it.
+        Assert.Null(firstRead.Reservation);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, late.StatusCode);
+        Assert.Single(_notes);
+    }
+
+    [Fact]
+    public async Task A_write_whose_answer_was_lost_under_a_record_another_changed_since_is_reported_as_maybe_landed()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        var sessions = WebSessions.Of(http);
+        var credential = (await sessions.LoadAsync(http)).Selected!;
+        _sessions!.AfterWrite = () =>
+        {
+            _sessions.AfterWrite = null;
+            // Another request changes the record before this one reads it again.
+            _sessions.BeforeRead = () =>
+            {
+                _sessions.BeforeRead = null;
+                ChangeAsync(cookie, s => s with { Generation = s.Generation + 1 }).GetAwaiter().GetResult();
+            };
+            throw new HttpRequestException("The store's answer was lost.");
+        };
+
+        var updated = await sessions.UpdateAsync(credential, null, s => s.Generation != 0 ? null : s with { Uncertain = true }, Ct);
+
+        Assert.False(updated.Written);
+        Assert.True(updated.Ambiguous);
+    }
+
+    [Fact]
     public async Task A_guest_whose_credential_the_store_kept_but_whose_answer_it_lost_is_made_once_and_never_revoked()
     {
         _provider = Guests;
