@@ -35,6 +35,7 @@ internal sealed class TenantAccess : IAccessPolicy
         Member m when request.Scope.Key == m.Tenant => null,
         ApiKey k when request.Scope.Key == k.Tenant => null,
         TenantAgent a when request.Scope.Key == a.Tenant => null,
+        Integration c when request.Scope.Key == c.ScopeKey => null,
         JobPrincipal j when request.Scope.Key is { } key && j.Subject.EndsWith("@" + key, StringComparison.Ordinal) => null,
         _ => Error.Forbidden("access.tenant", "Not your tenant."),
     });

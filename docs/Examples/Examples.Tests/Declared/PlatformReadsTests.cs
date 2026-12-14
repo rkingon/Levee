@@ -65,6 +65,20 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_agents_key_is_issued_for_the_agent_and_the_tenants_own_keys_never_list_it()
+    {
+        var ada = NewMember();
+        var id = Guid.CreateVersion7();
+
+        var issued = await Dispatcher.SendAsync(new IssueAgentKey(id, ada.Tenant, Guid.CreateVersion7()), ada, Ct);
+        var listed = await Dispatcher.SendAsync(new ListKeys(ada.Tenant), ada, Ct);
+
+        Assert.Equal(id, issued.Value.Id);
+        Assert.StartsWith("examplesk_", issued.Value.Key, StringComparison.Ordinal);
+        Assert.Empty(listed.Value);
+    }
+
+    [Fact]
     public async Task A_client_is_registered_once_as_a_secret_of_its_own_pending_until_its_first_token_and_revoked()
     {
         var ada = NewMember();

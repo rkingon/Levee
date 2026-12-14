@@ -32,3 +32,13 @@ public sealed record ListKeys(string Tenant) : IOperation<IReadOnlyList<KeyView>
 
 public sealed record KeyView(Guid Id, string Prefix, IReadOnlyList<string> Access, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt);
 // end-snippet
+
+// begin-snippet: resource-keys-contract
+// An agent's own key: issued by the write that manages every agent's, so its caller is the agent, never the member who issued it.
+[Operation("keys.issue_agent", "member", Summary = "Issues an API key for one of the tenant's agents.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts, Holders = Holders.Any)]
+public sealed record IssueAgentKey(Guid Id, string Tenant, Guid Agent) : IOperation<IssuedKey>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet

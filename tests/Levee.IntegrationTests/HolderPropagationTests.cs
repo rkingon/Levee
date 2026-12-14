@@ -157,6 +157,22 @@ public sealed class HolderPropagationTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task A_key_issued_for_an_agent_opens_its_agents_credential_and_never_a_siblings()
+    {
+        var (host, dispatcher, tenant, one, two, _) = await StartAsync();
+        using var __ = host;
+        var a1 = await ConnectAsync(dispatcher, tenant, one, "a1");
+        var a2 = await ConnectAsync(dispatcher, tenant, two, "a2");
+        _wire.Answers("p-1", 1m);
+        // As the Host makes it from a key issued for agent 1: the scope's client, holding that agent.
+        var key = new Integration("abcdefghijkmnpqr", tenant, new HashSet<string> { "member" }, "agent:1");
+
+        Assert.Equal(1m, (await dispatcher.SendAsync(new HeldRead(tenant, "p-1", a1), key, Ct)).Value);
+        Assert.Equal("probe.unseen", (await dispatcher.SendAsync(new HeldRead(tenant, "p-1", a2), key, Ct)).Error!.Code);
+        Assert.Equal([("acct-a1", "key-a1")], _wire.Accounts.Select(a => (a.Account!, a.Key!)).ToArray());
+    }
+
+    [Fact]
     public async Task Every_holders_operation_manages_a_credential_and_never_opens_one()
     {
         var (host, dispatcher, tenant, one, _, manager) = await StartAsync();

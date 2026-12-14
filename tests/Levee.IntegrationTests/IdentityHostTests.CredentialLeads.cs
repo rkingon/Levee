@@ -428,7 +428,7 @@ public sealed partial class IdentityHostTests
 
         foreach (var schema in new[] { "ledger", "billing", "ledger2", "billing2" })
         {
-            Assert.Equal(1, await InstalledAsync(db, schema));
+            Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, schema));
         }
         Assert.Equal("ledger_", await OwnerScalarAsync(db, "select lead from ledger.levee_credential_lead"));
     }
@@ -492,7 +492,7 @@ public sealed partial class IdentityHostTests
         // Installed where it isn't, then the leads alone; a newer release's install refused before the leads change.
         await SchemaAsync(db, "fresh");
         await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("freshk_") }, "fresh"));
-        Assert.Equal(1, await InstalledAsync(db, "fresh"));
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "fresh"));
         Assert.Equal("freshk_", await OwnerScalarAsync(db, "select lead from fresh.levee_credential_lead"));
         await OwnerScalarAsync(db, "update fresh.levee_module set version = 99 where name = 'api_access'");
         var newer = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("newerk_") }, "fresh")));
@@ -551,7 +551,53 @@ public sealed partial class IdentityHostTests
             await install.Transaction.CommitAsync(Ct);
         }
 
-        Assert.Equal(1, await InstalledAsync(db, "legacy"));
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "legacy"));
         Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from legacy.levee_api_key"));
+    }
+
+    /// <summary>
+    /// The module's first version, as 0.17's first API access installed it, with a key issued then: an app's historical migration
+    /// (LeveeSchema.CredentialLeads) installs this version over it, and the owner's install after it changes nothing; the key is kept,
+    /// holding none, and authenticates as it did.
+    /// </summary>
+    [Fact]
+    public async Task The_modules_first_version_with_its_keys_is_installed_over_by_a_historical_migration_and_its_keys_hold_none()
+    {
+        var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, """
+            drop function levee_api_key_list();
+            drop function levee_api_key_caller(text, text);
+            drop function levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz, text);
+            drop function levee_api_key_reach(text);
+            alter table levee_api_key drop column holder;
+            create or replace function levee_api_key_resolve(p_lead text, p_prefix text)
+              returns table (id uuid, hash bytea, scope_key text, access text[], last_used_at timestamptz)
+              language sql stable security definer set search_path = public, pg_temp
+              as $$ select k.id, k.hash, k.scope_key, k.access, k.last_used_at from public.levee_api_key k
+                    where public.levee_api_key_resolver() and k.prefix = p_prefix and k.lead = p_lead
+                      and k.revoked_at is null and (k.expires_at is null or k.expires_at > now()) $$;
+            create function levee_api_key_list()
+              returns table (id uuid, prefix text, access text[], issued_by text, issued_at timestamptz, expires_at timestamptz,
+                revoked_at timestamptz, last_used_at timestamptz)
+              language sql stable security definer set search_path = public, pg_temp
+              as $$ select k.id, k.prefix, k.access, k.issued_by, k.issued_at, k.expires_at, k.revoked_at, k.last_used_at from public.levee_api_key k
+                    where not public.levee_platform() and public.levee_scope() <> '' and k.scope_key = public.levee_scope() $$;
+            delete from levee_module_function where module = 'api_access' and function similar to '%(caller|issue\(uuid, text, text, bytea, text\[\], timestamptz, text)%';
+            update levee_module set version = 1 where name = 'api_access';
+            insert into levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'samplek_', 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['signed-in'], 'ada');
+            """);
+
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "public"));
+        var functions = await OwnerScalarAsync(db, "select string_agg(function, ';' order by function) from levee_module_function where module = 'api_access'");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, PostgresFixture.Modules + "\n" + LeveeSchema.Grants("app"));
+        Assert.Equal(functions, await OwnerScalarAsync(db, "select string_agg(function, ';' order by function) from levee_module_function where module = 'api_access'"));
+        Assert.Equal(DBNull.Value, await OwnerScalarAsync(db, "select holder from levee_api_key where prefix = 'bbbbbbbbbbbbbbbb'"));
+
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        var who = await SendAsync(http, "identity.whoami", new { }, "samplek_bbbbbbbbbbbbbbbb_the-secret");
+        Assert.Equal("Integration:bbbbbbbbbbbbbbbb:", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}:{who.Body.GetProperty("holder")}");
     }
 }

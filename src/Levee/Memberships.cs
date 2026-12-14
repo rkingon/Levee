@@ -233,6 +233,9 @@ public static class LeveeClaims
     /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
     public const string Parent = "levee_parent";
 
+    /// <summary>The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.</summary>
+    public const string Holder = "levee_holder";
+
     /// <summary>
     /// A guest's identity token, naming the web that made it server-to-server: what a web reads before keeping the guest, so a
     /// provider of a release before, which made the guest without marking it the web's, never leaves a guest no merge can take.

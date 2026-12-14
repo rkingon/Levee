@@ -387,7 +387,8 @@ migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
 <!-- end-snippet -->
 
 The holder comes from the caller, as its scope can: an `IHeldPrincipal`, an `IScopedPrincipal` too, made where the app
-authenticates the agent's credential. It runs only in its own scope's key, or in no one's.
+authenticates the agent's credential, or from a key Levee issued for it ([A key issued for a resource](sign-in.md#a-key-issued-for-a-resource)).
+It runs only in its own scope's key, or in no one's.
 
 <!-- snippet: held-principal -->
 ```csharp
