@@ -25,6 +25,8 @@ public sealed class JobsDatabase : IAsyncLifetime
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Shared = true,
             Sql = SampleSchema.Sql,
+            // The modules of Levee's own the Sample composes, as its owner's deploy step installs them.
+            Modules = LeveeComposition.Modules,
             Jobs = true,
         });
 
