@@ -55,10 +55,26 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    /// <summary>The browser's guest started by the funnel's first write.</summary>
+    /// <summary>
+    /// The browser's guest started by the funnel's first write, its form's key carried; a browser holding a session that isn't
+    /// live (signed out, ended) is answered once with a reservation, and the form sent again starts the guest in it.
+    /// </summary>
     private async Task<string> StartedAsync(WebApplication host, HttpClient browser)
     {
-        using var started = await browser.PostAsync("https://web.test/start", null, Ct);
+        var key = Guid.CreateVersion7().ToString();
+        async Task<HttpResponseMessage> StartAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key } } };
+            return await browser.SendAsync(request, Ct);
+        }
+        var started = await StartAsync();
+        if (started.StatusCode == HttpStatusCode.ServiceUnavailable && started.Headers.TryGetValues("Set-Cookie", out var reserved)
+            && reserved.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
+        {
+            started.Dispose();
+            started = await StartAsync();
+        }
+        using var _started = started;
         var body = await started.Content.ReadAsStringAsync(Ct);
         Assert.True(started.StatusCode == HttpStatusCode.OK, $"{started.StatusCode}: {body}");
         return await SubjectAsync(host, body[(body.IndexOf(':', StringComparison.Ordinal) + 1)..]);
@@ -265,8 +281,8 @@ public sealed partial class IdentityHostTests
         Assert.All(subjects, s => Assert.Equal(guest, s));
         Assert.All(at, a => Assert.Contains(a.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)));
         Assert.All(at, a => Assert.Contains(a.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase)));
-        // The session the earlier cookie was made from, and the one it moved into.
-        Assert.Equal(2L, await OwnerScalarAsync(db, "select count(*) from identity.levee_web_sessions where client_id = 'funnel'"));
+        // The session the earlier cookie was made from, the form key its guest was made under, and the one it moved into.
+        Assert.Equal(3L, await OwnerScalarAsync(db, "select count(*) from identity.levee_web_sessions where client_id = 'funnel'"));
 
         // The browser that moved goes on as the stored session, signs it out and starts another guest; the earlier cookie,
         // replayed from anywhere since, is that session's no more.

@@ -1474,7 +1474,19 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   a second tab's sign-out of a guest already signed out, arriving after the browser started the next guest, ends nothing
   of it ([the decision](decisions/a-webs-session-kept-behind-a-credential.md)). A sign-in's callback writes only over the
   session its challenge began from: one that comes back to a browser holding another session since (another tab's sign-in,
-  a sign-out, another guest) writes nothing, and its page offers to try again. A web over Levee.Identity keeps its sessions
+  a sign-out, another guest) writes nothing, and its page offers to try again. A sign-in's answer the browser receives late
+  takes nothing from what it did since: a sign-in from a session that moved on takes over the session it moved to only
+  while the browser has never presented that one (its own record decides, the browser's first request with it marking it),
+  and begins after it, so the late answer is the older credential, retired; once presented, it's the browser's and the
+  stale sign-in writes nothing. A credential's cookie is the web's by its exact name, its prefix and a twelve-character
+  label, so a web whose name extends another's on the same path (`Acme.Admin` beside `Acme`) never opens or deletes the
+  other's. A sign-out revokes the refresh token of the ticket it cleared, so a refresh its own request made first is the
+  one revoked, and a refresh still on its way as the browser signed out revokes the token it was answered; the provider's
+  own front-channel sign-out of a person (`/signout-oidc`) signs the browser out, no one from then, never sent to sign in
+  again. A session an earlier release kept whole in its cookie moves into the store at its first request, under an id its
+  sign-in fixed: its key in the app's ticket store, else its subject, its identity token's `jti` and the end its sign-in
+  stamped; one that carries none of these, and that can't be told from another sign-in, is signed in afresh rather than
+  given another session's tokens. A web over Levee.Identity keeps its sessions
   there, with nothing configured: each request presenting a credential reads its session from the Host's provider (one
   call, the web's client authenticated), and a provider that can't be asked refuses that request 503 `session.unavailable`,
   the credential kept, even a page that calls the platform for nothing. A web over another provider registers its own store
@@ -1488,7 +1500,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   in the session's turn, so no web needs sticky sessions and no late request replays a spent token; one presented two
   refreshes behind is answered that the session moved on, which ends nothing. Over another provider, one replica at a
   time sends a refresh token, claimed in the store, and one whose answer may have been lost is never sent again: the
-  session holds while its access token does, then ends. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
+  session holds while its access token does, then ends. The shared refresh claims, asks and publishes on its own, within
+  its claim (ten seconds, the provider asked for no more than eight of them), so a request that stops waiting (a tab
+  closed) loses nothing the provider answered; a refusal is kept with the session, and the next request on it is answered
+  as ended. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
   guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
   first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
@@ -1517,7 +1532,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
-  exception. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
+  exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
+  `<AntiforgeryToken />` (an `HxForm` carries one already); the guest is made under it, so the form sent again after its
+  answer was lost is answered with that guest and its credential, never a second, and a page rendered afresh is a new key
+  and a new guest. A start with no key is refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding
+  a session that isn't live (it signed out, its session ended, a sign-in's answer is still on its way) is answered
+  `guest.unavailable` once, with a credential reserved for its guest; the form sent again makes the guest in it, so its
+  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
   ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)), and a sign-in begun
   before the guest was made, coming back after, writes nothing over it: its try carries the guest. Every replica of the web
   runs this release, as the Host does, before the web makes a guest: an earlier one's callback writes the person's cookie
@@ -1589,8 +1610,9 @@ app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) => awa
         <p class="text-sm text-muted-foreground">You're trying it as a guest: sign in to keep what you've made.</p>
         break;
     case null:
-        @* The first write makes the guest, on the web's own server: browsing makes none. *@
-        <form method="post" action="/try"><AntiforgeryToken /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
+        @* The first write makes the guest, on the web's own server: browsing makes none. The form's key makes it once, however
+           often the form is sent. *@
+        <form method="post" action="/try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
         break;
 }
 ```

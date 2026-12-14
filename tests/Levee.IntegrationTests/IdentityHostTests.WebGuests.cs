@@ -15,15 +15,30 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    /// <summary>The guest a web's first write made, its caller and the token its request forwarded.</summary>
+    /// <summary>
+    /// The guest a web's first write made, its caller and the token its request forwarded: its form's key carried, and the form
+    /// sent again where a browser holding a session that isn't live is answered with a reservation first.
+    /// </summary>
     private static async Task<(string Caller, string Token)> StartAsync(HttpClient browser, string? from = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start");
-        if (from is not null)
+        var key = Guid.CreateVersion7().ToString();
+        async Task<HttpResponseMessage> SendStartAsync()
         {
-            request.Headers.Add("X-Forwarded-For", from);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key } } };
+            if (from is not null)
+            {
+                request.Headers.Add("X-Forwarded-For", from);
+            }
+            return await browser.SendAsync(request, Ct);
         }
-        using var started = await browser.SendAsync(request, Ct);
+        var started = await SendStartAsync();
+        if (started.StatusCode == HttpStatusCode.ServiceUnavailable && started.Headers.TryGetValues("Set-Cookie", out var reserved)
+            && reserved.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
+        {
+            started.Dispose();
+            started = await SendStartAsync();
+        }
+        using var _started = started;
         var body = await started.Content.ReadAsStringAsync(Ct);
         Assert.True(started.StatusCode == HttpStatusCode.OK, $"{started.StatusCode}: {body}");
         var at = body.IndexOf(':', StringComparison.Ordinal);
@@ -239,6 +254,7 @@ public sealed partial class IdentityHostTests
 
         using var start = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start");
         start.Headers.Add("HX-Request", "true");
+        start.Headers.Add("Idempotency-Key", Guid.CreateVersion7().ToString());
         using var started = await browser.SendAsync(start, Ct);
         var rotated = Regex.Match(started.Headers.GetValues("HX-Trigger").Single(), "\"token\":\"([^\"]+)\"").Groups[1].Value;
 

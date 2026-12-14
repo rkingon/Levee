@@ -27,6 +27,19 @@ bump: minor
 - **A refused refresh is asked once,** where it was asked again a moment later: Levee.Identity answers a web's refresh
   token presented again for its session alike, so two replicas at once keep one session, and over another provider one
   replica at a time sends it.
+- **A form that starts a guest carries a key:** render `<GuestKey />` inside a plain form that posts to the endpoint calling
+  `SignInAsGuestAsync`, beside `<AntiforgeryToken />` (an `HxForm` carries one already). A start without one is refused 400
+  `guest.key_missing`, logged at Error with the fix, and nothing is made. The form sent again after its answer was lost is
+  answered with the guest it made and its credential, never a second guest.
+- **A browser holding a session that isn't live gets its guest on the second try:** once it signed out, or its session
+  ended, in this browser session, its next guest start answers `guest.unavailable` with a credential reserved for the
+  guest; the form sent again makes the guest in it. A sign-in's answer the browser receives late (or never) no longer
+  takes a guest's work, or signs a signed-out guest back in: the late session is retired.
+- **The provider's front-channel sign-out of a person signs the browser out** (no one from then) where it was answered as a
+  session that ended, sending the next page to sign in again.
+- **A 0.14 session whose provider sends no `sid` keeps signing in:** imported under its key in the app's ticket store, else
+  its identity token's `jti`; one with neither whose renewal arrives after its original was imported (or a sign-in no claim
+  tells from another) signs in afresh.
 - **A sign-in's callback writes only over the session its challenge began from:** one that comes back to a browser
   holding another session since (another tab's sign-in, a sign-out, another guest), a person's included, writes nothing,
   its page offering to try again.
@@ -34,6 +47,17 @@ bump: minor
 ## Levee.Web
 - **`IWebSessionStore` and `WebSessionRecord`:** where a web keeps its browsers' sessions, read and written only over the
   version read, atomically; registered by the app for a provider other than Levee.Identity.
+- **`GuestKey`:** the key a plain form that starts a guest carries, fresh as its page renders, so the form sent again gets
+  the same guest.
+- **A sign-out revokes the refresh token of the ticket it cleared,** a refresh its own request made first included, and a
+  refresh answered after the browser signed out revokes the token it was answered.
+- **A refresh its requests share claims, asks the provider and publishes on its own,** within its claim, so a request that
+  stops waiting loses nothing the provider answered.
+- **A web's session cookies are its by their exact name:** a web whose name extends another's on one path never opens or
+  deletes the other's.
+
+## Levee
+- **`LeveeErrors.GuestKeyMissing` (`guest.key_missing`, 400):** a guest start whose request carries no form key.
 
 ## Levee.Identity
 - **`connect/web/session` and `connect/web/session/write`:** a confidential client's sessions, each under a key of its

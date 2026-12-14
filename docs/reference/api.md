@@ -889,6 +889,7 @@ there to write it with.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
 - `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
 - `const GuestElsewhere = "scope.guest" -> string!`: An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants.
+- `const GuestKeyMissing = "guest.key_missing" -> string!`: The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s): nothing was made, since a resubmission couldn't be told from a second visitor.
 - `const GuestRefused = "guest.refused" -> string!`: The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no.
 - `const GuestUnavailable = "guest.unavailable" -> string!`: The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.
 - `const GuestsTooMany = "guest.too_many" -> string!`: The visitor's address started its hour's guests already (the provider's `GuestsPerAddressPerHour`): try again after `Error.RetryAfter`. 429 over HTTP: the visitor's own rate, not the provider down.
@@ -2479,6 +2480,10 @@ there to write it with.
 
 - `Fragments(System.IServiceProvider! services, Microsoft.Extensions.Logging.ILoggerFactory! logs) -> void`
 - `RenderAsync<TComponent>(object? parameters = null) -> System.Threading.Tasks.Task<string!>!`
+
+**`Levee.Web.GuestKey`**: The key a form that starts a guest (`SignInAsGuestAsync`) carries, fresh as the page renders: the guest is made under it, so the form sent again after its answer was lost is answered with the same guest, not a second one. Inside a plain form, beside `<AntiforgeryToken />`; an `HxForm` carries one already.
+
+- `GuestKey() -> void`
 
 **`Levee.Web.HtmxRequestExtensions`**: What htmx says about the request it sent, read from its headers.
 

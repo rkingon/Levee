@@ -18,3 +18,5 @@ override Levee.Web.WebSessionRecord.GetHashCode() -> int
 override Levee.Web.WebSessionRecord.ToString() -> string!
 static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
 static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
+Levee.Web.GuestKey
+Levee.Web.GuestKey.GuestKey() -> void

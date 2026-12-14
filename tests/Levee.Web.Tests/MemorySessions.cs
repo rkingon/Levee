@@ -12,17 +12,29 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     public Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct) =>
         Task.FromResult(_records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null);
 
-    public Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, CancellationToken ct)
+    /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>
+    public Func<Task>? BeforeWrite { get; set; }
+
+    public async Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, CancellationToken ct)
+    {
+        if (BeforeWrite is { } before)
+        {
+            await before();
+        }
+        return Write(key, expected, record);
+    }
+
+    private bool Write(string key, string? expected, WebSessionRecord record)
     {
         lock (_gate)
         {
             var kept = _records.TryGetValue(key, out var current) && current.Expires > time.GetUtcNow() ? current : null;
             if (kept?.Version != expected)
             {
-                return Task.FromResult(false);
+                return false;
             }
             _records[key] = record;
-            return Task.FromResult(true);
+            return true;
         }
     }
 }

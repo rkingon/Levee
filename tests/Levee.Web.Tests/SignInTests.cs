@@ -70,9 +70,10 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
-        string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false)
+        string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false,
+        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn")
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = "Levee.Web.Tests.SignIn" });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = application });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -82,6 +83,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
         builder.Services.AddSingleton<IWebSessionStore>(_sessions = new MemorySessions(_time));
+        services?.Invoke(builder.Services);
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
         {
             o.Recheck = recheck ?? TimeSpan.FromMinutes(5);
@@ -205,13 +207,21 @@ public sealed partial class SignInTests : IAsyncDisposable
         return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null)
+    /// <summary>
+    /// A request with <paramref name="cookie"/>; a guest start (<c>POST /start</c>) carries its form's key, <paramref name="guestKey"/>,
+    /// else a fresh one as a newly rendered form's, or none at all with <c>""</c>.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null, string? guestKey = null)
     {
         using var client = _web!.GetTestClient();
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
         if (cookie is not null)
         {
             request.Headers.Add("Cookie", cookie);
+        }
+        if (path.StartsWith("/start", StringComparison.Ordinal) && (guestKey ?? Guid.CreateVersion7().ToString()) is { Length: > 0 } key)
+        {
+            request.Headers.Add("Idempotency-Key", key);
         }
         if (htmx)
         {
