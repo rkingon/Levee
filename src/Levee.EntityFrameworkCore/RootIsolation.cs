@@ -307,4 +307,3 @@ internal static class InboundRootIsolation
     /// <summary>The predicate with Levee's schema left off its functions, as Postgres prints them when it's on the search path; the dependencies say which functions they are.</summary>
     private static string Unqualified(string predicate, string levee) => predicate.Replace($"{levee}.levee_", "levee_", StringComparison.Ordinal);
 }
-

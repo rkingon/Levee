@@ -16,8 +16,9 @@ bump: major
   its next attempt, a poll resumes at its cursor, a socket's next holder takes over its claim and its cursor.
 - **Until the module is installed and granted, a Host with a source doesn't start**, naming the fix; one that composes no
   module doesn't start either, naming the reference. `LeveeSchema.Upgrade` no longer makes the inbox, and
-  `LeveeSchema.Grants` grants its functions only where the module is installed, so an installation that drops the module
-  keeps its rows and its app role no longer runs them.
+  `LeveeSchema.Grants` grants its functions only where the module is installed, so an installation from before 0.17.0 that
+  doesn't compose the module keeps its rows and its app role no longer runs them. A module installed and later dropped is
+  left as it was, its functions still granted, as Levee drops nothing.
 - **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`; a faked wire or socket
   driving a poll or a hold in a test root that doesn't compose the module is refused with the reference.
 

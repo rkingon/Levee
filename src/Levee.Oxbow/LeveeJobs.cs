@@ -614,11 +614,6 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
-/// <summary>
-/// A run's timeout as its envelope stores it, as each worker hands it to Oxbow: one <see cref="JobOptions.Timeout"/> wouldn't
-/// take (a row written by hand or by another writer, an infinite one) is none, so the run is held to the node's
-/// <c>JobTimeout</c>. Oxbow asks at each attempt and as its rescuer passes, so each job is warned of once.
-/// </summary>
 /// <summary>The queue Levee's own upkeep (and a module's) is enqueued on, where the process works one.</summary>
 internal static class JobsUpkeep
 {
@@ -639,6 +634,11 @@ internal static class JobsUpkeep
     }
 }
 
+/// <summary>
+/// A run's timeout as its envelope stores it, as each worker hands it to Oxbow: one <see cref="JobOptions.Timeout"/> wouldn't
+/// take (a row written by hand or by another writer, an infinite one) is none, so the run is held to the node's
+/// <c>JobTimeout</c>. Oxbow asks at each attempt and as its rescuer passes, so each job is warned of once.
+/// </summary>
 internal static partial class StoredTimeout
 {
     private const int Remembered = 1024;
