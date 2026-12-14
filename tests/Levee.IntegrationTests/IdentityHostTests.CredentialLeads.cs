@@ -472,7 +472,7 @@ public sealed partial class IdentityHostTests
 
         // Before Levee's schema records modules: refused before anything is made.
         await SchemaAsync(db, "early");
-        await OwnerScalarAsync(db, "drop table early.levee_module_function, early.levee_module");
+        await OwnerScalarAsync(db, "drop table early.levee_module_function, early.levee_module_table, early.levee_module");
         var early = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("earlyk_") }, "early")));
         Assert.Contains("records no modules", early.MessageText, StringComparison.Ordinal);
         Assert.Equal(true, await OwnerScalarAsync(db, "select to_regclass('early.levee_credential_lead') is null"));
