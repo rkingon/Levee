@@ -153,13 +153,14 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_last_sweep_that_could_come_under_the_shortest_lifetime_and_one_shorter_refuses_the_start()
+    public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_last_sweep_that_could_come_under_the_shortest_lifetime_and_one_shorter_refuses_the_start_but_guests_alone_dont()
     {
         var db = await DatabaseAsync();
         var shorter = SignInCaller.ShortestLifetime - TimeSpan.FromSeconds(1);
         var signsOut = (Action<SignInMethods>)(m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, signsOut, levee: o => o.IdempotencyKeyLifetime = shorter));
-        var guests = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Guests, levee: o => o.IdempotencyKeyLifetime = shorter));
+        // A guest's move keeps its answer for good, under its own claim: no lifetime of the dispatcher's is too short for it.
+        await (await HostAsync(db, Guests, levee: o => o.IdempotencyKeyLifetime = shorter)).DisposeAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var app = await HostAsync(db, signsOut, services: s => s.AddSingleton<TimeProvider>(clock),
             levee: o => o.IdempotencyKeyLifetime = SignInCaller.ShortestLifetime);
@@ -179,7 +180,6 @@ public sealed partial class IdentityHostTests
         await SweepAsync(app);
 
         Assert.Equal(SignInChecks.LifetimeTooShort.Format(shorter, "o.SignIn.SignsOut", SignInCaller.ShortestLifetime), refused.Message);
-        Assert.Equal(SignInChecks.LifetimeTooShort.Format(shorter, "o.SignIn.Guests", SignInCaller.ShortestLifetime), guests.Message);
         Assert.Equal(0, settling);
         Assert.Single(SignedOut.Told, t => t == (pia, Sid(atA)));
     }

@@ -140,7 +140,7 @@ public sealed partial class IdentityHostTests
         using var other = Client(app);
         using var returned = await ReturnAsync(other, link);
         await SendCodeAsync(other, proved);
-        using var verified = await VerifyAsync(other, proved);
+        using var verified = await MovedAsync(other, await VerifyAsync(other, proved));
 
         Assert.Null(untouched!.PasswordHash);
         Assert.Equal(HttpStatusCode.OK, still.Status);

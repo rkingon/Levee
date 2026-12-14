@@ -93,7 +93,9 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain("levee_guest", back, StringComparison.Ordinal);
         using var sent = await SendCodeAsync(browser, address, back);
         using var verified = await VerifyAsync(browser, address);
-        using var coded = await browser.GetAsync(back.TrimStart('/'), Ct);
+        // The guest carried, its move named: the authorization is the sign-in's last step.
+        Assert.StartsWith(back, verified.Headers.Location!.ToString(), StringComparison.Ordinal);
+        using var coded = await browser.GetAsync(verified.Headers.Location!.ToString().TrimStart('/'), Ct);
         Assert.StartsWith(AppRedirect, coded.Headers.Location!.ToString(), StringComparison.Ordinal);
         var code = HttpUtility.ParseQueryString(coded.Headers.Location!.Query)["code"]!;
         return await TokenAsync(browser, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", AppRedirect), ("client_id", "app"),

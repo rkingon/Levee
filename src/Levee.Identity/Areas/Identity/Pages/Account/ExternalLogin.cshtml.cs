@@ -45,10 +45,10 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
         }
         var back = Url.Page("ExternalLogin", "Callback", new { returnUrl = ReturnUrl });
-        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
+        return new ChallengeResult(scheme.Name, await ExternalSchemes.CarryingAsync(signIn, scheme.Name, back));
     }
 
-    private const string Unpromoted = "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.";
+    private const string GuestChanged = "This browser holds another guest since you started signing in, so you weren't signed in. Sign in again.";
 
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
 
@@ -57,14 +57,18 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        // Before the provider's answer is taken: it's still here for the retry.
-        if (guest is BrowserGuest.Pending)
-        {
-            return Done(SignedIn.Unpromoted);
-        }
         if (await signIn.GetExternalLoginInfoAsync() is not { } info)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";
+            return Page();
+        }
+        // Answered with no one at hand to say so, the callback carries only the guest its challenge began on: another put on this
+        // browser since (another tab's link) is that tab's to sign in with, and one signed out or moved since leaves nothing to carry.
+        if (info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.GuestItem, out var began) == true
+            && (guest is BrowserGuest.Live { Session: var carried } ? began != carried : began is { Length: > 0 }))
+        {
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            Error = GuestChanged;
             return Page();
         }
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
@@ -125,8 +129,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, BrowserGuest guest,
         CancellationToken ct, ExternalLoginInfo? info = null)
     {
-        // Before the login is provisioned: a sign-in that can't go on yet changes nothing.
-        if (guest is BrowserGuest.Pending)
+        // Before the login is provisioned: a proof the browser can't carry to its last step changes nothing.
+        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
             return Done(SignedIn.Unpromoted);
         }
@@ -167,11 +171,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
         }
         ReturnUrl = Addresses.Local(pending.ReturnUrl);
-        // The login still waits on this browser, to be asked again once the guest's promotion is resolved.
+        // The login still waits on this browser, to be asked again once a sign-in it has open is finished or closed.
         var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Pending)
+        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
-            (Pending, Error) = (pending, Unpromoted);
+            (Pending, Error) = (pending, LoginModel.Crowded);
             return Page();
         }
         PendingLogin.End(HttpContext);
@@ -194,7 +198,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer, BrowserGuest guest,
         bool direct, CancellationToken ct)
     {
-        if (guest is BrowserGuest.Pending)
+        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
         {
             return Done(SignedIn.Unpromoted);
         }
@@ -316,10 +320,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             default:
                 Error = outcome switch
                 {
-                    SignedIn.Unpromoted => Unpromoted,
-                    SignedIn.Unprovisioned or SignedIn.Undecided => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
+                    SignedIn.Unpromoted => LoginModel.Crowded,
+                    SignedIn.Unprovisioned => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unadmitted => LoginModel.Unadmitted,
-                    SignedIn.Unmerged => LoginModel.Unmerged,
                     _ => "That account can't sign in yet.",
                 };
                 return Page();

@@ -15,10 +15,9 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// Another guest swapped onto a browser (a native app's handoff, a guest's link), or a code asked for there, while the
-/// browser's own guest is held undecided in its turn, through the proof spent, the code made and the cookie written: a merge
-/// of the browser's guest decided after the page's first check makes the page ask to try again, spending nothing, and a
-/// refusal gives the browser back its guest.
+/// Another guest swapped onto a browser (a native app's handoff, a guest's link) writes only over the revision of the
+/// browser's own guest it first read: a move of that guest begun after (under way, abandoned or done since) makes it ask to
+/// try again, spending nothing, the browser's guest as it was; one begun after the move goes on.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -66,61 +65,24 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    /// <summary>Whether, as the incoming guest's cookie is written, another connection finds the outgoing guest's turn taken.</summary>
-    private sealed class TurnAtWrite(string owner)
-    {
-        public (string Outgoing, string Incoming)? Watched { get; set; }
-
-        public bool? Held { get; private set; }
-
-        public void Watch(CookieAuthenticationOptions options)
-        {
-            var signingIn = options.Events.OnSigningIn;
-            options.Events.OnSigningIn = async context =>
-            {
-                var subject = context.HttpContext.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
-                if (Watched is var (outgoing, incoming) && context.Principal?.FindFirst(subject)?.Value == incoming)
-                {
-                    await using var connection = new NpgsqlConnection(owner);
-                    await connection.OpenAsync(Ct);
-                    await using var take = new NpgsqlCommand("select pg_try_advisory_lock(hashtextextended('levee_guest_turn:' || $1, 0))", connection);
-                    take.Parameters.Add(new() { Value = outgoing });
-                    Held = !(bool)(await take.ExecuteScalarAsync(Ct))!;
-                }
-                await signingIn(context);
-            };
-        }
-    }
-
-    /// <summary>A request waiting on a guest's turn, its patience run out on <paramref name="clock"/>, moved only while it waits.</summary>
-    private static async Task<HttpResponseMessage> RunOutAsync(FakeTimeProvider clock, Task<HttpResponseMessage> waiting)
-    {
-        while (await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(1), Ct)) != waiting)
-        {
-            clock.Advance(TimeSpan.FromSeconds(31));
-        }
-        return await waiting;
-    }
-
     /// <summary>Whether the incoming guest's proof, or its link, is as it was before the swap: unspent, or unused.</summary>
     private static async Task<bool> UnusedAsync(Database db, string incoming, bool byLink) =>
         await CountAsync(db, $"select count(*) from identity.levee_guests where subject = '{incoming}' and {(byLink ? "used_at is null" : "handoff_hash is not null")}") == 1;
 
+    /// <summary>
+    /// A swap that read the browser's guest, held there while a sign-in carrying that guest reaches its last step and the app
+    /// refuses its move, then goes on: it writes nothing, its proof or link unspent, the browser's cookie the guest's as the
+    /// refusal left it; asked again, begun after the refusal, it swaps.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_guest_swapped_onto_a_browser_whose_guests_merge_is_decided_after_the_pages_check_waits_spending_nothing_and_is_swapped_once_refused(bool byLink)
+    public async Task A_swap_begun_before_a_move_of_the_browsers_guest_that_was_refused_meanwhile_writes_nothing_and_one_begun_after_swaps(bool byLink)
     {
         var db = await DatabaseAsync();
         await NativeAsync(db);
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var lookups = new UserLookups();
-        var probe = new TurnAtWrite(db.Owner);
-        await using var app = await HostAsync(db, m => Guests(m.Passwords()), services: s =>
-        {
-            s.AddSingleton<TimeProvider>(clock).AddSingleton(lookups).AddScoped<UserManager<IdentityUser>, HeldUsers>();
-            s.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, probe.Watch);
-        });
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()), services: s => s.AddSingleton(lookups).AddScoped<UserManager<IdentityUser>, HeldUsers>());
         var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
         await ConfirmedAsync(app, await UserAsync(app, email, password), email);
         using var http = Client(app);
@@ -140,34 +102,26 @@ public sealed partial class IdentityHostTests
         }
         var incoming = (byLink ? key.Split('#')[1] : key).Split('.')[0];
         Task<HttpResponseMessage> SwapAsync() => byLink ? ReturnAsync(http, key) : HandoffAsync(http, handoff, key, go: true);
-        var token = await FormTokenAsync(http, "Identity/Account/Login");
-        var gate = Outbox.Gated[subject] = new();
-        probe.Watched = (subject, incoming);
         lookups.Arm(incoming);
+        Outbox.RefusingWork[subject] = true;
 
         try
         {
-            // Past the page's first check, the browser's guest undecided; then its merge is decided, its send in flight.
+            // Past the page's first read of the browser's guest; then a sign-in carrying it ends, its move refused.
             var swapping = SwapAsync();
             await lookups.Gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            var deciding = PostTokenAsync(http, token, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web")));
-            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            using var refused = await MovedAsync(http,
+                await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web"))));
+            Assert.Equal("access_denied", ClientError(refused));
             lookups.Gate.Released.SetResult();
-            using var unswapped = await RunOutAsync(clock, swapping);
+            using var unswapped = await swapping;
             Assert.Contains("couldn't be kept just now", await TextAsync(unswapped), StringComparison.Ordinal);
             Assert.All(AppCookies(app, unswapped), s => Assert.Equal(subject, s));
             Assert.True(await UnusedAsync(db, incoming, byLink));
-
-            Outbox.RefusingWork[subject] = true;
-            gate.Released.SetResult();
-            using var refused = await deciding;
-            Assert.Contains(LoginModel.Unmerged, await TextAsync(refused), StringComparison.Ordinal);
         }
         finally
         {
             lookups.Gate.Released.TrySetResult();
-            gate.Released.TrySetResult();
-            Outbox.Gated.TryRemove(subject, out _);
             Outbox.RefusingWork.TryRemove(subject, out _);
         }
         await StillTheGuestAsync(app, http, guest, subject);
@@ -176,62 +130,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, swapped.StatusCode);
         Assert.Equal(new string?[] { incoming }, AppCookies(app, swapped));
         Assert.False(await UnusedAsync(db, incoming, byLink));
-        // Its turn held through the cookie's write, so no merge of the browser's guest is decided until it's replaced.
-        Assert.True(probe.Held);
+        Assert.Equal(["abandoned"], await MovesAsync(app, subject));
     }
 
-    /// <summary>
-    /// What a guest's turn does for a swap or a code (a link used, a proof spent, a code made or spent, a session ended) is done on the turn's
-    /// own connection: with turns holding the identity login's whole pool, each still finishes.
-    /// </summary>
-    [Fact]
-    public async Task What_a_guests_turn_does_takes_no_connection_but_the_turns_own()
-    {
-        var db = await DatabaseAsync();
-        await NativeAsync(db);
-        await using var app = await HostAsync(db, Guests, settings: IdentityCeiling(4),
-            services: s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep))));
-        using var browser = Client(app);
-        await GuestAsync(browser);
-        var key = (await GuestLinkAsync(browser)).Split('#')[1];
-        using var native = Client(app);
-        var proof = (await ProofAsync(native, Access((await GuestGrantAsync(native)).Body))).Proof!;
-        using var scope = app.Services.CreateScope();
-        var (guests, returns, codes) = (scope.ServiceProvider.GetRequiredService<GuestStore>(), scope.ServiceProvider.GetRequiredService<GuestReturns>(),
-            scope.ServiceProvider.GetRequiredService<SignInCodeStore>());
-        var link = (await returns.OpenAsync(key, Ct))!;
-        var pool = new NpgsqlConnectionStringBuilder(app.Services.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login).ConnectionString).MaxPoolSize;
-        Assert.True(pool >= 3, $"The identity login's pool holds {pool}.");
-        var turns = new List<GuestTurn>();
-        try
-        {
-            for (var i = 0; i < pool; i++)
-            {
-                turns.Add((await guests.TurnAsync($"held-{Guid.NewGuid():N}", Ct))!);
-            }
-
-            var used = await returns.UseAsync(link, turns[0], Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            var spent = await guests.SpendAsync(proof, "app", Ct, turns[1]).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            var address = Address();
-            var issued = await codes.IssueAsync(CodeChannel.Email, address, CodePurpose.SignIn, null, 10, 10, Ct, turns[2]).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            var redeemed = await codes.RedeemAsync(issued!.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code.Code, Ct, turns[0])
-                .WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            var ended = await turns[1].EndSessionAsync(Guid.NewGuid().ToString("N"), null, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-
-            Assert.True(used);
-            Assert.True(spent);
-            Assert.NotNull(issued);
-            Assert.Equal(Redeemed.Yes, redeemed);
-            Assert.True(ended);
-        }
-        finally
-        {
-            foreach (var turn in turns)
-            {
-                await turn.DisposeAsync();
-            }
-        }
-    }
 
     [Fact]
     public async Task A_handoff_whose_apps_session_is_revoked_while_the_page_waits_spends_nothing_and_writes_no_cookie()
@@ -260,86 +161,5 @@ public sealed partial class IdentityHostTests
         Assert.True(await UnusedAsync(db, incoming, byLink: false));
     }
 
-    /// <summary>Whether <paramref name="response"/> writes the browser's code flow.</summary>
-    private static bool WritesFlow(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Identity.Code=", StringComparison.Ordinal));
 
-    [Fact]
-    public async Task A_code_asked_for_as_the_guests_merge_is_decided_after_the_pages_check_sends_none_and_the_first_code_merges_it_once_refused()
-    {
-        var db = await DatabaseAsync();
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var app = await HostAsync(db, m => Routed(m.Guests(p => new KeepGuestWork(p.Partition, p.Member)).Passwords()),
-            services: s => s.AddSingleton<TimeProvider>(clock));
-        var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
-        await ConfirmedAsync(app, await UserAsync(app, email, password), email);
-        using var http = Client(app);
-        var subject = await SubjectOfAsync(http, await GuestAsync(http));
-        var address = Address();
-        using (var sent = await SendCodeAsync(http, address, For("web")))
-        {
-        }
-        var first = Outbox.Last(address);
-        var token = await FormTokenAsync(http, "Identity/Account/Login");
-        var gate = Outbox.Gated[subject] = new();
-        var route = RoutedAddresses.Gated[address] = new();
-
-        try
-        {
-            // Past the page's first check, the guest undecided; then its merge is decided, its send in flight.
-            var sending = SendCodeAsync(http, address, For("web"));
-            await route.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            var deciding = PostTokenAsync(http, token, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web")));
-            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            route.Released.SetResult();
-            using var unsent = await RunOutAsync(clock, sending);
-            Assert.Contains("so no code was sent", await TextAsync(unsent), StringComparison.Ordinal);
-            Assert.False(WritesFlow(unsent));
-            Assert.Equal((first, 1L), (Outbox.Last(address), await CodesToAsync(db, address)));
-
-            Outbox.RefusingWork[subject] = true;
-            gate.Released.SetResult();
-            using var refused = await deciding;
-            Assert.Contains(LoginModel.Unmerged, await TextAsync(refused), StringComparison.Ordinal);
-        }
-        finally
-        {
-            route.Released.TrySetResult();
-            gate.Released.TrySetResult();
-            RoutedAddresses.Gated.TryRemove(address, out _);
-            Outbox.Gated.TryRemove(subject, out _);
-            Outbox.RefusingWork.TryRemove(subject, out _);
-        }
-        using var signedIn = await VerifyAsync(http, address, first);
-
-        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{await AccountOfAsync(app, address)}"]);
-    }
-
-    /// <summary>A browser whose guest's merge is stranded, an operator's, is asked as anyone signed in is, and hands off once they go on.</summary>
-    [Fact]
-    public async Task A_handoff_onto_a_browser_whose_guests_merge_is_stranded_asks_first_and_goes_on()
-    {
-        var db = await DatabaseAsync();
-        await NativeAsync(db);
-        await using var app = await HostAsync(db, m => Guests(m.Passwords()));
-        var other = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
-        using var http = Client(app);
-        var subject = await SubjectOfAsync(http, await GuestAsync(http));
-        await OwnerAsync(db, $"""
-            update identity.levee_guests set member = '{other}', proof = 'password:{other}', decided_at = now() - interval '2 days' where subject = '{subject}'
-            """);
-        using var native = Client(app);
-        var (_, proof) = await ProofAsync(native, Access((await GuestGrantAsync(native)).Body));
-        var handoff = NativeAuthorization();
-
-        using var asked = await HandoffAsync(http, handoff, proof!);
-        using var handedOff = await HandoffAsync(http, handoff, proof!, go: true);
-
-        Assert.Equal(HttpStatusCode.OK, asked.StatusCode);
-        Assert.DoesNotContain("couldn't be kept", await TextAsync(asked), StringComparison.Ordinal);
-        Assert.All(AppCookies(app, asked), s => Assert.Equal(subject, s));
-        Assert.Equal(HttpStatusCode.Redirect, handedOff.StatusCode);
-        Assert.Equal(new string?[] { proof!.Split('.')[0] }, AppCookies(app, handedOff));
-    }
 }

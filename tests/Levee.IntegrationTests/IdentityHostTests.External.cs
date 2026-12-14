@@ -291,7 +291,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guests_merge_into_its_logins_own_account_that_only_failed_to_finish_is_finished_by_the_sweep()
+    public async Task A_guests_move_into_its_logins_own_account_that_only_failed_to_settle_is_settled_by_the_sweep()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.ExternalLogins().EmailVouchedBy("Test", Vouched)), services: TestProviderAdded);
@@ -301,12 +301,13 @@ public sealed partial class IdentityHostTests
         Outbox.FailingOnce[subject] = true;
 
         using var asked = await ExternalAsync(http);
-        using var failed = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        using var failed = await MovedAsync(http,
+            await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct)))));
         var kept = await HolderOfAsync(app, key);
-        await OwnerAsync(db, $"update identity.levee_guests set decided_at = now() - interval '10 minutes' where subject = '{subject}'");
+        await OwnerAsync(db, $"update identity.levee_guest_moves set created_at = now() - interval '10 minutes' where guest = '{subject}'");
         await SweepAsync(app);
 
-        Assert.Contains("be kept just now", await failed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("couldn't be finished just now", await TextAsync(failed), StringComparison.Ordinal);
         Assert.NotNull(kept);
         Assert.NotEqual(subject, kept);
         Assert.Equal(kept, await HolderOfAsync(app, key));

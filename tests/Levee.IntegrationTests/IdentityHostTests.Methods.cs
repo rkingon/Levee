@@ -156,6 +156,24 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_code_flow_another_tab_starts_after_it_leaves_it_to_be_verified_by_its_own_page()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passkeys()));
+        using var http = Client(app);
+        var (first, second) = (Address(), Address());
+
+        using var sentFirst = await SendCodeAsync(http, first);
+        using var sentSecond = await SendCodeAsync(http, second);
+        var flow = System.Web.HttpUtility.ParseQueryString(At(sentFirst).Query)["flow"]!;
+        using var verified = await PostAsync(http, "Identity/Account/Code", "Verify", ("Code", Outbox.Last(first)), ("flow", flow));
+
+        Assert.NotEqual(flow, System.Web.HttpUtility.ParseQueryString(At(sentSecond).Query)["flow"]);
+        Assert.True(verified.StatusCode == HttpStatusCode.Redirect, WebUtility.HtmlDecode(await verified.Content.ReadAsStringAsync(Ct)));
+        Assert.Single(Outbox.Codes[first]);
+    }
+
+    [Fact]
     public async Task A_password_with_a_second_factor_signs_in_only_with_its_code()
     {
         var db = await DatabaseAsync();

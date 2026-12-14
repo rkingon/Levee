@@ -11,9 +11,14 @@
 {
     <p>Make a passkey for this account: next time, sign in with it.</p>
 }
-<form method="post" asp-page-handler="Add" data-passkey="create" data-options="@Url.Page("Passkeys", "Options")">
+<form method="post" asp-page-handler="Add" data-passkey="create" data-options="@Url.Page("Passkeys", "Options", new { levee_move = Model.Move, add = Model.Add, returnUrl = Model.ReturnUrl })">
     <input type="hidden" name="Credential" />
     <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+    <input type="hidden" name="Add" value="@(Model.Add ? "true" : "false")" />
+    @if (Model.Move is not null)
+    {
+        <input type="hidden" name="levee_move" value="@Model.Move" />
+    }
     <button type="submit">Add a passkey</button>
     <p role="alert" aria-live="polite"></p>
 </form>

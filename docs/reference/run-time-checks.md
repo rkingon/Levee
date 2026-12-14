@@ -1539,6 +1539,14 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 …, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and …, which a parent's write can't send: it could wait on a membership row the write holds until it commits. Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.
 ```
 
+## Sign-in
+
+### Alone sends write
+
+```text wrap
+… moves a guest's work, and sent …, a write that would commit on its own: a move is one transaction, so a refusal of it is known to have left nothing. Fix: make …'s change in …'s handler, through its ports, or enqueue a job for it there.
+```
+
 ## Subscriptions
 
 ### From read

@@ -36,10 +36,11 @@ public sealed partial class IdentityHostTests
             return await browser.SendAsync(request, Ct);
         }
         var started = await SendStartAsync();
-        if (started.StatusCode == HttpStatusCode.ServiceUnavailable && started.Headers.TryGetValues("Set-Cookie", out var reserved)
-            && reserved.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
+        // Told to try again: a reservation written for its guest, or another form of the browser's starting the browser's guest.
+        for (var tries = 0; tries < 20 && started.StatusCode == HttpStatusCode.ServiceUnavailable; tries++)
         {
             started.Dispose();
+            await Task.Delay(50, Ct);
             started = await SendStartAsync();
         }
         using var _started = started;
@@ -189,7 +190,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_web_starts_one_guest_per_browser_once_it_holds_a_cookie_and_browsing_starts_none()
+    public async Task A_web_starts_one_guest_per_browser_its_forms_at_once_included_and_browsing_starts_none()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -206,14 +207,18 @@ public sealed partial class IdentityHostTests
         var crawled = await GuestRowsAsync(db, "true");
         var first = await StartAsync(browser);
         var again = await StartAsync(browser);
-        // One browser's two first writes at once, with no cookie yet, are two visitors: two guests, and the browser keeps one.
+        // One browser's two first writes at once, its page's antiforgery cookie theirs and no session cookie yet, are one guest: the
+        // second is told to try again, and is it.
+        using (await racing.GetAsync("https://web.test/form", Ct))
+        {
+        }
         var both = await Task.WhenAll(StartAsync(racing), StartAsync(racing));
         var kept = await racing.GetStringAsync("https://web.test/caller", Ct);
 
         Assert.Equal(0L, crawled);
         Assert.Equal(first, again);
-        Assert.NotEqual(both[0].Token, both[1].Token);
-        Assert.Equal(3L, await GuestRowsAsync(db, "web_client = 'funnel'"));
+        Assert.Equal(await SubjectAsync(host, both[0].Token), await SubjectAsync(host, both[1].Token));
+        Assert.Equal(2L, await GuestRowsAsync(db, "web_client = 'funnel'"));
         Assert.Equal("Guest", kept);
     }
 

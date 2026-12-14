@@ -81,7 +81,7 @@ public sealed partial class SignInTests
     {
         await GuestFormWebAsync();
         var page = await FormPageAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         // Its answer lost: the browser keeps no cookie of it, and sends the form again as it was.
         using var first = await PostGuestFormAsync(page, key, before: false);
@@ -97,7 +97,7 @@ public sealed partial class SignInTests
     {
         await GuestFormWebAsync();
         var page = await FormPageAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var posted = await PostGuestFormAsync(page, key, before: true);
 

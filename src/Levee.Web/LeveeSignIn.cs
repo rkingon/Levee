@@ -149,6 +149,7 @@ public static partial class LeveeSignIn
         authentication.Services.TryAddSingleton<SessionRefreshes>();
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();
         authentication.Services.TryAddSingleton<WebSessions>();
+        authentication.Services.AddHostedService<PendingRevocations>();
         authentication.Services.Configure<AuthenticationOptions>(o =>
         {
             o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
@@ -400,7 +401,8 @@ public static partial class LeveeSignIn
         }
         var held = session.Ticket;
         var guest = held is { Principal: var principal } && GuestMerge.IsGuest(principal);
-        if (guest && !await GuestMerge.EndAsync(http, held!, replacement: null, Log(http)))
+        // Over Levee.Identity's store the end's own write ends the guest's sign-in there; over another store it's asked first.
+        if (guest && !sessions.EndsWithWrite && !await GuestMerge.EndAsync(http, held!, replacement: null, Log(http)))
         {
             return new UnavailableResult();
         }

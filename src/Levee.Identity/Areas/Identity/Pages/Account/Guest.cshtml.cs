@@ -34,7 +34,7 @@ internal sealed class GuestModel(Accounts accounts, GuestReturns returns, IOpenI
         Private();
         var ct = HttpContext.RequestAborted;
         ReturnUrl = Addresses.Local(ReturnUrl);
-        if (await accounts.GuestAsync(HttpContext, ct) is not BrowserGuest.Live(var guest, _))
+        if (await accounts.GuestAsync(HttpContext, ct) is not BrowserGuest.Live(var guest, _, _))
         {
             return Page();
         }

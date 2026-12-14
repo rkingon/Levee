@@ -125,20 +125,52 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         return id;
     }
 
-    /// <summary>A consent asked of <paramref name="subject"/> and not yet answered, for its page; null otherwise.</summary>
-    public async Task<ConsentRequest?> AskedAsync(Guid id, string subject, CancellationToken ct) =>
-        await ReadAsync("""
+    /// <summary>
+    /// A consent asked of <paramref name="subject"/> and not yet answered, or allowed for <paramref name="move"/>, whose guest's
+    /// move is still to settle, for its page; null otherwise.
+    /// </summary>
+    public async Task<ConsentRequest?> AskedAsync(Guid id, string subject, CancellationToken ct, string? move = null)
+    {
+        await using var command = identity.CreateCommand("""
             select id, subject, client_id, request::text, partitions from identity.levee_consent_requests
-            where id = $1 and subject = $2 and consumed_at is null and created_at > $3
-            """, id, subject, ct);
+            where id = $1 and subject = $2 and created_at > $3 and (consumed_at is null or $4::text is not null and answer = 'allow' and move = $4)
+            """);
+        command.Parameters.Add(new() { Value = id });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - ConsentLifetime });
+        command.Parameters.Add(new() { Value = (object?)move ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+                JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(3))!, reader.GetFieldValue<string[]>(4))
+            : null;
+    }
 
-    /// <summary>The consent asked of <paramref name="subject"/>, answered now and never again; null when it isn't one waiting.</summary>
-    public async Task<ConsentRequest?> AnswerAsync(Guid id, string subject, CancellationToken ct) =>
-        await ReadAsync("""
-            update identity.levee_consent_requests set consumed_at = now()
-            where id = $1 and subject = $2 and consumed_at is null and created_at > $3
+    /// <summary>
+    /// The consent asked of <paramref name="subject"/>, answered now and never otherwise: an Allow carrying a guest's
+    /// <paramref name="move"/> answers again for that move alone, so its sign-in's last step asked again goes on, while a Deny
+    /// after it, or anything after a Deny, finds nothing waiting. Null when it isn't one waiting.
+    /// </summary>
+    public async Task<ConsentRequest?> AnswerAsync(Guid id, string subject, bool allow, string? partition, string? move, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("""
+            update identity.levee_consent_requests set consumed_at = coalesce(consumed_at, now()), answer = $4, move = $5, answer_partition = $6
+            where id = $1 and subject = $2 and created_at > $3
+              and (consumed_at is null or $5::text is not null and answer = 'allow' and $4 = 'allow' and move = $5 and answer_partition is not distinct from $6)
             returning id, subject, client_id, request::text, partitions
-            """, id, subject, ct);
+            """);
+        command.Parameters.Add(new() { Value = id });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - ConsentLifetime });
+        command.Parameters.Add(new() { Value = allow ? "allow" : "deny" });
+        command.Parameters.Add(new() { Value = (object?)move ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = (object?)partition ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+                JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(3))!, reader.GetFieldValue<string[]>(4))
+            : null;
+    }
 
     private async Task<ConsentRequest?> ReadAsync(string sql, Guid id, string subject, CancellationToken ct)
     {
