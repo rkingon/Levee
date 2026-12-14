@@ -719,55 +719,22 @@ public static partial class LeveeSignIn
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
         var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
-        var serialized = TicketSerializer.Default.Serialize(renewed);
+        var successor = new Successor(credential, generation, refresh, next, TicketSerializer.Default.Serialize(renewed));
         WebSessions.Updated published;
         try
         {
-            published = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
-                : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
+            published = await PublishAsync(sessions, provider, successor, ct);
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception)
         {
-            // The successor in hand and the store not answering: read once more for a sign-out that came first, whose own record
-            // keeps the successor to revoke, before this refresh is given up.
-            try
-            {
-                if (await sessions.StateAsync(credential, CancellationToken.None) is { } now && now.SignedOutGeneration == generation)
-                {
-                    await RevokeUnheldAsync(now);
-                }
-            }
-            catch (Exception again) when (again is not OperationCanceledException)
-            {
-                // Still not answering: the refresh is given up as it would have been.
-            }
-            throw;
-        }
-        if (!published.Written)
-        {
-            await RevokeUnheldAsync(published.State);
+            // The successor may be the only copy of a live token: kept on this replica, and asked again by its revoker until the
+            // store answers, whatever becomes of this request; tried once more now, as long again as the provider was given.
+            sessions.Unpublished[successor.Key] = successor;
+            using var again = new CancellationTokenSource(WebSessions.ClaimFor, time);
+            published = await PublishAsync(sessions, provider, successor, again.Token);
+            sessions.Unpublished.TryRemove(KeyValuePair.Create(successor.Key, successor));
         }
         return new(Claimed: true, answer, renewed, published);
-
-        // The browser signed out of the generation this refreshed, revoking the token it cleared, this one's predecessor: the
-        // successor nothing holds is revoked too. Never a session that ended any other way or moved on without a sign-out,
-        // whose provider sign-in a later session may share.
-        async Task RevokeUnheldAsync(SessionState? now)
-        {
-            if (now?.SignedOutGeneration != generation || next == refresh)
-            {
-                return;
-            }
-            // Kept with the sign-out's own first, so a provider that doesn't answer now leaves it to the worker on any replica, with
-            // or without the browser.
-            await sessions.UpdateAsync(credential, null, s => s.SignedOutGeneration != generation || s.Unrevoked?.Contains(next) == true ? null
-                : s with { Unrevoked = WebSessions.Union(s.Unrevoked, [next]) }, CancellationToken.None);
-            // However long the refresh took: the backchannel's own timeout bounds it.
-            if (await provider.RevokeAsync(next, CancellationToken.None))
-            {
-                await sessions.RevokedAsync(credential, [next], CancellationToken.None);
-            }
-        }
 
         async Task<Provider.Refreshed> AskAsync()
         {
@@ -780,6 +747,45 @@ public static partial class LeveeSignIn
             using var asking = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
             return await provider.RefreshAsync(refresh, sessions.Idempotent ? credential.Key : null, asking.Token);
         }
+    }
+
+    /// <summary>
+    /// A refresh's successor published over the generation it refreshed. Where the browser signed out of that generation first,
+    /// it's queued with the sign-out's own tokens to revoke instead (its predecessor was what the sign-out cleared, and nothing
+    /// holds it), then asked of the provider once. Never revoked for a session that ended any other way, or moved on without a
+    /// sign-out, whose provider sign-in a later session may share. Throws until the store has answered one of those: a record
+    /// it holds and can't open (its key ring not yet refreshed) answers nothing.
+    /// </summary>
+    internal static async Task<WebSessions.Updated> PublishAsync(WebSessions sessions, Provider provider, Successor successor, CancellationToken ct)
+    {
+        var (credential, generation, next) = (successor.Credential, successor.Generation, successor.Next);
+        var published = Opened(await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+            : s with { Ticket = successor.Ticket, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct));
+        if (published.Written || published.State?.SignedOutGeneration != generation || next == successor.Refresh)
+        {
+            return published;
+        }
+        Opened(await sessions.UpdateAsync(credential, null, s => s.SignedOutGeneration != generation || s.Unrevoked?.Contains(next) == true ? null
+            : s with { Unrevoked = WebSessions.Union(s.Unrevoked, [next]) }, ct));
+        // Queued, so a provider that doesn't answer now, or a store that doesn't take its acknowledgment, leaves it to the worker
+        // on any replica, with or without the browser.
+        try
+        {
+            using var bounded = new CancellationTokenSource(RevokeFor);
+            if (await provider.RevokeAsync(next, bounded.Token))
+            {
+                await sessions.RevokedAsync(credential, [next], bounded.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // Queued already: the worker asks again.
+        }
+        return published;
+
+        static WebSessions.Updated Opened(WebSessions.Updated updated) => updated is { Record: not null, State: null }
+            ? throw new InvalidOperationException("The web's session record couldn't be opened: its successor is kept until it can.")
+            : updated;
     }
 
     /// <summary>What of <see cref="WebSessions.ClaimFor"/> isn't the provider's: it's asked for no longer than the rest.</summary>

@@ -36,6 +36,9 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
         return Task.FromResult<IReadOnlyList<string>>([.. _records.Where(r => r.Value.Revoking && r.Value.Expires > now).Select(r => r.Key)]);
     }
 
+    /// <summary>Whether a read answers each record's state as bytes nothing opens, as a replica whose key ring isn't refreshed yet reads it.</summary>
+    public bool Garbled { get; set; }
+
     public async Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
     {
         BeforeRead?.Invoke();
@@ -44,7 +47,7 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
             await reading(key);
         }
         Observe(ct);
-        return _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null;
+        return _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? Garbled ? record with { State = new byte[] { 1, 2, 3 } } : record : null;
     }
 
     /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>

@@ -55,12 +55,6 @@ public static partial class LeveeSignIn
             "SignInAsGuestAsync asks the web's identity provider for a guest, and the web registers no sign-in. "
             + "Fix: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration), its client registered with guests: true.");
         var log = Log(http);
-        if (await GuestKeyAsync(http) is not { } key)
-        {
-            LogGuestKeyMissing(log);
-            return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no key. "
-                + "Fix: render <GuestKey /> inside it, beside <AntiforgeryToken /> (an HxForm carries one already).");
-        }
         if (WebSessions.BrowserOf(http) is not { Length: > 0 })
         {
             LogGuestKeyMissing(log);
@@ -80,6 +74,13 @@ public static partial class LeveeSignIn
             LogGuestKeyMissing(log);
             return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no antiforgery token its browser's cookie holds. "
                 + "Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint with DisableAntiforgery().");
+        }
+        // Read only once the check above held: a form the antiforgery middleware refused throws as it's read.
+        if (await GuestKeyAsync(http) is not { } key)
+        {
+            LogGuestKeyMissing(log);
+            return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no key. "
+                + "Fix: render <GuestKey /> inside it, beside <AntiforgeryToken /> (an HxForm carries one already).");
         }
         var sessions = WebSessions.Of(http);
         var session = await sessions.LoadAsync(http);
