@@ -23,7 +23,8 @@ i.Deliver(...).DeliverToParents(...))`; and the delivery's start check, now the 
 - **A parent's write enqueuing a platform job:** declared by the module that owns it, the job and the one principal it's sent
   as (`LeveeOptions.ParentWriteJobs`); invitations' parent delivery is the first, and outbound webhooks will declare theirs.
 - **Upgrading:** the module's install takes over the tables an earlier release's core made, every row kept; an app that
-  doesn't compose it keeps them, ungranted. No public owner entry point of invitations' existed (their SQL was core's,
+  upgrades without composing it keeps them, its role granted none of their functions. A module installed and later no longer
+  composed keeps its objects and its recorded grants, as any module does (Levee drops nothing of one). No public owner entry point of invitations' existed (their SQL was core's,
   installed by `AddLeveeSchema`/`UpgradeLeveeSchema`, which keep working), so none is kept for old migrations; a migration of
   the app's own that wrote to Levee's invitation table before the module installs isn't one this covers.
 

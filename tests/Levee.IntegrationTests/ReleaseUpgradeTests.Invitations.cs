@@ -55,11 +55,11 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     /// <summary>
-    /// An app upgraded without composing invitations keeps every row (Levee drops nothing of a feature it no longer composes),
-    /// and its role is granted none of their functions.
+    /// An app that upgrades from before the module without composing it keeps every row (Levee drops nothing of a feature it
+    /// doesn't compose), and its role is granted none of their functions.
     /// </summary>
     [Fact]
-    public async Task Invitations_an_app_no_longer_composes_are_kept_and_reached_by_none_of_its_roles()
+    public async Task Invitations_an_app_upgrades_without_composing_are_kept_and_reached_by_none_of_its_roles()
     {
         var (owner, app) = await InvitedAsync("0.14.0");
         var before = await OwnerScalarAsync(owner, Kept);

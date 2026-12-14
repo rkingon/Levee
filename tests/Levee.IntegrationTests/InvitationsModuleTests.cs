@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Levee.EntityFrameworkCore;
 using Levee.Invitations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Levee.IntegrationTests;
 
@@ -43,6 +44,27 @@ public sealed class InvitationsModuleTests
         var declared = Assert.Single(levee.ParentWriteJobs);
         Assert.Same(InvitationSender.Principal, declared.Sender);
         Assert.Equal(typeof(SendOrgInvitation), declared.Operation);
+    }
+
+    /// <summary>Core's refusal and the module's port, registered in either order, leave the module's alone.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_modules_invitations_take_cores_refusals_place_whichever_registers_first(bool coreFirst)
+    {
+        var services = new ServiceCollection();
+        void Core() => services.TryAddScoped<IInvitations, UncomposedInvitations>();
+        if (coreFirst)
+        {
+            Core();
+        }
+        new InvitationsModule().Register(services, null, new LeveeOptions());
+        if (!coreFirst)
+        {
+            Core();
+        }
+
+        Assert.Equal(typeof(PostgresInvitations), Assert.Single(services, d => d.ServiceType == typeof(IInvitations)).ImplementationType);
     }
 
     /// <summary>

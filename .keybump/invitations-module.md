@@ -11,8 +11,8 @@ bump: major
   parent's, are kept: the module's install takes over its tables as they are.
 - **An invitation's delivery is configured on the module's options:** `o.Membership(m => m....Invitations(send))` is
   `o.Invitations(i => i.Deliver(send))`, and `ParentInvitations(send)` is `i.DeliverToParents(send)`.
-- **An app not composing invitations keeps an earlier release's invitation tables and functions** (Levee drops nothing), and
-  its runtime role is granted none of their functions.
+- **An app that upgrades without composing invitations keeps an earlier release's invitation tables and functions** (Levee
+  drops nothing), and its runtime role is granted none of their functions.
 
 ## Levee.Invitations
 - **The package:** `IInvitations` on its tables, an invitation's acceptance by the invitee's joining write, what's pending to
