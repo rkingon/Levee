@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A member's Acme Drive, by their consent: the code exchanged once, for the attempt its browser began, and sent with after.</summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class DriveTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

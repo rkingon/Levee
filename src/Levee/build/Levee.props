@@ -1,12 +1,14 @@
 <Project>
-  <!-- A project's role (Kernel, Contracts, Domain, Application, Adapter, Infrastructure, Composition, Host, Client, Web, Projection, Tool, Test, TestSupport), read by Levee's generator and analyzers. -->
+  <!-- A project's role (Kernel, Contracts, Domain, Application, Adapter, Infrastructure, Composition, Host, Client, Web, HostPart, Projection, Tool, UnitTest, PipelineTest, BrowserTest, TestSupport), read by Levee's generator and analyzers. -->
   <ItemGroup>
     <CompilerVisibleProperty Include="LeveeRole" />
     <!-- Packages a Kernel, Contracts, Domain, Application or Web project may reference beyond what its role allows: exact names, or a prefix ending in *. -->
     <CompilerVisibleProperty Include="LeveeAllowedReferences" />
     <!-- An app migrating onto Levee: a Levee rule may be suppressed beside the code, with a reason, until check is green. -->
     <CompilerVisibleProperty Include="LeveeAllowSuppressions" />
-    <!-- A Test project beside the app's own tests (its unit tests): held to no declared outcome, its assertions still in the catalog's (LEVEE127). -->
+    <!-- A PipelineTest project beside the app's own (a framework's suite over a fixture app): held to no declared outcome, its assertions still in the catalog's (LEVEE127). -->
     <CompilerVisibleProperty Include="LeveeSecondaryTests" />
+    <!-- A test project's copy-local assemblies by name, set by Levee.targets as it builds: what its run loads (LEVEE193, LEVEE194). -->
+    <CompilerVisibleProperty Include="LeveeRuntimeReferences" />
   </ItemGroup>
 </Project>

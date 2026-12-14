@@ -116,7 +116,7 @@ public sealed class MappingRuleTests
         var support = await Probe.CompileAsync("TestSupport", "using Levee;\nnamespace App.Support\n{\n" + Fixture + "\n}", "App.TestSupport", GeneratorTests.Levee, composition);
         Assert.DoesNotContain(support.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
 
-        var output = await GuestRecordTests.Compile("Test", code, "App.Tests", composition, GuestRecordTests.ReferenceAssembly(support));
+        var output = await GuestRecordTests.Compile("PipelineTest", code, "App.Tests", composition, GuestRecordTests.ReferenceAssembly(support));
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
@@ -264,7 +264,7 @@ public sealed class MappingRuleTests
         var support = await PartAsync("TestSupport", "public static class Hosting { public static void Compose(Levee.Identity.SignInMethods m) => App.Records.Setup.Guests(m); }",
             "App.TestSupport", identity, composition);
 
-        var output = await ConsumerAsync("Test", GuestRecordTests.Maps + "\npublic static class Program { public static void Compose(Levee.Identity.SignInMethods methods) => "
+        var output = await ConsumerAsync("PipelineTest", GuestRecordTests.Maps + "\npublic static class Program { public static void Compose(Levee.Identity.SignInMethods methods) => "
             + "App.Records.Hosting.Compose(methods); }", composition, support);
 
         Assert.Single(output.Errors, e => e.Id == "LEVEE178");

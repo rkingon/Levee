@@ -1,6 +1,6 @@
 using Sample.Domain;
 
-namespace Sample.Tests;
+namespace Sample.UnitTests;
 
 /// <summary>A team in memory: its members change only through its own methods.</summary>
 public sealed class TeamTests

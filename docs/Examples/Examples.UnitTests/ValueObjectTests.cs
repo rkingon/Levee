@@ -3,7 +3,7 @@ using Examples.Contracts;
 using Examples.Kernel;
 using Levee;
 
-namespace Examples.Tests;
+namespace Examples.UnitTests;
 
 public sealed class ValueObjectTests
 {

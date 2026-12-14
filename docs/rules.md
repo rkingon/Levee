@@ -17,7 +17,12 @@ The role decides what a project may reference and which rules apply to its code.
 Kernel holds ids and values every layer shares; Contracts, the operations and views clients see; Domain, aggregates;
 Application, handlers and ports; Adapter, ports' implementations; Infrastructure, plumbing adapters share; Composition, the wiring hosts share; Host, a process;
 Client, a consumer over the wire; Web, a process serving pages, which reaches the platform through `Levee.Client`; Tool, a process run as the database's owner (migrations, role bootstrap); Projection, the app's own public API (typed routes, a webhook), which maps HTTP onto
-operations and sends them through the `Dispatcher`; Test, tests.
+operations and sends them through the `Dispatcher`; UnitTest, PipelineTest and BrowserTest, tests, each a project of its
+own by what it needs (pure code, an operation on Postgres, a page in a browser: LEVEE193, LEVEE194); TestSupport, what
+several test projects share.
+
+A project still declaring the one `Test` role it had before 0.15.0 is told what it was split into, before its build
+compiles, where a `Levee.Testing` reference would otherwise be refused first.
 
 ## LEVEE002: A role references only what it may
 
@@ -36,7 +41,8 @@ the convention, not the rule: LEVEE002 holds what the Tool's own code names, and
 Projection on the Tool's behalf (a `MapApp` the Tool calls) names it in a body the Tool's build can't read, so it isn't refused.
 
 Two of Levee's packages are held by role too: `Levee.Http` only where a vendor is reached or composed (an Adapter,
-Infrastructure, what composes them, tests), and `Levee.Testing` only in a test (`Test`, `TestSupport`), since it runs
+Infrastructure, what composes them, tests), and `Levee.Testing` only in a pipeline or browser test or what tests share
+(`PipelineTest`, `BrowserTest`, `TestSupport`; a unit test is LEVEE193's), since it runs
 code as an operation's handler would without the pipeline that holds one (`AdapterOperation`).
 
 An Adapter may reference a module's Adapters, one that declares a model (`[ModuleModel]`, LEVEE185): the app's context
@@ -103,7 +109,7 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 ## LEVEE004: Only the dispatcher saves and commits
 
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
-of your own commits half an operation, or commits what the audit never saw. A Test project is exempt: its SQL sets
+of your own commits half an operation, or commits what the audit never saw. A test project is exempt: its SQL sets
 what row-level security trusts to prove a policy holds, as the app's role.
 
 Wrong:
@@ -208,7 +214,8 @@ closes it.
 `NoWarn`, rulesets, `.editorconfig` or global config severities (per rule, for Levee's category, or for every analyzer at
 once), assembly-wide `[SuppressMessage]`, a bare `#pragma warning disable`, turning analyzers off (`RunAnalyzers`,
 `RunAnalyzersDuringBuild`), a global config setting what the analyzers read from MSBuild (`build_property.LeveeRole`), and
-a Test role on a project that doesn't set `IsTestProject` and reference a test framework are refused. So is a
+a test role (UnitTest, PipelineTest, BrowserTest) on a project that doesn't set `IsTestProject` and reference a test
+framework are refused. So is a
 TestSupport role on a test project or an executable: TestSupport is held to no code rule because only tests reference it,
 and nothing references a process, so it's a library (a fixture library references `xunit.v3.extensibility.core`, not
 `xunit.v3`, which makes an executable). `dotnet levee check` compiles once without analyzers, recognised by a token it
@@ -2852,8 +2859,8 @@ public static IServiceCollection AddTextsInbox(this IServiceCollection services)
 ## LEVEE127: What the catalog declares, a test asserts
 
 Strictness holds an operation's shape; only a test holds what it does, and a test can be deleted, by an agent clearing a
-red build as readily as by anyone. So what must be tested follows from what's declared, and a Test project that
-references Levee.Testing is held to it: each operation the projects it references declare and handle (internal ones too)
+red build as readily as by anyone. So what must be tested follows from what's declared, and the app's PipelineTest
+project is held to it, whether it references Levee.Testing or not: each operation the projects it references declare and handle (internal ones too)
 sent through the dispatcher, each code an operation declares (`Errors = [...]`) asserted on that operation's send, and each
 status a vendor action of a referenced adapter reads its answer by (`HttpStatusCode.NotFound => ...`) answered on that
 vendor's wire. Each one no test asserts is named, with its Fix.
@@ -2880,7 +2887,6 @@ Right: each declared outcome asserted where a test sends it.
 
 <!-- snippet: pipeline-test -->
 ```csharp
-[Collection(PipelineFixture.Name)]
 public sealed class CreateNoteTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -2934,12 +2940,13 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 <!-- end-snippet -->
 
 A test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
-Host reads every Test project of the app, and `levee diff` fails when an outcome a test asserted, still declared, is
+Host reads every test project of the app (unit, pipeline and browser), and `levee diff` fails when an outcome a test asserted, still declared, is
 asserted by none ([What strands whom](clients.md#what-strands-whom)).
 
-A test project beside the app's own (its domain's unit tests, Levee's own suites over a sample) sets
-`<LeveeSecondaryTests>true</LeveeSecondaryTests>`: held to nothing, since the app's pipeline tests hold its outcomes, and
-read for the catalog all the same, so setting it on the only Test project hides nothing from `diff`.
+A unit or browser test is held to nothing: what an operation does is the pipeline project's to prove. A PipelineTest
+project beside the app's own (Levee's own suites over a sample) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
+held to nothing, since the app's pipeline tests hold its outcomes, and read for the catalog all the same, so setting it
+on the only pipeline project hides nothing from `diff`.
 
 ## LEVEE128: A code is asserted on the send that answered it
 
@@ -3858,6 +3865,108 @@ Only what's provably short is judged: a web referencing one catalog sends all of
 (`LeveeCatalog.Catalog.All`) types no client, and one passed through a method of the app's own (a shared project's
 `AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
 is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.
+
+## LEVEE189: An isolation's schema is named
+
+Every isolation compares its key with the owner column's own text, byte for byte, whatever the column's type: cast to
+the type, or compared under the column's collation, `01` and `1`, a uuid upper case or in braces, or text a
+case-insensitive collation takes as one would each reach the same tenant's rows. So the installers take no column type
+any more, and the place it had, third, is the schema Levee's functions are in. A call written before 0.15.0 still
+compiles, and names a schema that isn't Levee's: its migration fails as it runs, or, replayed on a database where such a
+schema exists, reads another installation's functions. So a schema given to `EnableScopeIsolation`,
+`EnableScopePartitionIsolation`, `EnableScopePartitionReadOnly`, `EnableScopeParentIsolation` or the `LeveeSchema`
+methods they print is given by name.
+
+Wrong:
+
+<!-- snippet: levee189-wrong -->
+```csharp
+// The column's type, as it was written before 0.15.0: the third place is now the schema Levee's functions are in.
+migrationBuilder.EnableScopeIsolation("invoices", "TenantId", "uuid");
+```
+<!-- end-snippet -->
+
+Right, a uuid's column or a string's alike:
+
+<!-- snippet: scope-isolation -->
+```csharp
+migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+```
+<!-- end-snippet -->
+
+A schema of Levee's own is named, `EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`. The
+column itself is a key's: text or varchar, a uuid, or an integer; the installer refuses another type, whose text isn't
+one spelling of each value ([Postgres & RLS](postgres.md#setup-as-the-owner)).
+
+A call written before 0.15.0 on a column of another type (`"numeric"`) can't just lose the argument: replayed on a new
+database, the migration that made the column would install on it and be refused, before the later migration the Host's
+start names moves the column. So the call comes out of that migration, and the later one makes it after the move: Levee's
+policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else `text`,
+one spelling per owner), then the installer, as the start prints it. The database that ran the old migration is
+unchanged by the edit.
+
+## LEVEE193: A unit test reaches no database, container, Host or browser
+
+A unit test runs before every commit, so it has to be fast: no Docker, no SQL, no Host, no browser. Kept in a project
+of its own (`<LeveeRole>UnitTest</LeveeRole>`), that's a build guarantee rather than a trait convention that drifts. A
+faked database is refused on purpose: EF Core's in-memory provider runs no row-level security, and SQLite none of
+Postgres's, so a test that passes on one proves nothing about isolation. Anything that touches persistence belongs in
+the pipeline project, which runs it on Postgres as the app's role.
+
+So a UnitTest project that references `Levee.Testing`, Testcontainers, Npgsql, EF Core (any provider, in-memory and
+SQLite included), another database client (`Microsoft.Data.SqlClient`, `Microsoft.Data.Sqlite`, `System.Data.*`,
+MySqlConnector, MySql.Data, Oracle's, MongoDB's, Dapper), Oxbow, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`, the app's Host composed whole) or Playwright
+fails the build, whether the project names it or a project it references brings it: a TestSupport project carrying a
+`PipelineFixture` can't be a unit test's, and an Adapter project whose `DbContext` brings EF Core is the pipeline test's
+to reference. A package a referenced project keeps out of the compile (`PrivateAssets="compile"`) is judged by what the
+test's run loads. A UnitTest project also references no Host, Composition or Tool (LEVEE002): what composes the app is
+the pipeline test's, and a unit test composes nothing.
+
+```xml
+<!-- Wrong: a unit test of a repository, on EF Core's in-memory provider (LEVEE193) -->
+<PropertyGroup>
+  <LeveeRole>UnitTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../../src/Acme.Adapters/Acme.Adapters.csproj" />
+  <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+</ItemGroup>
+```
+
+Right: the domain's rules, a handler's logic or a contract's shape in the unit project, referencing Application (and
+what it references); the repository's test in the pipeline project, sent through the `Dispatcher` on the
+`PipelineFixture` ([Testing](testing.md#three-test-projects)):
+
+```xml
+<PropertyGroup>
+  <LeveeRole>UnitTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../../src/Acme.Application/Acme.Application.csproj" />
+</ItemGroup>
+```
+
+A fake several unit tests share (a clock, a port's in-memory stand-in) goes in a TestSupport project that references
+none of these, which a unit test may reference.
+
+## LEVEE194: A pipeline test drives no browser
+
+The pipeline project runs in CI as a job of its own, on one container and one Host, and a browser needs its own install
+(Playwright's engines) and its own job. A Playwright test in the pipeline project joins that job to a browser's, so a
+PipelineTest project that references Playwright fails the build.
+
+```xml
+<!-- Wrong (LEVEE194) -->
+<PropertyGroup>
+  <LeveeRole>PipelineTest</LeveeRole>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Microsoft.Playwright" />
+</ItemGroup>
+```
+
+Right: the test in the BrowserTest project (`<LeveeRole>BrowserTest</LeveeRole>`), beside the web's page tests, where
+Playwright drives the web served on a port ([Testing](testing.md#three-test-projects)).
 
 ## LEVEE196: A Host maps each Host part it references
 

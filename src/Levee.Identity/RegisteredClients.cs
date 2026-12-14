@@ -78,7 +78,7 @@ internal abstract record ClientCaller
 /// is revoked is refused wherever it authenticates, and one that isn't its row's is never taken. Each lookup and the make are in a
 /// scope of their own, so the request's own lookups find what's there now.
 /// </summary>
-internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IServiceScopeFactory scopes)
+internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IServiceScopeFactory scopes, LeveeOptions levee)
     : IOpenIddictServerHandler<OpenIddictServerEvents.ProcessAuthenticationContext>
 {
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
@@ -93,8 +93,9 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
         var clientId = context.ClientId ?? context.Request.ClientId;
         var token = context.EndpointType == OpenIddictServerEndpointType.Token && context.Request.IsClientCredentialsGrantType();
         // An adopted client's id is the app's own, so it's read against the table only where a registered client authenticates:
-        // a client-credentials token request. Levee's own lead is read at every endpoint, so a revoked copy authenticates nowhere.
-        if (context.IsRejected || string.IsNullOrEmpty(clientId) || !(ClientText.Shaped(clientId) || token && ClientText.Unadoptable(clientId) is null))
+        // a client-credentials token request. One under the app's lead is read at every endpoint, so a revoked copy authenticates nowhere.
+        if (context.IsRejected || string.IsNullOrEmpty(clientId)
+            || !(ClientText.Shaped(clientId, levee.Leads.RegisteredClients) || token && ClientText.Unadoptable(clientId, levee.Leads.All) is null))
         {
             return;
         }

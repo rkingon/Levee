@@ -13,7 +13,7 @@ using System.Net;
 namespace Examples.Tests;
 
 /// <summary>A person in several tenants: its memberships decide where it may work, and an owner adds others.</summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class MembersTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -175,7 +175,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var admitted = await Dispatcher.SendAsync(new AdmitOrganizationClient(organization), SignInCallers.ParentClientAdmission(organization), Ct);
         var elsewhere = await Dispatcher.SendAsync(new AdmitOrganizationClient($"{organization}-other"), SignInCallers.ParentClientAdmission(organization), Ct);
 
-        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("examples_", registered.Value.ClientId, StringComparison.Ordinal);
         Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
         Assert.True(admitted.Value);
         Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.ParentElsewhere);

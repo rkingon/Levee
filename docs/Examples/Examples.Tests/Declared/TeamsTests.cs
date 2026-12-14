@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A team renamed and its roster published, each held to the version its caller saw.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class TeamsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -36,6 +35,22 @@ public sealed class TeamsTests(PipelineFixture pipeline)
 
         Assert.Equal(("squad", true), (renamed.Value.Name, renamed.Value.Version != version));
         Outcomes.Failed(missing, ErrorKind.NotFound, "team.missing");
+    }
+
+    [Fact]
+    public async Task A_teams_history_is_who_renamed_it_and_another_tenant_reads_none()
+    {
+        var ada = NewMember();
+        var team = Guid.CreateVersion7();
+        var version = await FormAsync(team, ada.Tenant);
+        Assert.True((await Dispatcher.SendAsync(new RenameTeam(team, ada.Tenant, "squad", version), ada, Ct)).IsSuccess);
+        var grace = new Member("grace", $"acme-{Guid.NewGuid():N}");
+
+        var history = await Dispatcher.SendAsync(new TeamHistory(team, ada.Tenant), ada, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new TeamHistory(team, grace.Tenant), grace, Ct);
+
+        Assert.Equal([("ada", "teams.rename")], history.Value.Select(c => (c.Subject, c.Operation)));
+        Assert.Empty(elsewhere.Value);
     }
 
     [Fact]

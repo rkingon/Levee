@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>What a note's writes queue, and the jobs' own operations sent as their job would send them.</summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class NoteJobsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

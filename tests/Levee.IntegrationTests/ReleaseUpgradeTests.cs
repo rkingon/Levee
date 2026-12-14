@@ -1,11 +1,15 @@
+using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Sample.Adapters;
+using Sample.Contracts;
 
 namespace Levee.IntegrationTests;
 
@@ -14,7 +18,7 @@ namespace Levee.IntegrationTests;
 /// says, is the one this release installs: every table, column, constraint, index, policy, trigger, function and grant
 /// Levee and Oxbow keep, alike. A release adds its predecessor's snapshot here.
 /// </summary>
-public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
+public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,6 +32,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
     [InlineData("0.12.2")]
     [InlineData("0.13.0")]
     [InlineData("0.13.1")]
+    [InlineData("0.14.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
@@ -162,9 +167,13 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         var owner = await InstalledAsync("granted",
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
-        await OwnerAsync(owner, $"""
+        // Isolated as 0.11.0's installer isolated it, which its upgrade moves to the key compared exactly.
+        await OwnerAsync(owner, """
             create table oauth_retiring (id uuid primary key, tenant text not null, grant_id uuid, note text);
-            {LeveeSchema.Isolation("oauth_retiring", "tenant")}
+            alter table oauth_retiring enable row level security;
+            alter table oauth_retiring force row level security;
+            create policy levee_scope on oauth_retiring using (levee_platform() or tenant = nullif(levee_scope(), '')::text)
+              with check (levee_platform() or tenant = nullif(levee_scope(), '')::text);
             grant select, insert, update, delete on oauth_retiring to app;
             """);
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
@@ -287,6 +296,141 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal(0L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_bbbbbbbbbbbbbbbb')"));
     }
 
+    /// <summary>
+    /// 0.15.0 names a registered client's subject by whether the owner adopted it, and registers one only under the app's lead: a
+    /// 0.14.0 installation is granted before its upgrade, keeps each client's subject once upgraded, takes the app's leads, which a
+    /// rerun of the upgrade keeps, and its role registers a client under them alone.
+    /// </summary>
+    [Fact]
+    public async Task A_0_14_0_installation_keeps_each_clients_subject_once_upgraded_and_takes_the_apps_leads_which_a_rerun_keeps()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("leads",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        // This release's grants, before the owner's upgrade.
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, """
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'lvs_aaaaaaaaaaaaaaaa', sha256('s'::bytea), 'acme:live', array['integration'], 'ada'),
+                     (gen_random_uuid(), 'portal-sync', sha256('s'::bytea), 'acme:live', array['integration'], 'levee.owner');
+            """);
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        const string Unit = "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), set_config('levee.subject', 'levee.clients', true)";
+        Assert.Equal(false, await AppStepsAsync(app, Unit, "select adopted from levee_registered_client_find('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(true, await AppStepsAsync(app, Unit, "select adopted from levee_registered_client_take('portal-sync')"));
+        Assert.Equal(0L, await AppStepsAsync(app, "select", "select count(*) from levee_credential_leads()"));
+
+        // Its leads, keeping the one its client was made under; one that drops it is refused.
+        var leads = new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_") };
+        var dropped = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_") })));
+        Assert.Contains("lvs_aaaaaaaaaaaaaaaa", dropped.MessageText, StringComparison.Ordinal);
+        await OwnerAsync(owner, LeveeSchema.CredentialLeads(leads));
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        Assert.Equal("api_key:acmek_:True registered_client:acme_:True registered_client:lvs_:False",
+            await AppStepsAsync(app, "select", "select string_agg(kind || ':' || lead || ':' || case when issued then 'True' else 'False' end, ' ' order by kind, lead) from levee_credential_leads()"));
+
+        const string Write = "select set_config('levee.scope', 'acme:live', true), set_config('levee.subject', 'ada', true)";
+        Assert.Equal(1, await AppStepsAsync(app, Write,
+            "select 1 from levee_registered_client_issue(gen_random_uuid(), 'acme_bbbbbbbbbbbbbbbb', sha256('x'::bytea), array['integration'], true)"));
+        foreach (var refused in new[] { "lvs_cccccccccccccccc", "acme_short", "other_dddddddddddddddd" })
+        {
+            var error = await Assert.ThrowsAsync<PostgresException>(() => AppStepsAsync(app, Write,
+                $"select 1 from levee_registered_client_issue(gen_random_uuid(), '{refused}', sha256('x'::bytea), array['integration'], true)"));
+            Assert.Equal("22023", error.SqlState);
+        }
+    }
+
+    /// <summary>
+    /// A 0.14.0 installation holds the clients and keys its Hosts issued under Levee's own leads, lvs_ and lvk_, and its upgrade
+    /// lists no lead: a Host doesn't start on it, whatever it reads, naming each lead and the owner's write that keeps it; once the
+    /// owner writes them (docs/deploying.md, From 0.14 to 0.15), a Host declaring the same starts, and a key 0.14.0 issued
+    /// authenticates as it was presented, under its own lead alone.
+    /// </summary>
+    [Fact]
+    public async Task A_populated_0_14_0_installation_starts_no_Host_until_the_owner_keeps_its_leads_and_its_keys_authenticate_as_issued()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("issued",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        // As 0.14.0's Hosts issued them: a client's id lvs_<public id>, a key lvk_<public id>_<secret> with the secret's hash kept.
+        await OwnerAsync(owner, """
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'lvs_aaaaaaaaaaaaaaaa', sha256('s'::bytea), 'acme:live', array['integration'], 'ada');
+            insert into levee_api_key (id, prefix, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['integration'], 'ada');
+            """);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        Assert.Equal("lvk_", await OwnerScalarAsync(owner, "select lead from levee_api_key"));
+
+        // A Host that neither reads keys nor registers clients, and declares no lead: the empty table is its leads, and still it's refused.
+        using (var bare = LeadsHost(app, null))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => bare.StartAsync(Ct));
+            Assert.Contains(PostgresChecks.CredentialLeadsUnlisted.Format("public", "API keys under 'lvk_', registered clients under 'lvs_'",
+                "new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }"), refused.Message, StringComparison.Ordinal);
+        }
+        // One declaring the app's own: the one Fix keeps them, and no other problem about the leads beside it.
+        var leads = new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_", "lvk_") };
+        using (var declared = LeadsHost(app, new CredentialLeads { RegisteredClients = new("acme_"), ApiKeys = new("acmek_") }))
+        {
+            var refused = (await Assert.ThrowsAsync<InvalidOperationException>(() => declared.StartAsync(Ct))).Message;
+            Assert.Contains($"migrationBuilder.Sql(LeveeSchema.CredentialLeads({leads.Declared()}, \"public\"))", refused, StringComparison.Ordinal);
+            Assert.DoesNotContain("The Host declares the credential leads", refused, StringComparison.Ordinal);
+        }
+
+        await OwnerAsync(owner, LeveeSchema.CredentialLeads(leads));
+        using var host = LeadsHost(app, leads);
+        await host.StartAsync(Ct);
+        try
+        {
+            async Task<AuthenticateResult> PresentedAsync(string key)
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+                http.Request.Headers.Authorization = $"Bearer {key}";
+                return await http.AuthenticateAsync(LeveeApiKeys.Scheme);
+            }
+            var issued = await PresentedAsync("lvk_bbbbbbbbbbbbbbbb_the-secret");
+            Assert.True(issued.Succeeded, issued.Failure?.Message);
+            Assert.Equal("bbbbbbbbbbbbbbbb", issued.Principal!.FindFirst(LeveeClaims.Subject)!.Value);
+            Assert.False((await PresentedAsync("acmek_bbbbbbbbbbbbbbbb_the-secret")).Succeeded);
+        }
+        finally
+        {
+            await host.StopAsync(Ct);
+        }
+    }
+
+    private static IHost LeadsHost(string app, CredentialLeads? leads)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            if (leads is not null)
+            {
+                o.CredentialLeads(leads);
+            }
+        });
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        if (leads?.ApiKeys is not null)
+        {
+            builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+        }
+        return builder.Build();
+    }
+
     private static async Task<object?> OwnerScalarAsync(string owner, string sql)
     {
         await using var connection = new NpgsqlConnection(owner);
@@ -381,6 +525,165 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         await reader.NextResultAsync(Ct);
         await reader.ReadAsync(Ct);
         Assert.True(reader.GetBoolean(0));
+    }
+
+    /// <summary>
+    /// An installation of 0.14.0 with policies its installers wrote on populated tables of the app's
+    /// (<c>Upgrades/0.14.0/isolation.sql</c>, its CLI's <c>db isolate</c>: the key cast to a type, an integer's to another
+    /// integer, or compared under the column's collation, and one on a numeric column), beside a policy of the app's own and
+    /// one under Levee's name that no installer wrote: the start refuses the schema until the owner upgrades it; the upgrade,
+    /// run twice, moves each policy an installer wrote on a key's column, leaves the others as they were, and a read kept
+    /// under an old policy is read again; then, the installer again where the start names it (the numeric column moved
+    /// first), the app's role reads and writes each table by its key exactly as spelled.
+    /// </summary>
+    [Fact]
+    public async Task Policies_0_14_0_wrote_compare_their_keys_exactly_once_the_owner_upgrades_and_a_read_kept_under_one_is_read_again()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("keys",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        var isolations = Isolations(await File.ReadAllTextAsync(Path.Combine(upgrades, "isolation.sql"), Ct));
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        var org = Guid.Parse("0193c2a4-5e6f-7a8b-9c0d-1e2f3a4b5c6d");
+        await OwnerAsync(owner, $"""
+            create collation levee_test_caseless (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+            drop policy levee_scope on notes;
+            alter table notes alter column tenant type text collate levee_test_caseless;
+            create table legacy_guids (id uuid primary key, tenant uuid not null);
+            create table legacy_numbers (id uuid primary key, workspace integer not null);
+            create table legacy_wide (id uuid primary key, workspace integer not null);
+            create table legacy_plans (id uuid primary key, workspace varchar(8) not null);
+            create table legacy_org_members (id uuid primary key, org uuid not null);
+            create table legacy_amounts (id uuid primary key, account numeric not null);
+            {string.Concat(isolations.Values)}
+            -- 0.14.0's declared Guid, which only EnableDeclaredIsolation wrote: its uuid read as text.
+            create table legacy_declared (id uuid primary key, tenant uuid not null);
+            alter table legacy_declared enable row level security;
+            alter table legacy_declared force row level security;
+            create policy levee_scope on legacy_declared using (levee_platform() or tenant::text = nullif(levee_scope(), ''))
+              with check (levee_platform() or tenant::text = nullif(levee_scope(), ''));
+            create table legacy_projects (id text primary key, org uuid not null);
+            {LeveeSchema.Shared("legacy_projects")}
+            {LeveeSchema.ScopeParents("legacy_projects", "id", "org")}
+            create table custom_rows (id uuid primary key, tenant text not null);
+            alter table custom_rows enable row level security;
+            alter table custom_rows force row level security;
+            create policy custom_scope on custom_rows using (tenant = levee_scope()) with check (tenant = levee_scope());
+            create table odd_rows (id uuid primary key, tenant text not null);
+            alter table odd_rows enable row level security;
+            alter table odd_rows force row level security;
+            create policy levee_scope on odd_rows using (levee_platform() or tenant = nullif(levee_scope(), '') or tenant = 'everyone')
+              with check (levee_platform() or tenant = nullif(levee_scope(), ''));
+            -- No installer's: a uuid read as text against a partition's key, which only the whole scope's declared Guid was.
+            create table partition_text_rows (id uuid primary key, tenant uuid not null);
+            alter table partition_text_rows enable row level security;
+            alter table partition_text_rows force row level security;
+            create policy levee_scope on partition_text_rows using (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''))
+              with check (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''));
+            grant select, insert, update, delete on legacy_guids, legacy_numbers, legacy_wide, legacy_plans, legacy_declared, legacy_projects, legacy_org_members,
+              legacy_amounts, custom_rows, odd_rows, partition_text_rows to app;
+            select set_config('levee.platform', 'on', false);
+            insert into notes values (gen_random_uuid(), 'acme', 'kept', now());
+            insert into legacy_guids values (gen_random_uuid(), '{org}');
+            insert into legacy_numbers values (gen_random_uuid(), 1);
+            insert into legacy_wide values (gen_random_uuid(), 1);
+            insert into legacy_plans values (gen_random_uuid(), 'acme');
+            insert into legacy_declared values (gen_random_uuid(), '{org}');
+            insert into legacy_projects values ('rocket', '{org}');
+            insert into legacy_org_members values (gen_random_uuid(), '{org}');
+            insert into legacy_amounts values (gen_random_uuid(), 7);
+            insert into custom_rows values (gen_random_uuid(), 'acme');
+            insert into odd_rows values (gen_random_uuid(), 'acme');
+            insert into partition_text_rows values (gen_random_uuid(), '{org}');
+            """);
+        string Policy(string table, string name) =>
+            $"select pg_get_expr(polqual, polrelid) || coalesce(' / ' || pg_get_expr(polwithcheck, polrelid), '') from pg_policy where polrelid = '{table}'::regclass and polname = '{name}'";
+        var (custom, odd, partitionText, amounts) = (await OwnerScalarAsync(owner, Policy("custom_rows", "custom_scope")), await OwnerScalarAsync(owner, Policy("odd_rows", "levee_scope")),
+            await OwnerScalarAsync(owner, Policy("partition_text_rows", "levee_scope")), await OwnerScalarAsync(owner, Policy("legacy_amounts", "levee_scope")));
+        Assert.Equal(1L, await AppAsync(app, "ACME", "select count(*) from notes"));
+        Assert.Equal(1L, await AppAsync(app, "01", "select count(*) from legacy_wide"));
+        using var host = KeysHost(app);
+
+        Assert.Contains(await KeysProblemsAsync(host), p => p.Contains("is from before 0.15.0", StringComparison.Ordinal));
+
+        const string Generation = $"select coalesce(sum(writes), 0) from {LeveeSchema.ReadGenerationTable} where partition = ''";
+        var before = await OwnerScalarAsync(owner, Generation);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        var moved = await OwnerScalarAsync(owner, Generation);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+
+        Assert.NotEqual(before, moved);
+        Assert.Equal(moved, await OwnerScalarAsync(owner, Generation));
+        Assert.Equal((0L, 1L), (await AppAsync(app, "01", "select count(*) from legacy_wide"), await AppAsync(app, "1", "select count(*) from legacy_wide")));
+        Assert.Equal(custom, await OwnerScalarAsync(owner, Policy("custom_rows", "custom_scope")));
+        Assert.Equal(odd, await OwnerScalarAsync(owner, Policy("odd_rows", "levee_scope")));
+        Assert.Equal(partitionText, await OwnerScalarAsync(owner, Policy("partition_text_rows", "levee_scope")));
+        Assert.Equal(amounts, await OwnerScalarAsync(owner, Policy("legacy_amounts", "levee_scope")));
+        var left = Assert.Single(await KeysProblemsAsync(host));
+        Assert.Contains("odd_rows (levee_scope); partition_text_rows (levee_scope)", left, StringComparison.Ordinal);
+        Assert.Contains("legacy_amounts.account numeric (levee_scope): drop policy if exists levee_scope on legacy_amounts; alter table legacy_amounts alter column "
+            + "account type bigint using account::bigint where every value is a whole number in its range (else text, one spelling per owner); "
+            + "migrationBuilder.EnableScopeIsolation(\"legacy_amounts\", \"account\")", left, StringComparison.Ordinal);
+
+        // As the start's Fix says: the installer again takes the place of what it didn't write, the numeric column moved first;
+        // again on a column the upgrade moved, it changes nothing.
+        await OwnerAsync(owner, LeveeSchema.Isolation("odd_rows", "tenant") + LeveeSchema.PartitionIsolation("partition_text_rows", "tenant")
+            + "drop policy if exists levee_scope on legacy_amounts; alter table legacy_amounts alter column account type bigint using account::bigint;"
+            + LeveeSchema.Isolation("legacy_amounts", "account") + LeveeSchema.Isolation("legacy_wide", "workspace") + PostgresFixture.Grants);
+
+        Assert.Empty(await KeysProblemsAsync(host));
+        foreach (var (table, own, alias) in new[]
+        {
+            ("notes", "acme", "ACME"), ("legacy_guids", org.ToString(), org.ToString().ToUpperInvariant()), ("legacy_numbers", "1:live", "01:live"),
+            ("legacy_wide", "1", "01"), ("legacy_plans", "acme:live", "ACME:live"), ("legacy_declared", org.ToString(), org.ToString("B")),
+            ("legacy_org_members", "rocket", "ROCKET"), ("legacy_amounts", "7", "07"), ("odd_rows", "acme", "everyone"),
+        })
+        {
+            Assert.Equal((table, 1L), (table, await AppAsync(app, own, $"select count(*) from {table}")));
+            Assert.Equal((table, 0L), (table, await AppAsync(app, alias, $"select count(*) from {table}")));
+        }
+        await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "01:live", "insert into legacy_numbers values (gen_random_uuid(), 1)"));
+        Assert.Equal(1, await AppAsync(app, "1:live", "update legacy_numbers set workspace = 1 returning 1"));
+
+        // A read kept under 0.14.0's policy put back by hand once the Host had checked the table, past the pipeline, so no
+        // generation moves: the upgrade moves the policy and the generation with it, and the same caller's read is read again.
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        Assert.Equal(1, (await dispatcher.SendAsync(new CountNotes("acme"), new Member("ada@acme", "acme"), Ct)).Value);
+        await OwnerAsync(owner, $"drop policy levee_scope on notes;\n{isolations["notes"]}");
+        var aliased = new Member("zed@acme", "ACME");
+        var read = await dispatcher.SendAsync(new CountNotes("ACME"), aliased, Ct);
+        await OwnerAsync(owner, "select set_config('levee.platform', 'on', false); insert into notes values (gen_random_uuid(), 'acme', 'raw', now());");
+        var kept = await dispatcher.SendAsync(new CountNotes("ACME"), aliased, Ct);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        var again = await dispatcher.SendAsync(new CountNotes("ACME"), aliased, Ct);
+
+        Assert.Equal((1, 1, 0), (read.Value, kept.Value, again.Value));
+    }
+
+    /// <summary>Each table's isolation in <c>isolation.sql</c>, under the command that printed it.</summary>
+    private static Dictionary<string, string> Isolations(string sql) =>
+        sql.Split("-- dotnet levee db isolate ", StringSplitOptions.RemoveEmptyEntries)
+            .ToDictionary(part => part[..part.IndexOf(' ', StringComparison.Ordinal)], part => part[part.IndexOf('\n', StringComparison.Ordinal)..], StringComparer.Ordinal);
+
+    private static IHost KeysHost(string app)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        return builder.Build();
+    }
+
+    private static async Task<IReadOnlyList<string>> KeysProblemsAsync(IHost host)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await new IsolationAtStart<SampleDbContext>().ProblemsAsync(scope.ServiceProvider, Ct);
     }
 
     private async Task<string> InstalledAsync(string kind, string schema, string grants)

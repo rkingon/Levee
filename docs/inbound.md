@@ -141,6 +141,12 @@ app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answ
 ```
 <!-- end-snippet -->
 
+**Held:** the route reads the body once under its cap, verifies it with the connection's keys, keeps it with its
+processing and answers 2xx only once that commits, never 4xx for the payload's shape; the inbox is Levee's table, reached
+only through its functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a Host with a source and
+no args protector doesn't start ([startup checks](reference/startup-checks.md#inbound)). **You decide:** how a delivery is
+verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's path.
+
 ## From a connection
 
 A vendor's webhook key is a credential like its API key, so it's kept the same way: a `[Credential]` record of its own on
@@ -216,6 +222,14 @@ public static IServiceCollection AddAcmeEventsInbox(this IServiceCollection serv
 
 The route's `{connection}` is the root's key, the id its sealed keys are bound to, so the vendor's webhook URL names it
 (`/webhooks/acme/3f6c…`); any other spelling of the route is no connection.
+
+**Held:** a `Connect` that opens a key through Data Protection itself fails the build
+([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)); a `ConnectFrom` whose keys, key
+member or account aren't selections of the root's own members, or whose key member isn't `[Secret]`, stops the app as it
+composes ([run-time checks](reference/run-time-checks.md#inbound)), and a root's table not isolated as one of Levee's
+installers isolates one doesn't start ([startup checks](reference/startup-checks.md#inbound)); the keys are opened by
+Levee alone, as a delivery is accepted. **You decide:** the connection's aggregate, its two slots and when an overlap
+ends, `where`, the key's text, and the access policy granting `ConnectionInScope` or `ConnectionUnderParent`.
 
 ### How Levee reads the root
 
@@ -605,6 +619,12 @@ configuration sweeps the cursors of a root it doesn't know (each read again from
 duplicate while the inbox keeps it) and spends its deliveries' attempts. A held socket's source keeps one root: its adapter
 opens one root's credential.
 
+**Held:** several roots any of them unnamed or two named alike stop the app as it composes, and two roots of one source
+in one table stop the Host's start ([startup checks](reference/startup-checks.md#inbound)); a route naming no root, on a
+source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped
+([run-time checks](reference/run-time-checks.md#inbound)). **You decide:** each
+root's name, the route each takes webhooks on, and how the hook tells them apart (`InboundDelivery.Root`).
+
 ### Moved, and from settings
 
 Moving a root moves its vendor account and whoever holds its keys: a delivery signed with them after the move is the new
@@ -724,6 +744,21 @@ bound record. One that names no event is kept and rejected, unless the source id
 
 ## Processed as the connection
 
+Which connection, and so which caller, is the registration's, where the app composes: `ConnectFrom` names the root and
+its key slots ([From a connection](#from-a-connection)), or `o.Connect` makes one from a key in settings
+([Moved, and from settings](#moved-and-from-settings)):
+
+<!-- snippet: inbound-registration -->
+```csharp
+// An organization's texts, read from its line: Levee binds each under the organization the line's row names, verifies it
+// with the line's sealed keys and the profile it is, and processes it as the line. A line moved to another organization is
+// another namespace, so what was accepted as the first's isn't processed as the second's.
+public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
+        [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
+```
+<!-- end-snippet -->
+
 The delivery is processed by Levee's jobs, as the connection's principal. Connect is read again first: a connection gone,
 or bound otherwise than when the delivery was accepted (another namespace, another scope or parent, another subject), is
 refused `inbound.binding_changed`, never processed as whoever holds it now. A connection reassigned to another owner gets
@@ -750,6 +785,12 @@ before it runs. A job or a process a delivery enqueued before 0.11.0 carries no 
 - **`ReadAsync(read)`**: a read sent now, whose answer may differ on every attempt.
 - **`HandToAsync(partition)`**: a platform's delivery handed to the one partition its routing chose
   ([Handed to one partition](#handed-to-one-partition)).
+
+**Held:** what the hook sends, and whatever runs for the delivery, is held to the binding it was accepted under and sent
+only as its caller, refused before it runs otherwise ([run-time checks](reference/run-time-checks.md#inbound)); a
+delivery's write is held by the database to its job's attempt and the subject and scope it was accepted under, and a
+step that committed is answered, never run again. **You decide:** the source's root and `where`, which reads decide
+(`DecideAsync`), which writes are steps, and their names.
 
 ## A vendor account the platform holds
 
@@ -951,6 +992,11 @@ internal sealed class ReplayTextHandler(IInboundDeliveries deliveries) : IOperat
 A replay answers `Replayed`, `NotFound` (none this operation may reach), `Unfinished` (still processing), `Processed`,
 or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's refused: a replay queues the delivery again.
 
+**Held:** deliveries read or replayed outside a handler, or replayed from a read, are refused
+([run-time checks](reference/run-time-checks.md#inbound)); an operation reaches only the deliveries of its own scope, or
+its partition's, never a payload. **You decide:** the operations that list and replay, who may send them (a platform
+operator, for a parent's deliveries), and what the app shows of each.
+
 ## Testing it
 
 A test posts what the vendor would, through the Host's own route, so the signature is verified and the delivery kept and
@@ -958,7 +1004,39 @@ processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, e
 Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
 ([Testing](testing.md#jobs-and-processes)). The 2xx says the delivery was kept, not that it read: a test asserts what its
 hook wrote, through the app's own reads, or how it ended, through an operation of the app's over
-[`IInboundDeliveries.ListAsync`](#looked-at-and-replayed). A source signed another way is posted as its vendor documents,
+[`IInboundDeliveries.ListAsync`](#looked-at-and-replayed).
+
+<!-- snippet: webhook-test -->
+```csharp
+[Fact]
+public async Task An_event_Acme_signs_is_kept_then_processed_as_the_tenants_connection()
+{
+    var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+    var connection = Guid.CreateVersion7();
+    // As Acme issues it, Standard Webhooks' whsec_ and the key's base64: what the connection is given.
+    var secret = $"whsec_{Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))}";
+    Assert.True((await Dispatcher.SendAsync(new ConnectAcme(connection, ada.Tenant, "acct-1", "key-1"), ada, Ct)).IsSuccess);
+    Assert.True((await Dispatcher.SendAsync(new RotateAcmeWebhookKey(connection, ada.Tenant, secret), ada, Ct)).IsSuccess);
+    var note = Guid.CreateVersion7();
+
+    // Through the Host's own route, as Acme posts it: verified with the connection's key, kept, then answered.
+    using var http = pipeline.Host.CreateClient();
+    using var delivery = LeveeStandardWebhook.Delivery($"/webhooks/acme/{connection}", secret, $$"""{"note":"{{note}}","message":"Paid"}""", "evt-1");
+    using var answered = await http.SendAsync(delivery, Ct);
+    Assert.True(answered.IsSuccessStatusCode, $"{answered.StatusCode}");
+
+    // The 2xx says it was kept, not that it read: what the hook wrote, read back once the Host's worker has processed it.
+    var deadline = DateTime.UtcNow.AddSeconds(30);
+    while (!(await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).IsSuccess && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(100, Ct);
+    }
+    Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
+}
+```
+<!-- end-snippet -->
+
+A source signed another way is posted as its vendor documents,
 its `Verify` held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
 Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
 
@@ -975,6 +1053,11 @@ another test queued; a test polls a connection when it means to, `await wire.Pol
 `await wire.PollAsync("<source>", connection, root: null, child: "<child>", ct)`, with
 the poll's page queued on the wire its read goes through, then waits for what processing commits
 ([Testing](testing.md#polls-and-a-faked-wire)).
+
+**Held:** a delivery posted through `MapLeveeWebhook` is verified, kept and processed as production's is, on the Host's
+own worker, as its connection; nothing refuses a `Verify` held only to a vector the code under test signed, so the test
+says where its vector came from. **You decide:** the vendor's vector `Verify` is held to (or one signed apart from the
+app), and what the test reads back to prove the hook wrote.
 
 ## Observed
 
@@ -1057,6 +1140,12 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
     });
 ```
 <!-- end-snippet -->
+
+**Held:** a poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root held
+([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a poll from settings, by body or of another record,
+or a `PollFrom` with no poll stops the app as it composes, and a write sent from a poll is refused
+([run-time checks](reference/run-time-checks.md#inbound)). **You decide:** how a connection's
+events are read since its cursor and named, how often (`every`), and which roots `where` takes.
 
 ### Per child
 
@@ -1150,6 +1239,12 @@ public sealed class AcmeMailbox : IAggregateRoot
 }
 ```
 <!-- end-snippet -->
+
+**Held:** a `PolledPer` of no root of the source, twice for one, or naming a member that isn't the child's own property
+stops the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)), and a child's table not isolated
+as one of Levee's installers isolates one doesn't start ([startup checks](reference/startup-checks.md#inbound)); a child
+whose owner isn't its connection's is logged and left out. **You decide:** the child's aggregate, its key to the root
+and its vendor name, `where`, and how a child's events are named.
 
 ### A status by its age
 
@@ -1313,6 +1408,11 @@ its age's step has passed (a minute, for a young one, on the database's clock, w
 so a test's poll of it before then answers `InboundPollEnd.Held`. A later status is a later poll's in production; in a
 test it's another item's.
 
+**Held:** a cadence by age with a root not polled per aged child stops the app as it composes
+([run-time checks](reference/run-time-checks.md#inbound)); a write that loses the race to its aggregate is refused
+`store.stale` and retried with the delivery's attempts, so it reads what won. **You decide:** the ages and their steps,
+what settles an item (`where`), and the aggregate's rule for which status is the latest.
+
 ### How a poll runs
 
 - **A fan-out per source**, every `every` (its cadence's most frequent, by age), as the platform, on the source's `Queue`: it
@@ -1444,6 +1544,14 @@ public static IServiceCollection AddAcmeChatInbox(this IServiceCollection servic
 
 A source that takes webhooks too connects from its root's keys (`ConnectFrom`) with `HeldBy` beside it.
 
+**Held:** the port marked to run long, held and called only from Levee's long step
+([LEVEE142](rules.md#levee142-a-port-that-runs-long-is-called-only-from-a-long-step)); its credential handed only to its
+adapter's own call ([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it),
+[LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); a held socket from settings, by body or over
+several roots, its port not marked to run long, or its holders on any source's `Queue` stops the app as it composes
+([run-time checks](reference/run-time-checks.md#inbound)); each envelope kept only under a claim held and live.
+**You decide:** how the adapter connects, frames and acknowledges, the term, and the holders' queue.
+
 ### How a hold runs
 
 - **A supervisor per source**, every quarter of the term (from a second to 30), as the platform, on the source's `Queue`: it
@@ -1497,7 +1605,7 @@ in a transaction that can't hold the claim.
   for one (two kinds of child are [two sources](#per-child)), with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
   aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
-  bounds, or a source registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
+  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector, over an inbox from before
   0.0.1-alpha.6.9 (0.12.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
   parent, or with a root or a child its context doesn't map, a column it names unmapped, two roots of one source in one table,
   an aggregate's part polled by a key other than its own root's, or a root's or a child's table not isolated as one of

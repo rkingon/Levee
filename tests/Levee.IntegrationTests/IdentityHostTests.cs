@@ -101,6 +101,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         await LeveeIdentitySetup.WebClientAsync(source, "admin", "admin-secret", new Uri(Web), new Uri("https://admin.test/signout-callback-oidc"), Ct);
         // A rerun leaves one of each, its secret the latest.
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
+        // The leads its Host declares, as the owner writes them: the Host doesn't start where they differ.
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         return new(name, owner);
     }
 
@@ -119,7 +121,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
-        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null)
+        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -153,6 +155,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
         builder.Services.AddLeveeOperations(builder.Configuration, o =>
         {
+            o.CredentialLeads(Sample.Adapters.SampleCredentials.Leads);
             levee?.Invoke(o);
             o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
             if (staff)
@@ -167,11 +170,15 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             s.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         }))(builder.Services);
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        var authentication = builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
         {
             (methods ?? (m => m.Passwords()))(o.SignIn);
             identity?.Invoke(o);
-        }).AddLeveeApiKeys();
+        });
+        if (apiKeys)
+        {
+            authentication.AddLeveeApiKeys();
+        }
         services?.Invoke(builder.Services);
         var app = builder.Build();
         if (pathBase is not null)
@@ -210,6 +217,17 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private sealed class Cookies(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         private readonly CookieContainer _jar = new();
+
+        public void Put(Uri site, string cookie) => _jar.SetCookies(site, cookie);
+
+        /// <summary>Every cookie the browser holds for <paramref name="site"/> lapsed.</summary>
+        public void Drop(Uri site)
+        {
+            foreach (Cookie cookie in _jar.GetCookies(site))
+            {
+                cookie.Expired = true;
+            }
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {

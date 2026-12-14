@@ -143,14 +143,15 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
     [Theory]
     [InlineData(true, "uuid")]
     [InlineData(false, "text")]
-    public void A_scope_is_compared_as_the_column_its_conversion_stores_it_in(bool storedAsGuid, string stored)
+    public void A_scope_is_compared_as_the_text_of_the_column_its_conversion_stores_it_in(bool storedAsGuid, string stored)
     {
         using var db = new ConvertedDb(new DbContextOptionsBuilder<ConvertedDb>().UseNpgsql().Options, storedAsGuid);
 
         var (_, _, _, columnType) = Assert.Single(EntityFrameworkCore.DeclaredIsolation.Of(db.Model));
 
         Assert.Equal(stored, columnType);
-        Assert.Equal(storedAsGuid, LeveeSchema.DeclaredIsolation(db.Model).Contains("\"Tenant\"::text = nullif(", StringComparison.Ordinal));
+        Assert.Contains("(\"Tenant\")::text operator(pg_catalog.=) nullif(public.levee_scope(), '') collate pg_catalog.\"C\"", LeveeSchema.DeclaredIsolation(db.Model),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -190,9 +191,10 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
     [InlineData("shared", "its policy isn't scope isolation on Tenant")]
     [InlineData("another column", "its policy isn't scope isolation on Tenant")]
     [InlineData("declared guid", null)]
-    [InlineData("cast guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)")]
-    // A Guid's column made text, compared without regard to case: two spellings of a key would share its rows.
-    [InlineData("text guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)")]
+    // As an installer before 0.15.0 wrote it: the key cast to a uuid, so two spellings of a key would share its rows.
+    [InlineData("cast guid", "its levee_scope policy isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes (one from before 0.15.0")]
+    // A Guid's column made text, which could hold its key spelled another way.
+    [InlineData("text guid", "its column is text, not the uuid its Guid is stored as, so it could hold a key spelled another way (its case, its braces)")]
     public async Task The_start_holds_the_table_to_the_policy_its_mapping_declares(string installed, string? refusal)
     {
         var table = $"declared_start_{installed.Replace(' ', '_')}";
@@ -204,7 +206,12 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
             {
                 "declared" or "declared guid" => "",
                 "shared" => LeveeSchema.Shared(table),
-                "cast guid" => LeveeSchema.Isolation(table, "Tenant", "uuid"),
+                "cast guid" => $"""
+                    {LeveeSchema.Isolation(table, "Tenant")}
+                    drop policy levee_scope on {table};
+                    create policy levee_scope on {table} using (levee_platform() or "Tenant" = nullif(levee_scope(), '')::uuid)
+                      with check (levee_platform() or "Tenant" = nullif(levee_scope(), '')::uuid);
+                    """,
                 "text guid" => LeveeSchema.Isolation(table, "Tenant"),
                 _ => LeveeSchema.Isolation(table, "Name"),
             }}

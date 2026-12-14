@@ -2,7 +2,7 @@ using System.Text;
 using Examples.Projection;
 using Levee;
 
-namespace Examples.Tests;
+namespace Examples.UnitTests;
 
 /// <summary>Telnyx's deliveries verified and named as the docs' source does, against a message signed apart from Levee.</summary>
 public sealed class TelnyxInboundTests

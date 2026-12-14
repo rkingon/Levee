@@ -11,6 +11,10 @@ opens with its own.
 This project uses Levee but … Fix: set <LeveeRole> in the project file to the layer it is, one of: …
 ```
 
+```text wrap
+This project's role is Test, which is split by what a test needs, each a project of its own. Fix: set <LeveeRole> to UnitTest for pure code run before every commit (no container, database, Host or browser), PipelineTest for operations sent through the Dispatcher on Postgres as the app's role, or BrowserTest for the app's pages in a browser
+```
+
 ## LEVEE002: A role references only what it may
 
 ```text wrap
@@ -18,7 +22,7 @@ A … project may not reference … (…); it may reference only …. Fix: move 
 ```
 
 ```text wrap
-A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it
+A … project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a pipeline or browser test project (<LeveeRole>PipelineTest</LeveeRole>, <LeveeRole>BrowserTest</LeveeRole>) or what several share (TestSupport) takes it
 ```
 
 ```text wrap
@@ -1041,6 +1045,24 @@ AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters t
 
 ```text wrap
 … types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
+```
+
+## LEVEE189: An isolation's schema is named
+
+```text wrap
+… is given … third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. Fix: drop it, …("<your_table>", "<YourScopeColumn>"); a schema of Levee's own is named, …("<your_table>", "<YourScopeColumn>", schema: "<your_schema>"). Where the column is of a type no key is (numeric), it moves first: take the call out of this migration, and in a new one drop Levee's policy on the table if one exists, alter the column to bigint where every owner is a whole number in its range, else to text, one spelling per owner, then the call, so a new database replaying this one never installs on the old type
+```
+
+## LEVEE193: A unit test reaches no database, container, Host or browser
+
+```text wrap
+A UnitTest project references ……: a unit test runs before every commit, so it starts no container, opens no database, hosts no app and drives no browser, and a faked database (EF Core's in-memory or SQLite provider) runs no row-level security, so a test on one proves nothing of isolation. Fix: …; a fake several unit tests share goes in a TestSupport project that references none of these
+```
+
+## LEVEE194: A pipeline test drives no browser
+
+```text wrap
+A PipelineTest project references ……: a pipeline test sends operations through the Dispatcher, and a browser's run needs its own install and its own CI job. Fix: move the test to the BrowserTest project (<LeveeRole>BrowserTest</LeveeRole>), which drives the app's pages with Playwright
 ```
 
 ## LEVEE196: A Host maps each Host part it references

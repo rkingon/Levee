@@ -63,7 +63,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
 
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(1);
 
-    /// <summary>The table the conformance keys name, isolated by scope; and two whose policies only look like Levee's.</summary>
+    /// <summary>The table the conformance keys name, isolated by scope; one a partition only reads; and one keyed by a Guid.</summary>
     private async Task TablesAsync()
     {
         if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{OAuthGrantConformance.Table}'") == 0)
@@ -71,27 +71,51 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
             await postgres.ExecuteAsync($"""
                 create table {OAuthGrantConformance.Table} (id uuid primary key, tenant text not null);
                 {LeveeSchema.Isolation(OAuthGrantConformance.Table, "tenant")}
-                create table oauth_shared_lookalike (id uuid primary key, tenant text not null);
-                alter table oauth_shared_lookalike enable row level security;
-                alter table oauth_shared_lookalike force row level security;
-                create policy levee_scope on oauth_shared_lookalike using (true) with check (true);
-                create table oauth_partition_lookalike (id uuid primary key, tenant text not null);
-                alter table oauth_partition_lookalike enable row level security;
-                alter table oauth_partition_lookalike force row level security;
-                create policy levee_scope on oauth_partition_lookalike
-                  using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''))
-                  with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''));
                 create table oauth_partition_read_only (id uuid primary key, tenant text not null);
                 {LeveeSchema.PartitionReadOnly("oauth_partition_read_only", "tenant")}
                 create table oauth_declared_guid (id uuid primary key, tenant uuid not null);
-                {LeveeSchema.ExactIsolation("oauth_declared_guid", "tenant", "uuid")}
-                create table oauth_partition_text_lookalike (id uuid primary key, tenant uuid not null);
-                alter table oauth_partition_text_lookalike enable row level security;
-                alter table oauth_partition_text_lookalike force row level security;
-                create policy levee_scope on oauth_partition_text_lookalike
-                  using (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''))
-                  with check (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''));
+                {LeveeSchema.Isolation("oauth_declared_guid", "tenant")}
                 """);
+        }
+    }
+
+    /// <summary>
+    /// Tables whose policy only looks like Levee's, for the length of <paramref name="asked"/>: a Host's start refuses one its
+    /// role reaches under Levee's name, and Levee's grants reach them.
+    /// </summary>
+    private async Task LookalikesAsync(Func<Task> asked)
+    {
+        await postgres.ExecuteAsync("""
+            create table oauth_shared_lookalike (id uuid primary key, tenant text not null);
+            alter table oauth_shared_lookalike enable row level security;
+            alter table oauth_shared_lookalike force row level security;
+            create policy levee_scope on oauth_shared_lookalike using (true) with check (true);
+            create table oauth_partition_lookalike (id uuid primary key, tenant text not null);
+            alter table oauth_partition_lookalike enable row level security;
+            alter table oauth_partition_lookalike force row level security;
+            create policy levee_scope on oauth_partition_lookalike
+              using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''))
+              with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''));
+            create table oauth_partition_text_lookalike (id uuid primary key, tenant uuid not null);
+            alter table oauth_partition_text_lookalike enable row level security;
+            alter table oauth_partition_text_lookalike force row level security;
+            create policy levee_scope on oauth_partition_text_lookalike
+              using (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''))
+              with check (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''));
+            create table oauth_cast_lookalike (id uuid primary key, tenant text not null);
+            alter table oauth_cast_lookalike enable row level security;
+            alter table oauth_cast_lookalike force row level security;
+            create policy levee_scope on oauth_cast_lookalike
+              using (levee_platform() or tenant = nullif(levee_scope(), '')::text)
+              with check (levee_platform() or tenant = nullif(levee_scope(), '')::text);
+            """);
+        try
+        {
+            await asked();
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop table oauth_shared_lookalike, oauth_partition_lookalike, oauth_partition_text_lookalike, oauth_cast_lookalike;");
         }
     }
 
@@ -227,17 +251,22 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         // From a subscope of the tenant, by hand, for a row its table holds to the tenant's own scope: refused, never a grant of the subscope's.
         var live = WorkScope.Partitioned(tenant.Key!, "live");
         Assert.Equal(LeveeSchema.GrantElsewhereState, (await AsAppAsync(Decide(live, key), live)).Refused);
-        // A table whose policy only looks like Levee's isolation keeps no grant, however it's asked.
-        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_shared_lookalike"), tenant.Key!)).Refused);
-        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_lookalike"), live)).Refused);
+        // A table whose policy only looks like Levee's isolation keeps no grant, however it's asked: one 0.14.0 wrote, its key
+        // cast to the column's type, among them.
+        await LookalikesAsync(async () =>
+        {
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_shared_lookalike"), tenant.Key!)).Refused);
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_lookalike"), live)).Refused);
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_partition_text_lookalike"), tenant.Key!)).Refused);
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_cast_lookalike"), tenant.Key!)).Refused);
+        });
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "no_such_table"), tenant.Key!)).Refused);
         // A partition's read-only rows are the platform's to write, and a grant is never the platform's: none is kept on one.
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_partition_read_only"), tenant.Key!)).Refused);
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_read_only"), live)).Refused);
-        // A declared Guid owner's, compared as its text with the whole scope, keeps one; a partition's so compared, which no installer writes, doesn't.
+        // A Guid owner's, compared as its text with the whole scope, keeps one.
         var firm = Guid.CreateVersion7().ToString();
         Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_declared_guid"), firm));
-        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_partition_text_lookalike"), tenant.Key!)).Refused);
     }
 
     [Fact]

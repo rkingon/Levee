@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests;
 
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class AcmeChatTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

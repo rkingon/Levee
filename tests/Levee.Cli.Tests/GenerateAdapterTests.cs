@@ -61,7 +61,7 @@ public sealed class GenerateAdapterTests : IDisposable
             <LeveeRole>{role}</LeveeRole>
           </PropertyGroup>
           <ItemGroup>
-        {string.Concat(references.Select(r => $"    <ProjectReference Include=\"{r}\" />\n"))}    <PackageReference Include="{(role == "Test" ? "xunit.v3" : "Levee.EntityFrameworkCore")}" />
+        {string.Concat(references.Select(r => $"    <ProjectReference Include=\"{r}\" />\n"))}    <PackageReference Include="{(role == "PipelineTest" ? "xunit.v3" : "Levee.EntityFrameworkCore")}" />
           </ItemGroup>
         </Project>
 
@@ -142,7 +142,7 @@ public sealed class GenerateAdapterTests : IDisposable
 
             """);
         Write("src/App.Host/appsettings.json", "{\n  \"Logging\": {}\n}\n");
-        Write("tests/App.Tests/App.Tests.csproj", Project("Test", "../../src/App.Application/App.Application.csproj"));
+        Write("tests/App.Tests/App.Tests.csproj", Project("PipelineTest", "../../src/App.Application/App.Application.csproj"));
         Build();
     }
 
@@ -526,7 +526,7 @@ public sealed class GenerateAdapterTests : IDisposable
         Build();
         if (option == "--tests")
         {
-            Write($"tests/{value}/{value}.csproj", Project("Test").Replace("xunit.v3", value == "App.Specs" ? "NUnit" : "xunit.v3.assert", StringComparison.Ordinal));
+            Write($"tests/{value}/{value}.csproj", Project("PipelineTest").Replace("xunit.v3", value == "App.Specs" ? "NUnit" : "xunit.v3.assert", StringComparison.Ordinal));
         }
         var before = Files();
         List<string> args = option == "--tests" ? [.. Generate, option, value] : [.. Generate];

@@ -59,6 +59,22 @@ an agent's `head` reads, is content moved in before the template, exempt until i
 follows the template, so the marker goes). A page without a marker is held
 to all of it.
 
+## A need's section
+
+The brief's every need names a guide's heading (a `[Brief]`'s `Doc`), and that heading is the need's alone: an agent
+fetching the need reads it to write the shape, and a person reviewing what the agent wrote reads it to know what's
+already held. Its own text, before any heading under it, shows the shape compiled (a snippet of `docs/Examples` outside
+`Wrong/`; for a command's need, a `sh` block running it) and ends with one paragraph for the reviewer:
+
+```markdown
+**Held:** what refuses the wrong shape (the rules by id, the start's checks, what Postgres refuses). **You decide:**
+what's the app's (its hook, its setting, its names), or nothing, and why.
+```
+
+Held says only what a rule, a check or the database holds, never what the shape merely suggests. `GuidesTests` (in
+`Levee.Cli.Tests`) fails a need with no guide heading, a heading two needs share, and a section whose own text lacks
+its compiled shape or either half of the paragraph.
+
 ## Code on a page is compiled
 
 A page's C# is a named region of `docs/Examples`, a project per role built in the solution with Levee's analyzers and

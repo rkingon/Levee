@@ -16,9 +16,10 @@ namespace Levee.Identity;
 /// <summary>
 /// Revoking a refresh token ends the provider's sign-in it came from (<c>sid</c>) for every client it reached, before the
 /// token itself is revoked: a revocation that stops between them is asked again with a token still live, never answered
-/// as done with the sign-in going on.
+/// as done with the sign-in going on. A guest's whose merge is decided and unresolved is refused, the token kept: the app
+/// refusing the merge gives the guest back to it.
 /// </summary>
-internal sealed class EndSignInWithRefreshToken(SessionEnds sessions) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+internal sealed class EndSignInWithRefreshToken(Accounts accounts) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
 {
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
         .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
@@ -32,7 +33,10 @@ internal sealed class EndSignInWithRefreshToken(SessionEnds sessions) : IOpenIdd
         if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
             && principal.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject)
         {
-            await sessions.EndAsync(subject, session, context.CancellationToken);
+            if (await accounts.EndSessionAsync(subject, session, context.CancellationToken) == SessionEnd.Pending)
+            {
+                context.Reject(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+            }
         }
     }
 }

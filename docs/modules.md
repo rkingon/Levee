@@ -67,6 +67,33 @@ app.MapOnboarding(http => LeveeSignIn.Principal(http.User)); // a module's Host 
 ```
 <!-- end-snippet -->
 
+What other code uses carries its shape for agents, as the app's own does: `[Brief]` on the type, which
+`dotnet levee brief` in the app lists beside Levee's:
+
+<!-- snippet: brief-of-the-app -->
+```csharp
+// What an agent working in the app reads in `dotnet levee brief`, beside Levee's shapes: the app's own shape for a need.
+[Brief("Billing a tenant for what's due",
+    Shape = "Send IssueDueBills(tenant) as a member, on a schedule or a button: it queues one job per due bill, each issuing it once; never issue a bill from a handler of your own.",
+    Index = "`IssueDueBills` sent as a member",
+    Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
+[Operation("bills.issue_due", "member", Summary = "Queues a job to issue each bill that's due.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record IssueDueBills(string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+**Held:** each project is judged in its role
+([LEVEE001](rules.md#levee001-every-levee-project-declares-its-role),
+[LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); its model is mapped by the app's context
+([LEVEE186](rules.md#levee186-a-modules-model-is-mapped-by-the-apps-context)); a Host part the Host references is mapped
+([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)), and it makes no caller of its own
+([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:** the module's
+name and projects, its Host part's routes, and the needs its `[Brief]` names.
+
 ## Its parts
 
 Each of what a module brings is the app's own shape, documented where the app's is:

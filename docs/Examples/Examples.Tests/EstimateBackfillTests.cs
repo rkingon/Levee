@@ -11,7 +11,7 @@ namespace Examples.Tests;
 /// The estimate backfill through the Host's own composition and access policy: started by the platform, its pages and each
 /// campaign's recompute run as the system job it continues as.
 /// </summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class EstimateBackfillTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

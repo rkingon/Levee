@@ -72,7 +72,7 @@ public sealed class ProviderTests
     [InlineData("Composition", true)]
     [InlineData("Host", true)]
     [InlineData("Tool", true)]
-    [InlineData("Test", false)]
+    [InlineData("PipelineTest", false)]
     [InlineData("TestSupport", false)]
     public async Task Only_a_test_references_Levee_Testing(string role, bool refused)
     {
@@ -125,7 +125,7 @@ public sealed class ProviderTests
     [Theory]
     [InlineData("Composition")]
     [InlineData("Host")]
-    [InlineData("Test")]
+    [InlineData("PipelineTest")]
     public async Task What_composes_may_hold_a_client_of_its_own(string role)
     {
         var output = await Compile(role, "public sealed class Typed(HttpClient http) { public object Go() => new HttpClient(); public Uri? At => http.BaseAddress; }");

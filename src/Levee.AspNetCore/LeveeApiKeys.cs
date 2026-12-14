@@ -11,8 +11,8 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 /// <summary>
-/// API keys, resolved where the Host authenticates: a key presented as <c>Authorization: Bearer lvk_...</c> is read by its
-/// public id in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the
+/// API keys, resolved where the Host authenticates: a key presented as <c>Authorization: Bearer</c>, under the app's lead for keys, is read by its
+/// public id and the lead it was issued under in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the
 /// scope's client (<c>sub</c> its public id, <c>levee_caller</c> client, <c>levee_scope</c> its full scope key, a
 /// <c>levee_access</c> for each word it was issued), so <c>LeveeSignIn.Principal</c> makes the app's
 /// <c>[SignedIn(Caller.Client)]</c> record from it as from a registered client's token.
@@ -34,6 +34,7 @@ public static class LeveeApiKeys
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.TryAddSingleton<ApiKeysRegistered>();
+        CredentialKindUsed.Add(builder.Services, new(CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys), "reads API keys (AddLeveeApiKeys)"));
         builder.Services.TryAddSingleton(services => new ApiKeyResolver(services.GetRequiredService<Dispatcher>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetRequiredService<ILogger<ApiKeyResolver>>()));
         builder.Services.AddHttpContextAccessor();
@@ -53,10 +54,10 @@ internal sealed partial class ApiKeyResolver(Dispatcher dispatcher, TimeProvider
     // Compared against when no key is found, so a refusal takes as long whether or not the public id exists.
     private static readonly byte[] Nobody = SHA256.HashData("levee:no-key"u8);
 
-    public async Task<StoredApiKey?> ResolveAsync(string prefix, string secret, bool touch, CancellationToken ct)
+    public async Task<StoredApiKey?> ResolveAsync(string lead, string prefix, string secret, bool touch, CancellationToken ct)
     {
         var stored = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Resolver, "an API key",
-            (unit, token) => unit.GetRequiredService<IApiKeyStore>().ResolveAsync(prefix, token), ct);
+            (unit, token) => unit.GetRequiredService<IApiKeyStore>().ResolveAsync(lead, prefix, token), ct);
         var matches = CryptographicOperations.FixedTimeEquals(ApiKeyText.Hash(secret), stored?.Hash ?? Nobody) && stored is not null;
         if (!matches)
         {
@@ -88,21 +89,21 @@ internal sealed partial class ApiKeyResolver(Dispatcher dispatcher, TimeProvider
 /// The scheme's handler: no key presented is no result (another scheme may read the request); a key that isn't one, revoked,
 /// expired or with the wrong secret fails alike, so the projections answer it 401, never as no one.
 /// </summary>
-internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, ApiKeyResolver resolver)
+internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, ApiKeyResolver resolver, LeveeOptions levee)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!ApiKeyText.Bearer(Request.Headers.Authorization, out var prefix, out var secret))
+        if (!ApiKeyText.Bearer(Request.Headers.Authorization, levee.Leads.ApiKeys, out var lead, out var prefix, out var secret))
         {
             return AuthenticateResult.NoResult();
         }
-        if (await resolver.ResolveAsync(prefix, secret, touch: true, Context.RequestAborted) is not { } key)
+        if (await resolver.ResolveAsync(lead, prefix, secret, touch: true, Context.RequestAborted) is not { } key)
         {
             return AuthenticateResult.Fail("The API key isn't one this platform accepts.");
         }
         // A stream rechecks the key it opened with, so one revoked or expired since ends it.
-        Context.Features.Set<IRecheckedCredential>(new RecheckedKey(resolver, prefix, secret));
+        Context.Features.Set<IRecheckedCredential>(new RecheckedKey(resolver, lead, prefix, secret));
         var identity = new ClaimsIdentity(Scheme.Name, LeveeClaims.Subject, null);
         identity.AddClaim(new Claim(LeveeClaims.Subject, prefix));
         identity.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Client)));
@@ -114,9 +115,9 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 
-    private sealed class RecheckedKey(ApiKeyResolver resolver, string prefix, string secret) : IRecheckedCredential
+    private sealed class RecheckedKey(ApiKeyResolver resolver, string lead, string prefix, string secret) : IRecheckedCredential
     {
-        public async Task<bool> HoldsAsync(CancellationToken ct) => await resolver.ResolveAsync(prefix, secret, touch: false, ct) is not null;
+        public async Task<bool> HoldsAsync(CancellationToken ct) => await resolver.ResolveAsync(lead, prefix, secret, touch: false, ct) is not null;
     }
 }
 

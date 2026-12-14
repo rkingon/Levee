@@ -47,10 +47,10 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
     }
 
     /// <summary>
-    /// The guest a link's key opens, used now (which keeps it as long again), and the web it goes back to; null for a key that
-    /// isn't its guest's latest, or a guest that's gone, decided or past its lifetime.
+    /// The guest a link's key opens and the web it goes back to, using nothing; null for a key that isn't its guest's latest,
+    /// or a guest that's gone, decided or past its lifetime.
     /// </summary>
-    public async Task<(string Guest, string Client, string ReturnUrl)?> RedeemAsync(string link, CancellationToken ct)
+    public async Task<ReturnLink?> OpenAsync(string link, CancellationToken ct)
     {
         if (link.Split('.') is not [var guest, var encoded] || Secret(encoded) is not { } secret)
         {
@@ -73,16 +73,32 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
                 return null;
             }
         }
-        await using var command = identity.CreateCommand($"""
-            update identity.levee_guests g set used_at = @now
-            where g.subject = @subject and g.return_hash = @hash and g.web_client is null and {Live}
-            returning g.return_client, g.return_url
-            """);
-        command.Parameters.AddWithValue("subject", guest);
-        command.Parameters.AddWithValue("hash", HMACSHA256.HashData(key, secret));
-        Window(command);
+        var hash = HMACSHA256.HashData(key, secret);
+        await using var command = identity.CreateCommand($"select g.return_client, g.return_url from identity.levee_guests g where {Opened}");
+        Opening(command, guest, hash);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? (guest, reader.GetString(0), reader.GetString(1)) : null;
+        return await reader.ReadAsync(ct) ? new(guest, reader.GetString(0), reader.GetString(1), hash) : null;
+    }
+
+    /// <summary>
+    /// <paramref name="link"/> used now, which keeps its guest as long again, while it still opens it; on <paramref name="within"/>'s
+    /// connection, in that turn.
+    /// </summary>
+    public async Task<bool> UseAsync(ReturnLink link, GuestTurn? within, CancellationToken ct)
+    {
+        const string Use = $"update identity.levee_guests g set used_at = @now where {Opened}";
+        await using var command = within is null ? identity.CreateCommand(Use) : new NpgsqlCommand(Use, within.Connection);
+        Opening(command, link.Guest, link.Hash);
+        return await command.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    private const string Opened = $"g.subject = @subject and g.return_hash = @hash and g.web_client is null and {Live}";
+
+    private void Opening(NpgsqlCommand command, string guest, byte[] hash)
+    {
+        command.Parameters.AddWithValue("subject", guest);
+        command.Parameters.AddWithValue("hash", hash);
+        Window(command);
     }
 
     private void Window(NpgsqlCommand command)
@@ -106,3 +122,6 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
         }
     }
 }
+
+/// <summary>A guest's link as it opens: its guest, the web it goes back to, and its key's HMAC, which using it checks again.</summary>
+internal sealed record ReturnLink(string Guest, string Client, string ReturnUrl, byte[] Hash);

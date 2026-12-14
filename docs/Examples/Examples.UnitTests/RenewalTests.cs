@@ -3,7 +3,7 @@ using Examples.Contracts;
 using Examples.Domain;
 using Levee;
 
-namespace Examples.Tests;
+namespace Examples.UnitTests;
 
 /// <summary>The send id the guide shows names one charge: a renewal run again for the period it paid queues no second one.</summary>
 public sealed class RenewalTests

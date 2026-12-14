@@ -195,7 +195,7 @@ internal sealed record StoredApiKey(Guid Id, byte[] Hash, string ScopeKey, strin
 /// <summary>Levee's own read of a presented key, and its hourly record of use: the store's, in Levee's key unit.</summary>
 internal interface IApiKeyStore
 {
-    Task<StoredApiKey?> ResolveAsync(string prefix, CancellationToken ct);
+    Task<StoredApiKey?> ResolveAsync(string lead, string prefix, CancellationToken ct);
 
     Task TouchAsync(Guid id, CancellationToken ct);
 }
@@ -221,11 +221,9 @@ internal interface IRecheckedCredential
     Task<bool> HoldsAsync(CancellationToken ct);
 }
 
-/// <summary>An API key's text: <c>lvk_</c>, its public id, then its secret, of which only a SHA-256 hash is kept.</summary>
+/// <summary>An API key's text: the app's lead for keys, its public id, then its secret, of which only a SHA-256 hash is kept.</summary>
 internal static class ApiKeyText
 {
-    public const string Lead = "lvk_";
-
     /// <summary>The scheme a presented key authenticates with.</summary>
     public const string Scheme = "Levee.ApiKeys";
 
@@ -238,33 +236,37 @@ internal static class ApiKeyText
     /// <summary>A public id's letters: no 0, 1, l or o, so one read aloud or copied by hand stays one.</summary>
     public const string Alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
 
-    public static (string Prefix, string Key, byte[] Hash) Make()
+    public static (string Prefix, string Key, byte[] Hash) Make(string lead)
     {
         var prefix = RandomNumberGenerator.GetString(Alphabet, PrefixLength);
         var secret = Base64Url(RandomNumberGenerator.GetBytes(32));
-        return (prefix, $"{Lead}{prefix}_{secret}", Hash(secret));
+        return (prefix, $"{lead}{prefix}_{secret}", Hash(secret));
     }
 
     public static byte[] Hash(string secret) => SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret));
 
     /// <summary>The key an <c>Authorization</c> header (sent once) presents as a bearer token, when it's shaped as one.</summary>
-    public static bool Bearer(IReadOnlyList<string?> authorization, out string prefix, out string secret)
+    public static bool Bearer(IReadOnlyList<string?> authorization, CredentialLead? leads, out string lead, out string prefix, out string secret)
     {
-        prefix = secret = "";
+        lead = prefix = secret = "";
         return authorization is [{ } header] && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && TryRead(header["Bearer ".Length..].Trim(), out prefix, out secret);
+            && TryRead(header["Bearer ".Length..].Trim(), leads, out lead, out prefix, out secret);
     }
 
-    /// <summary>Whether <paramref name="text"/> is shaped as a key (it may still be no one's), and its parts.</summary>
-    public static bool TryRead(string text, out string prefix, out string secret)
+    /// <summary>
+    /// Whether <paramref name="text"/> is shaped as a key under one of <paramref name="leads"/>, current or retired (it may still be
+    /// no one's), and its parts. A key is its row, found by its public id and the lead it was issued under, both.
+    /// </summary>
+    public static bool TryRead(string text, CredentialLead? leads, out string lead, out string prefix, out string secret)
     {
-        prefix = secret = "";
-        if (!text.StartsWith(Lead, StringComparison.Ordinal) || text.Length <= Lead.Length + PrefixLength + 1 || text[Lead.Length + PrefixLength] != '_')
+        lead = prefix = secret = "";
+        if (leads?.Of(text) is not { } read || text.Length <= read.Length + PrefixLength + 1 || text[read.Length + PrefixLength] != '_')
         {
             return false;
         }
-        prefix = text.Substring(Lead.Length, PrefixLength);
-        secret = text[(Lead.Length + PrefixLength + 1)..];
+        lead = read;
+        prefix = text.Substring(lead.Length, PrefixLength);
+        secret = text[(lead.Length + PrefixLength + 1)..];
         return prefix.All(Alphabet.Contains) && secret.Length is > 0 and <= 128;
     }
 

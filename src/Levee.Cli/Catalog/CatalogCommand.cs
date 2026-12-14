@@ -196,7 +196,7 @@ internal static partial class CatalogCommand
     internal sealed record VendorMap(string Provider, string Action, int Status);
 
     /// <summary>
-    /// What the app's tests assert of what the build declares, every Test project's together: each operation a test sends
+    /// What the app's tests assert of what the build declares, every test project's together: each operation a test sends
     /// through the dispatcher and each declared code it asserts on that send (by name), each status a vendor action reads
     /// answered on its wire (by provider). Only what's asserted is written, so a test deleted is a line gone from the diff.
     /// </summary>

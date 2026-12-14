@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>PipelineTest</LeveeRole>
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
   <!-- The reference pages are read from the code they describe: each test renders one and holds the committed page to it. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />

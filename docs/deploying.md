@@ -78,6 +78,9 @@ so it reads its own settings.
 
 ## The release
 
+Old and new run side by side through a rollout, except where a release's upgrade says otherwise: 0.14 to 0.15 stops
+every 0.14 process before its Tool runs ([From 0.14 to 0.15](#from-014-to-015)).
+
 1. **The Tool, before the Hosts roll.** A one-off task of the release (a job, a pre-deploy hook), run as the owner
    (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
    Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
@@ -111,7 +114,8 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
    on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
    <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
    `dotnet levee dev` runs the Tool and the grants.
-6. **Then the Hosts**, as [the release](#the-release) rolls them.
+6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
+   the Tool is done, the old release stopped before it ran.
 
 ### From 0.11.0 to 0.12
 
@@ -142,6 +146,41 @@ No migration of its own: the Tool's grants, run as every deploy does, keep Levee
 does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds its own grant of them, so a 0.12.1
 Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
 ([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
+
+### From 0.14 to 0.15
+
+0.15.0 upgrades Levee's schema, and a 0.15 Host doesn't start on one that isn't, naming the fix. Its build first: each
+isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScopePartitionIsolation`,
+`EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
+column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
+none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
+installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
+under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
+place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
+Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
+`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
+it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
+new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
+the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
+is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
+rows: `Guid.ToString()`, an integer's digits, text as stored.
+
+This release doesn't roll beside the one before it. A 0.14 process proves a table's isolation again as it works (a sealed
+row handed to a step, an inbound root, an OAuth grant), and its proof refuses the policy the upgrade writes, so it fails
+from the moment the Tool commits. In order:
+
+1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
+   (the orchestrator scaled to zero, or the old deployment deleted).
+2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
+   leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
+   processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
+   which the upgrade lists nowhere: the leads keep each retired behind the app's own,
+   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
+   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
+   under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
 
 ## Every replica
 
@@ -271,6 +310,12 @@ Kept off the public address, the probes are served on a port of their own that t
 listening on it, `RequireHost("*:8081")` on what `MapLeveeHealth` answers). `RequireHost` alone matches only the request's
 `Host` header, which a caller sets.
 
+**Held:** Levee's checks register themselves with their packages, each role's reach judged as an operation's connection
+is, the queue's producers as Oxbow reports them, each Unhealthy past 5 seconds; the answer names no check, role or row.
+Nothing refuses a hand-mapped `MapHealthChecks` or an app's check that reads a tenant's rows, except the app's context,
+which refuses every query but its probe outside an operation. **You decide:** where the probes answer and who reaches
+them, and the app's own checks, for what Levee doesn't reach.
+
 ## A start check of the app's own
 
 A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
@@ -301,6 +346,11 @@ Either way it's taken by constructor. The start-check runner `AddLeveePostgres` 
 Levee's checks that gate the rest (the connection's verified TLS) and beside its others (the role's reach among them,
 so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
 that's built but never started (a test resolving the dispatcher).
+
+**Held:** a module's check its registration can't name, which would never run, fails the build
+([LEVEE197](rules.md#levee197-a-grant-or-start-check-its-registration-can-name)); a `StartProblem` without what's wrong
+or its fix throws as it's made, and every problem refuses the start in one refusal, before any hosted service runs.
+**You decide:** what the part can't work without, and the fix each problem names.
 
 ## What holds it
 

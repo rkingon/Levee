@@ -16,7 +16,7 @@ namespace Examples.Tests;
 /// What sign-in sends as the system: a code's email, a guest's work kept for the member it became, an organization's member
 /// provisioned at their first sign-in, and who signs into which web.
 /// </summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class SignInTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

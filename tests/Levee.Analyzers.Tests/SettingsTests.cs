@@ -341,7 +341,7 @@ public sealed class SettingsTests
     [Fact]
     public async Task A_tests_committed_file_is_held_too()
     {
-        var output = await Compile(new Probe.Settings("Test", AdditionalFiles: new Dictionary<string, string> { ["/tests/App.Tests/appsettings.json"] = """{ "Acme": { "Key": "acme-test-1" } }""" }),
+        var output = await Compile(new Probe.Settings("PipelineTest", AdditionalFiles: new Dictionary<string, string> { ["/tests/App.Tests/appsettings.json"] = """{ "Acme": { "Key": "acme-test-1" } }""" }),
             "namespace App.Tests;\npublic static class Fixture { }", "Market", await Acme());
 
         Assert.Single(output.Errors, e => e.Id == "LEVEE037");

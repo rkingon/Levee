@@ -868,7 +868,7 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transact
 ### Client unadoptable
 
 ```text wrap
-LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
 ```
 
 ### Cursor of another feed
@@ -910,7 +910,7 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 ### Isolation untargeted
 
 ```text wrap
-EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a string: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…"); a Guid's is compared as its text, which only the Designer's model installs.
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping declares: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…").
 ```
 
 ### Membership not installed
@@ -1359,6 +1359,12 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 
 ```text wrap
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
+```
+
+### Undeclared
+
+```text wrap
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
 ```
 
 ### Undeclared

@@ -611,6 +611,18 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child scope compared
+
+```text wrap
+…, where …'s … are kept, is keyed to … by an equality of the app's own on the scope (…), which can take two spellings as one where the policies see two: a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. The equality is the operator class of the index the key rests on (…), which a column's collation changed since leaves as it is. Fix: in a migration, drop the key … (…) and every other key resting on that index, drop the index, make it again over the same columns with their own operator classes, then add each key back as it was.
+```
+
+### Child scope loose
+
+```text wrap
+…, where …'s … are kept, is keyed to … over a scope column its key compares as one value where the policies see two (…): a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column of both tables text or varchar under a deterministic collation (alter table "…" alter column "<YourScopeColumn>" type text collate "default", and …'s alike), or a uuid or an integer.
+```
+
 ### Child unkeyed
 
 ```text wrap
@@ -621,6 +633,24 @@ The quota … is declared differently by the operations that share it (…), so 
 
 ```text wrap
 … is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
+```
+
+### Credential leads differ
+
+```text wrap
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
+```
+
+### Credential leads not installed
+
+```text wrap
+…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Credential leads unlisted
+
+```text wrap
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with (o.CredentialLeads(<YourApp>Credentials.Leads)), public static CredentialLeads Leads { get; } = …, and as the schema's owner write the same after migrating: the Tool, from that declaration, or, where the app's migrations write the leads, a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
 ```
 
 ### Declared isolation missing
@@ -645,6 +675,24 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### Key column not a key
+
+```text wrap
+Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made it before, so a new database replaying that one doesn't refuse the column before this moves it.
+```
+
+### Keys inexact
+
+```text wrap
+Levee's isolation on what the app's role reaches doesn't compare its key exactly: …. One installed before 0.15.0 casts the key to its column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that migration, which takes its place: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>") (or EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).
+```
+
+### Keys not installed
+
+```text wrap
+…'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### No connection
@@ -800,7 +848,7 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients it needs … at least: one its sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld
@@ -999,6 +1047,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Overlapping
+
+```text wrap
+The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
+```
+
 ### Provisions unsupplied
 
 ```text wrap
@@ -1017,6 +1071,12 @@ AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and t
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
+### Undeclared at start
+
+```text wrap
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+```
+
 ### Undescribed word
 
 ```text wrap
@@ -1033,6 +1093,12 @@ The resource … is marked for '…', which no operation declares, so a client c
 
 ```text wrap
 AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+```
+
+### Unshaped
+
+```text wrap
+The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_', a letter first and '_' last, so it's written into a URL, a header and a secret scanner's pattern as it is. Fix: new("<your-lead>_"), as acme_ is.
 ```
 
 ### Untaken

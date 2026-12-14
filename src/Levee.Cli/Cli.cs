@@ -36,7 +36,7 @@ internal static class Cli
     private static Func<Args, Call, Task<int>> Coded(Func<Args, string, TextWriter, CancellationToken, Task<int>> run) =>
         (a, call) => run(a, call.Directory, call.Output, call.Cancelled);
 
-    private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
+    private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, directory, output) => Db.Run(a, directory, output));
 
     public static IReadOnlyList<Command> Commands { get; } =
     [
@@ -64,7 +64,7 @@ internal static class Cli
             (a, call) => GenerateForm.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --parent-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
-            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList<NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList<NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads|idempotently|bykey|once [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
@@ -134,9 +134,10 @@ internal static class Cli
             "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",
             Done((a, _, output) => Explain.Run(a, output))),
         new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).", DbRun),
+        new(["dotnet levee db leads [--schema S]"], "The app's credential leads, as the one new CredentialLeads { ... } its sources declare, each lead a literal: written by the owner after the DDL and on every change of them, since a Host whose leads aren't the database's doesn't start. Refused where the app declares none, several, or one it can't read whole.", DbRun),
         new(["dotnet levee db jobs-guard [--schema S]"], "What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.", DbRun),
         new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked, each grant as the role that made it: run before the grants, every deploy, by a role that makes roles, the owner or a managed database's master; a master that isn't the owner of public is granted it to set role to (grant <owner> to <master> with inherit false, set true), and what PUBLIC still holds after is refused, naming who granted it.", DbRun),
-        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition [--read-only] | --parent] [--schema S]"], "A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.", DbRun),
+        new(["dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]"], "A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.", DbRun),
         new(["dotnet levee db parents <table> <partition-column> <parent-column> [--schema S]"], "Names the table where each partition's parent is (a project's organization), after its own --parent or share policy: Levee keeps a mapping in step with it, and moving a partition is an update of its row.", DbRun),
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db platform <table> [--schema S]"], "A table only platform operations read and write.", DbRun),
@@ -396,8 +397,13 @@ internal static partial class Files
         };
     }
 
+    /// <summary>A project's root namespace: its file name's, for one this run is about to write.</summary>
     public static string RootNamespace(string csproj)
     {
+        if (!File.Exists(csproj))
+        {
+            return Path.GetFileNameWithoutExtension(csproj);
+        }
         var text = File.ReadAllText(csproj);
         var start = text.IndexOf("<RootNamespace>", StringComparison.Ordinal);
         return start < 0

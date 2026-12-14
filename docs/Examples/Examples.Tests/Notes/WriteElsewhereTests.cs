@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Notes;
 
 // begin-snippet: test-operation
-// A write the app never makes, declared by this Test project alone so the database's refusal of it is proved through the
+// A write the app never makes, declared by this test project alone so the database's refusal of it is proved through the
 // pipeline.
 [Operation("test.notes.write_elsewhere", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
 public sealed record WriteNoteElsewhere(string Tenant, string Elsewhere) : IOperation<int>, IScopedOperation
@@ -23,7 +23,6 @@ internal sealed class WriteNoteElsewhereHandler(AppDbContext db) : IOperationHan
             $"insert into notes (\"Id\", \"Tenant\", \"Text\", \"CreatedAt\") values ({Guid.CreateVersion7()}, {operation.Elsewhere}, 'x', now())", ct);
 }
 
-[Collection(PipelineFixture.Name)]
 public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 {
     [Fact]

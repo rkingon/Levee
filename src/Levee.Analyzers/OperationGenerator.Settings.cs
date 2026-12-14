@@ -42,20 +42,19 @@ public sealed partial class OperationGenerator
                 type.ToDisplayString(), problem));
             var shape = $"[Settings(\"{(SectionPath.IsMatch(section) ? section : "<YourSection>")}\")] internal sealed record {type.Name}(<YourSettings>)";
 
-            if (role is not (Role.Application or Role.Adapter or Role.Infrastructure or Role.Composition or Role.Host or Role.Tool or Role.Test
-                or Role.TestSupport))
+            if (!(role is Role.Application or Role.Adapter or Role.Infrastructure or Role.Composition or Role.Host or Role.Tool || Roles.IsTest(role)))
             {
                 Report($"it's in a {role} project, which no composition binds settings from. Fix: declare it in Application if a handler takes it, in the Adapter "
                     + "project whose adapter does, or in Composition if what the app composes there does");
                 continue;
             }
-            if (composed && role is Role.Host or Role.Tool or Role.Test)
+            if (composed && (role is Role.Host or Role.Tool || Roles.ComposesTests(role)))
             {
                 Report($"this {role} is composed by the Composition project, whose registration doesn't reach a record of the {role}'s. Fix: declare it in the "
                     + "Composition project, or in the Application or Adapter project whose code takes it");
                 continue;
             }
-            if (!composed && !application && role is Role.Host or Role.Tool or Role.Test)
+            if (!composed && !application && (role is Role.Host or Role.Tool || Roles.ComposesTests(role)))
             {
                 Report($"this {role} composes no application, so no AddLeveeOperations is written to bind it. Fix: declare it in the app's Composition, Application or "
                     + $"Adapter project and compose with AddLeveeOperations(configuration); a {role} that composes nothing of the app's reads its own configuration");

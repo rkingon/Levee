@@ -123,7 +123,8 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false)
+        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
+        bool LeadsConditional = false)
     {
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
@@ -145,6 +146,16 @@ internal static partial class DevDatabase
         var manifest = new[] { Path.Combine(root, ".config", "dotnet-tools.json"), Path.Combine(root, "dotnet-tools.json") }.FirstOrDefault(File.Exists) ?? "";
         var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
         var sources = projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f)))).ToList();
+        var composing = Files.ProjectsOf(root, "Composition").Concat(Files.ProjectsOf(root, "Host")).ToHashSet(StringComparer.Ordinal);
+        // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
+        // it names may be declared in a project it references.
+        var leads = composing.Any(p => Referenced([p]).Any(r => CompilesOtherwise(r, root))) ? (Leads: (Levee.CredentialLeads?)null, Conditional: false)
+            : ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
+            {
+                var reached = Referenced([p]);
+                return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
+                    [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
+            }));
         return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tools,
@@ -160,7 +171,72 @@ internal static partial class DevDatabase
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
             Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
-            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal));
+            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
+            // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
+            OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
+                || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
+                    && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
+            Leads: leads.Leads,
+            LeadsConditional: leads.Conditional);
+    }
+
+    private static readonly string[] BuildFiles = ["Directory.Build.props", "Directory.Build.targets"];
+
+    /// <summary>
+    /// Whether <paramref name="project"/> compiles anything but the sources under it (a <c>Compile</c> item removed, linked or
+    /// added, or the defaults turned off), in its file or a <c>Directory.Build</c> file above it up to <paramref name="root"/>: dev
+    /// reads its directory, so it reads no leads through such a project rather than the wrong ones.
+    /// </summary>
+    private static bool CompilesOtherwise(string project, string root)
+    {
+        var top = Path.GetFullPath(root);
+        IEnumerable<string> Files()
+        {
+            yield return project;
+            for (var dir = Path.GetDirectoryName(project); dir is not null && dir.StartsWith(top, StringComparison.Ordinal); dir = Path.GetDirectoryName(dir))
+            {
+                foreach (var build in BuildFiles.Select(f => Path.Combine(dir, f)).Where(File.Exists))
+                {
+                    yield return build;
+                }
+            }
+        }
+        return File.Exists(project) && Files().Select(File.ReadAllText)
+            .Any(text => text.Contains("<Compile ", StringComparison.Ordinal) || text.Contains("EnableDefaultCompileItems", StringComparison.Ordinal));
+    }
+
+    /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
+    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources).Leads;
+
+    /// <summary>
+    /// The projects <paramref name="project"/> compiles against: a reference that's built only (<c>ReferenceOutputAssembly</c>
+    /// false) is none, and one under a condition, which may be off, is left out rather than guessed.
+    /// </summary>
+    private static IEnumerable<string> Compiled(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Descendants()
+            .Where(e => e.Name.LocalName == "ProjectReference" && e.AncestorsAndSelf().All(a => a.Attribute("Condition") is null)
+                && !string.Equals((string?)e.Attribute("ReferenceOutputAssembly") ?? e.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly")?.Value,
+                    "false", StringComparison.OrdinalIgnoreCase))
+            .Select(e => (string?)e.Attribute("Include"))
+            .OfType<string>()
+            .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar))));
+
+    /// <summary><paramref name="projects"/> and every project they reference, directly or through another, by full path.</summary>
+    private static HashSet<string> Referenced(IEnumerable<string> projects)
+    {
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var next = new Queue<string>(projects);
+        while (next.TryDequeue(out var project))
+        {
+            if (reached.Add(project) && File.Exists(project))
+            {
+                foreach (var reference in Compiled(project))
+                {
+                    next.Enqueue(reference);
+                }
+            }
+        }
+        return reached;
     }
 
     private static bool InstallsJobs(string code) =>
@@ -1119,6 +1195,19 @@ internal static partial class DevDatabase
             throw new CliException(migrated.JobsVersion > 0
                 ? "The app's migrations install Oxbow's tables but don't hold its queue to who enqueues. Fix: after OxbowSchema.GetMigrations, in the same migration, what dotnet levee db jobs-guard prints."
                 : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
+        }
+        // The leads the app declares, where neither its migrations nor its Tool write them (the scaffold's, until it has either).
+        if (!app.OwnerWritesLeads && app.Leads is { } leads)
+        {
+            try
+            {
+                await owner.ExecuteAsync(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, Schema), ct);
+            }
+            catch (ArgumentException refused)
+            {
+                throw new CliException(refused.Message);
+            }
+            did.Add("its credential leads written");
         }
         if (app.ToolGrants)
         {

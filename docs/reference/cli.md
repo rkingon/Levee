@@ -80,7 +80,7 @@ dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-b
                                 [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
+The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 
@@ -179,6 +179,14 @@ dotnet levee db schema [--jobs] [--schema S]
 
 The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).
 
+## db leads
+
+```sh
+dotnet levee db leads [--schema S]
+```
+
+The app's credential leads, as the one new CredentialLeads { ... } its sources declare, each lead a literal: written by the owner after the DDL and on every change of them, since a Host whose leads aren't the database's doesn't start. Refused where the app declares none, several, or one it can't read whole.
+
 ## db jobs-guard
 
 ```sh
@@ -198,7 +206,7 @@ The app's login roles, made or held to what Levee's grants accept, and PUBLIC's 
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--type TYPE] [--partition [--read-only] | --parent] [--schema S]
+dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]
 ```
 
 A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.

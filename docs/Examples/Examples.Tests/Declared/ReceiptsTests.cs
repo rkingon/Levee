@@ -7,7 +7,6 @@ using Npgsql;
 namespace Examples.Tests.Declared;
 
 /// <summary>A receipt printed once under its send id, as its job sends it: a second run finds the marker landed and prints nothing.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class ReceiptsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

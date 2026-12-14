@@ -97,7 +97,7 @@ public sealed partial class IdentityHostTests
         var within = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { "integration" } }, issuer.Key);
         Assert.Equal((HttpStatusCode.Forbidden, LeveeErrors.AccessBeyondIssuer), (beyond.Status, Code(beyond.Body)));
         Assert.Equal(HttpStatusCode.OK, within.Status);
-        Assert.StartsWith("lvk_", within.Body.GetProperty("key").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("samplek_", within.Body.GetProperty("key").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed partial class IdentityHostTests
         // Anyone may ping; a credential presented that doesn't hold is still no one's, 401, whichever way it doesn't.
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.ping", new { }, null)).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.ping", new { }, good.Key)).Status);
-        foreach (var refused in new[] { expired.Key, revoked.Key, good.Key[..^3] + "abc", $"lvk_{new string('a', 16)}_{good.Key.Split('_', 3)[2]}" })
+        foreach (var refused in new[] { expired.Key, revoked.Key, good.Key[..^3] + "abc", $"samplek_{new string('a', 16)}_{good.Key.Split('_', 3)[2]}" })
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.ping", new { }, refused)).Status);
         }
@@ -135,7 +135,7 @@ public sealed partial class IdentityHostTests
         {
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteScalarAsync(Ct))).SqlState);
         }
-        await using (var resolve = new NpgsqlCommand($"select count(*) from levee_api_key_resolve('{good.Prefix}')", appRole))
+        await using (var resolve = new NpgsqlCommand($"select count(*) from levee_api_key_resolve('samplek_', '{good.Prefix}')", appRole))
         {
             Assert.Equal(0L, await resolve.ExecuteScalarAsync(Ct));
         }
@@ -163,7 +163,7 @@ public sealed partial class IdentityHostTests
             ["Sample:BannedWords"] = "none",
         });
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();

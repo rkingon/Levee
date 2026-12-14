@@ -26,7 +26,7 @@ namespace Levee.Identity;
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
     Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`",
-    Doc = "docs/sign-in.md")]
+    Doc = "docs/sign-in.md#You write")]
 public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>
@@ -58,6 +58,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
         StartChecks.Add(services, IdentityPoolAtStart.Instance);
+        if (options.ThirdParty is { Registers: true })
+        {
+            CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), "registers clients at connect/register (DynamicRegistration())"));
+        }
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 
@@ -246,6 +250,18 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AccessDeniedPath = SignInPages.AccessDenied;
                 // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
                 // renewal would otherwise carry the cookie past it.
+                // A sign-in ended (as below) is never renewed either: the renewal is scheduled before the principal is validated,
+                // and would write the ended cookie back over the one that replaced it.
+                var sliding = o.Events.OnCheckSlidingExpiration;
+                o.Events.OnCheckSlidingExpiration = async context =>
+                {
+                    await sliding(context);
+                    if (context.ShouldRenew && context.Properties.Items.TryGetValue(Accounts.SignInId, out var renewed) && renewed is { Length: > 0 }
+                        && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(renewed, context.HttpContext.RequestAborted))
+                    {
+                        context.ShouldRenew = false;
+                    }
+                };
                 var stamp = o.Events.OnValidatePrincipal;
                 o.Events.OnValidatePrincipal = async context =>
                 {
@@ -255,14 +271,15 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                         await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
-                    // A sign-in ended for every client (its web revoked it, or it signed out elsewhere) signs no one in here
-                    // either; who it was is kept for this request alone, so the sign-out it's ending in still names it.
+                    // A sign-in ended for every client (its web revoked it, it signed out elsewhere, another guest replaced it
+                    // here) signs no one in here either; who it was is kept for this request alone, so the sign-out it's ending
+                    // in still names it. Its cookie is left, not deleted: this request may have been sent before the cookie that
+                    // replaced it was written, and answered after.
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
                         EndedCookie.Keep(context.HttpContext, context.Principal, session);
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
                     await stamp(context);
@@ -272,7 +289,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
             // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
-            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeyText.Scheme
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, http.RequestServices.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _) ? ApiKeyText.Scheme
             : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
     }
@@ -418,10 +435,10 @@ internal static class IdentityChecks
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 
     public static readonly StartupCheck CeilingUnderLeast = new("Postgres connections",
-        "The {0} login's data source pools {1} connections for sign-in, and with third-party clients it needs {3} at least: one its "
-        + "sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one "
-        + "the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. "
-        + "Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept beside an "
-        + "operation's and {3} for sign-in, and one more for each consent that runs at once beyond the first; a data source "
+        "The {0} login's data source pools {1} connections for sign-in, and with third-party clients or guests it needs {3} at least: "
+        + "one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its "
+        + "turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other "
+        + "until the pool's timeout. Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept "
+        + "beside an operation's and {3} for sign-in, and one more for each consent that runs at once beyond the first; a data source "
         + "registered in the default's place leaves its Maximum Pool Size at {3} or more.");
 }

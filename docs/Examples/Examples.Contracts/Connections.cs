@@ -22,6 +22,15 @@ public sealed record CheckAcmeConnection(Guid Connection, string Tenant) : IOper
 }
 // end-snippet
 
+// The secret Acme signs the account's webhooks with, issued apart from its key: taken in once, sealed in the slot a rotation writes.
+// Sent again, it rotates again and ends the old key's overlap early, so it's never a job, and a client retries it with a key.
+[Operation("acme.webhook_key", "member", Summary = "Takes the secret Acme signs the tenant's account's webhooks with.",
+    Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["acme.unknown_connection"])]
+public sealed record RotateAcmeWebhookKey(Guid Connection, string Tenant, [property: Secret] string Secret) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("acme.rate", "member", Summary = "The shipping rate to an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
 public sealed record FindAccountRate(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
 {

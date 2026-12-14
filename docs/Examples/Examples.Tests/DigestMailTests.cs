@@ -12,7 +12,7 @@ namespace Examples.Tests;
 /// over the fixture's fake of the vendor's wire, the same key however often the step runs. The mail port called outside an
 /// operation, as a step would call it directly, is thrown before anything is sent.
 /// </summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class DigestMailTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
