@@ -107,7 +107,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync();
         var (jar, person) = await MovedOnAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         // Another tab's funnel, sent with the old session alone: nothing made, a credential reserved for the guest.
         using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post, htmx: true, guestKey: key);
@@ -136,7 +136,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync();
         var (jar, person) = await MovedOnAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key));
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
         jar.Apply(made);
@@ -154,7 +154,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync();
         var (jar, person) = await MovedOnAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key));
         var stale = jar.Header;
 
@@ -179,7 +179,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync();
         var (jar, _) = await MovedOnAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var lost = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
         using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
@@ -199,7 +199,7 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
         jar.Apply(reserving);
@@ -298,7 +298,7 @@ public sealed partial class SignInTests
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
         var signedOut = jar.Header;
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key));
         // A tab's sign-out sent with the old session alone moves its epoch on: the reservation was made against the one before.
         using var _ = await SendAsync("/leave", signedOut, method: HttpMethod.Post);
@@ -405,18 +405,20 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_form_sent_again_after_its_guests_answer_was_lost_gets_that_guests_credential_and_a_new_form_makes_another()
+    public async Task A_form_sent_again_after_its_guests_answer_was_lost_gets_that_guests_credential_and_a_page_rendered_after_it_was_lost_makes_another()
     {
         _provider = Guests;
         await WebAsync(services: s => s.AddAntiforgery());
         var browser = $"{_web!.Services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name}=the-browsers";
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var made = await SendAsync("/start", browser, method: HttpMethod.Post, guestKey: key);
         using var again = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: key);
         using var andAgain = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: key);
         using var presented = await SendAsync("/start", $"{browser}; {Kept(andAgain)}", method: HttpMethod.Post, guestKey: key);
         using var presentedSince = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: key);
+        // A page rendered after the browser presented its guest, sent with none: the browser lost it.
+        _time.Advance(TimeSpan.FromSeconds(1));
         using var another = await SendAsync("/start", browser, method: HttpMethod.Post);
         using var keyless = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: "");
         using var notAKey = await SendAsync("/start", browser, method: HttpMethod.Post, htmx: true, guestKey: "same-for-everyone");
@@ -427,7 +429,7 @@ public sealed partial class SignInTests
         Assert.Equal(Credential(made), Credential(again));
         Assert.Equal(Credential(made), Credential(andAgain));
         Assert.Equal("Guest:guest-access", await presented.Content.ReadAsStringAsync(Ct));
-        // Once the browser presented it, the key gives it to no one.
+        // Once the browser presented it, a form rendered before gives it to no one.
         Assert.Equal(HttpStatusCode.ServiceUnavailable, presentedSince.StatusCode);
         Assert.False(presentedSince.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.OK, another.StatusCode);
@@ -440,28 +442,30 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_form_key_gives_its_guest_back_to_the_browser_that_sent_it_alone()
+    public async Task A_browsers_guest_is_given_back_to_that_browser_alone()
     {
         _provider = Guests;
         await WebAsync(services: s => s.AddAntiforgery());
         var antiforgery = _web!.Services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name!;
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var made = await SendAsync("/start", $"{antiforgery}=browser-a", method: HttpMethod.Post, guestKey: key);
         using var elsewhere = await SendAsync("/start", $"{antiforgery}=browser-b", method: HttpMethod.Post, htmx: true, guestKey: key);
         using var unbound = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key, browser: null);
         using var back = await SendAsync("/start", $"{antiforgery}=browser-a", method: HttpMethod.Post, htmx: true, guestKey: key);
         // A browser with no antiforgery cookie can't be told from another: no guest is made under a key it couldn't give back.
-        using var bare = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: Guid.CreateVersion7().ToString(), browser: null);
+        using var bare = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: Guid.CreateVersion7(_time.GetUtcNow()).ToString(), browser: null);
 
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, elsewhere.StatusCode);
+        // Another browser, whatever key its form carries, is a visitor of its own: never given this one's guest.
+        Assert.Equal(HttpStatusCode.OK, elsewhere.StatusCode);
+        Assert.NotEqual(Credential(made), Credential(elsewhere));
         Assert.Equal(HttpStatusCode.BadRequest, unbound.StatusCode);
-        Assert.All(new[] { elsewhere, unbound }, r => Assert.Null(SessionCookie(r)));
+        Assert.Null(SessionCookie(unbound));
         Assert.Equal(Credential(made), Credential(back));
         Assert.Equal((HttpStatusCode.BadRequest, LeveeErrors.GuestKeyMissing), (bare.StatusCode, Code(await bare.Content.ReadAsStringAsync(Ct))));
         Assert.Null(SessionCookie(bare));
-        Assert.Equal(1, GuestsAsked);
+        Assert.Equal(2, GuestsAsked);
     }
 
     [Fact]
@@ -478,7 +482,7 @@ public sealed partial class SignInTests
             return await Guests(form);
         };
         await WebAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         var first = SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key);
         await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
@@ -499,7 +503,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync(services: s => s.AddAntiforgery());
         var browser = $"{_web!.Services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name}=the-browsers";
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         var writes = 0;
         // The guest's credential kept, its answer lost, and the store unable to say so when asked again.
         _sessions!.AfterWrite = () =>
@@ -528,7 +532,7 @@ public sealed partial class SignInTests
         _provider = Guests;
         await WebAsync();
         var (jar, _) = await MovedOnAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key));
         // A sign-in's callback from the same session, begun after the reservation, its answer late.
         var newer = await SignInFromAsync(jar.Header, await EpochAsync(jar.Header));
@@ -653,7 +657,7 @@ public sealed partial class SignInTests
             return await Guests(form);
         };
         await WebAsync();
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         // The form's first try, with no credential, slow at the provider.
         var slow = SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true, guestKey: key);
         await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
@@ -766,7 +770,7 @@ public sealed partial class SignInTests
         using var first = await SendAsync("/start", signedOut, method: HttpMethod.Post);
         using var second = await SendAsync("/start", signedOut, method: HttpMethod.Post);
         var (withFirst, withSecond) = ($"{signedOut}; {Kept(first)}", $"{signedOut}; {Kept(second)}");
-        var key = Guid.CreateVersion7().ToString();
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         var slow = SendAsync("/start", withFirst, method: HttpMethod.Post, htmx: true, guestKey: key);
         await UntilAsync(() => Task.FromResult(GuestsAsked == 1));

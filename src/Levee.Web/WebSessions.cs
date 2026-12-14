@@ -129,6 +129,9 @@ internal sealed record SessionState
     /// </summary>
     public bool Seen { get; init; }
 
+    /// <summary>When the browser first presented it: a form rendered after that, sent with none, is a browser that lost it.</summary>
+    public DateTimeOffset? SeenAt { get; init; }
+
     /// <summary>
     /// A credential reserved for the guest a browser holding a non-live one starts: no one's until a guest start presenting it
     /// writes its guest here, so the guest's first write is under a credential the browser held before it.
@@ -430,7 +433,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             // what took it over. Never read as the browser's on a mark the store didn't keep, nor once one did take over.
             try
             {
-                await UpdateAsync(http, session.Selected!, s => s.Seen ? null : s with { Seen = true });
+                var presentedAt = time.GetUtcNow();
+                await UpdateAsync(http, session.Selected!, s => s.Seen ? null : s with { Seen = true, SeenAt = presentedAt });
             }
             catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
             {
@@ -1051,7 +1055,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// A browser's guest claim: the credential its guest begins under, the browser it's for (a digest of its antiforgery
     /// cookie), and since when it's claimed (none: released).
     /// </summary>
-    private sealed record KeyedGuest(string Credential, string Browser, DateTimeOffset? Claimed);
+    private sealed record KeyedGuest(string Credential, string Browser, DateTimeOffset? Claimed, string? From = null);
 
     /// <summary>
     /// What this browser's guest start, from what it presents now (none, or the reservation it holds), names: claimed now (make
@@ -1067,12 +1071,29 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     {
         var ct = http.RequestAborted;
         var browser = BrowserOf(http);
-        var stored = KeyOf("browser\n" + browser + "\n" + reservation);
+        var stored = KeyOf("browser\n" + browser + "\n");
         for (var tries = 0; tries < 4; tries++)
         {
             var now = time.GetUtcNow();
             var record = await store.ReadAsync(stored, ct);
             var kept = record is null ? null : OpenKey(record);
+            // Claimed from what the browser presented then: one claimed from another (none, then a reservation since) is made
+            // unwritable before this one's claimed, so a try still on its way under it makes nothing; one that wrote its guest
+            // after all is the browser's, given back.
+            if (kept is not null && kept.From != reservation)
+            {
+                if (await store.ReadAsync(new Credential(kept.Credential, "", default).Key, ct) is null
+                    && !await UnwritableAsync(new Credential(kept.Credential, "", default), now, ct))
+                {
+                    continue;
+                }
+                if (await store.ReadAsync(new Credential(kept.Credential, "", default).Key, ct) is { } other
+                    && Open(other) is { Ticket: not null, Seen: false, MovedTo: null } && kept.Credential != reservation)
+                {
+                    return (false, kept.Credential, true);
+                }
+                kept = null;
+            }
             if (kept is not null)
             {
                 if (kept.Browser != browser)
@@ -1084,11 +1105,13 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 {
                     return (false, kept.Credential, true);
                 }
-                if (kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
+                // Still being made by another try: nothing in it yet.
+                if (named is not { Ticket: not null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
                 {
                     return (false, null, false);
                 }
-                if (named is not null && !(rendered > named.BegunAt))
+                // Sent before the browser had it (its form rendered before its first presentation): told to try again, never a second.
+                if (named is { Ticket: not null } && !(rendered > (named.SeenAt ?? DateTimeOffset.MaxValue)))
                 {
                     return (false, null, false);
                 }
@@ -1097,12 +1120,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             var credential = reservation ?? (kept is not null && await store.ReadAsync(new Credential(kept.Credential, "", default).Key, ct) is not null
                 ? proposed
                 : kept?.Credential ?? proposed);
-            if (reservation is not null && kept is not null && kept.Credential != credential && !await UnwritableAsync(new Credential(kept.Credential, "", default), now, ct))
-            {
-                // The try the key named before wrote its guest after all: that one's the key's.
-                continue;
-            }
-            var claim = new WebSessionRecord(NewId(), _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(credential, browser, now), Json)),
+            var claim = new WebSessionRecord(NewId(), _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(credential, browser, now, reservation), Json)),
                 now + Options.ExpireTimeSpan);
             if (await store.WriteAsync(stored, record?.Version, claim, ct))
             {
@@ -1130,7 +1148,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// <summary>A claim whose try made nothing, free at once for the form sent again.</summary>
     public async Task ReleaseKeyAsync(HttpContext http, string? reservation, string credential)
     {
-        var stored = KeyOf("browser\n" + BrowserOf(http) + "\n" + reservation);
+        var stored = KeyOf("browser\n" + BrowserOf(http) + "\n");
         try
         {
             if (await store.ReadAsync(stored, CancellationToken.None) is { } record && OpenKey(record) is { } kept && kept.Credential == credential)

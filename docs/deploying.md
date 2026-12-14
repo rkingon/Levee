@@ -170,7 +170,12 @@ row handed to a step, an inbound root, an OAuth grant), and its proof refuses th
 from the moment the Tool commits. In order:
 
 1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
-   (the orchestrator scaled to zero, or the old deployment deleted).
+   (the orchestrator scaled to zero, or the old deployment deleted). A guest's merge 0.14 decided and didn't finish is
+   finished there first: sign-in's migration refuses the upgrade while one is left, naming each guest, since 0.15 moves a
+   guest's work only at the end of a sign-in of its own and finishes nothing 0.14 decided (`select subject, member,
+   decided_at from identity.levee_guests where member is not null and promoted_at is null and deleted_at is null` returns
+   none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at Error as too old to send is an
+   operator's to settle under 0.14.
 2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
    leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
    processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,

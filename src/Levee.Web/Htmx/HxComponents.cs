@@ -263,13 +263,18 @@ public sealed class GuestKey : ComponentBase
     // Once per form: rendered again, it keeps the key it took.
     private string? _key;
 
+    [Inject]
+    private IServiceProvider Services { get; set; } = default!;
+
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.OpenElement(0, "input");
         builder.AddAttribute(1, "type", "hidden");
         builder.AddAttribute(2, "name", Field);
-        builder.AddAttribute(3, "value", _key ??= Guid.CreateVersion7().ToString());
+        // Stamped with when it was rendered, on the web's clock: a guest start reads a page rendered after the browser's guest was
+        // presented as a browser that lost it.
+        builder.AddAttribute(3, "value", _key ??= Guid.CreateVersion7((Services.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow()).ToString());
         builder.CloseElement();
     }
 }

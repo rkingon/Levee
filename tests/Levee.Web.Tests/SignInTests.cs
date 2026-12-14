@@ -244,7 +244,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         }
         if (path.StartsWith("/start", StringComparison.Ordinal))
         {
-            if ((guestKey ?? Guid.CreateVersion7().ToString()) is { Length: > 0 } key)
+            if ((guestKey ?? Guid.CreateVersion7(_time.GetUtcNow()).ToString()) is { Length: > 0 } key)
             {
                 request.Headers.Add("Idempotency-Key", key);
             }

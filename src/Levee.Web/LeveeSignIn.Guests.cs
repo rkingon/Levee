@@ -67,8 +67,10 @@ public static partial class LeveeSignIn
                 + "browser. Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint "
                 + "with DisableAntiforgery().");
         }
-        // Held to its form's own proof here too: a guest given back to a browser by its antiforgery cookie is given only to its form.
-        if (http.RequestServices.GetService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>() is { } antiforgery && !await antiforgery.IsRequestValidAsync(http))
+        // Held to its form's own proof: a guest given back to a browser by its antiforgery cookie is given only to a form of its own,
+        // never to an endpoint exempt from the check, nor one the check refused.
+        if (http.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Antiforgery.IAntiforgeryMetadata>() is { RequiresValidation: false }
+            || http.Features.Get<Microsoft.AspNetCore.Antiforgery.IAntiforgeryValidationFeature>() is { IsValid: false })
         {
             LogGuestKeyMissing(log);
             return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no antiforgery token its browser's cookie holds. "
