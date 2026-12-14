@@ -366,7 +366,7 @@ public sealed partial class IdentityHostTests
         }
 
         var unstarted = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
-        Assert.Contains(PostgresChecks.HandedOverClientsNotInstalled.Format("public"), unstarted.Message, StringComparison.Ordinal);
+        Assert.Contains(PostgresChecks.ModuleUngranted.Format("api_access", $"public.{function}"), unstarted.Message, StringComparison.Ordinal);
 
         await OwnerAsync(db, $"grant execute on function {function} to app");
         await using var started = await HostAsync(db);

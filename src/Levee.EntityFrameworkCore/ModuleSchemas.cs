@@ -84,14 +84,19 @@ public sealed class LeveeComposesModuleAttribute(Type module) : Attribute
 
 /// <summary>
 /// Each composed module's schema at the Host's start: recorded here at its package's version or later, and every function its
-/// runtime role executes granted. Levee's own, for every module with a schema.
+/// runtime role executes granted. Levee's own, for every module with a schema; and the app's credential leads, which are kept
+/// in the database API access installs, refused where the app doesn't compose it.
 /// </summary>
-internal sealed class ModulesAtStart(ComposedModules? composed = null) : IModuleCheck
+internal sealed class ModulesAtStart(ComposedModules? composed = null, LeveeOptions? options = null) : IModuleCheck
 {
     public async Task<IReadOnlyList<string>> AtStartAsync(DbContext db, CancellationToken ct)
     {
         var schema = db.LeveeSchemaName();
         List<string> problems = [];
+        if (options?.Leads.Rows.Any() == true && composed?.All.Any(m => m.Name == ApiAccessSchema.Name) != true)
+        {
+            problems.Add(PostgresChecks.LeadsUncomposed.Format(options.Leads.Declared()));
+        }
         foreach (var module in (composed?.All ?? []).Where(m => m is ISchemaModule && m.SchemaVersion > 0))
         {
             // Asked apart from the call: a statement naming a function that isn't there fails whatever branch would call it.

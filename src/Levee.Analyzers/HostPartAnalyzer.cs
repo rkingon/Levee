@@ -110,11 +110,13 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
         foreach (var host in modules.OrderBy(p => p.Name, StringComparer.Ordinal))
         {
             var module = LeveeModules.HostOf(host)!;
-            if (!mapped.ContainsKey(host))
+            // A Host side serving no endpoint (an authentication scheme alone) is held to its activation, as one with nothing to
+            // activate is held to its mapping.
+            if (!mapped.ContainsKey(host) && Members(host).Any(Mapping))
             {
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostUnmapped, Location.None, c.Compilation.AssemblyName, host.Name, module, Fix(host)));
             }
-            var activations = Members(host).Where(Activation).Select(m => $"builder.Services.{m.Name}{TypeArguments(m)}({Arguments(m)})").Distinct(StringComparer.Ordinal).ToList();
+            var activations = Members(host).Where(Activation).Select(m => $"{Receiver(m)}.{m.Name}{TypeArguments(m)}({Arguments(m)})").Distinct(StringComparer.Ordinal).ToList();
             if (activations.Count > 0 && !activated.ContainsKey(host))
             {
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostInactive, Location.None, c.Compilation.AssemblyName, host.Name, module,
@@ -127,11 +129,22 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>A public <c>Add…</c> extension on the Host's services: how a module's Host side is activated.</summary>
+    /// <summary>
+    /// A public <c>Add…</c> extension on the Host's services, or on its authentication (a scheme a Host side brings): how a
+    /// module's Host side is activated.
+    /// </summary>
     private static bool Activation(IMethodSymbol method) =>
         method is { IsExtensionMethod: true, DeclaredAccessibility: Accessibility.Public, ContainingType.DeclaredAccessibility: Accessibility.Public }
         && method.Name.StartsWith("Add", StringComparison.Ordinal) && method.Parameters[0].Type is INamedTypeSymbol first
-        && first.ToDisplayString() == "Microsoft.Extensions.DependencyInjection.IServiceCollection";
+        && first.ToDisplayString() is Services or Authentication;
+
+    private const string Services = "Microsoft.Extensions.DependencyInjection.IServiceCollection";
+
+    private const string Authentication = "Microsoft.AspNetCore.Authentication.AuthenticationBuilder";
+
+    /// <summary>What an activation is called on, as the Host writes it where it registers its services.</summary>
+    private static string Receiver(IMethodSymbol method) =>
+        method.Parameters[0].Type.ToDisplayString() == Authentication ? "builder.Services.AddAuthentication()" : "builder.Services";
 
     private static IEnumerable<IMethodSymbol> Members(IAssemblySymbol assembly) =>
         OperationGenerator.AllTypes(assembly.GlobalNamespace).SelectMany(t => t.GetMembers().OfType<IMethodSymbol>()).OrderBy(m => m.Name, StringComparer.Ordinal);
@@ -144,7 +157,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
 
     /// <summary>A public <c>Map…</c> extension on the Host's endpoints or pipeline: <c>WebApplication</c> is both.</summary>
     internal static bool Mapping(IMethodSymbol method) =>
-        method is { IsExtensionMethod: true, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public, ContainingType.DeclaredAccessibility: Accessibility.Public }
+        method is { IsExtensionMethod: true, DeclaredAccessibility: Accessibility.Public, ContainingType.DeclaredAccessibility: Accessibility.Public }
         && method.Name.StartsWith("Map", StringComparison.Ordinal) && method.Parameters[0].Type is INamedTypeSymbol first
         && (Is(first, Endpoints) || Is(first, Pipeline) || first.AllInterfaces.Any(i => Is(i, Endpoints) || Is(i, Pipeline)));
 
@@ -157,7 +170,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
             .SelectMany(t => t.GetMembers().OfType<IMethodSymbol>())
             .Where(Mapping)
             .OrderBy(m => m.Name, StringComparer.Ordinal)
-            .Select(m => $"app.{m.Name}({string.Join(", ", m.Parameters.Skip(1).Where(p => !p.IsOptional).Select(p => $"<Your{char.ToUpperInvariant(p.Name[0])}{p.Name.Substring(1)}>"))})")
+            .Select(m => $"app.{m.Name}{TypeArguments(m)}({string.Join(", ", m.Parameters.Skip(1).Where(p => !p.IsOptional).Select(p => $"<Your{char.ToUpperInvariant(p.Name[0])}{p.Name.Substring(1)}>"))})")
             .Distinct(StringComparer.Ordinal)
             .ToList();
         return mappings.Count switch

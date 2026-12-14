@@ -115,7 +115,7 @@ public sealed partial class IdentityHostTests
 
         await OwnerAsync(db, "revoke execute on function levee_credential_leads() from app");
         var unread = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
-        Assert.Contains(PostgresChecks.CredentialLeadsNotInstalled.Format("public"), unread.Message, StringComparison.Ordinal);
+        Assert.Contains(PostgresChecks.ModuleUngranted.Format("api_access", "public.levee_credential_leads()"), unread.Message, StringComparison.Ordinal);
     }
 
     [Fact]

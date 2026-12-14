@@ -23,6 +23,7 @@
     <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Levee.ApiAccess" />
     <InternalsVisibleTo Include="Levee.Cli" />
     <!-- Levee's own modules install their schema and implement core's seams through what this package keeps internal. -->
     <InternalsVisibleTo Include="Levee.Invitations" />

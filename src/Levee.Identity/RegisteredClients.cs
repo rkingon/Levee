@@ -15,7 +15,8 @@ namespace Levee.Identity;
 
 /// <summary>
 /// A registered client's row, read and activated in a unit of Levee's own as the system subject that reads clients: the row is
-/// the client, and nothing the provider keeps of it outlives it.
+/// the client, and nothing the provider keeps of it outlives it. Where the app doesn't compose API access, which keeps the rows,
+/// there's no registered client: a copy is no one's, and its token isn't live.
 /// </summary>
 internal sealed class RegisteredClientUnit(Dispatcher dispatcher)
 {
@@ -23,15 +24,15 @@ internal sealed class RegisteredClientUnit(Dispatcher dispatcher)
 
     public Task<StoredClient?> ResolveAsync(string clientId, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a registered client",
-            (unit, token) => unit.GetRequiredService<IRegisteredClientStore>().ResolveAsync(clientId, token), ct);
+            (unit, token) => unit.GetService<IRegisteredClientStore>()?.ResolveAsync(clientId, token) ?? Task.FromResult<StoredClient?>(null), ct);
 
     public Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Reader, "a registered client's token",
-            (unit, token) => unit.GetRequiredService<IRegisteredClientStore>().ActivateAsync(clientId, token), ct);
+            (unit, token) => unit.GetService<IRegisteredClientStore>()?.ActivateAsync(clientId, token) ?? Task.FromResult<StoredClient?>(null), ct);
 
     public Task<bool> LiveAsync(Guid id, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a registered client's token",
-            (unit, token) => unit.GetRequiredService<IRegisteredClientStore>().LiveAsync(id, token), ct);
+            (unit, token) => unit.GetService<IRegisteredClientStore>()?.LiveAsync(id, token) ?? Task.FromResult(false), ct);
 
     /// <summary>The row a provider's application is the copy of, when it's one Levee made: its <see cref="RegisteredProperty"/>.</summary>
     public static Guid? CopyOf(IReadOnlyDictionary<string, JsonElement> properties) =>

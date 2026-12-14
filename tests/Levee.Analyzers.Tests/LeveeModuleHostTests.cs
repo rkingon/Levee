@@ -188,4 +188,84 @@ public sealed class LeveeModuleHostTests
         Assert.Contains("[assembly: global::Levee.LeveeComposedModule(\"tally\", 0)]", composing.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
         Assert.Contains(Messages(notComposing, "LEVEE198"), m => m.Contains("and Acme.Host, where it composes, doesn't compose tally", StringComparison.Ordinal));
     }
+
+    /// <summary>ASP.NET Core's authentication builder, by the names the rule reads it by.</summary>
+    private static readonly Lazy<Task<MetadataReference>> Authentication = new(async () => (await HostPartTests.Compile("", "Microsoft.AspNetCore.Authentication", """
+        namespace Microsoft.AspNetCore.Authentication
+        {
+            public class AuthenticationBuilder(Microsoft.Extensions.DependencyInjection.IServiceCollection services)
+            {
+                public Microsoft.Extensions.DependencyInjection.IServiceCollection Services { get; } = services;
+            }
+        }
+        namespace Microsoft.Extensions.DependencyInjection
+        {
+            public static class AuthenticationServiceCollectionExtensions
+            {
+                public static Microsoft.AspNetCore.Authentication.AuthenticationBuilder AddAuthentication(this IServiceCollection services) => new(services);
+            }
+        }
+        """)).Reference());
+
+    private static string Serving(string body) => $$"""
+        namespace Acme.Host;
+        internal static class Program
+        {
+            public static void Serve(Microsoft.Extensions.DependencyInjection.IServiceCollection services, WebApplication app) { {{body}} }
+        }
+        """;
+
+    [Fact]
+    public async Task A_Host_side_that_brings_a_scheme_and_no_endpoint_is_held_to_its_activation_on_the_Hosts_authentication()
+    {
+        var (module, _) = await Packages.Value;
+        var authentication = await Authentication.Value;
+        var scheme = await HostPartTests.Compile("", "Levee.Fixtures.Tally.Host", """
+            [assembly: LeveeModuleHost("tally")]
+            namespace Levee;
+            public static class TallyHost
+            {
+                public static Microsoft.AspNetCore.Authentication.AuthenticationBuilder AddLeveeTally(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder builder) => builder;
+            }
+            """, module, authentication);
+
+        var activated = await HostPartTests.Compile("Host", "Acme.Host", Serving("Microsoft.Extensions.DependencyInjection.AuthenticationServiceCollectionExtensions.AddAuthentication(services).AddLeveeTally();"),
+            module, scheme.Reference(), authentication, await Composition(composesTally: true));
+        var inactive = await HostPartTests.Compile("Host", "Acme.Host", Serving("Microsoft.Extensions.DependencyInjection.AuthenticationServiceCollectionExtensions.AddAuthentication(services);"),
+            module, scheme.Reference(), authentication, await Composition(composesTally: true));
+
+        Assert.Empty(activated.Errors);
+        Assert.Collection(Messages(inactive, "LEVEE196"), m =>
+        {
+            Assert.Contains("and doesn't activate it", m, StringComparison.Ordinal);
+            Assert.Contains("Fix: call its activation where the Host registers its services: builder.Services.AddAuthentication().AddLeveeTally()", m, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task A_Host_side_whose_mapping_is_generic_is_mapped_by_its_call_with_a_type_argument()
+    {
+        var (module, _) = await Packages.Value;
+        var generic = await HostPartTests.Compile("", "Levee.Fixtures.Tally.Host", """
+            [assembly: LeveeModuleHost("tally")]
+            namespace Levee;
+            public static class TallyHost
+            {
+                public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddLeveeTally(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services;
+                public static IEndpointRouteBuilder MapLeveeTally<TSource>(this IEndpointRouteBuilder endpoints, string pattern) where TSource : class => endpoints;
+            }
+            """, module);
+
+        var mapped = await HostPartTests.Compile("Host", "Acme.Host", Serving("services.AddLeveeTally();\napp.MapLeveeTally<string>(\"/tally\");"),
+            module, generic.Reference(), await Composition(composesTally: true));
+        var unmapped = await HostPartTests.Compile("Host", "Acme.Host", Serving("services.AddLeveeTally();"),
+            module, generic.Reference(), await Composition(composesTally: true));
+
+        Assert.Empty(mapped.Errors);
+        Assert.Collection(Messages(unmapped, "LEVEE196"), m =>
+        {
+            Assert.Contains("and calls none of its mappings", m, StringComparison.Ordinal);
+            Assert.Contains("Fix: call its mapping where the Host maps its surfaces, beside MapLeveeOperations: app.MapLeveeTally<<YourSource>>(<YourPattern>)", m, StringComparison.Ordinal);
+        });
+    }
 }

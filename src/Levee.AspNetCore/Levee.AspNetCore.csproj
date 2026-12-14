@@ -11,6 +11,7 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
     <InternalsVisibleTo Include="Levee.Tests" />
   </ItemGroup>
   <ItemGroup>

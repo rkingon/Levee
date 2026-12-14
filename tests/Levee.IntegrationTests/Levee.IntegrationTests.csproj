@@ -10,6 +10,7 @@
     <ProjectReference Include="../Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />

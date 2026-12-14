@@ -476,13 +476,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return role is not null || joining ? role : throw new NotAMemberException();
     }
 
-    private sealed class LeadRow
-    {
-        public string Kind { get; init; } = "";
-        public string Lead { get; init; } = "";
-        public bool Issued { get; init; }
-    }
-
     private sealed class PinRow
     {
         public string? Role { get; init; }
@@ -922,44 +915,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     && !await HoldsParentsAsync(ct))
                 {
                     problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
-                }
-                // Every Host reads and registers clients through these functions (IRegisteredClients, the identity provider's
-                // token endpoint), so one whose role can't run each doesn't start rather than fail its first client.
-                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                        $"select {string.Join(" and ", LeveeSchema.ClientFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
-                    .SingleAsync(ct))
-                {
-                    problems.Add(PostgresChecks.HandedOverClientsNotInstalled.Format(Schema));
-                }
-                // The database's credential leads are what a write registers a client under and the owner adopts none under: a Host
-                // whose own differ would issue or read by leads the database doesn't judge by.
-                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                        $"select {string.Join(" and ", LeveeSchema.CredentialLeadFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
-                    .SingleAsync(ct))
-                {
-                    problems.Add(PostgresChecks.CredentialLeadsNotInstalled.Format(Schema));
-                }
-                else
-                {
-                    var declared = options?.Leads ?? new CredentialLeads();
-                    var installed = CredentialLeads.Of((await db.Database.SqlQuery<LeadRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                            $"select kind as \"Kind\", lead as \"Lead\", issued as \"Issued\" from {Schema}.levee_credential_leads()")).ToListAsync(ct))
-                        .Select(r => (r.Kind, r.Lead, r.Issued)));
-                    // A client or key made under a lead the table doesn't list (0.14.0's, which its upgrade can't know the app keeps) isn't
-                    // held to the app's leads, and the owner's next write of them is refused, so it's named before the first one fails, with
-                    // the one write that keeps it: whatever the Host's leads, a write that drops it is refused.
-                    var unlisted = await db.Database.SqlQuery<LeadRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                        $"select kind as \"Kind\", lead as \"Lead\", false as \"Issued\" from {Schema}.levee_credential_leads_unlisted()")).ToListAsync(ct);
-                    if (unlisted.Count > 0)
-                    {
-                        problems.Add(PostgresChecks.CredentialLeadsUnlisted.Format(Schema,
-                            string.Join(", ", unlisted.Select(u => $"{(u.Kind == CredentialLeads.ApiKey ? "API keys" : "registered clients")} under '{u.Lead}'")),
-                            CredentialLeads.Keeping(declared, installed, unlisted.Select(u => (u.Kind, u.Lead))).Declared()));
-                    }
-                    else if (!declared.Same(installed))
-                    {
-                        problems.Add(PostgresChecks.CredentialLeadsDiffer.Format(declared.Declared(), Schema, installed.Declared()));
-                    }
                 }
                 if (catalog?.All.Where(o => o.Quota?.By == QuotaBy.Member).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } byMember
                     && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""

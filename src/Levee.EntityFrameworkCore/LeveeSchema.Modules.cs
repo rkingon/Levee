@@ -12,10 +12,11 @@ public static partial class LeveeSchema
     /// The Levee modules the app composes, installed after Levee's own schema, run by the owner after the app's migrations and
     /// before the roles' grants, every deploy: <c>LeveeSchema.Modules(LeveeComposition.Modules)</c> in the Tool. Each module's
     /// schema in the order they follow one another, recorded with its version and the functions its roles execute, which
-    /// <see cref="Grants(string, string)"/> and <see cref="DrainGrants"/> give back. Safe to run again. One batch under one lock: two
-    /// owners at once take turns, and a module that fails leaves every one as it was. Refused, before anything changes, where
-    /// Levee's own schema doesn't record modules yet, or where a module's installed schema is newer than its package here.
-    /// Empty where the app composes none: a module it doesn't compose installs nothing.
+    /// <see cref="Grants(string, string)"/> and <see cref="DrainGrants"/> give back. Safe to run again. One statement under the
+    /// owner's locks: two owners at once take turns, and a module that fails leaves every one as it was, however the statement is
+    /// run (a migration's script, <c>psql</c>, a command). Refused, before anything changes, where Levee's own schema doesn't record
+    /// modules yet, or where a module's installed schema is newer than its package here. Empty where the app composes none: a
+    /// module it doesn't compose installs nothing.
     /// </summary>
     public static string Modules(IEnumerable<LeveeModule> modules, string schema = "public")
     {
@@ -24,15 +25,30 @@ public static partial class LeveeSchema
         var installed = ComposedModules.Ordered([.. modules])
             .Select(m => (Module: m, Schema: (m as ISchemaModule)?.Schema))
             .Where(m => m.Schema is not null && m.Module.SchemaVersion > 0)
-            .Select(m => (m.Module.Name, Version: m.Module.SchemaVersion, Schema: m.Schema!))
+            .Select(m => new InstalledModule(m.Module.Name, m.Module.SchemaVersion, m.Schema!))
             .ToList();
-        if (installed.Count == 0)
+        return installed.Count == 0 ? "" : $"""
+            do $levee_modules$
+            begin
+            {ModuleInstall(schema, installed)}
+            end $levee_modules$;
+            """;
+    }
+
+    /// <summary>A module's schema at the version its package installs.</summary>
+    internal sealed record InstalledModule(string Name, int Version, ModuleSchema Schema);
+
+    /// <summary>
+    /// The statements of a PL/pgSQL block that install <paramref name="installed"/>: the owner's locks, the leads' first (every
+    /// owner's step takes it before the modules' and before any DDL, so no two wait on each other in turn), each module's version
+    /// checked before any is installed, then each installed and recorded. A block, never a batch: one statement holds its locks
+    /// to its end wherever it runs, and a bare <c>select</c> would have nowhere to put its row inside a migration's script.
+    /// </summary>
+    internal static string ModuleInstall(string schema, IReadOnlyList<InstalledModule> installed)
+    {
+        foreach (var module in installed)
         {
-            return "";
-        }
-        foreach (var (name, _, _) in installed)
-        {
-            ModuleName(name);
+            ModuleName(module.Name);
         }
         var checks = string.Concat(installed.Select(m => $"""
                 if exists (select from {schema}.{ModuleTable} where name = '{m.Name}' and version > {m.Version}) then
@@ -61,15 +77,13 @@ public static partial class LeveeSchema
                 """;
         }));
         return $"""
-            select pg_advisory_xact_lock({ModulesLock});
-            do $levee$
-            begin
+              perform {CredentialLeadsLock};
+              perform pg_advisory_xact_lock({ModulesLock});
               if to_regclass('{schema}.{ModuleTable}') is null then
                 raise exception 'Levee''s schema in {schema} records no modules (an installation from before 0.17.0, or none)'
                   using hint = 'Fix: as the owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) before Levee''s modules.';
               end if;
-            {checks}end $levee$;
-            {string.Concat(installed.Select(m => m.Schema.Install(schema) + "\n"))}{recorded}
+            {checks}{string.Concat(installed.Select(m => m.Schema.Install(schema) + "\n"))}{recorded}
             """;
     }
 

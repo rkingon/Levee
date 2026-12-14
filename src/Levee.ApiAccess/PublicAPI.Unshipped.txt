@@ -1,0 +1,3 @@
+#nullable enable
+Levee.ApiAccess.ApiAccessModule
+Levee.ApiAccess.ApiAccessModule.ApiAccessModule() -> void

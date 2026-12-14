@@ -157,12 +157,6 @@ internal static class PostgresChecks
         + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
         + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
-    public static readonly StartupCheck HandedOverClientsNotInstalled = new(Area,
-        "{0}'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime "
-        + "role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, "
-        + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
-        + "dotnet levee db grants).");
-
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
@@ -194,10 +188,10 @@ internal static class PostgresChecks
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
 
-    public static readonly StartupCheck CredentialLeadsNotInstalled = new(Area,
-        "{0}'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from "
-        + "before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in "
-        + "a migration), then the runtime role's grants (LeveeSchema.Grants).");
+    public static readonly StartupCheck LeadsUncomposed = new(Area,
+        "The Host declares credential leads ({0}), which the database API access installs keeps, and the app doesn't compose API access, "
+        + "so no lead it declares is the database's. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's "
+        + "context, <PackageReference Include=\"Levee.ApiAccess\" />, or take o.CredentialLeads(...) out of AddLeveeOperations.");
 
     public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
         "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "

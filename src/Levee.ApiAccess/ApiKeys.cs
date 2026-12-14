@@ -1,14 +1,14 @@
 using System.Runtime.CompilerServices;
+using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
-namespace Levee.EntityFrameworkCore;
+namespace Levee.ApiAccess;
 
 /// <summary>
 /// API keys through Levee's functions, in the operation's own transaction: a scope's write issues and revokes its own keys, a
 /// scope's read lists them, and the runtime role reaches the table not at all.
 /// </summary>
-internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IApiKeys
-    where TContext : DbContext
+internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IApiKeys
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -81,8 +81,7 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
 }
 
 /// <summary>Levee's key unit's read of a presented key, and its hourly record of use.</summary>
-internal sealed class PostgresApiKeyStore<TContext>(TContext db) : IApiKeyStore
-    where TContext : DbContext
+internal sealed class PostgresApiKeyStore(DbContext db) : IApiKeyStore
 {
     private string Schema => db.LeveeSchemaName();
 
