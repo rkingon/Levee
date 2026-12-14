@@ -1,14 +1,14 @@
 using System.Runtime.CompilerServices;
+using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
-namespace Levee.EntityFrameworkCore;
+namespace Levee.Identity;
 
 /// <summary>
 /// Staff through Levee's functions, in the operation's own transaction: the platform's write grants and revokes, so a write
 /// rolled back grants no one, and its read lists; the runtime role reaches the tables not at all.
 /// </summary>
-internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation current, LeveeOptions options) : IStaff
-    where TContext : DbContext
+internal sealed class PostgresStaff(DbContext db, CurrentOperation current, StaffOptions options) : IStaff
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -66,7 +66,7 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(StaffChecks.OutsideHandler.Format(what));
-        if (!options.StaffDeclared)
+        if (!options.Declared)
         {
             throw new InvalidOperationException(StaffChecks.Undeclared.Format(context.Descriptor.Name, what));
         }
@@ -100,8 +100,7 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
 }
 
 /// <summary>Levee's staff unit's match of a signing-in person and its check of a staff token's grant.</summary>
-internal sealed class PostgresStaffStore<TContext>(TContext db) : IStaffStore
-    where TContext : DbContext
+internal sealed class PostgresStaffStore(DbContext db) : IStaffStore
 {
     private string Schema => db.LeveeSchemaName();
 

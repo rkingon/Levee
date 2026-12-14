@@ -137,6 +137,7 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
         if (held.Answer.Confidential && !held.StoodIn)
         {
             if (Context.RequestServices.GetService<ExternalSchemes>()?.Offered(Scheme.Name) is not { } offered
+                || Context.RequestServices.GetService<SchemeSecretsKept>() is null
                 || Context.RequestServices.GetService<SchemeSecretOpener>() is not { } opener
                 || await opener.OpenAsync(offered, ct) is not { IsSuccess: true } secret)
             {

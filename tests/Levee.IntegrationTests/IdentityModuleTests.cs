@@ -1,0 +1,122 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// Sign-in as a module of Levee's own: what every process composing the app gets (staff, where a scheme's secret is sealed), and
+/// what only the Host activating its Host side does (the identity login, its checks, a code's capture under dev).
+/// </summary>
+public sealed class IdentityModuleTests : IDisposable
+{
+    private readonly string _keys = Directory.CreateTempSubdirectory("levee-identity-module-").FullName;
+
+    public void Dispose() => Directory.Delete(_keys, recursive: true);
+
+    [Fact]
+    public void A_worker_composing_the_module_keeps_staff_and_serves_no_sign_in()
+    {
+        var services = new ServiceCollection();
+
+        new IdentityModule().Register(services, null, new LeveeOptions().Staff());
+
+        Assert.Contains(services, d => d.ServiceType == typeof(IStaff) && d.ImplementationType == typeof(PostgresStaff));
+        Assert.True(Assert.Single(services.Select(d => d.ImplementationInstance).OfType<StaffOptions>()).Declared);
+        // Nothing that needs the identity login, a certificate or sign-in's options: a worker starts without them.
+        Assert.DoesNotContain(services, d => d.IsKeyedService && Equals(d.ServiceKey, IdentitySchema.Login));
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(ILeveeStartCheck));
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(SignInMethods));
+    }
+
+    [Fact]
+    public void A_scheme_secrets_column_declared_by_the_Composition_is_opened_by_the_Host_side_alone()
+    {
+        var services = new ServiceCollection();
+
+        services.AddLeveeSchemeSecrets<SignOnRow, ModuleSignOnSecret>(r => r.Client, c => c.Issuer, c => c.Secret);
+
+        Assert.Single(services.Select(d => d.ImplementationInstance).OfType<SchemeSecretsKept>());
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(SchemeSecretOpener) || d.ServiceType == typeof(ILeveeStartCheck));
+    }
+
+    /// <summary>A code's delivery carries a secret for one person, so under dev it's shown to the /codes lookup alone: the Host side declares each.</summary>
+    [Fact]
+    public async Task The_Host_sides_code_deliveries_are_code_bearing_and_it_refuses_a_Host_not_composing_the_module()
+    {
+        var services = new ServiceCollection();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Identity:Signing:Path"] = Certificate("signing", X509KeyUsageFlags.DigitalSignature),
+            ["Identity:Signing:Password"] = "test",
+            ["Identity:Encryption:Path"] = Certificate("encryption", X509KeyUsageFlags.KeyEncipherment),
+            ["Identity:Encryption:Password"] = "test",
+        }).Build();
+        var environment = new HostingEnvironment { EnvironmentName = Environments.Production, ApplicationName = nameof(IdentityModuleTests) };
+
+        services.AddLeveeIdentity(configuration, environment, o => o.SignIn
+            .EmailCodes(code => new SendEmailCode(code.Address, code.Code))
+            .SmsCodes(code => new SendTextCode(code.Address, code.Code)));
+
+        var codes = new CodeBearingOperations(services.Select(d => d.ImplementationInstance).OfType<CodeBearingOperation>());
+        Assert.True(codes.Bears(typeof(SendEmailCode)));
+        Assert.True(codes.Bears(typeof(SendTextCode)));
+        Assert.Contains(services, d => d.ImplementationInstance is IdentityComposedAtStart);
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        var problems = await IdentityComposedAtStart.Instance.ProblemsAsync(provider, TestContext.Current.CancellationToken);
+        Assert.Contains("reference the Levee.Identity package from the project that declares the app's context", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Host declaring no scheme's secret (a Composition without AddLeveeSchemeSecrets) still validates as it builds: the opener
+    /// the Host side registers asks for the declaration only where there is one, and refuses a confidential scheme's redemption.
+    /// </summary>
+    [Fact]
+    public void The_Host_sides_opener_is_made_without_a_declared_column()
+    {
+        var services = new ServiceCollection();
+        services.AddLeveeIdentity(Settings(), new HostingEnvironment { EnvironmentName = Environments.Production, ApplicationName = nameof(IdentityModuleTests) },
+            o => o.SignIn.Passwords());
+
+        var opener = Assert.Single(services, d => d.ServiceType == typeof(SchemeSecretOpener));
+
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(SchemeSecretsKept));
+        Assert.All(opener.ImplementationType!.GetConstructors().Single().GetParameters().Where(p => p.ParameterType == typeof(SchemeSecretsKept)),
+            p => Assert.True(p.HasDefaultValue));
+    }
+
+    private IConfiguration Settings() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["Identity:Signing:Path"] = Certificate("signing", X509KeyUsageFlags.DigitalSignature),
+        ["Identity:Signing:Password"] = "test",
+        ["Identity:Encryption:Path"] = Certificate("encryption", X509KeyUsageFlags.KeyEncipherment),
+        ["Identity:Encryption:Password"] = "test",
+    }).Build();
+
+    private string Certificate(string purpose, X509KeyUsageFlags usage)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN=Levee test {purpose}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
+        using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+        var path = Path.Combine(_keys, $"{purpose}-{Guid.NewGuid():N}.pfx");
+        File.WriteAllBytes(path, made.Export(X509ContentType.Pkcs12, "test"));
+        return path;
+    }
+
+    private sealed class SignOnRow
+    {
+        public Sealed<ModuleSignOnSecret>? Client { get; set; }
+    }
+}
+
+[Credential]
+internal sealed partial record ModuleSignOnSecret(string Issuer, [property: Secret] string Secret);

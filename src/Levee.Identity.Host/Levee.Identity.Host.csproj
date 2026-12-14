@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <!-- The namespace its pages and types were compiled under as Levee.Identity, kept. -->
+    <RootNamespace>Levee.Identity</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Its sign-in pages are Razor Pages of its own, each an app overrides at the same path. -->
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <Description>$(LeveeTagline) Sign-in's Host side, beside the Levee.Identity module the app composes: ASP.NET Core Identity's users and OpenIddict's server composed into the Host the same way every time, their tables a context and a role of their own, activated by AddLeveeIdentity and mapped by MapLeveeIdentity; the Tool sets its store up with LeveeIdentitySetup.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Levee.Identity/Levee.Identity.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="OpenIddict.AspNetCore" />
+    <PackageReference Include="OpenIddict.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <InternalsVisibleTo Include="Levee.Docs.Tests" />
+  </ItemGroup>
+</Project>

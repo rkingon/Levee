@@ -216,8 +216,9 @@ public sealed class DevTests : IDisposable
     }
 
     /// <summary>
-    /// A Host signs people in as MSBuild evaluates its references, a package's or a project's: not where its text names
-    /// Levee.Identity otherwise, in a comment or a property, and so its web is given no authority it doesn't serve.
+    /// A Host signs people in as MSBuild evaluates its references to sign-in's Host side, a package's or a project's: not where its
+    /// text names it otherwise, in a comment or a property, nor where it references the module alone, as a worker composing the
+    /// app does, and so its web is given no authority it doesn't serve.
     /// </summary>
     [Fact]
     public async Task A_Host_signs_people_in_as_its_evaluated_references_say_never_its_text()
@@ -229,13 +230,14 @@ public sealed class DevTests : IDisposable
             File.WriteAllText(project, $"""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>{items}</Project>""");
             return new Dev.Runnable(name, project, Web: false);
         }
-        var package = Written("Package", """<ItemGroup><PackageReference Include="levee.identity" /></ItemGroup>""");
-        var project = Written("Project", """<ItemGroup><ProjectReference Include="../identity/Levee.Identity.csproj" /></ItemGroup>""");
-        var removed = Written("Removed", """<!-- Levee.Identity was removed. --><PropertyGroup><Signs>Levee.Identity</Signs></PropertyGroup><ItemGroup><PackageReference Include="Levee.AspNetCore" /></ItemGroup>""");
+        var package = Written("Package", """<ItemGroup><PackageReference Include="levee.identity.host" /></ItemGroup>""");
+        var project = Written("Project", """<ItemGroup><ProjectReference Include="../identity/Levee.Identity.Host.csproj" /></ItemGroup>""");
+        var removed = Written("Removed", """<!-- Levee.Identity.Host was removed. --><PropertyGroup><Signs>Levee.Identity.Host</Signs></PropertyGroup><ItemGroup><PackageReference Include="Levee.AspNetCore" /></ItemGroup>""");
+        var worker = Written("Worker", """<ItemGroup><PackageReference Include="Levee.Identity" /></ItemGroup>""");
 
-        var evaluated = await DevDatabase.SigningAsync([package, project, removed, Site], TestContext.Current.CancellationToken);
+        var evaluated = await DevDatabase.SigningAsync([package, project, removed, worker, Site], TestContext.Current.CancellationToken);
 
-        Assert.Equal([true, true, false, false], evaluated.Select(r => r.SignsIn));
+        Assert.Equal([true, true, false, false, false], evaluated.Select(r => r.SignsIn));
         var commands = Dev.Commands([evaluated[2], Site], Assign([evaluated[2], Site], remembered: new Dictionary<string, int> { ["Removed"] = 5200 }), "/app", _ => null);
         Assert.False(commands[1].Start.Environment.ContainsKey(Dev.AuthorityVariable));
     }

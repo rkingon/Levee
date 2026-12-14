@@ -63,8 +63,8 @@ public static class LeveePostgresServiceCollectionExtensions
         // Levee.Invitations' and Levee.Webhooks' where the app composes them, whichever is registered first; refused with the reference where it doesn't.
         services.TryAddScoped<IInvitations, UncomposedInvitations>();
         services.TryAddScoped<IWebhooks, UncomposedWebhooks>();
-        services.AddScoped<IStaff, PostgresStaff<TContext>>();
-        services.AddScoped<IStaffStore, PostgresStaffStore<TContext>>();
+        // Levee.Identity's where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        services.TryAddScoped<IStaff, UncomposedStaff>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();

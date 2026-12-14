@@ -86,8 +86,8 @@ internal static partial class GenerateWeb
         var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
-        // An app whose Host signs people in with Levee.Identity: the web signs in through it everywhere, Development too.
-        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(h => File.ReadAllText(h).Contains("Levee.Identity", StringComparison.Ordinal));
+        // An app whose Host serves sign-in (Levee.Identity's Host side): the web signs in through it everywhere, Development too.
+        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(ServesSignIn);
         // An app made before its caller was a member alone reads a tenant claim too: its new web's Development sign-in asks for it.
         var readsTenant = !isPublic && !signsIn && Files.ProjectsOf(app.Root, "Host").Concat(Files.ProjectsOf(app.Root, "Composition"))
             .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.AllDirectories)
@@ -167,6 +167,16 @@ internal static partial class GenerateWeb
         var first = new string([.. app.Split('.')[0].ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
         return first.Length > 0 && char.IsAsciiLetterLower(first[0]) ? first : "x";
     }
+
+    /// <summary>
+    /// Whether a Host's project references sign-in's Host side, as an item of its own: never a comment or a property naming it,
+    /// and never the module alone (Levee.Identity), which every root composing the app's context references, a worker's too.
+    /// </summary>
+    internal static bool ServesSignIn(string hostProject) =>
+        System.Xml.Linq.XDocument.Load(hostProject).Descendants().Any(e => e.Name.LocalName is "PackageReference" or "ProjectReference"
+            && e.Attribute("Include")?.Value is { } include
+            && (string.Equals(include, DevDatabase.IdentityHostSide, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileNameWithoutExtension(include.Replace('\\', '/')) == DevDatabase.IdentityHostSide));
 
     /// <summary>
     /// The app's BrowserTest project, where a web's tests are written: planned with the first web's (or the first a generator

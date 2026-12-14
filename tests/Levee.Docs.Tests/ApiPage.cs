@@ -14,7 +14,7 @@ internal static partial class ReferencePages
 {
     /// <summary>The packages an app writes against, in the order a reader meets them.</summary>
     private static readonly string[] ApiPackages =
-        ["Levee", "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Invitations", "Levee.Webhooks", "Levee.AspNetCore", "Levee.ApiAccess.Host", "Levee.Identity", "Levee.Oxbow", "Levee.Events", "Levee.S3", "Levee.Plans", "Levee.Http", "Levee.Client", "Levee.Mcp", "Levee.Testing", "Levee.Web"];
+        ["Levee", "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Invitations", "Levee.Webhooks", "Levee.AspNetCore", "Levee.ApiAccess.Host", "Levee.Identity", "Levee.Identity.Host", "Levee.Oxbow", "Levee.Events", "Levee.S3", "Levee.Plans", "Levee.Http", "Levee.Client", "Levee.Mcp", "Levee.Testing", "Levee.Web"];
 
     public static string Api()
     {

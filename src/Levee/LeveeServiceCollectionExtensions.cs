@@ -90,6 +90,9 @@ public static class LeveeServiceCollectionExtensions
         services.AddScoped<CurrentSubscription>();
         services.TryAddScoped<ICallerAddresses, CallerAddresses>();
         services.TryAddScoped<IPlans, UncomposedPlans>();
+        // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
+        services.TryAddScoped<IConsents, UnservedConsents>();
+        services.TryAddScoped<IAddressHolders, UnservedAddressHolders>();
         return services;
     }
 

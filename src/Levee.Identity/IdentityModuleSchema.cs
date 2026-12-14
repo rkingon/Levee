@@ -1,12 +1,37 @@
-namespace Levee.EntityFrameworkCore;
+using Levee.EntityFrameworkCore;
 
-public static partial class LeveeSchema
+namespace Levee.Identity;
+
+/// <summary>
+/// Sign-in's part of the app's database, the module <c>identity</c> installs: the platform's staff (0.12.0), whose tables and
+/// functions are those Levee's core made before sign-in was a module of its own, so an installation's grants and their matches are
+/// taken over as they are. The identity provider's own store (Identity's and OpenIddict's tables, in a schema and on a role of
+/// their own, one per database) is set up by the Host side's owner verbs, <c>LeveeIdentitySetup</c>.
+/// </summary>
+internal sealed class IdentityModuleSchema : ModuleSchema
 {
+    /// <summary>The module's name, as its package and its Host side declare it.</summary>
+    public const string Name = "identity";
+
+    /// <summary>The module's schema's version: raised whenever its install makes something an earlier one didn't.</summary>
+    public const int Version = 1;
+
     /// <summary>The platform's grants of staff standing (<see cref="IStaff"/>), each an address or a domain.</summary>
     internal const string StaffTable = "levee_staff";
 
     /// <summary>The people a domain's grant matched, one row each.</summary>
     internal const string StaffLinkTable = "levee_staff_link";
+
+    public override string Install(string schema) => Staff(schema);
+
+    public override IReadOnlyList<ModuleFunction> Functions(string schema) => [.. StaffFunctions(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
+    /// <summary>The functions the runtime role reaches staff through.</summary>
+    internal static string[] StaffFunctions(string schema) =>
+    [
+        $"{schema}.levee_staff_grant(uuid, text, text)", $"{schema}.levee_staff_revoke(uuid)", $"{schema}.levee_staff_list()",
+        $"{schema}.levee_staff_match(text, text[])", $"{schema}.levee_staff_live(uuid, text)",
+    ];
 
     /// <summary>
     /// Staff granted by the platform (0.12.0): a grant per address (canonical) or email domain (upper-cased), live until it's
@@ -143,11 +168,4 @@ public static partial class LeveeSchema
               end if;
             end $levee$;
             """;
-
-    /// <summary>The functions the runtime role reaches staff through.</summary>
-    internal static string[] StaffFunctions(string schema) =>
-    [
-        $"{schema}.levee_staff_grant(uuid, text, text)", $"{schema}.levee_staff_revoke(uuid)", $"{schema}.levee_staff_list()",
-        $"{schema}.levee_staff_match(text, text[])", $"{schema}.levee_staff_live(uuid, text)",
-    ];
 }

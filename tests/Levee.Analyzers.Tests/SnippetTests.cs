@@ -111,7 +111,7 @@ public sealed partial class SnippetTests
     }
 
     /// <summary>The Host sides of Levee's own modules Examples.Host references.</summary>
-    private static readonly string[] ModuleHosts = ["Levee.ApiAccess.Host.dll"];
+    private static readonly string[] ModuleHosts = ["Levee.ApiAccess.Host.dll", "Levee.Identity.Host.dll"];
 
     private static string Repo()
     {

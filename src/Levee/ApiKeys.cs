@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Levee;
 
 /// <summary>
@@ -60,8 +62,22 @@ internal interface IApiKeyStore
     Task TouchAsync(Guid id, CancellationToken ct);
 }
 
-/// <summary>Registered with the key scheme, so a Host's default scheme (Levee.Identity's) sends a key there only when it is.</summary>
-internal sealed class ApiKeysRegistered;
+/// <summary>
+/// A bearer scheme beside the Host's default one (Levee.Identity's): a request whose <c>Authorization</c> header it
+/// <paramref name="Takes"/> is authenticated by it, any other bearer token by the identity provider's validation. Registered by
+/// the scheme's own activation (<c>AddLeveeApiKeys</c>), so the default scheme names none.
+/// </summary>
+internal sealed record BearerScheme(string Scheme, Func<IServiceProvider, IReadOnlyList<string?>, bool> Takes)
+{
+    /// <summary>Adds <paramref name="scheme"/> once, however often its activation runs.</summary>
+    public static void Add(IServiceCollection services, BearerScheme scheme)
+    {
+        if (!services.Any(d => d.ImplementationInstance is BearerScheme added && added.Scheme == scheme.Scheme))
+        {
+            services.AddSingleton(scheme);
+        }
+    }
+}
 
 /// <summary>
 /// Whether the request a projection without HTTP of its own (MCP) answers presented a credential the Host refused: no one,

@@ -897,12 +897,6 @@ Row-level security doesn't bind the role the app connects as: …, so every tena
 … is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
 ```
 
-### Staff not installed
-
-```text wrap
-AddLeveeOperations declares staff (o.Staff()), and …'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
-```
-
 ### Transaction interceptor
 
 ```text wrap
@@ -1288,6 +1282,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
+```
+
+### Uncomposed
+
+```text wrap
+AddLeveeIdentity activates Levee.Identity's Host side, and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ## Subscriptions

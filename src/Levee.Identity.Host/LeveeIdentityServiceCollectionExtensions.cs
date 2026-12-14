@@ -15,6 +15,8 @@ using Npgsql;
 using OpenIddict.Validation.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
+[assembly: Levee.LeveeModuleHost(Levee.Identity.IdentityModuleSchema.Name)]
+
 namespace Levee.Identity;
 
 /// <summary>
@@ -56,6 +58,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         var (signing, encryption) = Certificates(configuration, environment);
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
+        StartChecks.Add(services, IdentityComposedAtStart.Instance);
+        // Where the Composition says a supplied scheme's secret is sealed (AddLeveeSchemeSecrets), opened here alone.
+        services.TryAddSingleton<SchemeSecretOpener>();
+        StartChecks.Add(services, SchemeSecretsAtStart.Instance);
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
         StartChecks.Add(services, IdentityPoolAtStart.Instance);
         if (options.ThirdParty is { Registers: true })
@@ -309,9 +315,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
-            // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
-            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, http.RequestServices.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _) ? ApiKeyText.Scheme
-            : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            // A scheme the Host activates beside this one (an API key's, AddLeveeApiKeys) takes the bearer tokens it says are its own;
+            // every other is OpenIddict's.
+            : http.RequestServices.GetServices<BearerScheme>().FirstOrDefault(b => b.Takes(http.RequestServices, http.Request.Headers.Authorization))?.Scheme
+                ?? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
     }
 

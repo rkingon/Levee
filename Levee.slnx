@@ -13,6 +13,7 @@
     <Project Path="src/Levee.Webhooks/Levee.Webhooks.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <Project Path="src/Levee.Identity/Levee.Identity.csproj" />
+    <Project Path="src/Levee.Identity.Host/Levee.Identity.Host.csproj" />
     <Project Path="src/Levee.Client/Levee.Client.csproj" />
     <Project Path="src/Levee.Web/Levee.Web.csproj" />
     <Project Path="src/Levee.Http/Levee.Http.csproj" />

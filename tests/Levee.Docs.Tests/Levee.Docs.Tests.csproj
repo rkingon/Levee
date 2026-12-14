@@ -13,6 +13,7 @@
     <ProjectReference Include="../../src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
+    <ProjectReference Include="../../src/Levee.Identity.Host/Levee.Identity.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <ProjectReference Include="../../src/Levee.Invitations/Levee.Invitations.csproj" />
     <ProjectReference Include="../../src/Levee.Webhooks/Levee.Webhooks.csproj" />

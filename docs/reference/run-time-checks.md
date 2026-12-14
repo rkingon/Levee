@@ -933,6 +933,12 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … hold
 LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
 ```
 
+### Client adopted store older
+
+```text wrap
+The client … wasn't adopted: the identity provider's store in this database is from before 0.17.0, which can't say whether the id, or the subject its tokens would name it by, is already the provider's. Fix: set the store up as this release ships it first, LeveeIdentitySetup.MigrateAsync(owner, ct) in the Tool, then adopt again.
+```
+
 ### Client adopted uninstalled
 
 ```text wrap
@@ -1263,6 +1269,12 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 … revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
 ```
 
+### Holders unserved
+
+```text wrap
+… asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; on another provider, register its own directory as IAddressHolders.
+```
+
 ### Invitation by join
 
 ```text wrap
@@ -1509,6 +1521,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 … …, and the app doesn't compose Levee's invitations, so there are none to reach. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
+### Uncomposed
+
+```text wrap
+… asked IStaff to …, and the app doesn't compose Levee.Identity, which keeps the platform's staff. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, declare o.Staff() where the app composes its operations, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ### Undeclared
 
 ```text wrap
@@ -1531,6 +1549,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 … granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
+```
+
+### Unserved
+
+```text wrap
+… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients(...)), referencing Levee.Identity.Host, never from a worker.
 ```
 
 ### Vouched in parent write

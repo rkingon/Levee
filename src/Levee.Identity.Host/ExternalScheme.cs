@@ -28,7 +28,7 @@ public sealed record ExternalScheme(string Name, string DisplayName, Uri Authori
 {
     /// <summary>
     /// Whether the app is a confidential client there: its client secret, sealed on the provider's row
-    /// (<see cref="LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets{TRoot, TCredential}"/>), is sent with the code's
+    /// (<see cref="LeveeSchemeSecrets.AddLeveeSchemeSecrets{TRoot, TCredential}"/>), is sent with the code's
     /// redemption, and nowhere else. Its <see cref="Name"/> then carries that row's key: <see cref="SchemeName.Of"/>'s, the
     /// tenant's own row read in its partition; or the key alone, a <see cref="Guid"/> as <c>"D"</c> writes it, a row every scope shares.
     /// False, the default: a public client, PKCE alone.
