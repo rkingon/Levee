@@ -7,7 +7,8 @@ namespace Levee.EntityFrameworkCore;
 /// <summary>
 /// The app's row a consent's attempt was begun for, as its finish reads it again: the table, key, grant and holder columns
 /// the model maps, read under the caller's own scope and holder, so a row removed, given another grant or another holder, or
-/// out of the caller's reach since stops the finish before its code is spent.
+/// out of the caller's reach since stops the finish before its code is spent. Read, never locked: a write that removes the row
+/// or gives it another grant takes the row before the grant, and retires the grant in its own transaction.
 /// </summary>
 internal sealed class AttemptRows
 {
@@ -44,7 +45,7 @@ internal sealed class AttemptRows
     public async Task<bool> StandsAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OAuthConnectionRow row, string? holder, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand(
-            $"select {_grant}::uuid, {(_holder is null ? "null::text" : $"{_holder}::text")} from {_table} where {_key} = $1 for share", connection, tx);
+            $"select {_grant}::uuid, {(_holder is null ? "null::text" : $"{_holder}::text")} from {_table} where {_key} = $1", connection, tx);
         command.Parameters.Add(new NpgsqlParameter { Value = row.Key });
         await using var read = await command.ExecuteReaderAsync(ct);
         return await read.ReadAsync(ct) && !read.IsDBNull(0) && read.GetGuid(0) == row.Grant

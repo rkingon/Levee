@@ -71,6 +71,12 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(callback);
         ArgumentNullException.ThrowIfNull(finish);
         ArgumentNullException.ThrowIfNull(caller);
+        // Its begin is a form's POST, checked by antiforgery: a Host without it would refuse every begin, so it doesn't map.
+        if (endpoints.ServiceProvider.GetService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>() is null)
+        {
+            throw new InvalidOperationException($"A consent's callback is mapped at {callback}, and its begin is a form's POST checked by antiforgery, which isn't registered here. "
+                + "Fix: register it where the Host composes, services.AddAntiforgery(), and render its token in the form that begins.");
+        }
         return endpoints.MapGet(callback, (HttpContext http, CancellationToken ct) =>
             ConsentRoutes.CallbackAsync(http, received => LeveeConsent.SendAsync<Unit>(http, finish(received), caller)));
     }

@@ -98,6 +98,38 @@ public sealed record InstallConsentLink(Guid Id, string Tenant) : IOperation<OAu
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>A member's connection begun again, held open after its begin until the test lets it send to the vendor.</summary>
+[Operation("probe.consent_connect_held", "member", Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["probe.unknown_link"])]
+public sealed record ConnectHeldVendorLink(Guid Id, string Tenant) : IOperation<OAuthConsentRequest>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>Where a test holds a begin's handler, its transaction open, by the link's id.</summary>
+internal static class BeginGates
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (TaskCompletionSource Begun, TaskCompletionSource Go)> Held = new();
+}
+
+internal sealed class ConnectHeldVendorLinkHandler(IVendorLinks links, AuthorizationCode<ConsentDriveApi> consents, ConsentDriveApi drive)
+    : IOperationHandler<ConnectHeldVendorLink, OAuthConsentRequest>
+{
+    public async Task<Result<OAuthConsentRequest>> HandleAsync(ConnectHeldVendorLink operation, OperationContext context, CancellationToken ct)
+    {
+        if (await links.Links.SingleOrDefaultAsync(l => l.Id == operation.Id, ct) is not { } link)
+        {
+            return Error.NotFound("probe.unknown_link", "No such link.");
+        }
+        var begun = await consents.BeginAsync(link.Grant, ct);
+        var (held, go) = BeginGates.Held[operation.Id];
+        held.TrySetResult();
+        await go.Task;
+        // A send after the begin, in its handler: the grant's lock taken beside, never waiting on a finish that waits on this begin.
+        _ = await drive.FilesAsync(link.Grant, ct);
+        return begun;
+    }
+}
+
 [Operation("probe.consent_finish", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record FinishConsentLink(OAuthConsentCallback Callback) : IOperation<Unit>, IScopedOperation
 {

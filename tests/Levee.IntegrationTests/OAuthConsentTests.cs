@@ -278,6 +278,29 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
     }
 
     [Fact]
+    public async Task A_callback_for_an_attempt_a_begin_is_replacing_is_answered_at_once_and_the_begins_send_goes_on()
+    {
+        await HostAsync();
+        var ada = new Member($"ada@{_tenant}", _tenant);
+        var link = Guid.CreateVersion7();
+        var first = await SendAsync(new ConnectConsentLink(link, _tenant), ada);
+        var gate = (Begun: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), Go: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        BeginGates.Held[link] = gate;
+
+        var again = SendAsync(new ConnectHeldVendorLink(link, _tenant), ada);
+        await gate.Begun.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // Answered while the begin still holds its transaction: one that waited on it would end unavailable, its store's time run out.
+        var finished = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, first.Value.State, Code())), ada);
+        gate.Go.SetResult();
+        var replaced = await again.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        BeginGates.Held.TryRemove(link, out _);
+
+        Assert.Equal(LeveeErrors.ProviderConsentUnknown, finished.Error?.Code);
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        Assert.Equal(0, Exchanges);
+    }
+
+    [Fact]
     public async Task The_apps_role_reaches_an_attempt_through_levees_writers_alone()
     {
         await HostAsync();

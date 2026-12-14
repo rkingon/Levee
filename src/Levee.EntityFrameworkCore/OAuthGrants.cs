@@ -144,8 +144,8 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
                     : read.IsDBNull(1) ? new OAuthConsentBegun.Retired()
                     : new OAuthConsentBegun.Delivered();
             }
-            // Then the row, as the caller reaches it, held through the commit: still there, naming this grant, held as when the attempt
-            // was begun. Taken after the grant, as a disconnecting operation's save takes them; one that doesn't stand takes nothing.
+            // Then the row, as the caller reaches it: still there, naming this grant, held as when the attempt was begun; one that
+            // doesn't stand takes nothing. A removal or another grant committing after this read retires the grant, fencing the turn.
             if (begun is not null && (row is null || !await row.StandsAsync(connection, tx, key.Row, attempt.RowHolder, ct)))
             {
                 return (null, false);

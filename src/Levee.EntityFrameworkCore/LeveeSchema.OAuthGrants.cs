@@ -463,7 +463,7 @@ public static partial class LeveeSchema
                     updated_at = clock_timestamp()
                   where r.provider = p_provider and r.connection = v_connection;
               end $$;
-            -- A consent begun, in the operation's own transaction with the grant held: kept as the one attempt waiting for the
+            -- A consent begun, in the operation's own transaction, the grant never held: kept as the one attempt waiting for the
             -- grant's callback, in place of any begun before; false where the row's grant was retired.
             create or replace function {{schema}}.levee_oauth_attempt_begin(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_row_holder text, p_id uuid, p_digest bytea, p_subject text, p_client_id text, p_redirect_uri text, p_verifier bytea, p_until timestamptz)
@@ -523,10 +523,13 @@ public static partial class LeveeSchema
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
-                delete from {{schema}}.{{OAuthAttemptTable}} a
-                  where a.provider = p_provider and a.connection = v_connection and a.id = p_id and a.until = p_until and a.scope = p_scope
-                    and a.subject = p_subject and a.holder = coalesce(current_setting('levee.holder', true), '') and a.until > clock_timestamp()
-                    and a.consent = g.consent;
+                -- Never waited for under the grant: one a begin is replacing, its transaction open, is already ended.
+                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x
+                   where x.provider = p_provider and x.connection = v_connection and x.id = p_id and x.until = p_until and x.scope = p_scope
+                     and x.subject = p_subject and x.holder = coalesce(current_setting('levee.holder', true), '') and x.until > clock_timestamp()
+                     and x.consent = g.consent
+                   for update skip locked);
                 if not found then
                   return query select null::bigint, v_home, false;
                   return;
