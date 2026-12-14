@@ -1,3 +1,4 @@
+
 namespace Levee.Testing;
 
 /// <summary>
@@ -37,6 +38,11 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck WireAfterEveryTime = new(Area,
         "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
         + "Fix: queue every other answer first, and EveryTime() on the last.");
+
+    internal static readonly RunTimeCheck InboundUncomposed = new(Area,
+        "The inbound source {0} was driven by a test in a Host that doesn't compose Levee's inbound module, so nothing would poll or hold it. "
+        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
+        + "and install it in the test's database with Modules = LeveeComposition.Modules on LeveePostgresOptions.");
 
     internal static readonly RunTimeCheck SocketHoldUnstarted = new(Area,
         "{0} was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. "

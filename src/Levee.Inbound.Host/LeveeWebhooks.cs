@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
+[assembly: Levee.LeveeModuleHost("inbound")]
+
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
@@ -47,8 +49,8 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
         {
             throw new ArgumentException(WebhookChecks.NoConnection.Format(pattern, typeof(TSource).Name), nameof(pattern));
         }
-        var acceptor = endpoints.ServiceProvider.GetService<InboundAcceptor>()
-            ?? throw new InvalidOperationException(InboundChecks.NotRegistered.Format(typeof(TSource).Name));
+        var acceptor = endpoints.ServiceProvider.GetService<IWebhookAcceptor>()
+            ?? throw new InvalidOperationException(InboundChecks.WebhookUncomposed.Format(typeof(TSource).Name));
         var source = acceptor.Find(typeof(TSource));
         if (!source.Webhook)
         {

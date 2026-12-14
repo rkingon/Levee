@@ -1,9 +1,11 @@
 using System.Text.Json.Serialization;
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Oxbow;
 
-namespace Levee.Oxbow;
+namespace Levee.Inbound;
 
 /// <summary>A delivery's processing: the job <c>levee_inbound_accept</c> makes, naming its delivery alone.</summary>
 [JobKind("levee_inbound")]

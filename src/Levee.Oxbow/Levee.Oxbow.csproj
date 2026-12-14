@@ -10,6 +10,7 @@
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- A module of Levee's own whose work is on the queue: product events' drains. -->
     <InternalsVisibleTo Include="Levee.Events" />
+    <InternalsVisibleTo Include="Levee.Inbound" />
     <!-- A module of Levee's own adds its jobs at Oxbow's builder: the fixture proves it. -->
     <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
     <InternalsVisibleTo Include="Levee.Modules.Tests" />

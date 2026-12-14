@@ -1,21 +1,22 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace Levee.EntityFrameworkCore;
+namespace Levee.Inbound;
 
 /// <summary>
 /// The inbox through Levee's functions, in the unit of work open in this DI scope: the context's own transaction, so what's
 /// written commits or rolls back with it.
 /// </summary>
-internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
-    where TContext : DbContext
+internal sealed class PostgresInbox(DbContext db) : IInbox
 {
     private string Schema => db.LeveeSchemaName();
 
     public Task OwnAsync(CancellationToken ct) =>
-        db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.inbound', {0}, true) as \"Value\"", LeveeSchema.OwnInbound))
+        db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.inbound', {0}, true) as \"Value\"", InboundSchema.OwnInbound))
             .SingleAsync(ct);
 
     public async Task<(Guid Id, bool Duplicate, bool Reopened)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key,
@@ -92,7 +93,7 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         {
             using var document = JsonDocument.Parse(json);
             var row = document.RootElement;
-            return new PollCursor(row.GetProperty("namespace").GetString()!, row.GetProperty(LeveeSchema.InboundCursorChildColumn).GetString()!, row.GetProperty("version").GetString()!);
+            return new PollCursor(row.GetProperty("namespace").GetString()!, row.GetProperty(InboundSchema.InboundCursorChildColumn).GetString()!, row.GetProperty("version").GetString()!);
         })];
     }
 
@@ -229,7 +230,7 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         return new InboundReceipt(row.GetProperty("id").GetGuid(), Text("source")!, Text("namespace")!, Text("key_kind")!, Text("event_key")!,
             Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("bound_partition"), Text("payload"), Text("state")!,
             row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset(),
-            Text("via") ?? "webhook") { HandedTo = Text(LeveeSchema.InboundHandedColumn) };
+            Text("via") ?? "webhook") { HandedTo = Text(InboundSchema.InboundHandedColumn) };
     }
 }
 
@@ -252,44 +253,44 @@ internal static class InboxChecksAtStart
             return null;
         }
         var schema = db.LeveeSchemaName();
-        var functions = LeveeSchema.InboundFunctions(schema);
-        string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
-        string[] fanOut = polled ? LeveeSchema.InboundPollLegacy(schema)[..1] : [];
-        string[] sockets = held ? LeveeSchema.InboundSocketFunctions(schema) : [];
+        var functions = InboundSchema.InboundFunctions(schema);
+        string[] polls = polled ? InboundSchema.InboundPollFunctions(schema) : [];
+        string[] fanOut = polled ? InboundSchema.InboundPollLegacy(schema)[..1] : [];
+        string[] sockets = held ? InboundSchema.InboundSocketFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
-              when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null then 'missing'
-              when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and c.conname = '{{LeveeSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundBindingCheckDefinition}}')
-                or exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.contype = 'c'
-                  and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
+              when to_regclass('{{schema}}.{{InboundSchema.InboundTable}}') is null then 'missing'
+              when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and c.conname = '{{InboundSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{InboundSchema.InboundBindingCheckDefinition}}')
+                or exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}') and c.contype = 'c'
+                  and pg_get_constraintdef(c.oid) = '{{InboundSchema.LegacyInboundBindingCheck}}')
                 then 'stale'
               -- Its functions changed with it, so an inbox without it is named for what it lacks before they're looked for.
-              when not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and a.attname = '{{LeveeSchema.InboundPartitionColumn}}' and not a.attisdropped)
-                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and c.conname = '{{LeveeSchema.InboundPartitionCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundPartitionCheckDefinition}}')
-                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and a.attname = '{{LeveeSchema.InboundHandedColumn}}' and not a.attisdropped)
-                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and c.conname = '{{LeveeSchema.InboundHandedCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundHandedCheckDefinition}}')
-                or to_regclass('{{schema}}.{{LeveeSchema.InboundPlatformWriteTable}}') is null
+              when not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and a.attname = '{{InboundSchema.InboundPartitionColumn}}' and not a.attisdropped)
+                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and c.conname = '{{InboundSchema.InboundPartitionCheck}}' and pg_get_constraintdef(c.oid) = '{{InboundSchema.InboundPartitionCheckDefinition}}')
+                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and a.attname = '{{InboundSchema.InboundHandedColumn}}' and not a.attisdropped)
+                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and c.conname = '{{InboundSchema.InboundHandedCheck}}' and pg_get_constraintdef(c.oid) = '{{InboundSchema.InboundHandedCheckDefinition}}')
+                or to_regclass('{{schema}}.{{InboundSchema.InboundPlatformWriteTable}}') is null
                 then 'unpartitioned'
               when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
-              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null)
-                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
+              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{InboundSchema.InboundCursorTable}}') is null)
+                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and a.attname = '{{InboundSchema.InboundReopenedColumn}}' and not a.attisdropped)
                 then 'unpolled'
               when exists (select 1 from unnest({3}::text[]) f where to_regprocedure(f) is null) then 'stranding'
-              when ({{(polled ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}')
-                  and a.attname = '{{LeveeSchema.InboundCursorChildColumn}}' and not a.attisdropped))
+              when ({{(polled ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundCursorTable}}')
+                  and a.attname = '{{InboundSchema.InboundCursorChildColumn}}' and not a.attisdropped))
                 or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
                 then 'unchilded'
-              when ({{(held ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundSocketTable}}')
+              when ({{(held ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundSocketTable}}')
                   and a.attname = 'held_until' and not a.attisdropped))
                 or exists (select 1 from unnest({2}::text[]) f where to_regprocedure(f) is null)
-                or ({{(held ? "true" : "false")}} and not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and c.conname = '{{LeveeSchema.InboundViaCheck}}'))
+                or ({{(held ? "true" : "false")}} and not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and c.conname = '{{InboundSchema.InboundViaCheck}}'))
                 then 'unheld'
               when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
@@ -298,23 +299,22 @@ internal static class InboxChecksAtStart
         var named = string.Join(", ", sources);
         return found switch
         {
-            "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
+            "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {InboundSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
             "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes, and hands a platform's delivery to one partition"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "stranding" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer"),
             "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),
             "unchilded" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.12.0, which keeps a cursor per child of a connection and polls a source over several roots"),
-            "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
+            "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{InboundSchema.InboundTable}'s functions"),
             _ => null,
         };
     }
 }
 
 /// <summary>A vendor's deliveries read and replayed in the running operation's own transaction, held by the database to its scope.</summary>
-internal sealed class PostgresInboundDeliveries<TContext>(TContext db, CurrentOperation current, IEnumerable<InboundSource> sources,
+internal sealed class PostgresInboundDeliveries(DbContext db, CurrentOperation current, IEnumerable<InboundSource> sources,
     IEnumerable<IInboundQueue> queues) : IInboundDeliveries
-    where TContext : DbContext
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -372,7 +372,7 @@ internal sealed class PostgresInboundDeliveries<TContext>(TContext db, CurrentOp
             Text("code"), row.GetProperty("attempts").GetInt32(), At("received_at")!.Value, At("last_received_at")!.Value, At("settled_at"),
             row.GetProperty("replayable").GetBoolean())
         {
-            Reopened = row.TryGetProperty(LeveeSchema.InboundReopenedColumn, out var reopened) ? reopened.GetInt32() : 0,
+            Reopened = row.TryGetProperty(InboundSchema.InboundReopenedColumn, out var reopened) ? reopened.GetInt32() : 0,
         };
     }
 }

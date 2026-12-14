@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <Description>$(LeveeTagline) A vendor's deliveries, as a module of Levee's own: its webhooks verified and kept before they're answered, its polls and held sockets, the inbox, each delivery processed as its connection and replayed; its tables and jobs installed with the module, referenced from the project that declares the app's context.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Levee.Tests" />
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <InternalsVisibleTo Include="Levee.Docs.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+</Project>

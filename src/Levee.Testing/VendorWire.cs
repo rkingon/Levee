@@ -62,10 +62,11 @@ public sealed class VendorWire
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var host = _host ?? throw new InvalidOperationException(TestingChecks.WirePollUnstarted.Format(Provider, source));
+        var driver = host.GetService<IInboundDriver>() ?? throw new InvalidOperationException(TestingChecks.InboundUncomposed.Format(source));
         var polled = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Poll is not null)
             ?? throw new InvalidOperationException(TestingChecks.WirePollUnknown.Format(source,
                 string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Poll is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
-        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, root, null, child, ct) switch
+        return await driver.PollAsync(polled, connection, root, child, ct) switch
         {
             PollEnd.Accepted => InboundPollEnd.Kept,
             PollEnd.Gone => InboundPollEnd.Gone,

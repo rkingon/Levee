@@ -1,7 +1,25 @@
-namespace Levee.EntityFrameworkCore;
+using Levee.EntityFrameworkCore;
 
-public static partial class LeveeSchema
+namespace Levee.Inbound;
+
+/// <summary>
+/// The inbound module's part of the database: the inbox, what a delivery's processing decided, each polled connection's cursor
+/// and each held socket's claim, reached by the runtime role through their functions alone. The same SQL Levee's core installed
+/// up to 0.16.0, so its install takes over an installation's tables with every row, and its queued work as it was.
+/// </summary>
+internal sealed class InboundSchema : ModuleSchema
 {
+    /// <summary>The module's name, as its package declares it.</summary>
+    public const string Name = "inbound";
+
+    /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
+    public const int Version = 1;
+
+    public override string Install(string schema) => Inbox(schema);
+
+    public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
+        [.. InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
     /// <summary>Each delivery a vendor's source accepted: its key, the binding it was accepted under, its payload until it settles.</summary>
     internal const string InboundTable = "levee_inbound";
 
@@ -30,7 +48,7 @@ public static partial class LeveeSchema
     /// the binding it was accepted under. Only <c>levee_inbound_accept</c> makes the job, as the owner, so no caller queues
     /// processing of a delivery it didn't accept.
     /// </summary>
-    private static string Inbound(string schema) => $$"""
+    private static string Inbox(string schema) => $$"""
             create table if not exists {{schema}}.{{InboundTable}} (
               id uuid primary key,
               source text not null,
@@ -808,7 +826,7 @@ public static partial class LeveeSchema
                   where i.source = p_source and i.state <> 'pending' and i.payload is not null and i.settled_at <= clock_timestamp() - p_replay;
                 delete from {{schema}}.{{InboundDecisionTable}} d using {{schema}}.{{InboundTable}} i
                   where d.receipt = i.id and i.source = p_source and i.state <> 'pending' and i.payload is null;
-                delete from {{schema}}.{{IdempotencyTable}} k using {{schema}}.{{InboundTable}} i
+                delete from {{schema}}.{{LeveeSchema.IdempotencyTable}} k using {{schema}}.{{InboundTable}} i
                   where i.source = p_source and i.state <> 'pending' and i.payload is null
                     and starts_with(k.key, 'inbound' || chr(31) || i.id::text || chr(31));
                 delete from {{schema}}.{{InboundTable}} i
