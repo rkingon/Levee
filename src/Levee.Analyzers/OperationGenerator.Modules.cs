@@ -50,6 +50,10 @@ public sealed partial class OperationGenerator
             {
                 head.AppendLine($"[assembly: global::Levee.EntityFrameworkCore.LeveeMapsModule(typeof({module.ToDisplayString(Global)}))]");
             }
+            foreach (var module in LeveeModules.Referenced(compilation))
+            {
+                head.AppendLine($"[assembly: global::Levee.EntityFrameworkCore.LeveeComposesModule(typeof({module.Type.ToDisplayString(Global)}))]");
+            }
             source.AppendLine($"namespace {space}")
                 .AppendLine("{")
                 .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
@@ -70,6 +74,14 @@ public sealed partial class OperationGenerator
             foreach (var module in referenced.Where(m => !mapped.Contains(m)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleUncomposed, Location.None, compilation.AssemblyName, module.ContainingAssembly.Name));
+            }
+            // A module of Levee's own with tables is installed by the Tool, which composes from the context's project: one this
+            // root composes apart from it would be a Host's the Tool never installs.
+            var published = LeveeModules.Published(compilation.SourceModule.ReferencedAssemblySymbols);
+            foreach (var module in LeveeModules.Referenced(compilation).Where(m => m.Schema > 0 && !published.Contains(m.Type)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LeveeModuleUncomposed, Location.None, compilation.AssemblyName, module.Name,
+                    module.Type.ContainingAssembly.Name));
             }
         }
         if (usings.Length + head.Length + source.Length > 0)
@@ -111,6 +123,39 @@ public sealed partial class OperationGenerator
         }
         return found;
     }
+}
+
+/// <summary>
+/// The modules of Levee's own a compilation references (a package's <c>[assembly: LeveeModule(...)]</c>, through any path),
+/// and those the app's context's project publishes as composed.
+/// </summary>
+internal static class LeveeModules
+{
+    public const string ModuleAttribute = "Levee.LeveeModuleAttribute";
+
+    public const string ComposedAttribute = "Levee.LeveeComposedModuleAttribute";
+
+    public const string ComposesAttribute = "Levee.EntityFrameworkCore.LeveeComposesModuleAttribute";
+
+    public sealed record Module(INamedTypeSymbol Type, string Name, int Schema);
+
+    /// <summary>Each module, by name: its type, its name and its schema's version, as constants its package declares.</summary>
+    public static List<Module> Referenced(Compilation compilation) =>
+        [.. compilation.SourceModule.ReferencedAssemblySymbols
+            .Where(a => !SymbolEqualityComparer.Default.Equals(a, compilation.Assembly))
+            .SelectMany(a => a.GetAttributes())
+            .Where(a => a.AttributeClass?.ToDisplayString() == ModuleAttribute && a.ConstructorArguments.Length == 3)
+            .Select(a => (Type: a.ConstructorArguments[0].Value as INamedTypeSymbol, Name: a.ConstructorArguments[1].Value as string,
+                Schema: a.ConstructorArguments[2].Value is int schema ? schema : 0))
+            .Where(m => m.Type is not null && m.Name is not null)
+            .Select(m => new Module(m.Type!, m.Name!, m.Schema))
+            .GroupBy(m => m.Type, SymbolEqualityComparer.Default)
+            .Select(g => g.First())
+            .OrderBy(m => m.Name, StringComparer.Ordinal)];
+
+    /// <summary>Every module the assemblies' contexts' projects publish as composed.</summary>
+    public static HashSet<INamedTypeSymbol> Published(IEnumerable<IAssemblySymbol> assemblies) =>
+        new(assemblies.SelectMany(a => ModuleModels.Published(a, ComposesAttribute)), SymbolEqualityComparer.Default);
 }
 
 /// <summary>A module's model as its Adapters publish it, and the contexts' assemblies that map it.</summary>

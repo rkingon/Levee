@@ -53,6 +53,9 @@ public sealed class BriefTests
         ["Levee.LeveeCredentialAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
+        ["Levee.LeveeComposedModuleAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.LeveeComposesModuleAttribute"] = Generated,
+        ["Levee.LeveeModuleAttribute"] = "Written by Levee's own packages, each declaring the module it holds; an app composes one by referencing it, and writing it is LEVEE020's to refuse.",
     };
 
     private static readonly IReadOnlyList<Brief.PublicType> Types = Brief.Types();

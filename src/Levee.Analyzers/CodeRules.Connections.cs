@@ -27,6 +27,11 @@ public sealed partial class CodeRules
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"new {type.Name}"));
         }
+        // A module of Levee's own made by hand is one the composition didn't compose: registered twice, or installed where no Host runs it.
+        else if (Derives(type, "Levee.LeveeModule"))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"new {type!.Name}"));
+        }
         else if (type is not null && type.ContainingNamespace?.ToDisplayString() == "Levee" && type.Name is "SettingsRecord" or "Setting")
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"new {type.Name}"));

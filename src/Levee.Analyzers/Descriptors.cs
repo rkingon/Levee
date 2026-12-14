@@ -1080,6 +1080,12 @@ internal static class Descriptors
         + "Fix: beside it, [ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, "
         + "or [ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action");
 
+    public static readonly DiagnosticDescriptor LeveeModuleUncomposed = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "{0} composes Levee's module {1} from {2}, which keeps tables in the app's database, and the project that declares the app's context doesn't reference {2}: "
+        + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1106,6 +1112,6 @@ internal static class Descriptors
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
-        "LEVEE208", "LEVEE209",
+        "LEVEE208", "LEVEE209", "LEVEE210",
     ];
 }

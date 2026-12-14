@@ -1,0 +1,154 @@
+namespace Levee.EntityFrameworkCore;
+
+public static partial class LeveeSchema
+{
+    /// <summary>Each Levee module installed here, at the version of its schema the owner last installed.</summary>
+    internal const string ModuleTable = "levee_module";
+
+    /// <summary>The functions each installed module's roles execute, which the roles' grants give back after their reset.</summary>
+    internal const string ModuleFunctionTable = "levee_module_function";
+
+    /// <summary>
+    /// The Levee modules the app composes, installed after Levee's own schema, run by the owner after the app's migrations and
+    /// before the roles' grants, every deploy: <c>LeveeSchema.Modules(LeveeComposition.Modules)</c> in the Tool. Each module's
+    /// schema in the order they follow one another, recorded with its version and the functions its roles execute, which
+    /// <see cref="Grants(string, string)"/> and <see cref="DrainGrants"/> give back. Safe to run again. One batch under one lock: two
+    /// owners at once take turns, and a module that fails leaves every one as it was. Refused, before anything changes, where
+    /// Levee's own schema doesn't record modules yet, or where a module's installed schema is newer than its package here.
+    /// Empty where the app composes none: a module it doesn't compose installs nothing.
+    /// </summary>
+    public static string Modules(IEnumerable<LeveeModule> modules, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        Identifier(schema, nameof(schema));
+        var installed = ComposedModules.Ordered([.. modules])
+            .Select(m => (Module: m, Schema: (m as ISchemaModule)?.Schema))
+            .Where(m => m.Schema is not null && m.Module.SchemaVersion > 0)
+            .Select(m => (m.Module.Name, Version: m.Module.SchemaVersion, Schema: m.Schema!))
+            .ToList();
+        if (installed.Count == 0)
+        {
+            return "";
+        }
+        foreach (var (name, _, _) in installed)
+        {
+            ModuleName(name);
+        }
+        var checks = string.Concat(installed.Select(m => $"""
+                if exists (select from {schema}.{ModuleTable} where name = '{m.Name}' and version > {m.Version}) then
+                  raise exception 'Levee''s module {m.Name} in {schema} is from a newer release than this one (its schema version %, this package''s {m.Version})',
+                      (select version from {schema}.{ModuleTable} where name = '{m.Name}')
+                    using hint = 'Fix: run the owner''s deploy step of the release the newer Hosts run, never an older one''s.';
+                end if;
+
+            """));
+        var recorded = string.Concat(installed.Select(m =>
+        {
+            var functions = m.Schema.Functions(schema);
+            foreach (var function in functions)
+            {
+                Signature(function.Signature);
+            }
+            return $"""
+                insert into {schema}.{ModuleTable} (name, version) values ('{m.Name}', {m.Version})
+                  on conflict (name) do update set version = excluded.version, installed_at = now();
+                delete from {schema}.{ModuleFunctionTable} where module = '{m.Name}';
+                {string.Concat(functions.Select(f => $"""
+                    insert into {schema}.{ModuleFunctionTable} (module, role, function) values ('{m.Name}', '{Role(f.Role)}', '{f.Signature}');
+                    revoke all on function {f.Signature} from public;
+
+                    """))}
+                """;
+        }));
+        return $"""
+            select pg_advisory_xact_lock({ModulesLock});
+            do $levee$
+            begin
+              if to_regclass('{schema}.{ModuleTable}') is null then
+                raise exception 'Levee''s schema in {schema} records no modules (an installation from before 0.17.0, or none)'
+                  using hint = 'Fix: as the owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) before Levee''s modules.';
+              end if;
+            {checks}end $levee$;
+            {string.Concat(installed.Select(m => m.Schema.Install(schema) + "\n"))}{recorded}
+            """;
+    }
+
+    /// <summary>Taken by every install of Levee's modules, whatever its schema: what installs them, and their records, take turns.</summary>
+    private const long ModulesLock = 0x4c65766565_4d6f64;
+
+    /// <summary>
+    /// Where Levee's modules are recorded (0.17.0), installed with Levee's own schema: owner-only, the runtime role reading a
+    /// module's version through <c>levee_module_version</c> alone, as the Host's start asks it.
+    /// </summary>
+    private static string ModuleRegistry(string schema) => $$"""
+            create table if not exists {{schema}}.{{ModuleTable}} (
+              name text primary key check (name ~ '^[a-z][a-z0-9_]{0,62}$'),
+              version integer not null check (version > 0),
+              installed_at timestamptz not null default now()
+            );
+            create table if not exists {{schema}}.{{ModuleFunctionTable}} (
+              module text not null references {{schema}}.{{ModuleTable}} (name),
+              role text not null check (role in ('runtime', 'drain')),
+              function text not null check (function <> ''),
+              primary key (module, role, function)
+            );
+            revoke all on table {{schema}}.{{ModuleTable}}, {{schema}}.{{ModuleFunctionTable}} from public;
+            create or replace function {{schema}}.levee_module_version(p_name text) returns integer language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ select m.version from {{schema}}.{{ModuleTable}} m where m.name = p_name $$;
+            revoke all on function {{schema}}.levee_module_version(text) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+                execute format('grant execute on function {{schema}}.levee_module_version(text) to %I', {{schema}}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
+
+    /// <summary>
+    /// Each function the installed modules recorded for <paramref name="role"/>'s kind, granted to it: part of a <c>do</c> block that
+    /// declares <c>r record</c>, after the role's reset. A module recorded before its function was dropped grants nothing for it.
+    /// </summary>
+    private static string ModuleFunctionGrants(string schema, string role, ModuleRole kind) => $"""
+              if to_regclass('{schema}.{ModuleFunctionTable}') is not null then
+                for r in select f.function from {schema}.{ModuleFunctionTable} f where f.role = '{Role(kind)}' order by f.function loop
+                  if to_regprocedure(r.function) is not null then
+                    execute format('grant execute on function %s to {role}', to_regprocedure(r.function));
+                  end if;
+                end loop;
+              end if;
+            """;
+
+    /// <summary>Levee's own policies on <paramref name="table"/> dropped, where it's there, for them to be made again.</summary>
+    internal static string Reisolated(string table)
+    {
+        var literal = Relation(table, nameof(table)).Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            begin
+              if to_regclass('{literal}') is not null then
+            {DropLevees($"'{literal}'::regclass")}
+              end if;
+            end $levee$;
+            """;
+    }
+
+    private static string Role(ModuleRole role) => role == ModuleRole.Runtime ? "runtime" : "drain";
+
+    private static void ModuleName(string name)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException($"'{name}' isn't a Levee module's name: lower-case letters, digits and underscores, from a letter.", nameof(name));
+        }
+    }
+
+    /// <summary>A function's signature as SQL names it, written into a literal: schema-qualified, its arguments' types alone.</summary>
+    private static void Signature(string signature)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(signature, @"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*\(([a-z_][a-z0-9_ ]*(\[\])?(, [a-z_][a-z0-9_ ]*(\[\])?)*)?\)$"))
+        {
+            throw new ArgumentException($"'{signature}' isn't a function's signature as a module declares one: schema.name(type, type).", nameof(signature));
+        }
+    }
+}

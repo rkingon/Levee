@@ -187,6 +187,12 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_staff_match(text, text[])') is not null then
                 execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.17.0 records no modules until the owner upgrades it; then each module's functions,
+              -- as its install recorded them, since the reset above took them back.
+              if to_regprocedure('{schema}.levee_module_version(text)') is not null then
+                execute 'grant execute on function {schema}.levee_module_version(text) to {role}';
+              end if;
+            {ModuleFunctionGrants(schema, role, ModuleRole.Runtime)}
               -- An installation from before 0.15.0 lists no credential leads until the owner upgrades it.
               if {string.Join(" and ", CredentialLeadFunctions(schema).Select(f => $"to_regprocedure('{f}') is not null"))} then
                 execute 'grant execute on function {string.Join(", ", CredentialLeadFunctions(schema))} to {role}';
@@ -446,6 +452,7 @@ public static partial class LeveeSchema
               if to_regprocedure('{EventReplayFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", EventReplayFunctions(schema))} to {role}';
               end if;
+            {ModuleFunctionGrants(schema, role, ModuleRole.Drain)}
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';

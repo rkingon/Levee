@@ -1,0 +1,129 @@
+using Levee.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+[assembly: Levee.LeveeModule(typeof(Levee.Fixtures.Tally.TallyModule), "tally", 2)]
+
+namespace Levee.Fixtures.Tally;
+
+/// <summary>
+/// The tally: notes a partition keeps under Levee's own isolation, tallied by a trigger into a table no role is granted,
+/// read through a function the runtime role executes (its partition's tally) and, from version 2, one a drain's role does
+/// (every partition's). Its options greet whoever asks.
+/// </summary>
+public sealed class TallyModule : LeveeModule, ISchemaModule
+{
+    private readonly int? _version;
+
+    public TallyModule()
+    {
+    }
+
+    /// <summary>The module as an earlier release of its package declared it.</summary>
+    internal TallyModule(int version) => _version = version;
+
+    internal override int SchemaVersion => _version ?? base.SchemaVersion;
+
+    ModuleSchema ISchemaModule.Schema => new TallySchema(SchemaVersion);
+
+    internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
+    {
+        var fixture = options.Module<TallyOptions>();
+        services.AddSingleton(new TallyGreeting(fixture.Greet));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, TallyCheck>());
+    }
+}
+
+/// <summary>What the tally's options made: a greeting.</summary>
+public sealed class TallyGreeting(Func<string, string> greet)
+{
+    public string Greet(string name) => greet(name);
+}
+
+/// <summary>How the tally greets, configured in code where the app composes.</summary>
+public sealed class TallyOptions : LeveeModuleOptions
+{
+    public TallyOptions()
+        : base("tally")
+    {
+    }
+
+    internal Func<string, string> Greet { get; private set; } = name => $"Hello, {name}.";
+
+    /// <summary>Greets as <paramref name="greet"/> says.</summary>
+    public TallyOptions Greeting(Func<string, string> greet)
+    {
+        ArgumentNullException.ThrowIfNull(greet);
+        Greet = greet;
+        return this;
+    }
+}
+
+internal sealed class TallySchema(int version) : ModuleSchema
+{
+    public const string Notes = "levee_tally_note";
+
+    public const string Tally = "levee_tally_tally";
+
+    public override string Install(string schema) => $$"""
+        create table if not exists {{schema}}.{{Notes}} (
+          id uuid primary key,
+          partition text not null,
+          body text not null
+        );
+        create table if not exists {{schema}}.{{Tally}} (
+          partition text primary key,
+          notes bigint not null default 0
+        );
+        revoke all on table {{schema}}.{{Tally}} from public;
+        {{Isolated($"{schema}.{Notes}", LeveeSchema.PartitionIsolation($"{schema}.{Notes}", "partition", schema))}}
+        create or replace function {{schema}}.levee_tally_tallied() returns trigger language plpgsql security definer
+          set search_path = {{schema}}, pg_temp
+          as $$ begin
+            insert into {{schema}}.{{Tally}} (partition, notes) values (new.partition, 1)
+              on conflict (partition) do update set notes = {{Tally}}.notes + 1;
+            return null;
+          end $$;
+        revoke all on function {{schema}}.levee_tally_tallied() from public;
+        drop trigger if exists levee_tally_tallied on {{schema}}.{{Notes}};
+        create trigger levee_tally_tallied after insert on {{schema}}.{{Notes}} for each row execute function {{schema}}.levee_tally_tallied();
+        create or replace function {{schema}}.levee_tally_count() returns bigint language sql stable security definer
+          set search_path = {{schema}}, pg_temp
+          as $$ select coalesce((select t.notes from {{schema}}.{{Tally}} t
+                  where t.partition = split_part({{schema}}.levee_scope(), ':', 1)), 0) $$;
+        revoke all on function {{schema}}.levee_tally_count() from public;
+        {{(version < 2 ? "" : $$"""
+        create or replace function {{schema}}.levee_tally_drained() returns bigint language sql stable security definer
+          set search_path = {{schema}}, pg_temp
+          as $$ select coalesce(sum(t.notes), 0)::bigint from {{schema}}.{{Tally}} t $$;
+        revoke all on function {{schema}}.levee_tally_drained() from public;
+        """)}}
+        """;
+
+    public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
+    [
+        new(ModuleRole.Runtime, $"{schema}.levee_tally_count()"),
+        .. version < 2 ? Array.Empty<ModuleFunction>() : [new(ModuleRole.Drain, $"{schema}.levee_tally_drained()")],
+    ];
+}
+
+/// <summary>
+/// What the tally holds its part of the database to: its tally kept by its trigger (at start), and its tally reached by no
+/// role but through its function (with the isolation check).
+/// </summary>
+internal sealed class TallyCheck : IModuleCheck
+{
+    public async Task<IReadOnlyList<string>> IsolationAsync(DbContext db, CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select coalesce(has_table_privilege(to_regclass('{db.LeveeSchemaName()}.{TallySchema.Tally}'), 'select'), false) as \"Value\"")).SingleAsync(ct)
+            ? [$"The app's role reads {TallySchema.Tally}, which the tally's function alone reads. Fix: revoke select on {TallySchema.Tally} from it."]
+            : [];
+
+    public async Task<IReadOnlyList<string>> AtStartAsync(DbContext db, CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select exists (select from pg_catalog.pg_trigger where tgname = 'levee_tally_tallied' and tgrelid = to_regclass('{db.LeveeSchemaName()}.{TallySchema.Notes}')) as \"Value\"")).SingleAsync(ct)
+            ? []
+            : ["The tally's notes aren't tallied. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner."];
+}

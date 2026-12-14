@@ -1116,3 +1116,9 @@ AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [D
 ```text wrap
 ….… is marked [Delivers] and isn't one of …'s actions: a delivery is something the vendor is sent, declared by what it does there. Fix: beside it, [ProviderAction("<your-action>", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, or [ProviderAction("<your-action>", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action
 ```
+
+## LEVEE210: A module of Levee's own is referenced where the app's context is
+
+```text wrap
+… composes Levee's module … from …, which keeps tables in the app's database, and the project that declares the app's context doesn't reference …: the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), not from …
+```

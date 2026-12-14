@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>PipelineTest</LeveeRole>
+    <!-- Levee's own suite over an app of its own: the operations are the probes the module's tests send. -->
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The one reference that composes the tally, as an app's context project writes it. -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
+    <ProjectReference Include="../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+</Project>

@@ -363,7 +363,7 @@ internal static partial class ReferencePages
                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
                 .Order(StringComparer.Ordinal)
                 .SelectMany(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f)).GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
-                .Where(t => t.Identifier.Text.EndsWith("Options", StringComparison.Ordinal) && IsPublic(t))
+                .Where(t => t.Identifier.Text.EndsWith("Options", StringComparison.Ordinal) && IsPublic(t) && !t.Modifiers.Any(SyntaxKind.AbstractKeyword))
                 .OrderBy(t => t.Identifier.Text, StringComparer.Ordinal)
                 .ToList();
             if (options.Count == 0)

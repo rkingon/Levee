@@ -17,3 +17,6 @@ static Levee.EntityFrameworkCore.LeveeSchema.PartitionIsolation(string! table, s
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePartitionReadOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeSchema.PartitionReadOnly(string! table, string! column, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(Levee.CredentialLeads! leads, string! schema = "public") -> string!
+Levee.EntityFrameworkCore.LeveeComposesModuleAttribute
+Levee.EntityFrameworkCore.LeveeComposesModuleAttribute.LeveeComposesModuleAttribute(System.Type! module) -> void
+static Levee.EntityFrameworkCore.LeveeSchema.Modules(System.Collections.Generic.IEnumerable<Levee.LeveeModule!>! modules, string! schema = "public") -> string!

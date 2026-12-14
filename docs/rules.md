@@ -656,6 +656,13 @@ by hand they're refused with a fix of their own, a `[Settings]` record
 generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
 actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
 
+A module of Levee's own is composed the same way: by the one reference to its package, the root's generated
+`LeveeComposition.Modules` listing it and `AddLeveeOperations` registering it once
+([A module of Levee's own](modules.md#a-module-of-levees-own)). So making one (`new` a `LeveeModule`), calling
+`AddLeveeComposition` by hand, or writing `[assembly: LeveeModule]`, `LeveeComposedModule` or `LeveeComposesModule` in the
+app's code is refused: a module made so is one the composition never composed, registered twice or installed where no
+Host runs it.
+
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
 with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s
 member typed `T`), and `LeveeRole`'s `Metadata` says it does: a roled assembly a Levee before 0.0.1-alpha.4 built
@@ -4225,3 +4232,22 @@ internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE210: A module of Levee's own is referenced where the app's context is
+
+A module of Levee's own that keeps tables in the app's database (one whose package declares a schema) is installed by the
+owner's deploy step, `LeveeSchema.Modules(LeveeComposition.Modules)` in the Tool, from the modules the Tool composes; and
+the Tool, `dotnet levee new`'s, composes through the Adapter project that declares the app's context. A module referenced
+from the Composition or the Host alone is one every Host composes and the Tool never installs: each Host then refuses to
+start, its schema missing. So the module's package is referenced where an app's own module with tables is, from the
+Adapter project that declares the app's context, whose generated code publishes it as composed; a composition root
+composing one with tables that no project of the app's context publishes fails the build. A module with no tables may be
+referenced from the root alone.
+
+```xml
+<!-- Wrong: the Composition references the module's package, and the context's project doesn't (LEVEE210) -->
+<PackageReference Include="Levee.<YourModule>" />
+
+<!-- Right: in the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.<YourModule>" />
+```

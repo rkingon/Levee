@@ -27,6 +27,9 @@
     <InternalsVisibleTo Include="Levee.Identity" />
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <!-- The fixture module proves a module of Levee's own against what Levee's own packages reach, and its tests read what it installed. -->
+    <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
+    <InternalsVisibleTo Include="Levee.Modules.Tests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
   </ItemGroup>

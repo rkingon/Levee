@@ -13,3 +13,10 @@ Levee.CredentialLeads.ThirdPartyClients.get -> Levee.CredentialLead?
 Levee.CredentialLeads.ThirdPartyClients.init -> void
 Levee.LeveeOptions.CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!
 const Levee.LeveeErrors.SessionUnavailable = "session.unavailable" -> string!
+Levee.LeveeComposedModuleAttribute
+Levee.LeveeComposedModuleAttribute.LeveeComposedModuleAttribute(string! name, int schema) -> void
+Levee.LeveeModule
+Levee.LeveeModuleAttribute
+Levee.LeveeModuleAttribute.LeveeModuleAttribute(System.Type! module, string! name, int schema = 0) -> void
+Levee.LeveeModuleOptions
+static Levee.LeveeServiceCollectionExtensions.AddLeveeComposition(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure, Microsoft.Extensions.Configuration.IConfiguration? configuration, System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>! modules) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
