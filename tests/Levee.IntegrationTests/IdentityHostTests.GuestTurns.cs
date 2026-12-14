@@ -181,7 +181,7 @@ internal sealed class GuestNoteSentHandler(Dispatcher dispatcher) : IOperationHa
 }
 
 /// <summary>A guest's work moved as the records present when it runs: each note's id taken, then the member granted the partition.</summary>
-[Operation("identity.move_guest_notes", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+[Operation("identity.move_guest_notes", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.work_refused"])]
 public sealed record MoveGuestNotes(string Partition, string Member) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Partition;
@@ -191,6 +191,10 @@ internal sealed class MoveGuestNotesHandler(SampleDbContext db, IMemberships mem
 {
     public async Task<Result<Unit>> HandleAsync(MoveGuestNotes operation, OperationContext context, CancellationToken ct)
     {
+        if (Outbox.RefusingMembers.ContainsKey(operation.Member))
+        {
+            return Error.Forbidden("probe.work_refused", "The app keeps none of a guest's work for this member.");
+        }
         var present = await db.Database.SqlQuery<Guid>($"select id as \"Value\" from notes").ToListAsync(ct);
         await memberships.GrantAsync(operation.Member, "owner", ct);
         Outbox.MovedNotes[operation.Partition] = [.. present];

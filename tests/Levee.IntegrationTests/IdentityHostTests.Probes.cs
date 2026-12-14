@@ -156,6 +156,12 @@ internal static class Outbox
 
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Promotions = new();
 
+    /// <summary>Members a guest's move is refused for, whatever guest.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RefusingMembers = new();
+
+    /// <summary>A write a guest's handler sent and didn't wait for, each guest's latest.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> Unawaited = new();
+
     /// <summary>The notes each guest's move took, as a promotion that moves the records present when it runs read them.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<Guid>> MovedNotes = new();
 

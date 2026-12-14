@@ -16,7 +16,6 @@ namespace Levee.Identity;
 /// </summary>
 internal static class LoginProofs
 {
-    /// <summary>The way back's parameter carrying the proof.</summary>
     public const string Parameter = "levee_proved";
 
     /// <summary>Set on the way back of a request that asked for a fresh login (<c>prompt=login</c>): it goes on only once proved.</summary>

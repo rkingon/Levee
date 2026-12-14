@@ -104,6 +104,11 @@ public sealed partial class IdentityHostTests
         public volatile TaskCompletionSource? HoldGuest;
 
         public volatile TaskCompletionSource? HeldGuest;
+
+        /// <summary>The next merge held at the web's backchannel, before the provider has it, until released.</summary>
+        public volatile TaskCompletionSource? HoldMerge;
+
+        public volatile TaskCompletionSource? HeldMerge;
     }
 
     private sealed class ModelBackchannel(HttpMessageHandler inner, ModelFaults faults) : DelegatingHandler(inner)
@@ -111,6 +116,12 @@ public sealed partial class IdentityHostTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/connect/guest/merge", StringComparison.Ordinal) && faults.HoldMerge is { } held)
+            {
+                faults.HoldMerge = null;
+                faults.HeldMerge?.TrySetResult();
+                await held.Task.WaitAsync(cancellationToken);
+            }
             if (path.EndsWith("/connect/guest/merge", StringComparison.Ordinal) && faults.LoseMerge)
             {
                 faults.LoseMerge = false;
@@ -201,6 +212,7 @@ public sealed partial class IdentityHostTests
                 _ => new Fault(_random.Next(2) == 0 ? "merge-lost" : "merge-lost-after-commit", -2, 0),
             };
             Log($"seed {seed}, fault {_fault}");
+            var armed = _fault.Kind;
             faults.LoseMerge = _fault.Kind.StartsWith("merge-lost", StringComparison.Ordinal);
             faults.AfterCommit = _fault.Kind == "merge-lost-after-commit";
             try
@@ -212,7 +224,7 @@ public sealed partial class IdentityHostTests
                     await StepAsync();
                 }
                 await SettleAsync();
-                Fired |= _fault.Kind.StartsWith("merge-lost", StringComparison.Ordinal) && !faults.LoseMerge;
+                Fired |= armed.StartsWith("merge-lost", StringComparison.Ordinal) && !faults.LoseMerge;
                 await CheckAsync();
             }
             catch (Exception e) when (e is not Xunit.Sdk.XunitException)

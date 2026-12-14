@@ -1086,6 +1086,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             var now = time.GetUtcNow();
             var record = await store.ReadAsync(stored, ct);
             var kept = record is null ? null : OpenKey(record);
+            // A sign-in carrying the guest the claim names, still to be answered, is answered first: no form claims over it.
+            if (kept is not null && await store.ReadAsync(new Credential(kept.Credential, "", default).Key, ct) is { } carrying
+                && Open(carrying)?.Reference is { } carried && carried.Until > now)
+            {
+                return (false, null, false);
+            }
             // Claimed from what the browser presented then: one claimed from another (none, then a reservation since) is made
             // unwritable before this one's claimed, so a try still on its way under it makes nothing; one that wrote its guest
             // after all is the browser's, given back.

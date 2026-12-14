@@ -379,10 +379,10 @@ public sealed partial class Dispatcher
     /// A write's turn against its guest's move, taken as its transaction begins, keyed by the guest (the move's partition, a
     /// guest's subject): the move's own, exclusive; a guest's write, scoped or not, shared, then refused where the guest's work
     /// has moved or is moving, so one that passed its authentication before the move never commits after the move read the
-    /// guest's work. A write sent from a call that holds the same guest's turn goes in it: asked again, it would queue behind
-    /// a move waiting on its own sender. The guest whose turn this call took, if it took one.
+    /// guest's work. A write sent from a call that holds the same guest's turn takes one beside it, never behind a move waiting
+    /// on that call, and is asked about the guest only once that call has ended (one it outlived). The turn this call took.
     /// </summary>
-    private static async Task<(Error? Refused, string? Turn)> GuestTurnAsync(Principal principal, WorkScope scope, IUnitOfWork unit, Observation observed,
+    private static async Task<(Error? Refused, GuestTurn? Turn)> GuestTurnAsync(Principal principal, WorkScope scope, IUnitOfWork unit, Observation observed,
         IServiceProvider services, CancellationToken ct)
     {
         if (scope.ReadOnly)
@@ -391,28 +391,31 @@ public sealed partial class Dispatcher
         }
         if (observed.Once is { Alone: true, Partition: var moving })
         {
-            await unit.HoldGuestAsync(moving, exclusive: true, ct);
-            return (null, moving);
+            await unit.HoldGuestAsync(moving, GuestHold.Move, ct);
+            return (null, new GuestTurn(moving));
         }
-        if (principal is not IGuestPrincipal || HoldsGuestTurn(observed.SentBy, principal.Subject) || services.GetService<IGuestWrites>() is not { } writes)
+        if (principal is not IGuestPrincipal || services.GetService<IGuestWrites>() is not { } writes)
         {
             return (null, null);
         }
-        await unit.HoldGuestAsync(principal.Subject, exclusive: false, ct);
-        return await writes.HoldsAsync(principal.Subject, ct)
-            ? (null, principal.Subject)
+        var guest = principal.Subject;
+        var above = TurnAbove(observed.SentBy, guest);
+        await unit.HoldGuestAsync(guest, above is null ? GuestHold.Write : GuestHold.Sent, ct);
+        // Held first, then asked: a sender still open holds the move off for both, and one ended may have let it in.
+        return above is { Open: true } || await writes.HoldsAsync(guest, ct)
+            ? (null, new GuestTurn(guest))
             : (Error.Unauthenticated("The guest's work moved, or is moving, to the person who signed in: sign in as them to go on."), null);
     }
 
-    private static bool HoldsGuestTurn(OperationContext? sending, string guest)
+    private static GuestTurn? TurnAbove(OperationContext? sending, string guest)
     {
         for (var above = sending; above is not null; above = above.SentBy)
         {
-            if (above.GuestTurn == guest)
+            if (above.GuestTurn is { } turn && turn.Guest == guest)
             {
-                return true;
+                return turn;
             }
         }
-        return false;
+        return null;
     }
 }

@@ -14,11 +14,11 @@ public sealed partial class IdentityHostTests
     private static readonly Uri ModelProvider = new("https://localhost/");
 
     /// <summary>A web of the funnel's, writing a form's note at <c>/note</c> and answering who the browser is at <c>/whoami</c>.</summary>
-    private static async Task<(WebApplication Web, HttpClient Platform)> FunnelWebAsync(WebApplication host, ModelFaults? faults = null)
+    private static async Task<(WebApplication Web, HttpClient Platform)> FunnelWebAsync(WebApplication host, ModelFaults? faults = null, TimeSpan? recheck = null)
     {
         var platform = host.GetTestServer().CreateClient();
         platform.BaseAddress = new Uri("https://localhost/");
-        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel",
+        var (web, _) = await WebAsync(host, recheck: recheck ?? TimeSpan.FromMinutes(5), client: "funnel",
             backchannel: faults is null ? null : inner => new ModelBackchannel(inner, faults), map: w => MapModel(w, platform));
         return (web, platform);
     }

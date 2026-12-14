@@ -139,6 +139,8 @@ public static partial class LeveeSignIn
                 + "Fix: name a path of the app's, no query, o => o.SignInPath = \"/<your-path>\", or leave it as LeveeSignIn.SignInPath.", nameof(configure));
         }
         authentication.Services.AddSingleton(options);
+        // A browser is told apart by its antiforgery cookie: a sign-in begun with no session is bound to it, and a sign-out checks it.
+        authentication.Services.AddAntiforgery();
         authentication.Services.TryAddSingleton(TimeProvider.System);
         authentication.Services.TryAddSingleton<SessionRefreshes>();
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();

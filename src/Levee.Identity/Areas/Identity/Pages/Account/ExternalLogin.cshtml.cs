@@ -58,8 +58,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();
         }
-        // Another tab's external sign-in, its answer arrived since this one's: not this flow's to sign in with.
-        if (info.AuthenticationProperties?.Items.TryGetValue(AddressRoutes.ReturnItem, out var startedFor) != true || startedFor != ReturnUrl)
+        // Another tab's external sign-in, its answer arrived since this one's: not this challenge's to sign in with.
+        if (info.AuthenticationProperties?.Items.TryGetValue(AddressRoutes.ChallengeItem, out var challenge) != true || challenge is null
+            || Request.Query["challenge"] != challenge)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();

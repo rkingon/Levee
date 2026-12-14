@@ -123,7 +123,8 @@ public static class IdentityEndpoints
         // (another tab's sign-in since) is the one it's held to.
         var here = user is not null && cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var session) == true && session is { Length: > 0 }
             && LoginProofs.Holds(http, user.Id, session, RequestParameters(http));
-        var demanded = request.HasPromptValue(PromptValues.Login) || (string?)request[LoginProofs.Demanded] == "1";
+        // A fresh login asked for, or a way back that brings a proof: either goes on only for the sign-in it names.
+        var demanded = request.HasPromptValue(PromptValues.Login) || (string?)request[LoginProofs.Demanded] == "1" || request[LoginProofs.Parameter] is not null;
         var recent = (here || !demanded)
             && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
         var row = user is null ? null : await guests.FindAsync(user.Id, ct);

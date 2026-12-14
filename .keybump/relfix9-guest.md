@@ -14,13 +14,16 @@ bump: patch
   callback is held to it; the session a merged sign-in moved on from keeps it until the browser presents the person's, so a lost
   last answer is recovered by that person's next sign-in, and another person's is refused (`guest_moved`), the browser as it was.
   A form starts no new guest while it's outstanding: `SignInAsGuestAsync` answers `unauthenticated`, and the browser signs in.
-  An explicit sign-out drops it and frees the browser for anyone's sign-in.
+  An app's refusal (`guest_refused`) keeps it too, since a try begun before may still move the guest: that person's next try
+  is answered the same while the sign-in is kept, another person's asks afresh. An explicit sign-out drops it and frees the
+  browser for anyone's sign-in.
 
 ## Levee.Identity
 - **A person's proof is bound to the authorization it was made for:** the provider's pages return to the authorization request
   with a proof of the sign-in made there (`levee_proved`: who, which sign-in, and the request's parameters, protected), a request
-  that asked `prompt=login` goes on only for it, never for whichever cookie the browser presents by then, and an external
-  login's callback signs in only for the return it was started for. A guest's merge takes only a person's token proved so.
+  that asked `prompt=login`, or whose way back brings a proof, goes on only for it, never for whichever cookie the browser
+  presents by then, and an external login's callback signs in only for the challenge that started it (two at once for the same
+  return included). A guest's merge takes only a person's token proved so.
 - **A merge whose answer was lost is recovered by the person it moved the work to:** the web's done move is read before the
   guest's row, which the cleanup forgets, and again before any answer that the guest is gone; any other person is answered
   `guest_moved`. A settled move is kept at least a day from when it settled, whatever `GuestLifetime` is.
@@ -29,7 +32,8 @@ bump: patch
 - **A guest's write admitted before its move is ordered against it:** a guest's write takes a shared transaction advisory lock
   on the guest in the app's database and its standing is read again once it holds it; the move's operation takes it
   exclusively. So a write commits before the move reads the guest's work, or it's refused (`unauthenticated`), even under a
-  `Guests(...)` operation that moves the records present when it runs. A write a handler sends goes in its sender's turn.
+  `Guests(...)` operation that moves the records present when it runs. A write a guest's handler sends takes a turn of its own
+  beside its sender's, which the move waits for too, however long it outlives the sender.
 
 ## Docs
 - **A guest's sign-in states its guarantee** (docs/sign-in.md § Guests and the decision): exactly once, to the person who proved

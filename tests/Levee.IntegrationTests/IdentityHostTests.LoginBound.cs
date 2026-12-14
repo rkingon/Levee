@@ -83,4 +83,48 @@ public sealed partial class IdentityHostTests
         Assert.Contains("The sign-in with that provider didn", adasPage, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"Nonce\"", adasPage, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Two_external_sign_ins_for_the_same_return_are_each_their_own_challenges()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+        using var http = Client(app);
+        async Task<HttpResponseMessage> StartAsync(string who)
+        {
+            http.DefaultRequestHeaders.Remove("X-Test-Login");
+            http.DefaultRequestHeaders.Add("X-Test-Login", $"{Guid.NewGuid():N}|{who}");
+            return await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Test"), ("ReturnUrl", "/"));
+        }
+
+        using var ada = await StartAsync("Ada");
+        using var bea = await StartAsync("Bea");
+        using var adas = await http.GetAsync(ada.Headers.Location!.ToString().TrimStart('/'), Ct);
+        var adasPage = await adas.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("The sign-in with that provider didn", adasPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"Nonce\"", adasPage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_authorization_whose_way_back_brings_one_sign_ins_proof_is_never_answered_for_another_tabs_cookie()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        using var browser = Client(host);
+        var (ada, bea) = (Address(), Address());
+        var authorization = Authorization.New(client: "funnel");
+
+        using var first = await browser.GetAsync(authorization.Url, Ct);
+        var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
+        using var sent = await SendCodeAsync(browser, ada, back);
+        using var proved = await VerifyAsync(browser, ada);
+        using (await SendCodeAsync(browser, bea))
+        using (await VerifyAsync(browser, bea))
+        {
+        }
+        using var returned = await browser.GetAsync(proved.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Equal("/Identity/Account/Login", At(returned).AbsolutePath);
+    }
 }

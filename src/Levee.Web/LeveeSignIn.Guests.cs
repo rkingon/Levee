@@ -88,7 +88,17 @@ public static partial class LeveeSignIn
         {
             return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
         }
-        if (await sessions.OutstandingAsync(http))
+        bool outstanding;
+        try
+        {
+            outstanding = await sessions.OutstandingAsync(http);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        {
+            LogStoreUnavailable(log, e);
+            return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+        }
+        if (outstanding)
         {
             // The browser's guest is being carried into a sign-in whose answer it hasn't had: that's answered first.
             return Error.Unauthenticated("A sign-in carrying this browser's guest is still to be answered: sign in to go on.");
@@ -494,7 +504,8 @@ internal static partial class GuestMerge
         var again = HtmlEncoder.Default.Encode($"{request.PathBase}{ContinuePath}{QueryString.Create("state", Continuation(http).Protect(carried))}");
         http.Response.Cookies.Append(cookie, step, new CookieOptions
         {
-            HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Lax, Path = path, MaxAge = ContinueFor, IsEssential = true,
+            // Strict: the step's own refresh carries it; a link to its continuation from another site never does.
+            HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path, MaxAge = ContinueFor, IsEssential = true,
         });
         http.Response.StatusCode = StatusCodes.Status200OK;
         http.Response.ContentType = "text/html; charset=utf-8";
@@ -684,8 +695,9 @@ internal static partial class GuestMerge
                 LogPersonRefused(log, guest);
                 return await RefuseAsync(context, refused: true);
             case { Status: StatusCodes.Status409Conflict, Error: "guest_refused" }:
+                // The transfer kept: another try of it, begun before this one and still on its way, may yet move the guest, and
+                // only it recovers that. This person's next try is answered the same; another person's asks afresh.
                 LogMergeRefused(log, guest);
-                await WebSessions.Of(http).ForgetReferenceAsync(http, transfer, marked);
                 return await RefuseAsync(context, refused: true);
             case { Status: StatusCodes.Status409Conflict, Error: "guest_ended" }:
                 LogChanged(log, guest);

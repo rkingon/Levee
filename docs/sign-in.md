@@ -1046,7 +1046,7 @@ await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deploymen
 already had signed in on a shared computer never takes a visitor's work: the web's challenge carries `prompt=login`, and the
 provider's sign-in page, once answered, returns to the authorization bound to the sign-in made there (`levee_proved`): the
 authorization goes on for that sign-in alone, never for whichever cookie the browser presents by then (another tab's sign-in,
-made meanwhile), and an external login's callback signs in only for the return it was started for. The provider signs the person
+made meanwhile), and an external login's callback signs in only for the challenge that started it. The provider signs the person
 in as themselves, asks the app's decision (`Decides`) for this web at the authorization and again at the code exchange, and only
 then, before the web writes their cookie, the web asks it, server-to-server (`connect/guest/merge`), to merge the guest into
 them, proving both: the guest's token it alone holds, and the person's, issued to it for a sign-in proved for that very
@@ -1061,18 +1061,20 @@ refused. A guest is always merged, never promoted in place: a person who verifie
 guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
 
 A merge that can't settle now is the web's failure page, the guest's session kept, and trying again settles it; one the app's
-operation refuses (`guest_refused`) is the web's refused page, the guest kept, and the next sign-in asks afresh; one whose
-answer was lost (the provider's, or the person's cookie on its way to the browser) is reported done to its retry, never sent
-twice, and to the person it moved the work to alone: another person's try on that browser is refused (`guest_moved`), the
-browser as it is, until that person signs in again or the browser signs out. The challenge writes a reference to the guest and
-its transfer as it sends the browser off, so a retry from any replica carries it, for an hour from the first try; two challenges
-at once carry one transfer, and a form starts no new guest while it's outstanding (the app is answered `unauthenticated`, so the
-browser signs in). A guest removed lets the person sign in without it, logged, and its retry is answered the same; one another
-sign-in is moving is the failure page until that move settles; a sign-in whose guest was signed out in another tab meanwhile
-writes nothing and leaves the browser as it is. So does a sign-in begun with no guest that comes back to a guest held meanwhile,
-or to a merge still to finish whose guest's session lapsed: its failure page's try is a sign-in that carries the guest (the
-app's own start where it began one, the sign-in path where a page's own request did). A refused or failed sign-in revokes none
-of the person's tokens: the provider signed them in as themselves, and that sign-in may be another client's too.
+operation refuses (`guest_refused`) is the web's refused page, the guest kept, and the transfer too (a try of it begun before
+may still move the guest, and only its person recovers that): that person's next try is answered the same while the browser's
+sign-in is kept, another person's asks afresh; one whose answer was lost (the provider's, or the person's cookie on its way to
+the browser) is reported done to its retry, never sent twice, and to the person it moved the work to alone: another person's try
+on that browser is refused (`guest_moved`), the browser as it is, until that person signs in again or the browser signs out. The
+challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from any replica carries it,
+for an hour from the first try; two challenges at once carry one transfer, and a form starts no new guest while it's outstanding
+(the app is answered `unauthenticated`, so the browser signs in). A guest removed lets the person sign in without it, logged,
+and its retry is answered the same; one another sign-in is moving is the failure page until that move settles; a sign-in whose
+guest was signed out in another tab meanwhile writes nothing and leaves the browser as it is. So does a sign-in begun with no
+guest that comes back to a guest held meanwhile, or to a merge still to finish whose guest's session lapsed: its failure page's
+try is a sign-in that carries the guest (the app's own start where it began one, the sign-in path where a page's own request
+did). A refused or failed sign-in revokes none of the person's tokens: the provider signed them in as themselves, and that
+sign-in may be another client's too.
 
 A browser presenting no session whose guest claim holds a live guest (a first form's whose answer was lost, or one another tab
 presented while a sign-in's callback was on its way) is given that guest back as its sign-in begins, so the sign-in carries it,
