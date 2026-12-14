@@ -322,14 +322,11 @@ public sealed partial class IdentityHostTests
         Staffing.Staff[ada] = true;
         Assert.Equal("access_denied", Error(await PollAsync(device, tool, refusedAsk)));
 
-        // A guest's browser approves no device.
+        // A browser a guest was started on approves no device: it holds no one's sign-in, and is asked to sign in first.
         using var guests = Client(app);
         await AuthorizedAsync(guests, "web", "&levee_guest=1");
-        using (var byGuest = await AnswerAsync(guests, person.GetProperty("user_code").GetString()!, allow: true))
-        {
-            Assert.Contains("denied", byGuest.Headers.Location?.ToString() ?? "", StringComparison.Ordinal);
-        }
-        Assert.Equal("access_denied", Error(await PollAsync(device, cli, person)));
+        using var byGuest = await guests.GetAsync($"Identity/Account/Device?user_code={Uri.EscapeDataString(person.GetProperty("user_code").GetString()!)}", Ct);
+        Assert.Equal("/Identity/Account/Login", At(byGuest).AbsolutePath);
     }
 
     [Fact]

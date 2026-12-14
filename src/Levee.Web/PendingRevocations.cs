@@ -46,19 +46,27 @@ internal sealed partial class PendingRevocations(IWebSessionStore store, WebSess
         var provider = new Provider(oidc.Get(OpenIdConnectDefaults.AuthenticationScheme), logs.CreateLogger(typeof(LeveeSignIn)), environment.IsDevelopment());
         foreach (var key in await store.RevokingAsync(ct))
         {
-            List<string> acknowledged = [];
-            foreach (var refresh in (await sessions.UnrevokedAsync(key, ct)).Reverse())
+            // Each record alone: one the store can't read or write just now never keeps the others waiting.
+            try
             {
-                using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                bounded.CancelAfter(LeveeSignIn.RevokeFor);
-                if (await provider.RevokeAsync(refresh, bounded.Token))
+                List<string> acknowledged = [];
+                foreach (var refresh in (await sessions.UnrevokedAsync(key, ct)).Reverse())
                 {
-                    acknowledged.Add(refresh);
+                    using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    bounded.CancelAfter(LeveeSignIn.RevokeFor);
+                    if (await provider.RevokeAsync(refresh, bounded.Token))
+                    {
+                        acknowledged.Add(refresh);
+                    }
+                }
+                if (acknowledged.Count > 0)
+                {
+                    await sessions.RevokedAsync(key, acknowledged, ct);
                 }
             }
-            if (acknowledged.Count > 0)
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                await sessions.RevokedAsync(key, acknowledged, ct);
+                LogFailed(logs.CreateLogger<PendingRevocations>(), e);
             }
         }
     }

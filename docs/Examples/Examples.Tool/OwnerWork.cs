@@ -38,7 +38,13 @@ public static class OwnerWork
             throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
                 + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
         }
-        // The app's migrations first, as the owner, then every step after on one connection of the owner's.
+        // begin-snippet: tool-check-upgrade
+        // Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+        // running release's, so that release can go on running.
+        await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+        // end-snippet
+
+        // The app's migrations, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);

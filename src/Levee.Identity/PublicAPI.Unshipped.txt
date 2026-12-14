@@ -1,1 +1,2 @@
 #nullable enable
+static Levee.Identity.LeveeIdentitySetup.CheckUpgradeAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

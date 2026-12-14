@@ -44,7 +44,7 @@ internal sealed record PendingLogin(string Provider, string Key, string Display,
             HttpOnly = true,
             Secure = http.Request.IsHttps,
             SameSite = SameSiteMode.Lax,
-            Path = "/Identity",
+            Path = SignInPages.CookiePath(http),
             MaxAge = Lifetime,
         });
         return true;
@@ -66,5 +66,5 @@ internal sealed record PendingLogin(string Provider, string Key, string Display,
         }
     }
 
-    public static void End(HttpContext http) => http.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/Identity" });
+    public static void End(HttpContext http) => http.Response.Cookies.Delete(Cookie, new CookieOptions { Path = SignInPages.CookiePath(http) });
 }

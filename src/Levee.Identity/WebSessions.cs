@@ -163,7 +163,7 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
         var written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
         if (written && ending is var (subject, session))
         {
-            await guests.EndSessionAsync(subject, session, null, http.RequestAborted, within: new GuestWrite(connection, transaction));
+            await guests.EndSessionAsync(subject, session, http.RequestAborted, within: new GuestWrite(connection, transaction));
         }
         await transaction.CommitAsync(http.RequestAborted);
         return Results.Json(new Dictionary<string, object> { ["written"] = written });

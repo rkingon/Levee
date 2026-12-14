@@ -120,9 +120,15 @@ public sealed class SignedOutPostTests : IAsyncDisposable
 
         using var refused = await web.SendAsync(Posted("/notes", "/notes/new"), Ct);
         var signIn = Assert.Single(refused.Headers.GetValues("HX-Redirect"));
-        using var challenged = await web.GetAsync(signIn, Ct);
+        // A browser presenting no cookie at all takes the sign-in's one step of the web's own first, as its refresh does.
+        using var step = await web.GetAsync(signIn, Ct);
+        var continued = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(await step.Content.ReadAsStringAsync(Ct), "content=\"0;url=([^\"]+)\"").Groups[1].Value);
+        using var again = new HttpRequestMessage(HttpMethod.Get, continued);
+        again.Headers.Add("Cookie", string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
+        using var challenged = await web.SendAsync(again, Ct);
 
         Assert.Equal("/_levee/sign-in?returnUrl=%2Fnotes%2Fnew", signIn);
+        Assert.StartsWith("/_levee/sign-in/continue?state=", continued, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize?", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
     }

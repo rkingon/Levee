@@ -69,6 +69,9 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
         return kept;
     }
 
+    /// <summary>Every record kept now, unexpired: what a test reads the store's state from.</summary>
+    public IReadOnlyList<WebSessionRecord> Kept() => [.. _records.Values.Where(r => r.Expires > time.GetUtcNow())];
+
     private bool Write(string key, string? expected, WebSessionRecord record)
     {
         lock (_gate)

@@ -62,6 +62,24 @@ public sealed partial class IdentityHostTests
         return (response.StatusCode, body.TryGetProperty("error", out var error) ? error.GetString()! : body.GetProperty("merged").ToString());
     }
 
+    /// <summary>
+    /// A cookie of the provider's signing <paramref name="guest"/> in on a browser, as a release before this one wrote for a guest it
+    /// started: this one writes none.
+    /// </summary>
+    private static async Task<string> ProviderGuestCookieAsync(WebApplication host, string guest)
+    {
+        using var scope = host.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(guest);
+        var properties = new Microsoft.AspNetCore.Authentication.AuthenticationProperties { IsPersistent = true };
+        (properties.Items[Accounts.Method], properties.Items[Accounts.SignInId]) = (Accounts.GuestMethod, Guid.NewGuid().ToString("N"));
+        properties.Items[Accounts.AuthTime] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().SignInAsync(user!, properties, Accounts.GuestMethod);
+        return string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()])
+            .Select(c => $"{c.Name}={c.Value}"));
+    }
+
     private async Task<long> GuestRowsAsync(Database db, string where) =>
         (long)(await OwnerScalarAsync(db, $"select count(*) from identity.levee_guests where {where}"))!;
 
@@ -174,7 +192,7 @@ public sealed partial class IdentityHostTests
         using (var scope = host.Services.CreateScope())
         {
             var token = await scope.ServiceProvider.GetRequiredService<OpenIddict.Validation.OpenIddictValidationService>().ValidateAccessTokenAsync(signedOut, Ct);
-            await scope.ServiceProvider.GetRequiredService<GuestStore>().EndSessionAsync(signedOutSubject, token.FindFirst("sid")!.Value, null, Ct);
+            await scope.ServiceProvider.GetRequiredService<GuestStore>().EndSessionAsync(signedOutSubject, token.FindFirst("sid")!.Value, Ct);
         }
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{signedOutSubject}' and \"Status\" = 'valid'"));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, signedOut, guestToken, guest, NewTransfer(), since));
@@ -384,27 +402,16 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_webs_guest_never_reaches_a_browser_through_the_providers_cookie_its_link_or_a_proof()
+    public async Task A_webs_guest_never_reaches_a_browser_through_the_providers_cookie()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
         using var api = Client(host);
-        var (guest, guestToken) = await WebGuestTokenAsync(api, host);
-        string cookie;
-        using (var scope = host.Services.CreateScope())
-        {
-            // Forced onto the provider's cookie, as nothing of Levee's ever puts it.
-            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-            scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
-            var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(guest);
-            await scope.ServiceProvider.GetRequiredService<Accounts>().GuestCookieAsync(http, user!, TimeSpan.FromDays(1));
-            cookie = string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()])
-                .Select(c => $"{c.Name}={c.Value}"));
-            Assert.Null(await scope.ServiceProvider.GetRequiredService<GuestReturns>().MakeAsync(guest, "web", "/", Ct));
-            Assert.Null(await scope.ServiceProvider.GetRequiredService<GuestStore>().HandoffAsync(guest, "funnel", null, null, DateTimeOffset.UtcNow.AddMinutes(5), Ct));
-        }
+        var (guest, _) = await WebGuestTokenAsync(api, host);
+        // Forced onto the provider's cookie, as nothing of Levee's ever puts it.
+        var cookie = await ProviderGuestCookieAsync(host, guest);
 
-        foreach (var extra in new[] { "", "&levee_guest=1", "&levee_guest=resume" })
+        foreach (var extra in new[] { "", "&levee_guest=1" })
         {
             using var client = Client(host);
             using var request = new HttpRequestMessage(HttpMethod.Get, Authorization.New(extra).Url);
@@ -413,7 +420,6 @@ public sealed partial class IdentityHostTests
             // Neither a guest's token nor a person's: the browser is asked to sign in.
             Assert.Equal("/Identity/Account/Login", At(answered).AbsolutePath);
         }
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProofAsync(api, guestToken)).Status);
         Assert.Equal(1L, await GuestRowsAsync(db, $"subject = '{guest}' and member is null and deleted_at is null"));
     }
 
@@ -427,7 +433,7 @@ public sealed partial class IdentityHostTests
         var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
         var member = (await SendAsync(api, "identity.whoami", new { }, person)).Body.GetProperty("subject").GetString()!;
         // Begun, its operation committed and its move recorded done, and then the Host stopped before the account went.
-        var move = await BegunMoveAsync(host, guest, member);
+        var move = await BegunMoveAsync(host, guest, member, client: "funnel");
         using (var scope = host.Services.CreateScope())
         {
             Assert.IsType<OnceSent.Done>(await scope.ServiceProvider.GetRequiredService<Dispatcher>().SendOnceAsync(new KeepGuestWork(guest, member),

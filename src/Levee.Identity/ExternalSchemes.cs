@@ -31,22 +31,6 @@ internal sealed record OfferedScheme(string Name, string DisplayName, ExternalSc
 internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, IAuthenticationSchemeProvider registry, Dispatcher dispatcher,
     LeveeUsersDb db, IHostEnvironment environment, TimeProvider time, ILogger<ExternalSchemes> log, SchemeSecretsKept? secrets = null)
 {
-    /// <summary>The external challenge's item naming the guest session the browser held as it began, "" for none.</summary>
-    public const string GuestItem = "levee.guest_session";
-
-    /// <summary>
-    /// An external sign-in's challenge, carrying the guest session this browser holds as it begins: its callback, answered with
-    /// no one at hand, moves that guest or none.
-    /// </summary>
-    public static async Task<AuthenticationProperties> CarryingAsync(SignInManager<IdentityUser> signIn, string scheme, string? back)
-    {
-        var properties = signIn.ConfigureExternalAuthenticationProperties(scheme, back);
-        var cookie = await signIn.Context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        properties.Items[GuestItem] = cookie.Properties?.Items.TryGetValue(Accounts.Method, out var method) == true && method == Accounts.GuestMethod
-            && cookie.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 } ? session : "";
-        return properties;
-    }
-
     /// <summary>The ticket's property holding the authority a challenge was issued under, carried through the provider and the external cookie.</summary>
     public const string AuthorityItem = "levee.authority";
 

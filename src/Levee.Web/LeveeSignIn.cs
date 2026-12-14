@@ -62,12 +62,6 @@ public static partial class LeveeSignIn
     public const string GuestPath = "/_levee/guest";
 
     /// <summary>
-    /// Where a guest's page links for its way back (<c>?returnUrl=</c> a path of this web's): the provider's page that makes the
-    /// guest a link it keeps, to come back to itself from another browser, short of verifying.
-    /// </summary>
-    public const string GuestLinkPath = "/_levee/guest/link";
-
-    /// <summary>
     /// Where a browser whose session ended is sent to sign in again (<c>?returnUrl=</c> a path of this web's, back to it once
     /// signed in), unless the app names another (<see cref="LeveeSignInOptions.SignInPath"/>): the provider's sign-in, or
     /// straight back for a person signed in already. Development's sign-in page has the same path.
@@ -183,20 +177,8 @@ public static partial class LeveeSignIn
             o.TokenValidationParameters.NameClaimType = LeveeClaims.Subject;
             o.Events.OnRedirectToIdentityProvider = async context =>
             {
-                if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest is "1" or "resume")
-                {
-                    context.ProtocolMessage.SetParameter(GuestParameter, guest);
-                    if (guest == "resume")
-                    {
-                        await GuestMerge.NoteReplacedAsync(context);
-                    }
-                }
-                else
-                {
-                    await GuestMerge.BindAsync(context);
-                }
-                await GuestMerge.NoteStartAsync(context);
-                if (Started(context.Request, context.Properties) is { } started)
+                // Where the app began it, read before any same-site step, which carries it on.
+                if (!context.Properties.Items.ContainsKey(StartedAt) && Started(context.Request, context.Properties) is { } started)
                 {
                     context.Properties.Items[StartedAt] = started;
                     if (HttpMethods.IsGet(context.Request.Method))
@@ -204,6 +186,20 @@ public static partial class LeveeSignIn
                         context.Properties.Items[StartedByItsGet] = "1";
                     }
                 }
+                if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest == "1")
+                {
+                    context.ProtocolMessage.SetParameter(GuestParameter, guest);
+                }
+                else
+                {
+                    if (await GuestMerge.BounceAsync(context))
+                    {
+                        return;
+                    }
+                    await GuestMerge.ResumeUnpresentedAsync(context.HttpContext);
+                    await GuestMerge.BindAsync(context);
+                }
+                await GuestMerge.NoteStartAsync(context);
             };
             o.Events.OnTicketReceived = async context =>
             {
@@ -276,7 +272,7 @@ public static partial class LeveeSignIn
             callbacks = [];
         }
         // Answered before any endpoint (the provider's callbacks) or mapped beside it (Levee's own): the sign-in would never run.
-        if (callbacks.Concat([SignOutPath, GuestPath, GuestLinkPath, LiveCaller.RecheckPath])
+        if (callbacks.Concat([SignOutPath, GuestPath, GuestMerge.ContinuePath, LiveCaller.RecheckPath])
             .FirstOrDefault(taken => taken.Equals(signIn, StringComparison.OrdinalIgnoreCase)) is { HasValue: true } answered)
         {
             throw new InvalidOperationException($"LeveeSignInOptions.SignInPath is {answered}, which the web answers already (the provider's callback, or "
@@ -284,8 +280,10 @@ public static partial class LeveeSignIn
         }
         endpoints.MapPost(SignOutPath, SignOutAsync);
         endpoints.MapGet(signIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
-        endpoints.MapGet(GuestPath, (string? returnUrl, string? resume) => new GuestResult(returnUrl, resume == "1")).AllowAnonymous();
-        endpoints.MapGet(GuestLinkPath, GuestLink).AllowAnonymous();
+        endpoints.MapGet(GuestMerge.ContinuePath, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous();
+        // A retired take-back's address (resume) starts nothing: the guest it named isn't this web's to take now.
+        endpoints.MapGet(GuestPath, (string? returnUrl, string? resume) => resume is null ? new GuestResult(returnUrl) : Results.LocalRedirect(Local(returnUrl)))
+            .AllowAnonymous();
         return endpoints;
     }
 
@@ -295,7 +293,7 @@ public static partial class LeveeSignIn
     /// a challenge, which owns the response, so it's what the endpoint returns. A <paramref name="returnUrl"/> that isn't a
     /// path of this web's is its root. Someone already signed in stays who they are.
     /// </summary>
-    public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl, resume: false);
+    public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl);
 
     private static IResult SignIn(string? returnUrl, HttpContext http)
     {
@@ -305,37 +303,18 @@ public static partial class LeveeSignIn
             : Results.Challenge(new AuthenticationProperties { RedirectUri = Local(returnUrl) }, [OpenIdConnectDefaults.AuthenticationScheme]);
     }
 
-    /// <summary>The provider's page that makes this browser's guest its link back, for this web, at <paramref name="returnUrl"/>.</summary>
-    private static async Task<IResult> GuestLink(string? returnUrl, IOptionsMonitor<OpenIdConnectOptions> oidc, HttpContext http)
-    {
-        if (await GuestMerge.MadeByTheWebAsync(http))
-        {
-            return Results.Text("This guest is kept by this browser alone and has no link back: sign in to keep what you've made.", "text/plain; charset=utf-8",
-                statusCode: StatusCodes.Status409Conflict);
-        }
-        var options = oidc.Get(OpenIdConnectDefaults.AuthenticationScheme);
-        var authority = (options.Authority ?? "").TrimEnd('/');
-        return Results.Redirect($"{authority}/Identity/Account/Guest?client_id={Uri.EscapeDataString(options.ClientId ?? "")}"
-            + $"&returnUrl={Uri.EscapeDataString(Local(returnUrl))}");
-    }
-
-    /// <summary>
-    /// A guest's session started, or, with <paramref name="resume"/>, taken again from the provider: the guest this browser just
-    /// came back to by its link replaces the one it had, and none is started where there's none to take.
-    /// </summary>
-    private sealed class GuestResult(string? returnUrl, bool resume) : IResult
+    /// <summary>A guest's session started, unless anyone is signed in to the web already.</summary>
+    private sealed class GuestResult(string? returnUrl) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext)
         {
             var back = Local(returnUrl);
-            // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them; a guest is replaced
-            // only by the one its link brought back.
-            if (httpContext.User.SignedIn() && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
+            if (httpContext.User.SignedIn())
             {
                 return Results.LocalRedirect(back).ExecuteAsync(httpContext);
             }
             var properties = new AuthenticationProperties { RedirectUri = back };
-            properties.Items[GuestParameter] = resume ? "resume" : "1";
+            properties.Items[GuestParameter] = "1";
             return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]).ExecuteAsync(httpContext);
         }
     }
@@ -402,7 +381,7 @@ public static partial class LeveeSignIn
         var held = session.Ticket;
         var guest = held is { Principal: var principal } && GuestMerge.IsGuest(principal);
         // Over Levee.Identity's store the end's own write ends the guest's sign-in there; over another store it's asked first.
-        if (guest && !sessions.EndsWithWrite && !await GuestMerge.EndAsync(http, held!, replacement: null, Log(http)))
+        if (guest && !sessions.EndsWithWrite && !await GuestMerge.EndAsync(http, held!, Log(http)))
         {
             return new UnavailableResult();
         }
@@ -596,7 +575,7 @@ public static partial class LeveeSignIn
             // claim, the call and the publication are the shared refresh's, so a request that stops waiting loses no answer.
             var shared = await http.RequestServices.GetRequiredService<SessionRefreshes>()
                 .RefreshAsync(credential.Key + "\n" + generation.ToString(CultureInfo.InvariantCulture),
-                    ct => RefreshAsync(sessions, provider, time, credential, epoch, generation, refresh, principal, held, ends, ct), http.RequestAborted);
+                    ct => RefreshAsync(sessions, provider, time, credential, generation, refresh, principal, held, ends, ct), http.RequestAborted);
             if (!shared.Claimed)
             {
                 await AwaitClaimAsync(context, sessions, credential, read, expires);
@@ -617,7 +596,7 @@ public static partial class LeveeSignIn
             {
                 // Another request or replica may have moved the session on with this refresh token: it's theirs to keep. Only a
                 // refusal of the generation the store still holds ends it.
-                if (await AdoptAsync(context, sessions, epoch, generation) is { } adoptedNow)
+                if (await AdoptAsync(context, sessions, generation) is { } adoptedNow)
                 {
                     LeaveAdopted(context, adoptedNow, answered);
                     return;
@@ -637,7 +616,7 @@ public static partial class LeveeSignIn
             {
                 // Published by another request first (the same answer, from a provider that answers a refresh token again alike), or
                 // the browser's session ended or moved meanwhile: this request goes on as what the store holds, or is refused.
-                if (await AdoptAsync(context, sessions, epoch, generation) is { } adoptedNow)
+                if (await AdoptAsync(context, sessions, generation) is { } adoptedNow)
                 {
                     LeaveAdopted(context, adoptedNow, answered);
                     return;
@@ -675,12 +654,14 @@ public static partial class LeveeSignIn
     /// services, never a request's, and runs to its end whichever of its requests stops waiting.
     /// </summary>
     private static async Task<SessionRefreshes.Refresh> RefreshAsync(WebSessions sessions, Provider provider, TimeProvider time, Credential credential,
-        string epoch, long generation, string refresh, ClaimsPrincipal principal, AuthenticationProperties properties, DateTimeOffset ends, CancellationToken ct)
+        long generation, string refresh, ClaimsPrincipal principal, AuthenticationProperties properties, DateTimeOffset ends, CancellationToken ct)
     {
         // Its token's lifetime counts from when it was asked for: the provider set it before answering, however late that arrived.
         var at = time.GetUtcNow();
-        // The provider is asked within ClaimFor of the start, however long the claim took to write; the claim itself covers the
-        // whole refresh, its publication included, so no other replica takes it as abandoned while an answer is being kept.
+        // Held to the generation it refreshes, never the epoch: a merge's mark moves only that, and a rotated token lost to it would
+        // leave the guest's session holding a spent one. The provider is asked within ClaimFor of the start, however long the
+        // claim took to write; the claim itself covers the whole refresh, its publication included, so no other replica takes it
+        // as abandoned while an answer is being kept.
         var cutoff = at + WebSessions.ClaimFor - PublishFor;
         Provider.Refreshed asked;
         if (sessions.Idempotent)
@@ -690,7 +671,7 @@ public static partial class LeveeSignIn
         else
         {
             var me = WebSessions.NewId();
-            if (!(await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null
+            if (!(await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null
                     || s.Uncertain || s.Refreshing is not null || s.Refused is not null ? null
                     : s with { Refreshing = new(me, at + SessionRefreshes.Lifetime) }, ct)).Written)
             {
@@ -700,7 +681,7 @@ public static partial class LeveeSignIn
             if (asked.Answer is null)
             {
                 // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
-                await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != me ? null
+                await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Refreshing?.By != me ? null
                     : s with { Refreshing = null, Uncertain = asked.Uncertain }, ct);
             }
         }
@@ -715,7 +696,7 @@ public static partial class LeveeSignIn
             {
                 // Refused for the generation the store still holds: kept, so the next request on it is answered as refused
                 // whichever of its requests still waits. The ticket stays for a guest link's replacement check.
-                await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+                await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
                     : s with { Refused = generation, Refreshing = null }, ct);
             }
             return new(Claimed: true, answer, null, null);
@@ -739,7 +720,7 @@ public static partial class LeveeSignIn
         (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
         var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
         var serialized = TicketSerializer.Default.Serialize(renewed);
-        var published = await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+        var published = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
             : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
         if (!published.Written)
         {
@@ -752,10 +733,18 @@ public static partial class LeveeSignIn
         // whose provider sign-in a later session may share.
         async Task RevokeUnheldAsync(SessionState? now)
         {
-            if (now?.SignedOutGeneration == generation && next != refresh)
+            if (now?.SignedOutGeneration != generation || next == refresh)
             {
-                // However long the refresh took: the backchannel's own timeout bounds it.
-                await provider.RevokeAsync(next, CancellationToken.None);
+                return;
+            }
+            // Kept with the sign-out's own first, so a provider that doesn't answer now leaves it to the worker on any replica, with
+            // or without the browser.
+            await sessions.UpdateAsync(credential, null, s => s.SignedOutGeneration != generation || s.Unrevoked?.Contains(next) == true ? null
+                : s with { Unrevoked = WebSessions.Union(s.Unrevoked, [next]) }, CancellationToken.None);
+            // However long the refresh took: the backchannel's own timeout bounds it.
+            if (await provider.RevokeAsync(next, CancellationToken.None))
+            {
+                await sessions.RevokedAsync(credential, [next], CancellationToken.None);
             }
         }
 
@@ -795,18 +784,18 @@ public static partial class LeveeSignIn
     {
         var http = context.HttpContext;
         var time = http.RequestServices.GetRequiredService<TimeProvider>();
-        var (epoch, generation) = (read.Epoch, read.Generation);
+        var generation = read.Generation;
         var deadline = time.GetUtcNow() + WebSessions.ClaimFor;
         while (true)
         {
-            if (await AdoptAsync(context, sessions, epoch, generation) is { } adopted)
+            if (await AdoptAsync(context, sessions, generation) is { } adopted)
             {
                 LeaveAdopted(context, adopted, time.GetUtcNow());
                 return;
             }
             var current = await sessions.ReadFreshAsync(http, credential);
             var now = time.GetUtcNow();
-            if (current is null || current.Epoch != epoch || current.Ticket is null || current.MovedTo is not null)
+            if (current is null || current.Ticket is null || current.MovedTo is not null)
             {
                 http.Items[KeptThisRequest] = Unrefreshed;
                 context.RejectPrincipal();
@@ -827,7 +816,7 @@ public static partial class LeveeSignIn
             if (current.Refreshing is { } abandoned && abandoned.Until <= now && current.Generation == generation)
             {
                 // Lost to a write since (its holder publishing at the last moment): read again before deciding anything.
-                if (await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != abandoned.By ? null
+                if (await sessions.UpdateAsync(http, credential, s => s.Generation != generation || s.Refreshing?.By != abandoned.By ? null
                     : s with { Refreshing = null, Uncertain = true }) is null)
                 {
                     continue;
@@ -870,12 +859,12 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>The session as the store holds it now, where it's this one refreshed past <paramref name="generation"/>: what this request goes on as.</summary>
-    private static async Task<AuthenticationTicket?> AdoptAsync(CookieValidatePrincipalContext context, WebSessions sessions, string epoch, long generation)
+    private static async Task<AuthenticationTicket?> AdoptAsync(CookieValidatePrincipalContext context, WebSessions sessions, long generation)
     {
         var http = context.HttpContext;
         var session = await sessions.LoadAsync(http);
         if (session.Selected is not { } credential || await sessions.ReadFreshAsync(http, credential) is not { } current
-            || current.Epoch != epoch || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null
+            || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null
             || current.Refused == current.Generation)
         {
             return null;
@@ -1018,13 +1007,11 @@ public static partial class LeveeSignIn
     {
         var trace = Trace(http);
         // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
-        // carried on the way (a consent, a draft) again; a guest's start or its way back as a guest's; anyone else's as a sign-in.
+        // carried on the way (a consent, a draft) again; a guest's start as a guest's; anyone else's as a sign-in.
         var back = QueryString.Create("returnUrl", Local(returnUri));
         var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && started is { } at && IsLocal(at)
             ? at
-            : http.Request.PathBase + (properties?.Items.TryGetValue(GuestParameter, out var guest) == true
-                ? GuestPath + (guest == "resume" ? back.Add("resume", "1") : back)
-                : SignInPathOf(http.RequestServices) + back);
+            : http.Request.PathBase + (properties?.Items.ContainsKey(GuestParameter) == true ? GuestPath : SignInPathOf(http.RequestServices)) + back;
         http.Response.StatusCode = refused ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway;
         http.Response.ContentType = "text/html; charset=utf-8";
         http.Response.Headers.CacheControl = "no-store";
@@ -1128,7 +1115,8 @@ public static partial class LeveeSignIn
     private static string? Started(HttpRequest request, AuthenticationProperties properties)
     {
         if (request.Path.Equals(SignInPathOf(request.HttpContext.RequestServices), StringComparison.OrdinalIgnoreCase) || request.Path.StartsWithSegments(GuestPath)
-            || properties.Items.ContainsKey(GuestParameter) || properties.Items.ContainsKey(SignInAfterSessionEnded))
+            || request.Path.StartsWithSegments(GuestMerge.ContinuePath) || properties.Items.ContainsKey(GuestParameter)
+            || properties.Items.ContainsKey(SignInAfterSessionEnded))
         {
             return null;
         }
@@ -1212,14 +1200,6 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
         // A credential whose session is gone (swept past its end, its key ring gone) is a session ended too, never no one.
         if (session.Failure is null && !LeveeSignIn.EndedThisRequest(_http))
-        {
-            return false;
-        }
-        // A guest's link come back here: the provider ended the session it replaces as it opened, so the refresh was refused.
-        // Its own challenge asks for the guest the link brought, and its callback writes it over this one only as that
-        // session's recorded successor; an ordinary sign-in here would ask the guest to log in.
-        if (LeveeSignIn.EndedThisRequest(_http) && HttpMethods.IsGet(request.Method) && request.Path.Equals(LeveeSignIn.GuestPath, StringComparison.OrdinalIgnoreCase)
-            && request.Query["resume"] == "1" && await GuestMerge.HeldAsync(_http) is { Principal: var held } && GuestMerge.IsGuest(held))
         {
             return false;
         }

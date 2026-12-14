@@ -7,7 +7,7 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>
 /// A new account, by the declared methods: a passkey (its address confirmed by a code first, where a code is declared) or a
-/// password (its address confirmed by a code before it's kept, where one is declared). A guest on this browser is merged into it.
+/// password (its address confirmed by a code before it's kept, where one is declared).
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
     SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, GuestStore guests, LeveeUsersDb db) : PageModel
@@ -59,19 +59,13 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (channel is { } routed ? await routes.AskAsync(routed, address, ct) : AddressRoute.Open)
         {
             case AddressRoute.To(var scheme):
-                return await AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
             case AddressRoute.Unavailable:
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();
         }
-        // Read before anything is made or sent: an account made for a sign-in that can't go on would hold its name against the retry.
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
-        {
-            return Done(SignedIn.Unpromoted);
-        }
         // Where a code is declared, the address is kept only once its code proves it: until then the account is the password alone.
-        // Never made on the guest: a sign-up refused leaves the guest as it was, and one admitted merges it.
+        // Never made on a guest the browser holds: that's its web's to merge.
         var user = new IdentityUser();
         user.UserName = channel is null ? Name!.Trim() : user.Id;
         // Waiting on its code, it's a registration until the code comes, and removed if it never does.
@@ -93,7 +87,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             }
             return RedirectToPage("Code", new { flow = challenge });
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));
+        return Done(await accounts.SignInAsync(HttpContext, user, "pwd", ct));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync()
@@ -105,11 +99,6 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         if (Name?.Trim() is not { Length: > 0 } name || await users.FindByNameAsync(name) is not null)
         {
             return BadRequest("That username is taken, or empty.");
-        }
-        // Before the authenticator makes a credential the sign-up would then refuse to keep.
-        if (await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
-        {
-            return BadRequest(LoginModel.Crowded);
         }
         return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = Guid.NewGuid().ToString(), Name = name, DisplayName = name }),
             "application/json", Encoding.UTF8);
@@ -123,11 +112,6 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
-        {
-            return Done(SignedIn.Unpromoted);
-        }
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity: { } entity } || Name?.Trim() is not { Length: > 0 } name)
         {
@@ -155,8 +139,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             }
             await transaction.CommitAsync(ct);
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId),
-            ReturnUrl, ct));
+        return Done(await accounts.SignInAsync(HttpContext, user, "passkey", ct));
     }
 
     private IActionResult Done(SignedIn outcome)
@@ -167,9 +150,6 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted:
-                Error = LoginModel.Crowded;
-                return Page();
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;
                 return Page();

@@ -430,32 +430,6 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_signing_in_with_a_scheme_that_doesnt_ask_is_moved_into_the_logins_own_account_once_that_is_provisioned()
-    {
-        var db = await DatabaseAsync();
-        var (provider, name, partition) = Provisioned();
-        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
-        await using var app = await HostAsync(db, m => Provisioning(m.Guests(p => new KeepGuestWork(p.Partition, p.Member))), services: Reaching(keys, provider));
-        await FoundedAsync(app, partition);
-        using var http = Client(app);
-        var guest = await GuestAsync(http);
-        var who = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
-
-        var signedIn = await SignInWithAsync(http, provider, name, subject);
-        var account = (await HolderOfAsync(app, name, subject))!;
-        using var finishing = await http.GetAsync(signedIn.Location!.TrimStart('/'), Ct);
-        using var finished = await MovedAsync(http, finishing);
-
-        // The provider's own page it went back to: its move made at Finish, then the person's cookie, then back.
-        Assert.StartsWith(SignInPages.Finish, signedIn.Location, StringComparison.Ordinal);
-        Assert.Equal("/", finished.Headers.Location?.ToString());
-        Assert.NotEqual(who, account);
-        Assert.Equal(1, Outbox.Promotions.GetValueOrDefault($"{who}->{account}"));
-        Assert.Equal(1, Effects(partition, account));
-        Assert.Equal(0, Effects(partition, who));
-    }
-
-    [Fact]
     public async Task A_login_0_14_attached_to_a_guest_signs_no_one_in_and_provisions_nothing()
     {
         var db = await DatabaseAsync();
