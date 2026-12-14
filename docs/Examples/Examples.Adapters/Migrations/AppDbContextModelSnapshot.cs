@@ -87,9 +87,6 @@ namespace Examples.Adapters.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid?>("Attempt")
-                        .HasColumnType("uuid");
-
                     b.Property<Guid>("Grant")
                         .HasColumnType("uuid");
 

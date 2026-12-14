@@ -48,7 +48,7 @@ internal static class ContractLanguage
     };
 
     /// <summary>Levee's own records a contract may carry, judged by Levee's tests.</summary>
-    public static readonly HashSet<string> LeveeRecords = new(StringComparer.Ordinal) { "Levee.ChangeSignal" };
+    public static readonly HashSet<string> LeveeRecords = new(StringComparer.Ordinal) { "Levee.ChangeSignal", "Levee.OAuthConsentRequest", "Levee.OAuthConsentCallback" };
 
     /// <summary>The System.Text.Json attributes a contract's member may carry: each says the same to the schema and the wire.</summary>
     public static readonly HashSet<string> MemberAttributes = new(StringComparer.Ordinal) { "JsonPropertyNameAttribute" };

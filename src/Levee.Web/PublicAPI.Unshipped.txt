@@ -24,3 +24,7 @@ override Levee.Web.WebSessionRecord.GetHashCode() -> int
 override Levee.Web.WebSessionRecord.ToString() -> string!
 static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
 static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
+Levee.Web.LeveeConsent
+Levee.Web.LeveeConsentEndpointRouteBuilderExtensions
+static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
+static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!

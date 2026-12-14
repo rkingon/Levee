@@ -1159,11 +1159,9 @@ public static partial class LeveeSignIn
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)),
         http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment());
 
-    /// <summary>A path of this web's: root-relative, never <c>//</c> or <c>/\\</c> (another host), no control character.</summary>
-    internal static bool IsLocal(string url) =>
-        url.Length > 0 && url[0] == '/' && (url.Length == 1 || url[1] is not ('/' or '\\')) && !url.Any(char.IsControl);
+    internal static bool IsLocal(string url) => ReturnAddress.IsLocal(url);
 
-    internal static string Local(string? returnUrl) => returnUrl is { Length: > 0 } url && IsLocal(url) ? url : "/";
+    internal static string Local(string? returnUrl) => ReturnAddress.Local(returnUrl);
 }
 
 /// <summary>

@@ -688,7 +688,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor CodeByHand = Rule(
         "LEVEE151", "A user's authorization code is exchanged by Levee",
         "{0} sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. "
-        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
+        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
 
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
@@ -1139,6 +1139,24 @@ internal static class Descriptors
         + "Fix: move {0} to the Contracts project that declares the operations it's for",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor AuthorizeByHand = Rule(
+        "LEVEE250", "A user's authorization request is begun by Levee",
+        "{0} builds OAuth's authorization request by hand ({1}): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. "
+        + "Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) "
+        + "(the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), "
+        + "and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)");
+
+    public static readonly DiagnosticDescriptor VerifierByHand = Rule(
+        "LEVEE251", "A user's PKCE verifier is made and kept by Levee",
+        "{0} hands Levee a PKCE verifier of the app's own ({1}): it was made, carried and kept by the app, where the browser or a log may read it. "
+        + "Fix: finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, ct), from the callback's operation, which MapLeveeConsent sends; "
+        + "Levee keeps the verifier with the attempt");
+
+    public static readonly DiagnosticDescriptor CallbackByHand = Rule(
+        "LEVEE252", "A consent's callback is mapped by Levee",
+        "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
+        + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1169,5 +1187,6 @@ internal static class Descriptors
         "LEVEE215",
         "LEVEE235",
         "LEVEE240",
+        "LEVEE250", "LEVEE251", "LEVEE252",
     ];
 }

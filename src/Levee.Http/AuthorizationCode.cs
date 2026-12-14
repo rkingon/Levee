@@ -31,6 +31,23 @@ public sealed class AuthorizationCodeClient
         RedirectUri = redirectUri;
     }
 
+    /// <summary>
+    /// The client, and the vendor's authorization endpoint its consents begin at (<see cref="AuthorizationCode{TClient}.BeginAsync"/>):
+    /// absolute https, its own query kept as written.
+    /// </summary>
+    public AuthorizationCodeClient(Uri authorizeEndpoint, Uri tokenEndpoint, string clientId, string clientSecret, Uri redirectUri)
+        : this(tokenEndpoint, clientId, clientSecret, redirectUri)
+    {
+        ArgumentNullException.ThrowIfNull(authorizeEndpoint);
+        AuthorizeEndpoint = authorizeEndpoint;
+    }
+
+    /// <summary>
+    /// The vendor's authorization endpoint, where Levee sends the user to consent: <c>https://auth.acme.example/oauth/authorize</c>.
+    /// Null for a client whose authorization requests aren't Levee's.
+    /// </summary>
+    public Uri? AuthorizeEndpoint { get; }
+
     /// <summary>The vendor's token endpoint, absolute and https, its path and query written into the token request as given: <c>https://auth.acme.example/oauth/token</c>.</summary>
     public Uri TokenEndpoint { get; }
 
@@ -60,8 +77,43 @@ public sealed class AuthorizationCodeOptions
     /// </summary>
     public TimeSpan ExpirySkew { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// The scope a consent asks for, written into the authorization request as the vendor spells it: space-separated
+    /// (<c>files.read offline_access</c>), comma-separated where the vendor's are (<c>read,write</c>). None by default.
+    /// </summary>
+    public string? Scope { get; set; }
+
+    /// <summary>
+    /// The vendor's own parameters on each authorization request, in order: Google's <c>access_type=offline</c> and
+    /// <c>prompt=consent</c> for a refresh token, Linear's <c>actor=app</c>. Never a name Levee writes (<c>response_type</c>,
+    /// <c>client_id</c>, <c>redirect_uri</c>, <c>scope</c>, <c>state</c>, <c>code_challenge</c>, <c>code_challenge_method</c>).
+    /// </summary>
+    public IDictionary<string, string> Parameters { get; } = new OrderedDictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>How long a begun consent waits for its callback before it ends: ten minutes, and a minute to an hour.</summary>
+    public TimeSpan AttemptLifetime { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The names an authorization request's parameters Levee writes: the vendor's extras and the endpoint's query name none of them.</summary>
+    internal static readonly IReadOnlySet<string> Written = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method",
+    };
+
     internal AuthorizationCodeOptions Checked(string provider)
     {
+        if (Parameters.Keys.FirstOrDefault(k => string.IsNullOrWhiteSpace(k) || Written.Contains(k)) is { } taken)
+        {
+            throw new InvalidOperationException($"{provider}'s authorization request parameter '{taken}' is {(string.IsNullOrWhiteSpace(taken) ? "unnamed" : "one Levee writes")}. "
+                + "Fix: leave it to Levee (the scope is options.Scope), and keep Parameters to the vendor's own, options.Parameters[\"<your-parameter>\"] = \"<your-value>\".");
+        }
+        if (Scope is { } scope && string.IsNullOrWhiteSpace(scope))
+        {
+            throw new InvalidOperationException($"{provider}'s consent scope is blank. Fix: leave Scope unset, or set it as the vendor spells it, options.Scope = \"<your-scope>\".");
+        }
+        if (AttemptLifetime < TimeSpan.FromMinutes(1) || AttemptLifetime > TimeSpan.FromHours(1))
+        {
+            throw new InvalidOperationException($"{provider}'s consent attempt lifetime is {AttemptLifetime}, and it's a minute to an hour. Fix: leave AttemptLifetime unset (ten minutes), or set it within that.");
+        }
         if (!Enum.IsDefined(Authentication))
         {
             throw new InvalidOperationException($"{provider}'s token endpoint authentication is {(int)Authentication}, which TokenEndpointAuthentication doesn't name. "
@@ -81,8 +133,8 @@ public sealed class AuthorizationCodeOptions
 /// <c>AddLeveeAuthorizationCode</c>; the sends themselves carry <c>ProviderCredential.Granted(connection.Grant)</c>.
 /// </summary>
 [Brief("A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)",
-    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)); AuthorizationCode<YourApi>.ConsentAsync(grant, code, ct), DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never a token exchanged by hand.",
-    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `ProviderCredential.Granted`",
+    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; a form POSTs to a route returning LeveeConsent.Begin(new <YourConnect>(...), returnUrl); MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), its handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never an authorization URL, PKCE verifier or token exchange of the app's own.",
+    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`LeveeConsent.Begin`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`",
     Doc = "docs/connections.md#A user's consent")]
 public sealed class AuthorizationCode<TClient>
     where TClient : class
@@ -103,6 +155,31 @@ public sealed class AuthorizationCode<TClient>
         ArgumentNullException.ThrowIfNull(grant);
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         return _grants.ConsentAsync(grant, code, codeVerifier, ct);
+    }
+
+    /// <summary>
+    /// Begins the user's consent for <paramref name="grant"/>: the vendor's authorization request, made by Levee (its client,
+    /// redirect URI, scope, the vendor's own parameters, a <c>state</c> and PKCE's challenge), and the attempt it starts kept in
+    /// Levee's store with its verifier, in place of any begun before, which can no longer finish. From the handler of an
+    /// <see cref="Effects.Write"/> operation that loaded the connection, as the one whose consent it is: the attempt commits, or
+    /// rolls back, with it. A web sends the browser on with <c>LeveeConsent.Begin</c>.
+    /// </summary>
+    public Task<Result<OAuthConsentRequest>> BeginAsync(OAuthGrant grant, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        return _grants.BeginAsync(grant, ct);
+    }
+
+    /// <summary>
+    /// Finishes the consent <paramref name="callback"/> came back for: the attempt its state names, begun by the caller in this
+    /// scope and holding what it held, taken once, and its code exchanged with the attempt's verifier for the grant's tokens.
+    /// <c>provider.consent_unknown</c> where no such attempt waits. From the handler of the callback's
+    /// <see cref="Effects.External"/> operation, which <c>MapLeveeConsent</c> sends.
+    /// </summary>
+    public Task<Result<Unit>> FinishAsync(OAuthConsentCallback callback, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        return _grants.FinishAsync(callback, ct);
     }
 
     /// <summary>
@@ -172,6 +249,11 @@ internal sealed class ProviderGrants
         {
             throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointUnwritten.Format(provider.Name, ClientCredentials.Shown(address)));
         }
+        if (made.AuthorizeEndpoint is { } authorize && !Authorizes(authorize))
+        {
+            throw new ClientCredentialsRefused(AuthorizationCodeChecks.AuthorizeCleartext.Format(provider.Name, ClientCredentials.Shown(authorize)));
+        }
+        Callback = made.AuthorizeEndpoint is null ? null : made.RedirectUri.AbsolutePath;
         _origin = ProviderClientCredentials.OriginOf(address);
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
             ? registered
@@ -182,6 +264,18 @@ internal sealed class ProviderGrants
     }
 
     public string Provider => _provider.Name;
+
+    /// <summary>
+    /// The path of the redirect URI its client named as the Host started, where Levee begins its consents: where their callback is
+    /// mapped. Null where the app's own code makes its authorization requests.
+    /// </summary>
+    public string? Callback { get; }
+
+    /// <summary>An authorization endpoint Levee writes a request onto: absolute https, no fragment, its query naming nothing Levee writes.</summary>
+    private static bool Authorizes(Uri authorize) =>
+        authorize is { IsAbsoluteUri: true, Fragment.Length: 0 } && authorize.Scheme == Uri.UriSchemeHttps
+        && !authorize.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Any(p => AuthorizationCodeOptions.Written.Contains(Uri.UnescapeDataString(p.Split('=')[0])));
 
     /// <summary>The provider's base address as its registration made it, https: where a grant's token may go.</summary>
     public Uri Resource { get; }
@@ -226,7 +320,7 @@ internal sealed class ProviderGrants
     /// The grant's key for a send or a consent: loaded by this operation's unit, from a row it didn't make, in a scope that
     /// keeps grants.
     /// </summary>
-    public OAuthGrantKey Key(OAuthGrant grant, string action, OperationContext? call)
+    public OAuthGrantKey Key(OAuthGrant grant, string action, OperationContext? call, bool madeHere = false)
     {
         if (grant.Slot is not { } slot)
         {
@@ -236,11 +330,11 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(OAuthGrantChecks.GrantOutsideItsOperation.Format(_provider.Name, action, slot.Connection));
         }
-        if (SealedHere.In(unit, slot))
+        if (!madeHere && SealedHere.In(unit, slot))
         {
             throw new InvalidOperationException(OAuthGrantChecks.GrantWhereItWasMade.Format(_provider.Name, action, slot.Connection));
         }
-        // Consenting and sending use a grant; disconnecting manages it, which every holder's call may (DisconnectAsync).
+        // Consenting, beginning and sending use a grant; disconnecting manages it, which every holder's call may (DisconnectAsync).
         if (HeldOpen.Refusal(call.Scope, grant.Holder) is { } elsewhere)
         {
             throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{_provider.Name} {action}", $"{slot.Connection}'s OAuth grant", elsewhere));
@@ -433,6 +527,31 @@ internal sealed class ProviderGrants
     public async Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string? verifier, CancellationToken ct)
     {
         const string action = "consent";
+        var call = Consenting(action);
+        var key = Key(grant, action, call);
+        var client = Client();
+        ct.ThrowIfCancellationRequested();
+        // Before the code is recorded spent: a job past its deadline sends nothing, and spends nothing either.
+        if (call.Deadline is { } due && _time.GetUtcNow() > due)
+        {
+            return ProviderCall.DeadlinePassed(_provider.Name, action);
+        }
+        OAuthConsentBegun begun;
+        try
+        {
+            using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
+            begun = await Grants.BeginConsentAsync(key, code, call, store.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return StoreSilent(key);
+        }
+        return await ExchangeAsync(key, begun, client, client.RedirectUri.OriginalString, code, verifier, call);
+    }
+
+    /// <summary>The operation a consent is exchanged from: an External one's handler, outside Development's stand-in and a reconcile.</summary>
+    private OperationContext Consenting(string action)
+    {
         var call = AmbientOperation.Current as OperationContext;
         // Before the code is recorded spent: a consent Development would answer for the provider is one it can't keep.
         if (_services.GetService<ProviderDev>() is { } dev && dev.InProcess(_provider))
@@ -452,25 +571,13 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.ConsentOutsideExternal.Format(_provider.Name, $"from {call.Descriptor.Name}'s discard"));
         }
-        var key = Key(grant, action, call);
-        var client = Client();
-        ct.ThrowIfCancellationRequested();
-        // Before the code is recorded spent: a job past its deadline sends nothing, and spends nothing either.
-        if (call.Deadline is { } due && _time.GetUtcNow() > due)
-        {
-            return ProviderCall.DeadlinePassed(_provider.Name, action);
-        }
-        OAuthConsentBegun begun;
-        try
-        {
-            using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
-            begun = await Grants.BeginConsentAsync(key, code, call, store.Token);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return Error.Unavailable(LeveeErrors.ProviderUnavailable,
-                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its store didn't answer in time, and the code may be recorded spent.");
-        }
+        return call;
+    }
+
+    /// <summary>A consent's turn, as recording its code answered it, exchanged at the vendor and kept: the one way a code is spent.</summary>
+    private async Task<Result<Unit>> ExchangeAsync(OAuthGrantKey key, OAuthConsentBegun begun, AuthorizationCodeClient client, string redirectUri, string code, string? verifier,
+        OperationContext call)
+    {
         if (begun is OAuthConsentBegun.Retired)
         {
             return Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
@@ -480,7 +587,7 @@ internal sealed class ProviderGrants
         {
             return Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its code was delivered before, and exchanged then.");
         }
-        var form = new AuthorizationCodeForm("authorization_code", code, client.RedirectUri.OriginalString, verifier,
+        var form = new AuthorizationCodeForm("authorization_code", code, redirectUri, verifier,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.ClientId : null,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.Secret : null);
         // The code is spent as the begin commits: the exchange runs whatever its caller does now.
@@ -496,6 +603,152 @@ internal sealed class ProviderGrants
             : Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
                 $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged, or its store didn't answer.");
     }
+
+    private Error StoreSilent(OAuthGrantKey key) => Error.Unavailable(LeveeErrors.ProviderUnavailable,
+        $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its store didn't answer in time, and the code may be recorded spent.");
+
+    public async Task<Result<OAuthConsentRequest>> BeginAsync(OAuthGrant grant, CancellationToken ct)
+    {
+        const string action = "begin";
+        var call = AmbientOperation.Current as OperationContext;
+        if (_services.GetService<ProviderDev>() is { } dev && dev.InProcess(_provider))
+        {
+            throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action, $"DevUses.{dev.Way(_provider)}"));
+        }
+        if (call is null || !call.Descriptor.Effects.HasFlag(Effects.Write))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.BeginOutsideAWrite.Format(_provider.Name,
+                call is null ? "outside any operation's handler" : $"from {call.Descriptor.Name}, which doesn't declare Effects.Write"));
+        }
+        if (grant.Slot is null)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.BeginBeforeSaved.Format(_provider.Name, grant.Root?.Name ?? "the connection"));
+        }
+        // Made by this operation and flushed is begun too: the attempt is written in this operation's transaction, and goes with the row.
+        var key = Key(grant, action, call, madeHere: true);
+        var client = Client();
+        if (client.AuthorizeEndpoint is not { } authorize)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.AuthorizeUnregistered.Format(_provider.Name));
+        }
+        if (!Authorizes(authorize))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.AuthorizeCleartext.Format(_provider.Name, ClientCredentials.Shown(authorize)));
+        }
+        var state = Random();
+        var verifier = Random();
+        var id = Guid.CreateVersion7(_time.GetUtcNow());
+        // Microseconds, as the store keeps it: the until the verifier is sealed under is the one read back.
+        var ends = _time.GetUtcNow() + _options.AttemptLifetime;
+        var until = new DateTimeOffset(ends.UtcTicks - ends.UtcTicks % 10, TimeSpan.Zero);
+        var redirect = client.RedirectUri.OriginalString;
+        ct.ThrowIfCancellationRequested();
+        if (!await Grants.BeginAttemptAsync(key, id, OAuthGrants.StateDigest(state), client.ClientId, redirect, verifier, until, call, ct))
+        {
+            return Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't begun: the connection was removed, or given another grant, after this operation loaded it.");
+        }
+        var challenge = Base64Url(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        return new OAuthConsentRequest(AuthorizeRequest(authorize, client.ClientId, redirect, state, challenge), state, client.RedirectUri, call.Scope.Key ?? "", until);
+    }
+
+    /// <summary>
+    /// The authorization request (RFC 6749 §4.1.1, RFC 7636 §4.3): the endpoint as written, its own query kept, then Levee's
+    /// parameters and the vendor's, each form-encoded; the redirect URI as the code's exchange names it again.
+    /// </summary>
+    private Uri AuthorizeRequest(Uri authorize, string clientId, string redirect, string state, string challenge)
+    {
+        var written = new StringBuilder(authorize.OriginalString);
+        if (authorize.Query.Length <= 1 && !authorize.OriginalString.EndsWith('?'))
+        {
+            written.Append('?');
+        }
+        void Add(string name, string value)
+        {
+            if (written[^1] is not ('?' or '&'))
+            {
+                written.Append('&');
+            }
+            written.Append(Uri.EscapeDataString(name)).Append('=').Append(Uri.EscapeDataString(value));
+        }
+        Add("response_type", "code");
+        Add("client_id", clientId);
+        Add("redirect_uri", redirect);
+        if (_options.Scope is { } scope)
+        {
+            Add("scope", scope);
+        }
+        Add("state", state);
+        Add("code_challenge", challenge);
+        Add("code_challenge_method", "S256");
+        foreach (var (name, value) in _options.Parameters)
+        {
+            Add(name, value);
+        }
+        return new Uri(written.ToString(), UriKind.Absolute);
+    }
+
+    public async Task<Result<Unit>> FinishAsync(OAuthConsentCallback callback, CancellationToken ct)
+    {
+        const string action = "finish";
+        var call = Consenting(action);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callback.State);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callback.Code);
+        if (callback.Scope != (call.Scope.Key ?? ""))
+        {
+            return Unknown("it names another scope than the one it's sent in");
+        }
+        ct.ThrowIfCancellationRequested();
+        if (call.Deadline is { } due && _time.GetUtcNow() > due)
+        {
+            return ProviderCall.DeadlinePassed(_provider.Name, action);
+        }
+        (OAuthAttemptFound Found, string? Verifier, SealedOutcome Opened)? read;
+        using (var store = new CancellationTokenSource(OAuthGrants.StoreTimeout))
+        {
+            read = await Grants.ReadAttemptAsync(_provider.Name, callback.State, call, store.Token);
+        }
+        if (read is not { } waiting)
+        {
+            return Unknown("none of the caller's waits for it here");
+        }
+        var key = OAuthGrantKey.Of(_provider.Name, waiting.Found.Row, waiting.Found.RowHolder);
+        if (HeldOpen.Refusal(call.Scope, key.Holder) is { } elsewhere)
+        {
+            throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{_provider.Name} {action}", $"{key.Row.Connection}'s OAuth grant", elsewhere));
+        }
+        if (waiting.Verifier is not { } verifier)
+        {
+            // Nothing is taken yet: the attempt waits for a key ring that answers, or for its end.
+            return Unopened(waiting.Opened, key, action) ?? Unavailable(key, action, "its attempt's verifier didn't open");
+        }
+        var client = Client();
+        if (client.ClientId != waiting.Found.ClientId || client.RedirectUri.OriginalString != waiting.Found.RedirectUri)
+        {
+            ProviderCall.AttemptMoved(_log, _provider.Name, key.Row.Connection);
+            return Unknown("the app's client or redirect URI at the vendor changed since it was begun");
+        }
+        OAuthConsentBegun? begun;
+        try
+        {
+            using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
+            begun = await Grants.FinishAttemptAsync(key, waiting.Found, callback.Code, call, store.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return StoreSilent(key);
+        }
+        return begun is null
+            ? Unknown("it ended, was begun again, its connection was disconnected or changed hands, or another callback finished it")
+            : await ExchangeAsync(key, begun, client, waiting.Found.RedirectUri, callback.Code, verifier, call);
+
+        Error Unknown(string why) => Error.NotFound(LeveeErrors.ProviderConsentUnknown,
+            $"{_provider.Name}'s consent wasn't finished: no attempt of this caller's waits for that callback ({why}). Nothing was spent; begin again.");
+    }
+
+    private static string Random() => Base64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct)
     {
@@ -718,6 +971,28 @@ internal static class AuthorizationCodeChecks
         "{0}'s consent was exchanged {1}: it spends the user's code at the vendor. Fix: exchange it from the handler of the callback's operation, "
         + "declared Effects.External, through the adapter's port.");
 
+    public static readonly RunTimeCheck BeginOutsideAWrite = new(Area,
+        "{0}'s consent was begun {1}, and its attempt is written in the operation's own transaction. Fix: begin it from the operation that "
+        + "starts connecting (Effects.Write), return await <yourAuthorizationCode>.BeginAsync(<yourConnection>.Grant, ct) through the adapter's port.");
+
+    public static readonly RunTimeCheck BeginBeforeSaved = new(Area,
+        "{0}'s consent was begun for {1}'s OAuth grant before the connection was saved, so no row names it yet. Fix: load the connection "
+        + "and begin from the operation that does, or flush the one it made first, await <yourFlush>.FlushAsync(ct).");
+
+    public static readonly RunTimeCheck AuthorizeUnregistered = new(Area,
+        "{0}'s consent was begun, and its AuthorizationCodeClient names no authorization endpoint for Levee to send the user to. Fix: make the "
+        + "client with it, new AuthorizationCodeClient(<yourSettings>.AuthorizeUrl, <yourSettings>.TokenUrl, <yourSettings>.ClientId, "
+        + "<yourSettings>.ClientSecret, <yourSettings>.RedirectUrl).");
+
+    public static readonly StartupCheck AuthorizeCleartext = new(Area,
+        "{0}'s authorization endpoint is {1}, and a consent's state and the user's sign-in at the vendor go through it: it's an absolute https "
+        + "address with no fragment, its query naming none of response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method. "
+        + "Fix: set the setting the AuthorizationCodeClient's authorization endpoint is read from to the vendor's, https://<your-vendor>/<your-authorize-path>.");
+
+    public static readonly StartupCheck CallbackShared = new(Area,
+        "{0} and {1} name the same redirect URI path, {2}, so a consent's callback couldn't be told which provider's it is. Fix: give each "
+        + "provider a callback of its own, https://<your-app>/<your-provider>/callback, and map each with MapLeveeConsent.");
+
     public static readonly RunTimeCheck DisconnectOutsideAWrite = new(Area,
         "{0}'s grant was disconnected {1}, and a disconnect is written in the operation's own transaction. Fix: disconnect it from an operation "
         + "that writes (Effects.Write), the one that replaces the connection's grant or removes the connection.");
@@ -744,11 +1019,16 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var problems = new List<string>();
+        var callbacks = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var registered in services.GetServices<AuthorizationCodeRegistration>())
         {
             try
             {
-                _ = services.GetRequiredKeyedService<ProviderGrants>(registered.ClientName);
+                var grants = services.GetRequiredKeyedService<ProviderGrants>(registered.ClientName);
+                if (grants.Callback is { } callback && !callbacks.TryAdd(callback, grants.Provider))
+                {
+                    problems.Add(AuthorizationCodeChecks.CallbackShared.Format(callbacks[callback], grants.Provider, callback));
+                }
             }
             catch (ClientCredentialsRefused refused)
             {

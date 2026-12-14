@@ -44,10 +44,12 @@ internal sealed record AcmeFiles(int Count);
 // end-snippet
 
 // begin-snippet: consent-adapter
-// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
 internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
 {
-    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
@@ -56,15 +58,22 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
 // end-snippet
 
 // begin-snippet: consent-setup
-// The vendor's addresses and the app's client there: Levee exchanges each member's code, keeps and refreshes the grant.
+// The vendor's addresses and the app's client there: Levee asks each member's consent, exchanges their code, keeps and refreshes the grant.
 [Settings("AcmeDrive")]
-internal sealed partial record AcmeDriveSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
+internal sealed partial record AcmeDriveSettings(Uri Url, Uri AuthorizeUrl, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
 
 internal static class AcmeDriveSetup
 {
     [AdapterSetup]
     internal static void AddAcmeDrive(IServiceCollection services, IConfiguration configuration) =>
         services.AddLeveeProvider<AcmeDriveApi, AcmeDriveSettings>(settings => settings.Url)
-            .AddLeveeAuthorizationCode<AcmeDriveSettings>(settings => new AuthorizationCodeClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl));
+            .AddLeveeAuthorizationCode<AcmeDriveSettings>(
+                settings => new AuthorizationCodeClient(settings.AuthorizeUrl, settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl),
+                options =>
+                {
+                    // As Acme spells it, and what Acme needs to issue a refresh token.
+                    options.Scope = "files.read offline_access";
+                    options.Parameters["access_type"] = "offline";
+                });
 }
 // end-snippet

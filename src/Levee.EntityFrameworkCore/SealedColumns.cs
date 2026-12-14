@@ -298,7 +298,8 @@ internal static class SealedColumns
         var slot = SlotOf(entry.Metadata, column, entry.Property(entry.Metadata.FindPrimaryKey()!.Properties[0].Name).CurrentValue, sealing);
         if (value.Slot is null)
         {
-            property.CurrentValue = value.Bind(slot, sealing.Work, entry.Metadata.ClrType, HolderAsSaved(entry).Holder);
+            // Set on the entity itself: the comparer holds the bound grant equal to the one it binds, so EF would write nothing.
+            Set(column, entry.Entity, value.Bind(slot, sealing.Work, entry.Metadata.ClrType, HolderAsSaved(entry).Holder));
             SealedHere.Remember(sealing.Work, slot);
         }
         else if (value.Slot != slot)

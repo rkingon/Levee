@@ -964,6 +964,7 @@ there to write it with.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
 - `const ProviderConsentRequired = "provider.consent_required" -> string!`: The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again.
 - `const ProviderConsentSuperseded = "provider.consent_superseded" -> string!`: A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's.
+- `const ProviderConsentUnknown = "provider.consent_unknown" -> string!`: No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential.
 - `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring's store (or its KMS) didn't answer for the sealed credential's key: nothing was sent; try again once it answers.
 - `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send needs: nothing was sent; nothing helps until the tenant enters it again.
@@ -1116,6 +1117,22 @@ there to write it with.
 
 - `MembershipRoles() -> void`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
+
+**`Levee.OAuthConsentCallback`**: The vendor's answer at a consent's callback, as the mapping that checked it hands it on (`MapLeveeConsent`): the attempt, by its `OAuthConsentCallback.State` in its `OAuthConsentCallback.Scope`, and the code. The callback's operation carries it whole to `AuthorizationCode<TClient>.FinishAsync`, made by the mapping alone (LEVEE252).
+
+- `Code { get; init; } -> string!`: The authorization code, spent once by Levee.
+- `OAuthConsentCallback(string! Scope, string! State, string! Code) -> void`
+- `Scope { get; init; } -> string!`: The scope the attempt was begun in: the callback's operation's scope key.
+- `State { get; init; } -> string!`: The attempt's `state`, as the vendor sent it back.
+
+**`Levee.OAuthConsentRequest`**: What beginning a user's consent at a vendor answers (`AuthorizationCode<TClient>.BeginAsync`): where the browser goes, the `OAuthConsentRequest.State` it comes back with, the scope the callback's operation is sent in, and when the attempt ends. The attempt and its PKCE verifier stay in Levee's store; a web's `LeveeConsent.Begin` binds the browser to it.
+
+- `Authorize { get; init; } -> System.Uri!`: The vendor's authorization request, made by Levee: its client, redirect URI, scope, state and PKCE challenge.
+- `Callback { get; init; } -> System.Uri!`: The redirect URI the vendor sends the browser back to, as the request names it: where `MapLeveeConsent` is mapped.
+- `OAuthConsentRequest(System.Uri! Authorize, string! State, System.Uri! Callback, string! Scope, System.DateTimeOffset Until) -> void`
+- `Scope { get; init; } -> string!`: The scope the attempt was begun in, which its finish is sent in.
+- `State { get; init; } -> string!`: The attempt's `state`, which the vendor sends back to the callback.
+- `Until { get; init; } -> System.DateTimeOffset`: When the attempt ends, finished or not.
 
 **`Levee.OAuthGrant`**: A user's consent at a vendor (OAuth 2.0's authorization code, and the refresh token it's exchanged for), kept by Levee for the connection it's on: a value of the app's connection aggregate, made once as the connection is with `OAuthGrant.New`, its column a UUID and its tokens sealed in Levee's own store, never on the row. An adapter consents to it, sends with it and disconnects it in the operation that loaded the connection. A connection made again, or given another `OAuthGrant.New`, starts with no consent.
 
@@ -1910,6 +1927,16 @@ there to write it with.
 - `static BindAsync(Microsoft.AspNetCore.Http.HttpContext! context, System.Reflection.ParameterInfo! parameter) -> System.Threading.Tasks.ValueTask<Levee.AspNetCore.LeveeBody<T>?>`
 - `Value { get; } -> T`
 
+**`Levee.AspNetCore.LeveeConsent`**: A user's consent at a vendor, the browser's side, in a Host with no web: begun by a form's POST and finished at the callback `LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent` maps, each sent as the caller the Host makes from the browser's own session, never a bearer token a browser doesn't send.
+
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it.
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it.
+
+**`Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a Host part.
+
+- `static MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`: The vendor's return to `callback`, the redirect URI's path: its state checked against this browser's cookie in constant time before anything is sent, then `finish`'s operation sent as `caller` makes the browser's session, and the browser sent back to where it began, a local address alone. One per provider.
+- `static MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`: The vendor's return to `callback`, the redirect URI's path: its state checked against this browser's cookie in constant time before anything is sent, then `finish`'s operation sent as `caller` makes the browser's session, and the browser sent back to where it began, a local address alone. One per provider.
+
 **`Levee.AspNetCore.LeveeDevelopmentAuthentication`**
 
 - `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. A token with Development's prefix that it can't read fails; any other request it answers no result and forwards nowhere, so where it's the default scheme no other scheme reads it. A Host on Levee.Identity takes the provider's tokens alone, and a person signs in to it from a command line as a device does (Levee.Client's `LeveeDeviceSignIn`). The Host refuses to start outside Development with it registered.
@@ -2192,21 +2219,28 @@ there to write it with.
 
 **`Levee.Http.AuthorizationCodeClient`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the authorization-code grant (RFC 6749 §4.1), made from the app's settings record, its secret marked `[property: Secret]` there: where the token endpoint is (https), who the client is, and the redirect URI its authorization requests name, which the code's exchange names again. It never prints its secret.
 
+- `AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`: The client, and the vendor's authorization endpoint its consents begin at (`AuthorizationCode.BeginAsync`): absolute https, its own query kept as written.
 - `AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`
+- `AuthorizeEndpoint { get; } -> System.Uri?`: The vendor's authorization endpoint, where Levee sends the user to consent: `https://auth.acme.example/oauth/authorize`. Null for a client whose authorization requests aren't Levee's.
 - `ClientId { get; } -> string!`: The app's client id at the vendor.
 - `RedirectUri { get; } -> System.Uri!`: Where the vendor sends the user back with a code, as the authorization request named it: absolute, and named again in the code's exchange exactly as written here, since a vendor compares it byte for byte.
 - `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https, its path and query written into the token request as given: `https://auth.acme.example/oauth/token`.
 
 **`Levee.Http.AuthorizationCodeOptions`**: How a provider's users' grants are exchanged, as the app's code decides it.
 
+- `AttemptLifetime { get; set; } -> System.TimeSpan`: How long a begun consent waits for its callback before it ends: ten minutes, and a minute to an hour.
 - `Authentication { get; set; } -> Levee.Http.TokenEndpointAuthentication`: How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise.
 - `AuthorizationCodeOptions() -> void`
 - `ExpirySkew { get; set; } -> System.TimeSpan`: How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place.
+- `Parameters { get; } -> System.Collections.Generic.IDictionary<string!, string!>!`: The vendor's own parameters on each authorization request, in order: Google's `access_type=offline` and `prompt=consent` for a refresh token, Linear's `actor=app`. Never a name Levee writes (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`).
+- `Scope { get; set; } -> string?`: The scope a consent asks for, written into the authorization request as the vendor spells it: space-separated (`files.read offline_access`), comma-separated where the vendor's are (`read,write`). None by default.
 
 **`Levee.Http.AuthorizationCode<TClient>`**: A user's consent at `TClient`'s vendor, as an adapter takes and lets go of it: the code the vendor sent the user back with exchanged once, its grant kept by Levee for the connection, and that grant disconnected. Registered by `AddLeveeAuthorizationCode`; the sends themselves carry `ProviderCredential.Granted(connection.Grant)`.
 
+- `BeginAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.OAuthConsentRequest!>>!`: Begins the user's consent for `grant`: the vendor's authorization request, made by Levee (its client, redirect URI, scope, the vendor's own parameters, a `state` and PKCE's challenge), and the attempt it starts kept in Levee's store with its verifier, in place of any begun before, which can no longer finish. From the handler of an `Effects.Write` operation that loaded the connection, as the one whose consent it is: the attempt commits, or rolls back, with it. A web sends the browser on with `LeveeConsent.Begin`.
 - `ConsentAsync(Levee.OAuthGrant! grant, string! code, System.Threading.CancellationToken ct, string? codeVerifier = null) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Exchanges `code`, the one the vendor sent the user back with, for `grant`'s tokens, once: the code recorded as spent before it leaves, so a callback delivered twice exchanges it once, and what it got kept only if no newer consent or disconnect came meanwhile (`provider.consent_superseded` otherwise). From the handler of an `Effects.External` operation that loaded the connection, never the one that made it. `codeVerifier` is PKCE's, where the authorization request sent its challenge.
 - `DisconnectAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Forgets `grant`'s tokens in the operation's own transaction, so it commits, or rolls back, with the operation's write: before the connection's grant is replaced or its row removed, which the save refuses otherwise.
+- `FinishAsync(Levee.OAuthConsentCallback! callback, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Finishes the consent `callback` came back for: the attempt its state names, begun by the caller in this scope and holding what it held, taken once, and its code exchanged with the attempt's verifier for the grant's tokens. `provider.consent_unknown` where no such attempt waits. From the handler of the callback's `Effects.External` operation, which `MapLeveeConsent` sends.
 
 **`Levee.Http.ClientCredentials`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the client-credentials grant (RFC 6749 §4.4), made from the app's settings record (`settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)`), its secret marked `[property: Secret]` there: where the token endpoint is (https), and who the client is. It never prints its secret, or anything of the endpoint's address but its scheme, host and path.
 
@@ -2875,6 +2909,14 @@ there to write it with.
 **`Levee.Web.LeveeAntiforgery`**: Every request that isn't a GET carries the page's antiforgery token: htmx sends it as a header (the runtime reads it from `<ViteAssets>`'s meta), a plain form as Blazor's `<AntiforgeryToken />` field.
 
 - `static RotateAntiforgery(this Microsoft.AspNetCore.Http.HttpContext! http, System.Security.Claims.ClaimsPrincipal! signedIn) -> Microsoft.AspNetCore.Http.HttpContext!`: After a sign-in (or out) mid-page, the token the page holds names the caller before it: this makes the signed-in caller's and hands it to the page (a `levee:antiforgery` event the runtime reads), so the next request isn't refused.
+
+**`Levee.Web.LeveeConsent`**: A user's consent at a vendor, the browser's side: begun by a form's POST that sends the app's begin operation, and finished at the callback `LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent` maps. The authorization request, the attempt and its PKCE verifier are the platform's; this web only binds the browser to the attempt.
+
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as the signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it, else home.
+
+**`Levee.Web.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a web.
+
+- `static MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`: The vendor's return to `callback`, the redirect URI's path: its state checked against this browser's cookie in constant time before anything is sent, then `finish`'s operation sent as the signed-in caller with the callback, and the browser sent back to where it began, a local address alone. One per provider.
 
 **`Levee.Web.LeveeDevelopmentSignIn`**: Development's sign-in for a web, before the app's identity provider is wired: `/_levee/sign-in` asks who you are, by the fields the app names (no password), and signs you in with a cookie holding the token a Host's Development authentication reads, the one `ForwardCredentials` forwards, as it does the access token the app's own sign-in saves. What the fields are is the app's: each is a claim the Host's own mapping reads, as it reads its identity provider's. The web refuses to start outside Development with it registered.
 

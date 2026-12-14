@@ -1,0 +1,99 @@
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// LEVEE250, LEVEE251 and LEVEE252: a user's authorization request, its PKCE verifier and its callback are Levee's, never an
+/// outbound request, a verifier or a callback the app makes.
+/// </summary>
+public sealed class ConsentRuleTests
+{
+    private static readonly MetadataReference Levee = MetadataReference.CreateFromFile(typeof(IOperation).Assembly.Location);
+    private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
+
+    // What builds an outbound request, by the names the rule reads: ASP.NET Core's own, stood in for so any role compiles them.
+    private const string Outbound = """
+        public static class Results { public static object Redirect(string url) => url; }
+        public static class QueryHelpers { public static string AddQueryString(string uri, string name, string value) => uri; }
+        public static class Log { public static void Write(string message) { } }
+        """;
+
+    private static async Task<IReadOnlyList<string>> CompileAsync(string role, string body, params MetadataReference[] references) =>
+        [.. (await Probe.CompileAsync(role, $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+
+            {{Outbound}}
+
+            public static class Consent
+            {
+                {{body}}
+            }
+            """, "App", [Levee, .. references])).Errors.Where(d => d.Id is "LEVEE250" or "LEVEE251" or "LEVEE252").Select(d => d.Id)];
+
+    [Theory]
+    [InlineData("""public static object Go(string state) => Results.Redirect($"https://auth.example/authorize?response_type=code&client_id=app&state={state}");""")]
+    [InlineData("""public static object Go(string challenge) => Results.Redirect("https://auth.example/authorize?client_id=app" + "&code_challenge=" + challenge);""")]
+    [InlineData("""public static object Go(string state) { var url = $"https://auth.example/authorize?response_type=code&state={state}"; return Results.Redirect(url); }""")]
+    [InlineData("""public static Uri Go(string challenge) => new($"https://auth.example/authorize?code_challenge={challenge}&code_challenge_method=S256");""")]
+    [InlineData("""public static string Go(string challenge) => QueryHelpers.AddQueryString("https://auth.example/authorize", "code_challenge", challenge);""")]
+    [InlineData("""public static KeyValuePair<string, string> Go() => KeyValuePair.Create("response_type", "code");""")]
+    public async Task An_authorization_request_built_by_hand_is_refused(string body) =>
+        Assert.Equal(["LEVEE250"], await CompileAsync("Web", body));
+
+    [Theory]
+    [InlineData("""public static void Go(string state) => Log.Write($"sent response_type=code with state {state}");""")]
+    [InlineData("""public static readonly HashSet<string> Inbound = ["code_challenge", "response_type", "state"];""")]
+    [InlineData("""public static string? Go(IReadOnlyDictionary<string, string> query) => query.TryGetValue("code_challenge", out var c) ? c : null;""")]
+    [InlineData("""public static object Go(string code) => Results.Redirect($"/drive?code={code}");""")]
+    public async Task Text_that_builds_no_authorization_request_is_the_apps(string body) =>
+        Assert.Empty(await CompileAsync("Web", body));
+
+    [Theory]
+    [InlineData("HostPart")]
+    [InlineData("Projection")]
+    [InlineData("Adapter")]
+    public async Task An_authorization_request_is_refused_in_every_role_that_could_send_one(string role) =>
+        Assert.Equal(["LEVEE250"], await CompileAsync(role, """public static object Go() => Results.Redirect("https://auth.example/authorize?response_type=code");"""));
+
+    [Fact]
+    public async Task A_verifier_of_the_apps_handed_to_the_exchange_is_refused_and_none_is_not()
+    {
+        var raised = await CompileAsync("Adapter", """
+            public static Task<Result<Unit>> Mine(Levee.Http.AuthorizationCode<Consent.Api> consents, OAuthGrant grant, string code, string verifier, CancellationToken ct) =>
+                consents.ConsentAsync(grant, code, ct, verifier);
+
+            public static Task<Result<Unit>> Without(Levee.Http.AuthorizationCode<Consent.Api> consents, OAuthGrant grant, string code, CancellationToken ct) =>
+                consents.ConsentAsync(grant, code, ct);
+
+            public static Task<Result<Unit>> Finished(Levee.Http.AuthorizationCode<Consent.Api> consents, OAuthConsentCallback callback, CancellationToken ct) =>
+                consents.FinishAsync(callback, ct);
+
+            public sealed class Api;
+            """, Http);
+
+        Assert.Equal(["LEVEE251"], raised);
+    }
+
+    [Theory]
+    [InlineData("Web", """public static OAuthConsentCallback Go(string scope, string state, string code) => new(scope, state, code);""")]
+    [InlineData("HostPart", """public static OAuthConsentCallback Go(OAuthConsentCallback callback) => callback with { Code = "another" };""")]
+    [InlineData("Application", """public static OAuthConsentCallback Go(string state, string code) => new OAuthConsentCallback("acme", state, code);""")]
+    public async Task A_callback_made_by_hand_is_refused(string role, string body) =>
+        Assert.Equal(["LEVEE252"], await CompileAsync(role, body));
+
+    [Fact]
+    public async Task A_callback_handed_on_as_it_came_is_the_apps() =>
+        Assert.Empty(await CompileAsync("Contracts", """public static string Scope(OAuthConsentCallback callback) => callback.Scope;"""));
+
+    [Fact]
+    public async Task A_test_makes_a_callback_and_a_request_as_it_likes() =>
+        Assert.Empty(await CompileAsync("PipelineTest", """
+            public static OAuthConsentCallback Go(string state) => new("acme", state, "code-1");
+
+            public static object Url() => Results.Redirect("https://auth.example/authorize?response_type=code");
+            """));
+}

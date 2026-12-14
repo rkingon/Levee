@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests.Declared;
 
-/// <summary>A member's Acme Drive, by their consent: the code exchanged once, for the attempt its browser began, and sent with after.</summary>
+/// <summary>A member's Acme Drive, by their consent: begun by Levee, its callback finished once, as the member who began it, and sent with after.</summary>
 [Collection(PipelineFixture.Shared)]
 public sealed class DriveTests(PipelineFixture pipeline)
 {
@@ -19,48 +19,53 @@ public sealed class DriveTests(PipelineFixture pipeline)
 
     // begin-snippet: consent-test
     [Fact]
-    public async Task A_consent_is_exchanged_once_and_its_grant_sent_with()
+    public async Task A_consent_begun_is_finished_once_and_its_grant_sent_with()
     {
         var ada = NewMember();
-        var (connection, attempt) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var connection = Guid.CreateVersion7();
         pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
         pipeline.Drive.AnswersJson(HttpStatusCode.OK, """{"count":3}""");
 
-        var started = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant, attempt), ada, Ct);
-        var consented = await Dispatcher.SendAsync(new ConsentDrive(connection, ada.Tenant, attempt, "code-1", "verifier-1"), ada, Ct);
-        var again = await Dispatcher.SendAsync(new ConsentDrive(connection, ada.Tenant, attempt, "code-1", "verifier-1"), ada, Ct);
+        var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+        // What the web's mapping hands on, once it has checked the browser that began it.
+        var callback = new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, $"code-{Guid.NewGuid():N}");
+        var consented = await Dispatcher.SendAsync(new ConsentDrive(callback), ada, Ct);
+        var again = await Dispatcher.SendAsync(new ConsentDrive(callback), ada, Ct);
         var files = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
 
-        Assert.True(started.IsSuccess, started.Error?.Message);
         Assert.True(consented.IsSuccess, consented.Error?.Message);
-        Outcomes.Failed(again, ErrorKind.NotFound, "drive.unknown_attempt");
+        Assert.StartsWith("https://auth.acme.example/oauth/authorize?response_type=code&client_id=levee-examples", begun.Value.Authorize.AbsoluteUri, StringComparison.Ordinal);
+        Outcomes.Failed(again, ErrorKind.NotFound, LeveeErrors.ProviderConsentUnknown);
         Assert.Equal(3, files.Value);
-        Assert.Single(pipeline.DriveTokens.Sent, s => s.Body.Contains("code=code-1", StringComparison.Ordinal) && s.Body.Contains("code_verifier=verifier-1", StringComparison.Ordinal));
+        Assert.Single(pipeline.DriveTokens.Sent, s => s.Body.Contains($"code={callback.Code}", StringComparison.Ordinal) && s.Body.Contains("code_verifier=", StringComparison.Ordinal));
         Assert.True(pipeline.Drive.Sent[^1].Carries("Authorization", "Bearer a-1"));
     }
     // end-snippet
 
     [Fact]
-    public async Task A_disconnected_drive_is_sent_nothing_and_an_unknown_one_is_named()
+    public async Task Another_members_callback_finishes_nothing_and_a_disconnected_drive_is_sent_nothing()
     {
         var ada = NewMember();
         var connection = Guid.CreateVersion7();
-        await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant, Guid.CreateVersion7()), ada, Ct);
+        var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+        var grace = new Member("grace", ada.Tenant);
 
+        var theirs = await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(ada.Tenant, begun.Value.State, "code-grace")), grace, Ct);
+        var theirConnect = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), grace, Ct);
+        var theirFiles = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), grace, Ct);
         var disconnected = await Dispatcher.SendAsync(new DisconnectDrive(connection, ada.Tenant), ada, Ct);
+        var afterDisconnect = await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(ada.Tenant, begun.Value.State, "code-ada")), ada, Ct);
         var unconsented = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
         var unknown = await Dispatcher.SendAsync(new CountDriveFiles(Guid.CreateVersion7(), ada.Tenant), ada, Ct);
         var unknownDisconnect = await Dispatcher.SendAsync(new DisconnectDrive(Guid.CreateVersion7(), ada.Tenant), ada, Ct);
-        // Another member of the tenant reaches none of it.
-        var grace = new Member("grace", ada.Tenant);
-        var theirs = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant, Guid.CreateVersion7()), grace, Ct);
-        var theirFiles = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), grace, Ct);
 
+        Outcomes.Failed(theirs, ErrorKind.NotFound, LeveeErrors.ProviderConsentUnknown);
+        Outcomes.Failed(theirConnect, ErrorKind.NotFound, "drive.unknown_connection");
+        Outcomes.Failed(theirFiles, ErrorKind.NotFound, "drive.unknown_connection");
         Assert.True(disconnected.IsSuccess, disconnected.Error?.Message);
+        Outcomes.Failed(afterDisconnect, ErrorKind.NotFound, LeveeErrors.ProviderConsentUnknown);
         Outcomes.Failed(unconsented, ErrorKind.Forbidden, LeveeErrors.ProviderConsentRequired);
         Outcomes.Failed(unknown, ErrorKind.NotFound, "drive.unknown_connection");
         Outcomes.Failed(unknownDisconnect, ErrorKind.NotFound, "drive.unknown_connection");
-        Outcomes.Failed(theirs, ErrorKind.NotFound, "drive.unknown_connection");
-        Outcomes.Failed(theirFiles, ErrorKind.NotFound, "drive.unknown_connection");
     }
 }

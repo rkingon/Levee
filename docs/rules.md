@@ -3426,14 +3426,16 @@ public Task<Result<DriveToken>> ExchangeAsync(string code, CancellationToken ct)
 ```
 <!-- end-snippet -->
 
-Right: the adapter consents through `AuthorizationCode<TClient>`.
+Right: the adapter begins and finishes the consent through `AuthorizationCode<TClient>`.
 
 <!-- snippet: consent-adapter -->
 ```csharp
-// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
 internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
 {
-    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
@@ -4387,5 +4389,116 @@ Right: the record declared in Contracts, every member defaulted, and read by its
 // What the platform decides for each tenant beyond its plan: every member defaulted, which a tenant the platform set nothing for reads.
 [TenantSettings("retention")]
 public sealed record Retention(int Days = 30);
+```
+<!-- end-snippet -->
+
+## LEVEE250: A user's authorization request is begun by Levee
+
+A user's consent at a vendor begins with an authorization request: its client and redirect URI, a `state` that ties the
+callback to the browser that began it, and PKCE's challenge, whose verifier the code's exchange sends. Each is
+security-sensitive (a `state` unchecked lets another browser's or another member's callback finish the consent, a verifier
+that leaks lets a stolen code be spent), so Levee makes the request on the platform (`AuthorizationCode<TClient>.BeginAsync`),
+keeps the attempt and its verifier sealed in its store, and a web's `LeveeConsent.Begin` binds the browser to it
+([A user's consent](connections.md#a-users-consent)). The rule reads what builds an outbound request (a redirect, a `Uri`
+or `UriBuilder`, `QueryHelpers.AddQueryString`, `QueryString.Create`, `QueryBuilder.Add`, a `KeyValuePair`, an assignment to
+`Query` or `Location`) for an authorization request's text (`response_type=code`, `code_challenge=`) or its keys; a log
+line or a set of names an inbound request is read by isn't one.
+
+Wrong: the web writes the authorization request itself.
+
+<!-- snippet: levee250-wrong -->
+```csharp
+// The authorization request written by the web: its state and PKCE challenge are this code's to make, keep and check.
+public static IResult Connect(string state, string challenge) =>
+    Results.Redirect($"https://auth.acme.example/oauth/authorize?response_type=code&client_id=app&state={state}&code_challenge={challenge}");
+```
+<!-- end-snippet -->
+
+Right: the connect operation begins the consent, and the web sends the browser on.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+
+    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE251: A user's PKCE verifier is made and kept by Levee
+
+A consent's PKCE verifier proves, at the code's exchange, that whoever spends the code began the request. One the app
+makes has to be carried from the begin to the callback (in the browser's `state`, a cookie, a row), where it's read by
+whatever reads those; Levee makes it as it begins the consent, seals it in its store with the attempt, and hands it to the
+exchange itself as the callback is finished. So a verifier handed to `AuthorizationCode<TClient>.ConsentAsync` is one the
+app made: the rule refuses it. `ConsentAsync` with no verifier stays the app's, for a vendor's code it takes some other way.
+
+Wrong: the adapter hands Levee the verifier the app carried through the browser.
+
+<!-- snippet: levee251-wrong -->
+```csharp
+// The verifier the app made and carried through the browser's state, handed to Levee's exchange.
+public static Task<Result<Unit>> ConsentAsync(AuthorizationCode<AcmeDriveApi> consents, OAuthGrant grant, string code, string verifier, CancellationToken ct) =>
+    consents.ConsentAsync(grant, code, ct, verifier);
+```
+<!-- end-snippet -->
+
+Right: the adapter begins and finishes through `AuthorizationCode<TClient>`, which keeps the verifier.
+
+<!-- snippet: consent-adapter -->
+```csharp
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE252: A consent's callback is mapped by Levee
+
+The vendor sends the browser back with the attempt's `state` and a code. `MapLeveeConsent` takes that only where this
+browser began the attempt (its cookie, compared in constant time) and on the path the attempt named, then hands it on as an
+`OAuthConsentCallback` to the finish operation. One the app makes by hand skipped that check, so a callback another browser
+was sent to (a code the attacker's own consent made) would finish a consent there. The platform still finishes only the
+caller's own attempt; the rule keeps the browser's check from being skipped. A test makes one as it likes.
+
+Wrong: the web reads the vendor's callback itself.
+
+<!-- snippet: levee252-wrong -->
+```csharp
+// A callback the web reads by hand: nothing checked that this browser began the attempt its state names.
+public static OAuthConsentCallback Read(string tenant, string state, string code) => new(tenant, state, code);
+```
+<!-- end-snippet -->
+
+Right: the callback mapped, its operation carrying what the mapping checked.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+
+    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
 ```
 <!-- end-snippet -->

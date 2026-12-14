@@ -254,14 +254,15 @@ keeps. A provider authenticates by its own client or by each connection's, never
 ## A user's consent
 
 A vendor that acts for each of the app's users by their consent (their mail, their drive: OAuth 2.0's authorization code,
-RFC 6749 §4.1) is registered with `AddLeveeAuthorizationCode`, the app's client there read from its settings. The
-connection keeps an `OAuthGrant`, made with the row; its tokens are Levee's, sealed in Levee's own store under the row and
-the grant, never on the row:
+RFC 6749 §4.1) is registered with `AddLeveeAuthorizationCode`, the app's client there read from its settings. Levee holds
+both halves of it: the authorization request and its callback, and the code exchanged and the grant kept. The connection
+keeps an `OAuthGrant`, made with the row; its tokens, and each consent begun for it, are Levee's, sealed in Levee's own
+store under the row and the grant, never on the row:
 
 <!-- snippet: consent-root -->
 ```csharp
-// A tenant member's Acme Drive, by their consent: the grant is Levee's, its tokens kept sealed in Levee's store, never on this
-// row. It's the member's alone, and each authorization request is an attempt of theirs, so a callback finishes only the one it began.
+// A tenant member's Acme Drive, by their consent: the grant is Levee's, and so are its tokens and each consent begun, kept
+// sealed in Levee's store, never on this row. It's the member's alone.
 public sealed class DriveConnection : IAggregateRoot
 {
     private DriveConnection(Guid id, string tenant, string member)
@@ -278,51 +279,51 @@ public sealed class DriveConnection : IAggregateRoot
 
     public string Member { get; private set; }
 
-    public Guid? Attempt { get; private set; }
-
     public OAuthGrant Grant { get; private set; }
 
     public uint Version { get; private set; }
 
-    public static DriveConnection Start(Guid id, string tenant, string member, Guid attempt) => new(id, tenant, member) { Attempt = attempt };
+    public static DriveConnection Start(Guid id, string tenant, string member) => new(id, tenant, member);
 
     public bool Belongs(string member) => Member == member;
-
-    // Another authorization request, for the same consent: the one before can no longer finish.
-    public void Restart(Guid attempt) => Attempt = attempt;
-
-    // The callback's attempt, by the member it belongs to, once.
-    public bool Finish(Guid attempt, string member)
-    {
-        if (Attempt != attempt || !Belongs(member))
-        {
-            return false;
-        }
-        Attempt = null;
-        return true;
-    }
 }
 ```
 <!-- end-snippet -->
 
 <!-- snippet: consent-setup -->
 ```csharp
-// The vendor's addresses and the app's client there: Levee exchanges each member's code, keeps and refreshes the grant.
+// The vendor's addresses and the app's client there: Levee asks each member's consent, exchanges their code, keeps and refreshes the grant.
 [Settings("AcmeDrive")]
-internal sealed partial record AcmeDriveSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
+internal sealed partial record AcmeDriveSettings(Uri Url, Uri AuthorizeUrl, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
 
 internal static class AcmeDriveSetup
 {
     [AdapterSetup]
     internal static void AddAcmeDrive(IServiceCollection services, IConfiguration configuration) =>
         services.AddLeveeProvider<AcmeDriveApi, AcmeDriveSettings>(settings => settings.Url)
-            .AddLeveeAuthorizationCode<AcmeDriveSettings>(settings => new AuthorizationCodeClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl));
+            .AddLeveeAuthorizationCode<AcmeDriveSettings>(
+                settings => new AuthorizationCodeClient(settings.AuthorizeUrl, settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl),
+                options =>
+                {
+                    // As Acme spells it, and what Acme needs to issue a refresh token.
+                    options.Scope = "files.read offline_access";
+                    options.Parameters["access_type"] = "offline";
+                });
 }
 ```
 <!-- end-snippet -->
 
-The port takes the grant as it is; the adapter consents and disconnects through `AuthorizationCode<TClient>`, and its
-actions send the grant:
+The authorization endpoint is the vendor's, from settings like the token endpoint; what's asked is the app's code:
+`Scope` as the vendor spells it (space-separated, or `read,write` for a vendor whose scopes are comma-separated), and the
+vendor's own parameters in order, such as Google's `access_type=offline` and `prompt=consent` (no refresh token without
+them) or Linear's `actor=app`. Levee writes the rest (`response_type`, `client_id`, the redirect URI byte for byte as the
+code's exchange names it again, `state`, and PKCE's `S256` challenge), and refuses a parameter or an endpoint query that
+names one of them. Two providers Levee begins consents for have callbacks of their own: a redirect URI path they share
+is refused at start.
+
+
+The port takes the grant as it is; the adapter begins, finishes and disconnects through `AuthorizationCode<TClient>`, and
+its actions send the grant:
 
 <!-- snippet: consent-port -->
 ```csharp
@@ -330,7 +331,9 @@ actions send the grant:
 [Port]
 public interface IDrive
 {
-    Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct);
+    Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct);
+
+    Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct);
 
     Task DisconnectAsync(OAuthGrant grant, CancellationToken ct);
 
@@ -341,10 +344,12 @@ public interface IDrive
 
 <!-- snippet: consent-adapter -->
 ```csharp
-// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
 internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
 {
-    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
@@ -368,91 +373,125 @@ internal sealed record AcmeFiles(int Count);
 ```
 <!-- end-snippet -->
 
-The authorization request is the app's: its URL, scopes, `state` and PKCE's verifier. It names the redirect URI as the
-setting spells it, and the code's exchange names it again exactly so, never .NET's canonical form, since a vendor compares
-the two byte for byte; the token endpoint's path and query are sent as written too. One operation makes the connection (or
-begins another attempt on it) before the vendor is asked; the browser that began it carries the attempt, the verifier and
-a nonce in a protected, time-limited `state`, the nonce in a cookie of its own, so a callback it didn't start finishes
-nothing; and the callback's operation, as the member who started it and for that attempt, hands the code to Levee:
-
-<!-- snippet: consent-web -->
-```csharp
-// The attempt, PKCE's verifier and a nonce go in the state, protected and time-limited; the nonce in a cookie of this browser's,
-// so a callback this browser didn't start (a code another member's flow made) finishes nothing.
-public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
-{
-    app.MapGet("/{tenant}/drive/{connection:guid}/connect", async (string tenant, Guid connection, HttpContext http, LeveeClient platform,
-        IDataProtectionProvider keys, IConfiguration configuration, TimeProvider time, CancellationToken ct) =>
-    {
-        var started = new ConsentState(connection, tenant, Guid.CreateVersion7(time.GetUtcNow()), Random(), Random());
-        if (!(await platform.SendAsync(new ConnectDrive(connection, tenant, started.Attempt), ct)).IsSuccess)
-        {
-            return Results.Problem("The connection couldn't be started.");
-        }
-        http.Response.Cookies.Append(Correlation, started.Nonce, new CookieOptions
-        {
-            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = Lifetime,
-        });
-        var state = Protector(keys).Protect(JsonSerializer.Serialize(started), Lifetime);
-        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(started.Verifier)));
-        return Results.Redirect($"{configuration["AcmeDrive:AuthorizeUrl"]}?response_type=code&client_id={Uri.EscapeDataString(configuration["AcmeDrive:ClientId"]!)}"
-            + $"&redirect_uri={Uri.EscapeDataString(configuration["AcmeDrive:RedirectUrl"]!)}&scope=files.read%20offline_access"
-            + $"&state={Uri.EscapeDataString(state)}&code_challenge={challenge}&code_challenge_method=S256");
-    });
-
-    app.MapGet("/drive/callback", async (string code, string state, HttpContext http, LeveeClient platform, IDataProtectionProvider keys, CancellationToken ct) =>
-    {
-        var nonce = http.Request.Cookies[Correlation];
-        http.Response.Cookies.Delete(Correlation, new CookieOptions { Secure = true, Path = "/" });
-        if (Opened(keys, state) is not { } started || nonce is null
-            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(nonce), Encoding.ASCII.GetBytes(started.Nonce)))
-        {
-            return Results.BadRequest();
-        }
-        var consented = await platform.SendAsync(new ConsentDrive(started.Connection, started.Tenant, started.Attempt, code, started.Verifier), ct);
-        return consented.IsSuccess ? Results.Redirect($"/{started.Tenant}/drive/{started.Connection}") : Results.Problem("The Drive wasn't connected.");
-    });
-    return app;
-}
-```
-<!-- end-snippet -->
+The connect operation is the member's write, gated by its access word as any write is, and answers Levee's
+`OAuthConsentRequest`; the callback's operation takes the `OAuthConsentCallback` the web's mapping checked, an External write
+in the scope the consent was begun in:
 
 <!-- snippet: consent-contract -->
 ```csharp
-// The consent's start, as the member asks: the connection made (or its attempt begun again) before the vendor is ever asked.
-[Operation("drive.connect", "member", Summary = "Starts connecting the member's Acme Drive: the attempt the authorization request carries.",
-    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["drive.unknown_connection"])]
-public sealed record ConnectDrive(Guid Connection, string Tenant, Guid Attempt) : IOperation<Unit>, IScopedOperation
+// The consent's start, as the member asks: Levee's authorization request for their connection, and a repeat begins anew.
+[Operation("drive.connect", "member", Summary = "Starts connecting the member's Acme Drive: where their browser goes to consent.",
+    Effects = Effects.Write, Idempotency = Idempotency.None, Errors = ["drive.unknown_connection"])]
+public sealed record ConnectDrive(Guid Connection, string Tenant) : IOperation<OAuthConsentRequest>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-// The callback's: the code the vendor sent the member back with, and PKCE's verifier, taken once, never answered back or audited.
+// The callback's: what the vendor sent the member back with, as the web's mapping checked it, in the scope it was begun in.
 [Operation("drive.consent", "member", Summary = "Finishes connecting the member's Acme Drive with the code it sent them back with.",
-    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Errors = ["drive.unknown_attempt"])]
-public sealed record ConsentDrive(Guid Connection, string Tenant, Guid Attempt, [property: Secret] string Code, [property: Secret] string Verifier)
-    : IOperation<Unit>, IScopedOperation
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record ConsentDrive(OAuthConsentCallback Callback) : IOperation<Unit>, IScopedOperation
 {
-    string IScopedOperation.ScopeKey => Tenant;
+    string IScopedOperation.ScopeKey => Callback.Scope;
 }
 ```
 <!-- end-snippet -->
 
 <!-- snippet: consent-handler -->
 ```csharp
-// The callback, as the member who started it and for the attempt their browser began: only then is the code exchanged.
-internal sealed class ConsentDriveHandler(IDriveConnections connections, IDrive drive) : IOperationHandler<ConsentDrive, Unit>
+// The start: the member's connection, made the first time and flushed so its grant is saved, and the consent begun for it.
+internal sealed class ConnectDriveHandler(IDriveConnections connections, IFlush flush, IDrive drive) : IOperationHandler<ConnectDrive, OAuthConsentRequest>
 {
-    public async Task<Result<Unit>> HandleAsync(ConsentDrive operation, OperationContext context, CancellationToken ct) =>
-        await connections.FindAsync(operation.Connection, ct) is { } connection && connection.Finish(operation.Attempt, context.Principal.Subject)
-            ? await drive.ConsentAsync(connection.Grant, operation.Code, operation.Verifier, ct)
-            : Error.NotFound("drive.unknown_attempt", "No connection of this member's is waiting for that consent.");
+    public async Task<Result<OAuthConsentRequest>> HandleAsync(ConnectDrive operation, OperationContext context, CancellationToken ct)
+    {
+        if (await connections.FindAsync(operation.Connection, ct) is not { } connection)
+        {
+            connections.Add(connection = DriveConnection.Start(operation.Connection, operation.Tenant, context.Principal.Subject));
+            await flush.FlushAsync(ct);
+        }
+        return connection.Belongs(context.Principal.Subject)
+            ? await drive.BeginConsentAsync(connection.Grant, ct)
+            : Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
+    }
+}
+
+// The callback, as the browser's mapping checked it: Levee finishes the attempt this member began, or none.
+internal sealed class ConsentDriveHandler(IDrive drive) : IOperationHandler<ConsentDrive, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ConsentDrive operation, OperationContext context, CancellationToken ct) =>
+        drive.FinishConsentAsync(operation.Callback, ct);
 }
 ```
 <!-- end-snippet -->
 
+`BeginAsync` is called from the handler of a write that loaded the connection (or made it, once flushed): it makes the
+request, a `state` and a PKCE verifier, and keeps the attempt in that operation's transaction, so it commits or rolls back
+with it. A grant has one attempt waiting, the latest begun: beginning again ends the one before (a repeat of the connect
+operation is a new attempt, so it declares `Idempotency.None`), as does a disconnect, and an attempt ends unfinished after
+`AttemptLifetime` (ten minutes). The attempt is the caller's: `FinishAsync` takes it only for the member who began it, in
+the scope it was begun in, holding the holder it held, while the row still names its grant and is held as it was, and
+with the client and redirect URI it named; anything else answers `provider.consent_unknown` and spends nothing. Taking it,
+recording the code as spent and the consent's turn are one commit, so a callback delivered twice exchanges once, and a
+disconnect is either before it (no attempt) or fences it. Its verifier is sealed under everything the attempt is bound to
+and never leaves the platform: not to the web, not to the browser.
+
+The web binds the browser to the attempt. A form POSTs to the route that answers `LeveeConsent.Begin` (its antiforgery token
+checked), which sends the connect operation, sets a cookie carrying the attempt's `state`, its scope and where to come back
+to, protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor.
+`MapLeveeConsent` maps the callback: it answers 400 and sends nothing unless the callback carries one `state` and one code or
+error, arrives on the path the attempt named, and its `state` is this browser's, compared in constant time; then it sends the
+finish and sends the browser back to where it began, a local address as the browser reads it, else home. A vendor's
+`error` (a member who said no) sends the browser back with nothing sent. Only a key ring that didn't answer leaves the
+cookie for the same link to be tried again; anything else says to begin again.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+
+    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
+
+An app with no web maps the same two routes in its Host (or a Host part), from `Levee.AspNetCore`, each sent as the caller the
+browser's own session makes (Identity's cookie): a vendor's redirect carries no bearer token. The Host registers antiforgery
+(`services.AddAntiforgery()`), which the begin's POST is checked by:
+
+<!-- snippet: consent-host -->
+```csharp
+// The browser's session is the caller (Identity's cookie, never a bearer token a browser doesn't send), and the routes are the web's.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app, Func<HttpContext, ValueTask<Principal?>> session)
+{
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}", session));
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), session);
+    return app;
+}
+```
+<!-- end-snippet -->
+
+A connection that's the tenant's (a workspace's install) is begun the same way, by whoever its connect operation's access
+word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by that holder alone;
+an operation reaching every holder (`Holders = Holders.Any`) begins none.
+
+An app on the shape before 0.17 (its own authorization request, `state`, verifier and callback, handing the code to
+`ConsentAsync`) keeps running, and every grant it consented to keeps sending and refreshing, but no longer builds
+([LEVEE250](rules.md#levee250-a-users-authorization-request-is-begun-by-levee),
+[LEVEE251](rules.md#levee251-a-users-pkce-verifier-is-made-and-kept-by-levee)). The move: the settings gain the
+authorization endpoint and the options the scope; the port's consent becomes `BeginConsentAsync` and `FinishConsentAsync`;
+the connect operation answers `OAuthConsentRequest` and the consent operation takes `OAuthConsentCallback`; the row's
+attempt, and its `Restart` and `Finish`, go, as do the web's two routes, for `LeveeConsent.Begin` and `MapLeveeConsent`; and
+Levee's schema is upgraded (`migrationBuilder.UpgradeLeveeSchema()`) and its grants run again, which keep the attempts.
+
 Levee records the code as spent before it leaves, across every scope, so a callback delivered twice exchanges it once
-(the second answers `provider.consent_superseded`), and keeps what it got only if no newer consent or disconnect came
+(the second answers `provider.consent_unknown`, its attempt already taken), and keeps what it got only if no newer consent or disconnect came
 meanwhile. From then on whether a token may be sent is one decision of the store's, made with the grant held: no token is
 kept in the process, a send carries only one the store chose under the consent the call holds, and each attempt is asked
 again as it's handed to the wire, a retry's included, so a reconnect or a disconnect committed before then holds for it on
@@ -488,13 +527,20 @@ nothing, a set-based write, another trigger) retires the grant in that write's t
 operation that loaded the row before consents to nothing with that handle (`provider.consent_superseded`, its code spent)
 and sends nothing (`provider.consent_required`, or `provider.consent_superseded` for a call already holding the consent).
 
-**Held:** a refresh token or a code exchanged by hand fails the build
-([LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee),
-[LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); a grant sent or consented to outside the
-operation that loaded it or in the one that made it, a consent outside an External operation, or a grant replaced or
-removed without its disconnect is refused as it runs ([run-time checks](reference/run-time-checks.md#vendor-calls)); a
-row removed or given another grant by any write retires its grant in that write's transaction. **You decide:** the
-authorization request (its URL, scopes, `state`, PKCE), the connection and whose it is, and what
+**Held:** an authorization request, a PKCE verifier or a callback of the app's own, or a refresh token or a code exchanged
+by hand, fails the build ([LEVEE250](rules.md#levee250-a-users-authorization-request-is-begun-by-levee),
+[LEVEE251](rules.md#levee251-a-users-pkce-verifier-is-made-and-kept-by-levee),
+[LEVEE252](rules.md#levee252-a-consents-callback-is-mapped-by-levee),
+[LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee),
+[LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); a callback this browser didn't begin, or on
+another path, is refused before anything is sent, and the browser goes back to a local address alone; an attempt is
+finished once, by the caller who began it, in its scope and holding its holder, with its row and client as they were, its
+verifier sealed in Levee's store and taken with its code in one commit; a grant begun outside a write, sent or consented
+to outside the operation that loaded it or in the one that made it, a consent outside an External operation, or a grant
+replaced or removed without its disconnect is refused as it runs ([run-time checks](reference/run-time-checks.md#vendor-calls));
+a row removed or given another grant by any write retires its grant and its attempt in that write's transaction, and a
+disconnect ends its attempt. **You decide:** the vendor's authorization endpoint, the scope and its own parameters, the
+connection and whose it is (its connect operation's access word), where the browser comes back to, and what
 `provider.consent_required` tells the member.
 
 ## A tenant's endpoint

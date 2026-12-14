@@ -16,7 +16,9 @@ public interface IDriveConnections : IRepository<DriveConnection>
 [Port]
 public interface IDrive
 {
-    Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct);
+    Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct);
+
+    Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct);
 
     Task DisconnectAsync(OAuthGrant grant, CancellationToken ct);
 
@@ -24,34 +26,28 @@ public interface IDrive
 }
 // end-snippet
 
-internal sealed class ConnectDriveHandler(IDriveConnections connections) : IOperationHandler<ConnectDrive, Unit>
+// begin-snippet: consent-handler
+// The start: the member's connection, made the first time and flushed so its grant is saved, and the consent begun for it.
+internal sealed class ConnectDriveHandler(IDriveConnections connections, IFlush flush, IDrive drive) : IOperationHandler<ConnectDrive, OAuthConsentRequest>
 {
-    public async Task<Result<Unit>> HandleAsync(ConnectDrive operation, OperationContext context, CancellationToken ct)
+    public async Task<Result<OAuthConsentRequest>> HandleAsync(ConnectDrive operation, OperationContext context, CancellationToken ct)
     {
-        if (await connections.FindAsync(operation.Connection, ct) is { } started)
+        if (await connections.FindAsync(operation.Connection, ct) is not { } connection)
         {
-            if (!started.Belongs(context.Principal.Subject))
-            {
-                return Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
-            }
-            started.Restart(operation.Attempt);
+            connections.Add(connection = DriveConnection.Start(operation.Connection, operation.Tenant, context.Principal.Subject));
+            await flush.FlushAsync(ct);
         }
-        else
-        {
-            connections.Add(DriveConnection.Start(operation.Connection, operation.Tenant, context.Principal.Subject, operation.Attempt));
-        }
-        return Unit.Value;
+        return connection.Belongs(context.Principal.Subject)
+            ? await drive.BeginConsentAsync(connection.Grant, ct)
+            : Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
     }
 }
 
-// begin-snippet: consent-handler
-// The callback, as the member who started it and for the attempt their browser began: only then is the code exchanged.
-internal sealed class ConsentDriveHandler(IDriveConnections connections, IDrive drive) : IOperationHandler<ConsentDrive, Unit>
+// The callback, as the browser's mapping checked it: Levee finishes the attempt this member began, or none.
+internal sealed class ConsentDriveHandler(IDrive drive) : IOperationHandler<ConsentDrive, Unit>
 {
-    public async Task<Result<Unit>> HandleAsync(ConsentDrive operation, OperationContext context, CancellationToken ct) =>
-        await connections.FindAsync(operation.Connection, ct) is { } connection && connection.Finish(operation.Attempt, context.Principal.Subject)
-            ? await drive.ConsentAsync(connection.Grant, operation.Code, operation.Verifier, ct)
-            : Error.NotFound("drive.unknown_attempt", "No connection of this member's is waiting for that consent.");
+    public Task<Result<Unit>> HandleAsync(ConsentDrive operation, OperationContext context, CancellationToken ct) =>
+        drive.FinishConsentAsync(operation.Callback, ct);
 }
 // end-snippet
 
