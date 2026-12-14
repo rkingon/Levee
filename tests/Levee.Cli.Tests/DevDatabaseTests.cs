@@ -653,20 +653,6 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void An_app_drains_when_a_project_of_its_solution_registers_a_drain()
-    {
-        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Composition/Acme.Desk.Composition.csproj" /></Solution>""");
-        var composition = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Composition")).FullName;
-        File.WriteAllText(Path.Combine(composition, "Acme.Desk.Composition.csproj"), "<Project><PropertyGroup><LeveeRole>Composition</LeveeRole></PropertyGroup></Project>");
-
-        Assert.False(DevDatabase.Read(_dir).Drains);
-
-        File.WriteAllText(Path.Combine(composition, "Drains.cs"), "static class Drains { static void Add(IOxbowBuilder o) => o.AddLeveeEvents(\"warehouse\", EventsFrom.Now, _ => null!); }");
-
-        Assert.True(DevDatabase.Read(_dir).Drains);
-    }
-
-    [Fact]
     public async Task A_Tool_that_grants_is_the_one_that_grants_and_dev_s_grant_steps_aside()
     {
         var owner = new Owner(OwnerState.Empty);

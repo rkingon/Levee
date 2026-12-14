@@ -15,40 +15,43 @@ Where every operation's events go, and the facts no operation says.
 ### Product analytics
 
 Nothing to track for what an operation does: every operation the dispatcher runs is already its event, under its catalog
-name, with its caller's subject and kind, its scope and how it ended. What you write is where they go: the drains, on
-Oxbow's builder, where the app composes, each from where it starts, with a filter of its own. The company's own staff
-are left out by what their principal declares (`SubjectKind.Operator`), never a flag the app keeps on its own records.
+name, with its caller's subject and kind, its scope and how it ended. What you write is where they go: the drains,
+declared where the app composes its operations (`o.Events(e => e.Drain(...))`), each from where it starts, with a filter
+of its own. They're Levee's events module, a module of Levee's own: `Levee.Events`, referenced from the project that
+declares the app's context, its tables installed by the owner's `LeveeSchema.Modules(LeveeComposition.Modules)` with
+every other module's ([A module of Levee's own](modules.md#a-module-of-levees-own)). The company's own staff are left out
+by what their principal declares (`SubjectKind.Operator`), never a flag the app keeps on its own records.
 
 <!-- snippet: event-drains -->
 ```csharp
-internal static class Drains
+internal static class EventDrains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)
+    public static EventsOptions Drains(this EventsOptions events, IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         // A deployment with no drain role drains nothing.
         if (!configuration.GetSection("Postgres:Logins:drain").Exists())
         {
-            return oxbow;
+            return events;
         }
         // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
         // the company's own operators left out as their principal declares them.
-        oxbow.AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
+        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), d =>
         {
-            o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-            o.Filter.WithoutSubjects(SubjectKind.Operator);
+            d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+            d.Filter.WithoutSubjects(SubjectKind.Operator);
         });
         // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
         // set, so a developer's machine drains to JSON Lines alone.
         if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
         {
-            oxbow.AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), o =>
+            events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
-                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-                o.Filter.Committed().On<CreateNote>().On<NotesImported>();
+                d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+                d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
-            oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
+            services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
         }
-        return oxbow;
+        return events;
     }
 }
 ```
@@ -313,15 +316,16 @@ The observed side stays in the process (a read can't enqueue, and a refused writ
 sent every `ObservedFlush` or as a batch fills, its drops told to that drain as an `events.dropped` event carrying the
 count. As the process stops, what's buffered is sent, batch by batch, for up to five seconds.
 
-A Host that serves requests and works no queue (`AddLeveeOxbow(jobs: null)`) registers the same drains: it schedules no
-drain's job, which would need the jobs role it doesn't hold, and sends what it observes on the drain's own role, so a
-worker of its own costs no coverage. The committed side is drained by whichever process works the queues.
+Every process that composes the app has the same drains, declared once where it composes. One that works no queue
+(`AddLeveeOxbow(jobs: null)`, or no Levee jobs at all) schedules no drain's job, which would need the jobs role it doesn't
+hold, and sends what it observes on the drain's own role, so a worker of its own costs no coverage. The committed side is
+drained by whichever process adds Levee's jobs and works a queue.
 
 ### Several drains
 
 Each drain has its own cursor row, buffer, filter, losses and job: one that's slow, failing or blocked holds back no
 other's committed or observed events, and replays or backfills on its own. A drain's committed and observed batches are
-delivered independently, so it may be called for both at once. A second drain is another registration, its own name,
+delivered independently, so it may be called for both at once. A second drain is another `Drain(...)`, its own name,
 start and filter: here, a receiver that acts on what it's sent, so only what commits from now, of notes written and
 imported:
 
@@ -331,12 +335,12 @@ imported:
 // set, so a developer's machine drains to JSON Lines alone.
 if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
 {
-    oxbow.AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), o =>
+    events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
     {
-        o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-        o.Filter.Committed().On<CreateNote>().On<NotesImported>();
+        d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+        d.Filter.Committed().On<CreateNote>().On<NotesImported>();
     });
-    oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
+    services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
 }
 ```
 <!-- end-snippet -->
@@ -371,7 +375,7 @@ No filter widens anything: every event is redacted before it's built, so no drai
 
 ### Where a drain starts
 
-Its starting point is said at registration. `EventsFrom.Beginning` reads the whole audit, oldest first: a warehouse's
+Its starting point is said where it's declared. `EventsFrom.Beginning` reads the whole audit, oldest first: a warehouse's
 backfill. `EventsFrom.Now` keeps the snapshot taken as the drain first starts and skips every record whose transaction had
 committed in it, so only what commits from then is sent, a transaction still running then included: a receiver that acts
 on what it's sent must never be sent history. A drain that can't reach the database as it starts places its cursor on its
@@ -422,7 +426,10 @@ One run at a time holds the drain, so two never send a replay at once.
 The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
 functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor
 erase a rejection nobody asked about. An installation not yet upgraded, or a role not yet granted them
-(`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why.
+(`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why. Asked where
+the events module isn't installed yet (an app's migration, run before the owner's deploy step), a request is kept where
+the installation keeps rejections from before 0.17.0, its table made as the module makes it, and is nothing where it keeps
+none.
 
 ## Lag
 
@@ -457,13 +464,14 @@ contract declares it.
 - **The database:** the audit is append-only and written in the write's own transaction, so a committed event is exactly
   what committed; each record carries the transaction that wrote it, and a drain reads what each pass's snapshot holds
   committed, a transaction running then once it has. Its cursor refuses a worker from before 0.11.0 in the middle of a pass.
-  A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit, its cursor and its
-  rejections and nothing else, and never the runtime role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
+  A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit and what the events
+  module declares for it (its cursor: read, add, move; its rejections: read, add) and nothing else, and never the runtime
+  role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
   A replay is the owner's to ask: the drain's role settles what was asked and asks nothing.
 
 ## Your choice
 
-The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`o.Filter`), and how often and
+The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`d.Filter`), and how often and
 how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees). Which operations are events,
 and under what name (`[ProductEvent]`), and the events of the app's own. Who a caller is, as the events record them:
 `Principal.Kind` (an app's operator principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's

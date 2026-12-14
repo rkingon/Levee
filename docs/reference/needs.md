@@ -55,7 +55,7 @@ what's still missing as Levee's gap.
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping through an operation
 - [A record that outlives the operation's rollback (an attempt kept when it fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-it-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-rows-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
-- [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `e.Drain(name, EventsFrom.Now, ...)` with `d.Filter.On<T>()`
 - [A sent item's status polled by its age until it settles (a text's delivery, a payment's)](#a-sent-items-status-polled-by-its-age-until-it-settles-a-texts-delivery-a-payments) → `InboundCadence.ByAge(...)` with `PolledPer(..., age:)`
 - [A sign-in ended for every client it reached (a person signing out)](#a-sign-in-ended-for-every-client-it-reached-a-person-signing-out) → Levee's, at `connect/revoke` and `connect/endsession`; what the app keeps per sign-in: `o.SignIn.SignsOut(...)`
 - [A tenant the platform seeds, and its first member](#a-tenant-the-platform-seeds-and-its-first-member) → `LeveeOwner.GrantMembershipAsync` in a verb of the Tool's
@@ -96,7 +96,7 @@ what's still missing as Levee's gap.
 - [One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)](#one-vendor-source-over-connections-kept-in-several-tables-an-organizations-lines-a-tenants-accounts) → `o.ConnectFrom<TRoot, TKey>("<root>", ...)` per root, `MapLeveeWebhook<TSource>(pattern, "<root>")`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
 - [Plans a tenant is on (free, pro) and what each allows](#plans-a-tenant-is-on-free-pro-and-what-each-allows) → a `[Plan(name)]` record, set by `IPlans.SetPlanAsync`
-- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`
+- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`
 - [Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings](#rows-and-credentials-of-one-agent-a-source-a-connection-inside-a-project-kept-from-its-siblings) → an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`
 - [Rows belonging above the tenant (an organization's members, read by each of its projects)](#rows-belonging-above-the-tenant-an-organizations-members-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
@@ -272,7 +272,7 @@ what's still missing as Levee's gap.
 
 ### A second drain, or one whose receiver acts on what it's sent (a workflow)
 
-- `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with its own filter (o.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
+- `LeveeEventsOptionsExtensions`: Another e.Drain(name, EventsFrom.Now, ...) in o.Events(...) with its own filter (d.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
 
 ### A sent item's status polled by its age until it settles (a text's delivery, a payment's)
 
@@ -451,7 +451,7 @@ what's still missing as Levee's gap.
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events: Product analytics](../events.md#product-analytics))
+- `IEventDrain`: Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events: Product analytics](../events.md#product-analytics))
 
 ### Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings
 

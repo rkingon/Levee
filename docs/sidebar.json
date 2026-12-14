@@ -282,6 +282,12 @@
         "a-child-its-converter-cant-read-holding-back-its-siblings-poll": "decisions/#a-child-its-converter-cant-read-holding-back-its-siblings-poll",
         "a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit": "decisions/#a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit"
       }
+    },
+    "reference/options": {
+      "fragments": {
+        "leveeoxbow": "reference/options/#leveeevents",
+        "leveeeventoptions": "reference/options/#drainoptions"
+      }
     }
   }
 }

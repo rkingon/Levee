@@ -38,7 +38,7 @@ internal static partial class DevDatabase
 
     public const string IdentityRole = "identity";
 
-    /// <summary>An app that drains product events (<c>AddLeveeEvents</c>): its drains' own role, <c>Postgres:Logins:drain</c>.</summary>
+    /// <summary>An app that drains product events (it composes Levee.Events): its drains' own role, <c>Postgres:Logins:drain</c>.</summary>
     public const string DrainLogin = "drain";
 
     public const string DrainRole = "drain";
@@ -186,7 +186,6 @@ internal static partial class DevDatabase
             ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal),
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
-            Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
             ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
             ToolInstallsModules: owned.Contains("LeveeSchema.Modules(", StringComparison.Ordinal),
             // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
@@ -300,29 +299,75 @@ internal static partial class DevDatabase
                 .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
     /// <summary>
-    /// Each Host as signing people in with Levee.Identity or not (<see cref="Dev.Runnable.SignsIn"/>), from the references
-    /// MSBuild evaluates for it, wherever they're declared (its project, the app's Directory.Build.props, an import): never
-    /// its text, where a comment or a property names the package as well.
+    /// Each Host as signing people in with Levee.Identity or not (<see cref="Dev.Runnable.SignsIn"/>), and as composing Levee's
+    /// events module or not (<see cref="Dev.Runnable.Drains"/>), from the references MSBuild evaluates for it, wherever they're
+    /// declared (its project, the app's Directory.Build.props, an import): never its text, where a comment or a property names
+    /// the package as well. The module's is read through the projects it references too, since the project that declares the
+    /// app's context references it (LEVEE210).
     /// </summary>
-    internal static async Task<IReadOnlyList<Dev.Runnable>> SigningAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
-        await Task.WhenAll(found.Select(async r => r.Web ? r : r with { SignsIn = await ReferencesIdentityAsync(r, ct) }));
-
-    private static async Task<bool> ReferencesIdentityAsync(Dev.Runnable host, CancellationToken ct)
+    internal static async Task<IReadOnlyList<Dev.Runnable>> SigningAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct)
     {
-        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", host.Project, .. Child.NoNodeReuse, "-getItem:PackageReference", "-getItem:ProjectReference", "-nologo"]),
+        var evaluated = new System.Collections.Concurrent.ConcurrentDictionary<string, Task<Evaluated>>(StringComparer.Ordinal);
+        Task<Evaluated> Evaluate(string project) => evaluated.GetOrAdd(project, p => EvaluateAsync(p, ct));
+        async Task<bool> ReachesAsync(string host, string package)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var next = new Queue<string>([host]);
+            while (next.TryDequeue(out var project))
+            {
+                if (!seen.Add(project) || !File.Exists(project))
+                {
+                    continue;
+                }
+                var references = await Evaluate(project);
+                if (references.Names(package))
+                {
+                    return true;
+                }
+                foreach (var referenced in references.Projects)
+                {
+                    next.Enqueue(referenced);
+                }
+            }
+            return false;
+        }
+        return await Task.WhenAll(found.Select(async r => r.Web ? r : r with
+        {
+            SignsIn = (await Evaluate(r.Project)).Names("Levee.Identity"),
+            Drains = await ReachesAsync(r.Project, "Levee.Events"),
+        }));
+    }
+
+    /// <summary>A project's references as MSBuild evaluates them: the packages' ids, and the projects' files, by full path.</summary>
+    private sealed record Evaluated(IReadOnlyList<string> Packages, IReadOnlyList<string> Projects)
+    {
+        /// <summary>
+        /// Whether it references <paramref name="package"/>: a package's id compared as NuGet compares it; a project by its file's
+        /// name, as Levee's own repository references it.
+        /// </summary>
+        public bool Names(string package) =>
+            Packages.Any(p => string.Equals(p, package, StringComparison.OrdinalIgnoreCase))
+            || Projects.Any(p => Path.GetFileNameWithoutExtension(p) == package);
+    }
+
+    private static async Task<Evaluated> EvaluateAsync(string project, CancellationToken ct)
+    {
+        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", project, .. Child.NoNodeReuse, "-getItem:PackageReference", "-getItem:ProjectReference", "-nologo"]),
             Child.Evaluate, ct);
         if (ran.Code != 0)
         {
-            throw new CliException($"Reading {host.Name}'s references (dotnet msbuild -getItem) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
-                + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(host.Project)} or what it imports, then run it again.");
+            throw new CliException($"Reading {Path.GetFileNameWithoutExtension(project)}'s references (dotnet msbuild -getItem) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
+                + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(project)} or what it imports, then run it again.");
         }
         using var json = JsonDocument.Parse(ran.Output[Math.Max(0, ran.Output.IndexOf('{', StringComparison.Ordinal))..]);
         var items = json.RootElement.TryGetProperty("Items", out var all) ? all : default;
         IEnumerable<JsonElement> Items(string kind) =>
             items.ValueKind == JsonValueKind.Object && items.TryGetProperty(kind, out var list) ? list.EnumerateArray() : [];
-        // A package's id compared as NuGet compares it; a project by its file's name, as Levee's own repository references it.
-        return Items("PackageReference").Any(p => string.Equals(p.GetProperty("Identity").GetString(), "Levee.Identity", StringComparison.OrdinalIgnoreCase))
-            || Items("ProjectReference").Any(p => p.TryGetProperty("Filename", out var name) && name.GetString() == "Levee.Identity");
+        return new(
+            [.. Items("PackageReference").Select(p => p.GetProperty("Identity").GetString()).OfType<string>()],
+            [.. Items("ProjectReference").Select(p => p.TryGetProperty("FullPath", out var full) ? full.GetString()
+                : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, (p.GetProperty("Identity").GetString() ?? "").Replace('\\', Path.DirectorySeparatorChar))))
+                .OfType<string>()]);
     }
 
     /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>

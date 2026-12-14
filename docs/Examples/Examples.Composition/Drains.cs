@@ -2,46 +2,45 @@ using Amazon.S3;
 using Examples.Contracts;
 using Levee;
 using Levee.EntityFrameworkCore;
-using Levee.Oxbow;
+using Levee.Events;
 using Levee.S3;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Oxbow;
 
 namespace Examples.Composition;
 
 // begin-snippet: event-drains
-internal static class Drains
+internal static class EventDrains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)
+    public static EventsOptions Drains(this EventsOptions events, IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         // A deployment with no drain role drains nothing.
         if (!configuration.GetSection("Postgres:Logins:drain").Exists())
         {
-            return oxbow;
+            return events;
         }
         // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
         // the company's own operators left out as their principal declares them.
-        oxbow.AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
+        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), d =>
         {
-            o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-            o.Filter.WithoutSubjects(SubjectKind.Operator);
+            d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+            d.Filter.WithoutSubjects(SubjectKind.Operator);
         });
         // begin-snippet: event-drain-workflows
         // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
         // set, so a developer's machine drains to JSON Lines alone.
         if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
         {
-            oxbow.AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), o =>
+            events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
-                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-                o.Filter.Committed().On<CreateNote>().On<NotesImported>();
+                d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+                d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
-            oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
+            services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
         }
         // end-snippet
-        return oxbow;
+        return events;
     }
 }
 // end-snippet

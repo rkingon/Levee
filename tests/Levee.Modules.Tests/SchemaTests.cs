@@ -28,6 +28,44 @@ public sealed class SchemaTests
             Schema = schema,
         }, Ct);
 
+    private sealed class Declaring(ModuleTable table) : LeveeModule, ISchemaModule
+    {
+        internal override string Name => "declaring";
+
+        internal override int SchemaVersion => 1;
+
+        ModuleSchema ISchemaModule.Schema => new Declared(table);
+
+        private sealed class Declared(ModuleTable table) : ModuleSchema
+        {
+            public override string Install(string schema) => "";
+
+            public override IReadOnlyList<ModuleTable> GrantedTables(string schema) => [table];
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "public.levee_declared", 1, "for the runtime role")]
+    [InlineData(false, "levee_declared", 1, "isn't a table as a module declares one")]
+    [InlineData(false, "public.levee_declared", 0, "with no privilege")]
+    public void A_table_a_module_declares_is_a_drains_schema_qualified_and_granted_something(bool runtime, string table, int privileges, string refusal)
+    {
+        var declared = new ModuleTable(runtime ? ModuleRole.Runtime : ModuleRole.Drain, table, (TablePrivileges)privileges);
+
+        var refused = Assert.Throws<ArgumentException>(() => LeveeSchema.Modules([new Declaring(declared)]));
+
+        Assert.Contains(refusal, refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_table_a_module_declares_is_recorded_with_each_privilege_postgres_names()
+    {
+        var sql = LeveeSchema.Modules([new Declaring(new ModuleTable(ModuleRole.Drain, "public.levee_declared", TablePrivileges.Select | TablePrivileges.Update))]);
+
+        Assert.Contains("insert into public.levee_module_table (module, role, relation, privileges) values ('declaring', 'drain', 'public.levee_declared', array['SELECT', 'UPDATE']);",
+            sql, StringComparison.Ordinal);
+    }
+
     private static IHost Host(LeveePostgres postgres)
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
@@ -213,7 +251,7 @@ public sealed class SchemaTests
     public async Task An_installation_that_records_no_modules_is_refused_with_the_upgrade()
     {
         await using var postgres = await StartAsync([]);
-        await postgres.ExecuteAsync("drop table public.levee_module_function; drop table public.levee_module cascade;", Ct);
+        await postgres.ExecuteAsync("drop table public.levee_module_function; drop table public.levee_module_table; drop table public.levee_module cascade;", Ct);
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.Modules(LeveeComposition.Modules), Ct));
 

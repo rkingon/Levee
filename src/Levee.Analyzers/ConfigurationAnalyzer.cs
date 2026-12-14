@@ -96,16 +96,32 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
                 : "outside an [AdapterSetup], in an adapter's code that runs once the app has started"
             : member is IMethodSymbol method && (IsEntry(method) || method.Parameters.Any(p => ComposesWith(p.Type)))
                 ? null
-                : "outside the entry point and the methods that take what the app composes with (a builder, the service collection)";
+                : "outside the entry point and the methods that take what the app composes with (a builder, the service collection, Levee's options)";
     }
 
     private static bool IsEntry(IMethodSymbol method) =>
         method.Name == "<Main>$" || (method.IsStatic && method.Name == "Main" && method.MethodKind == MethodKind.Ordinary);
 
-    /// <summary>What an app composes with: the service collection, and a builder (the host's, the web host's, a client's, Oxbow's).</summary>
+    /// <summary>
+    /// What an app composes with: the service collection, a builder (the host's, the web host's, a client's, Oxbow's), and Levee's
+    /// options, its modules' among them, configured inside the call that composes the app.
+    /// </summary>
     private static bool ComposesWith(ITypeSymbol type) =>
-        type.ToDisplayString() == "Microsoft.Extensions.DependencyInjection.IServiceCollection"
-        || type.Name.EndsWith("Builder", StringComparison.Ordinal) || type.AllInterfaces.Any(i => i.Name.EndsWith("Builder", StringComparison.Ordinal));
+        type.ToDisplayString() is "Microsoft.Extensions.DependencyInjection.IServiceCollection" or "Levee.LeveeOptions"
+        || type.Name.EndsWith("Builder", StringComparison.Ordinal) || type.AllInterfaces.Any(i => i.Name.EndsWith("Builder", StringComparison.Ordinal))
+        || Derives(type, "Levee.LeveeModuleOptions");
+
+    private static bool Derives(ITypeSymbol type, string name)
+    {
+        for (var at = type.BaseType; at is not null; at = at.BaseType)
+        {
+            if (at.ToDisplayString() == name)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>
     /// A lambda that answers a request: it takes one, or it's handed to what maps endpoints or middleware (MapGet, Use). A

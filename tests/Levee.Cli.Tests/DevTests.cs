@@ -186,6 +186,36 @@ public sealed class DevTests : IDisposable
     }
 
     /// <summary>
+    /// A Host drains product events where it composes Levee's events module, as MSBuild evaluates the references of it and of
+    /// what it references (the project declaring the app's context references the module): imported or not, never one a
+    /// condition leaves out, nor one a project beside the Host's graph (a test) makes.
+    /// </summary>
+    [Fact]
+    public async Task A_Host_drains_as_the_evaluated_references_of_its_graph_say()
+    {
+        string Project(string name, string body)
+        {
+            var project = Path.Combine(_dir, "drains", name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+            File.WriteAllText(project, $"""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>{body}</Project>""");
+            return project;
+        }
+        Project("Adapters", """<ItemGroup><PackageReference Include="Levee.Events" /></ItemGroup>""");
+        Project("Off", """<ItemGroup Condition="false"><PackageReference Include="Levee.Events" /></ItemGroup>""");
+        Project("Imported", "");
+        File.WriteAllText(Path.Combine(_dir, "drains", "Imported", "Directory.Build.props"),
+            """<Project><ItemGroup><PackageReference Include="Levee.Events" /></ItemGroup></Project>""");
+        Project("Tests", """<ItemGroup><PackageReference Include="Levee.Events" /><ProjectReference Include="../Plain/Plain.csproj" /></ItemGroup>""");
+        Dev.Runnable Host(string name, string reference) =>
+            new(name, Project(name, $"""<ItemGroup><ProjectReference Include="../{reference}/{reference}.csproj" /></ItemGroup>"""), Web: false);
+
+        var evaluated = await DevDatabase.SigningAsync([Host("Through", "Adapters"), Host("Conditional", "Off"), Host("ByImport", "Imported"), Host("Plain", "Missing")],
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([true, false, true, false], evaluated.Select(r => r.Drains));
+    }
+
+    /// <summary>
     /// A Host signs people in as MSBuild evaluates its references, a package's or a project's: not where its text names
     /// Levee.Identity otherwise, in a comment or a property, and so its web is given no authority it doesn't serve.
     /// </summary>

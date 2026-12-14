@@ -25,11 +25,16 @@ public sealed record CountTally(string Tenant) : IOperation<long>, IScopedOperat
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>What a tally's line tracks: an event of the app's own, kept in the audit whether or not the app drains.</summary>
+[ProductEvent]
+public sealed record TallyNoted(string Body);
+
 internal sealed class NoteTallyHandler(TallyDb db) : IOperationHandler<NoteTally, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(NoteTally operation, OperationContext context, CancellationToken ct)
     {
         await db.Database.ExecuteSqlAsync($"insert into levee_tally_note (id, partition, body) values ({operation.Id}, {operation.Tenant}, {operation.Body})", ct);
+        context.Track(new TallyNoted(operation.Body));
         return Unit.Value;
     }
 }

@@ -1518,8 +1518,9 @@ So a read by name is refused everywhere but where the app composes, where the co
 
 - **An `[AdapterSetup]`**: a provider's options (`configuration.GetSection("Acme:Calls").Bind(options)`).
 - **In a Composition, Host or Tool, its entry point and what composes with it**: `Program` (top-level statements or a
-  static `Main`), and a method, static or not, that takes what the app composes with, the service collection or a
-  builder (`AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)`, a `Startup.ConfigureServices`). Being
+  static `Main`), and a method, static or not, that takes what the app composes with: the service collection, a builder (a
+  `Startup.ConfigureServices`), or Levee's options, a module's among them, configured inside the call that composes the app
+  (`Drains(this EventsOptions events, IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)`). Being
   static isn't composing: a static method that takes neither reads at run time, and is refused.
 - **Levee's generated registration**, which binds every record.
 

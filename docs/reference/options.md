@@ -57,9 +57,18 @@ How `Create` builds a data source beyond its settings.
 | `Builder` | `Action<NpgsqlDataSourceBuilder>?` |  | What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way. A callback that verifies the server itself (an SSL options callback's validation, its target host) is the app's to get right: Levee judges the mode, not the code. |
 | `VerifiedElsewhere` | `string?` |  | Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead. |
 
-## Levee.Oxbow
+## Levee.Invitations
 
-### LeveeEventOptions
+### InvitationOptions
+
+How Levee's invitations are delivered, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Invitations(i => i.Deliver(...)))`). Without a delivery, an invitee finds theirs once signed in (`MineAsync`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+
+## Levee.Events
+
+### DrainOptions
 
 How one drain reads the audit and its share of what's observed.
 
@@ -76,11 +85,9 @@ How one drain reads the audit and its share of what's observed.
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
 | `Filter` | `DrainFilter` | `new()` | What this drain takes: everything, unless narrowed. |
 
-## Levee.Invitations
+### EventsOptions
 
-### InvitationOptions
-
-How Levee's invitations are delivered, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Invitations(i => i.Deliver(...)))`). Without a delivery, an invitee finds theirs once signed in (`MineAsync`).
+The drains of product events the app declares, where it composes its operations: `o.Events(e => e.Drain(...))`.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
@@ -215,4 +222,4 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Modules` | `IReadOnlyList<LeveeModule>` | `[]` | The modules of Levee's own the app composes (`LeveeComposition.Modules`), installed after `Sql` and before the grants, as the owner's deploy step installs them (`LeveeSchema.Modules`). |
 | `CredentialLeads` | `CredentialLeads?` |  | The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
-| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
+| `DrainRole` | `string?` |  | For an app that drains product events (Levee.Events): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |

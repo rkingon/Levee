@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -129,13 +130,15 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<SampleDbContext>();
-        var oxbow = builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
-        foreach (var (name, drain, source) in drains)
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e =>
         {
-            oxbow.AddLeveeEvents(name, EventsFrom.Now, _ => drain, o => o.DataSource = source);
-        }
+            foreach (var (name, drain, source) in drains)
+            {
+                e.Drain(name, EventsFrom.Now, _ => drain, d => d.DataSource = source);
+            }
+        }));
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }

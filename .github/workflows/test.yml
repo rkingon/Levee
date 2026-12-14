@@ -53,6 +53,8 @@ jobs:
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
       - run: dotnet test tests/Levee.S3.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build
       - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build
       - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build

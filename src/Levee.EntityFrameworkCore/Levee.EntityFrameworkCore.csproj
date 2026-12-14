@@ -28,6 +28,7 @@
     <!-- Levee's own modules install their schema and implement core's seams through what this package keeps internal. -->
     <InternalsVisibleTo Include="Levee.Invitations" />
     <InternalsVisibleTo Include="Levee.Identity" />
+    <InternalsVisibleTo Include="Levee.Events" />
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The fixture module proves a module of Levee's own against what Levee's own packages reach, and its tests read what it installed. -->

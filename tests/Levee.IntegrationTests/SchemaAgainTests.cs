@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -229,7 +230,7 @@ public sealed class SchemaAgainTests
         await alpha5.WriteAsync("acme", "before");
         var audit = await alpha5.TextAsync("select pg_relation_filenode('public.levee_audit')::text");
 
-        await alpha5.RunAsync(LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create());
+        await alpha5.RunAsync(LeveeSchema.Create() + "\n" + LeveeSchema.Modules(LeveeComposition.Modules) + "\n" + LeveeJobsSchema.Create());
         await alpha5.RunAsync(LeveeSchema.Grants("app", "public", LeveeJobsSchema.Grants("app", "jobs")) + "\n" + LeveeSchema.DrainGrants("drain"));
 
         Assert.Equal(audit, await alpha5.TextAsync("select pg_relation_filenode('public.levee_audit')::text"));
@@ -237,7 +238,7 @@ public sealed class SchemaAgainTests
         Assert.Equal("1", await alpha5.TextAsync("select count(*) from levee_audit"));
         await using var fresh = await Database.StartAsync();
         await fresh.RunAsync(OwnerSetup.Roles("drain"));
-        await fresh.RunAsync(LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create());
+        await fresh.RunAsync(LeveeSchema.Create() + "\n" + LeveeSchema.Modules(LeveeComposition.Modules) + "\n" + LeveeJobsSchema.Create());
         await fresh.RunAsync("create table notes (\"Id\" uuid primary key, \"Tenant\" text, \"Text\" text);" + LeveeSchema.Isolation("notes", "Tenant"));
         await fresh.RunAsync(LeveeSchema.Grants("app", "public", LeveeJobsSchema.Grants("app", "jobs")) + "\n" + LeveeSchema.DrainGrants("drain"));
         Assert.Equal(await fresh.CatalogAsync(), await alpha5.CatalogAsync());

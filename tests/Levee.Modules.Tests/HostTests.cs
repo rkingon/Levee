@@ -53,6 +53,30 @@ public sealed class HostTests
         http.User.Identity is { IsAuthenticated: true, Name: { } name } ? new Member(name, "unscoped") : null;
 
     [Fact]
+    public async Task An_app_that_doesnt_compose_the_events_module_keeps_its_events_in_the_audit_and_none_of_the_drains_tables()
+    {
+        await using var postgres = await StartAsync();
+        await using var app = Builder(postgres).Build();
+        await app.StartAsync(Ct);
+        var tenant = $"e-{Guid.NewGuid():N}";
+
+        Assert.True((await app.Services.GetRequiredService<Dispatcher>().SendAsync(new NoteTally(Guid.CreateVersion7(), tenant, "kept"), new Member("ada", tenant), Ct)).IsSuccess);
+        await app.StopAsync(Ct);
+
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand($"""
+            select (select events::text from public.levee_audit where scope = '{tenant}'),
+              to_regclass('public.levee_event_cursor') is null and to_regclass('public.levee_event_rejected') is null
+                and to_regclass('public.levee_event_replay') is null and to_regprocedure('public.levee_event_replay_take(text, text, integer)') is null
+            """, owner);
+        await using var row = await read.ExecuteReaderAsync(Ct);
+        await row.ReadAsync(Ct);
+        Assert.Contains("TallyNoted", row.GetString(0), StringComparison.Ordinal);
+        Assert.True(row.GetBoolean(1));
+    }
+
+    [Fact]
     public async Task Activated_and_mapped_its_Host_side_serves_with_its_scheme_its_middleware_and_its_own_store()
     {
         await using var postgres = await StartAsync();

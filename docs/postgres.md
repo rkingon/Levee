@@ -766,7 +766,7 @@ database up one way:
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
   `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
-  app whose solution registers a drain (`AddLeveeEvents`), each Host `drain`, made and granted the drains' reads
+  app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host `drain`, made and granted the drains' reads
   (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
   with a `Postgres:Host` of its own (its appsettings, user secrets, launch profile or the environment) keeps its database,
   and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
@@ -1143,10 +1143,14 @@ dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 ```
 
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
-select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
-`levee_event_rejected`, and takes and settles what the owner asked of those again through `levee_event_replay_take` and
-`levee_event_replay_settle`, run as the owner, never reaching the owner's requests (`levee_event_replay`) itself
-([Replaying what a drain rejected](events.md#replaying-what-a-drain-rejected)). `DrainGrants` resets the role to exactly these, as `Grants` resets the runtime role, and refuses
+select, to that role alone), and holds what each module of Levee's own installed here declares for a drain, as it
+recorded it at its install (`levee_module_table`, `levee_module_function`). The events module's: its place in
+`levee_event_cursor` (select, insert, update), what it rejected for good in `levee_event_rejected` (select, insert), and
+what the owner asked of those again taken and settled through `levee_event_replay_take` and `levee_event_replay_settle`,
+run as the owner, never reaching the owner's requests (`levee_event_replay`) itself
+([Replaying what a drain rejected](events.md#replaying-what-a-drain-rejected)). `DrainGrants` resets the role to exactly
+these, and the allow-list it then holds the role to, through any grant, is read from the same records: an update of a
+rejection reached through PUBLIC, even a column's, refuses it. As `Grants` resets the runtime role, it refuses
 by name what no revoke takes back. So a reused role is granted it as a fresh one is, and reaches nothing else: none of
 the app's tables, no write to the audit. The grant refuses the runtime role and the jobs role. The runtime role's
 allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
@@ -1157,6 +1161,11 @@ snapshot it takes as it opens: what that snapshot holds committed and the last p
 one that took a lower id, is read by the next pass once it's committed, never skipped, and holds no drain back
 ([the cursor](events.md#the-cursor)). 0.11.0's upgrade adds the pass's columns to `levee_event_cursor`, and a trigger that
 refuses a worker from before 0.11.0 the cursor's update while a pass is open; the drain's existing grant covers them.
+
+From 0.17.0 the drains' tables are the events module's, kept as core made them, rows and all: the owner's deploy installs
+the module over them (`LeveeSchema.Modules`) before the grants, and a drain left in the middle of a pass carries on where it
+was. Until the module is installed, `DrainGrants` refuses a role that reaches them, before it changes anything, so a drain
+still working keeps its cursor; a role that never reached them is granted as usual.
 
 alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
 `events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record

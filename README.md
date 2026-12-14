@@ -171,6 +171,7 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 | `Levee.S3` | A product-event drain into S3, or a store that speaks its API: each batch one JSON Lines object keyed by the batch, so a retry overwrites it. |
 | `Levee.Invitations` | Invitations by address, a module of Levee's own: a partition's or a parent's, accepted by the invitee's own write (Joins = Join.Invited), delivered through the app's operation. |
 | `Levee.Plans` | What the platform decides for each tenant: its plan, the flags it turns on, the quota limits it allows and its settings, read in the operation's transaction and written by the platform alone. |
+| `Levee.Events` | Product events drained from the audit to a warehouse or a workflow, as a module of Levee's own: each drain an Oxbow periodic job with its own cursor, buffer and filter, its tables and its role's grants installed with the module. |
 | `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own; and an app's public API, its routes answered by the dispatcher and documented as OpenAPI from the same contract. |
 | `Levee.Identity` | Sign-in composed into the Host the same way every time: ASP.NET Core Identity's users and OpenIddict's server, their tables a context and a role of their own, and the token's claims made the app's principal by generated code. |
 | `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog, or a web's over every one it references. |

@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Oxbow;
@@ -28,12 +29,11 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain(drain, EventsFrom.Now, _ => sink, d => d.ConnectionString = postgres.Drain)));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddDataProtection();
         builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 4 })
-            .AddLeveeJobs().AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret)
-            .AddLeveeEvents(drain, EventsFrom.Now, _ => sink, o => o.ConnectionString = postgres.Drain);
+            .AddLeveeJobs().AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         builder.Services.AddScoped<IJobPrincipals, RestoreOrRefuse>();
@@ -119,10 +119,10 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => sink,
+            d => d.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Database = database }.ConnectionString)));
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(null).AddLeveeJobs()
-            .AddLeveeEvents(name, EventsFrom.Now, _ => sink, o => o.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Database = database }.ConnectionString);
+        builder.Services.AddLeveeOxbow(null).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         using var host = builder.Build();
         var drains = host.Services.GetRequiredService<DrainEventsWorker>();
@@ -151,7 +151,7 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
         await drains.RunAsync(name, Ct);
         Assert.Single(sink.Events, e => e.Scope == before);
 
-        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Upgrade(), Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Modules(LeveeComposition.Modules)}", Ct);
         var after = await HeldBackAsync();
 
         Assert.Single(sink.Events, e => e.Scope == after);

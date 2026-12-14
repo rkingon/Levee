@@ -1082,7 +1082,7 @@ The drain … has no cursor row in levee_event_cursor, though its run placed one
 ### Not registered here
 
 ```text wrap
-No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the composition every process shares (AddLeveeEvents).
+No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: declare every drain in the composition every process shares (o.Events(e => e.Drain(...)) in AddLeveeOperations).
 ```
 
 ### Prefix not a folder

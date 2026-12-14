@@ -1,1 +1,24 @@
 #nullable enable
+*REMOVED*Levee.Oxbow.LeveeEventOptions
+*REMOVED*Levee.Oxbow.LeveeEventOptions.BatchSize.get -> int
+*REMOVED*Levee.Oxbow.LeveeEventOptions.BatchSize.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ConnectionString.get -> string?
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ConnectionString.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.DataSource.get -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?
+*REMOVED*Levee.Oxbow.LeveeEventOptions.DataSource.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Filter.get -> Levee.DrainFilter!
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Interval.get -> System.TimeSpan
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Interval.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.LeveeEventOptions() -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ObservedCapacity.get -> int
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ObservedCapacity.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ObservedFlush.get -> System.TimeSpan
+*REMOVED*Levee.Oxbow.LeveeEventOptions.ObservedFlush.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Queue.get -> string?
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Queue.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.RunFor.get -> System.TimeSpan
+*REMOVED*Levee.Oxbow.LeveeEventOptions.RunFor.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Schema.get -> string!
+*REMOVED*Levee.Oxbow.LeveeEventOptions.Schema.set -> void
+*REMOVED*Levee.Oxbow.LeveeEventsOxbowBuilderExtensions
+*REMOVED*static Levee.Oxbow.LeveeEventsOxbowBuilderExtensions.AddLeveeEvents(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, string! drain, Levee.EventsFrom from, System.Func<System.IServiceProvider!, Levee.IEventDrain!>! create, System.Action<Levee.Oxbow.LeveeEventOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!

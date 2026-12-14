@@ -1,5 +1,6 @@
 using System.Text;
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Sample.Adapters;
@@ -107,6 +108,12 @@ public class PostgresFixture : IAsyncLifetime
     /// </summary>
     public static string ModulesAlone { get; } = Modules + "\n" + string.Concat(Levee.Generated.LeveeComposition.Modules.OfType<ISchemaModule>()
         .SelectMany(m => m.Schema.Functions("public")).Where(f => f.Role == ModuleRole.Runtime).Select(f => $"grant execute on function {f.Signature} to app;\n"));
+
+    /// <summary>
+    /// What the owner's deploy brings an installation up to from 0.17.0, before the grants: Levee's own schema, then the modules
+    /// of Levee's own the suite composes, as its Tool installs them.
+    /// </summary>
+    public static string Upgraded() => $"{LeveeSchema.Upgrade()}\n{Modules}";
 
     /// <summary>What `dotnet levee db grants app --jobs-role jobs` prints: the shipped grants, held as the real roles.</summary>
     public static string Grants { get; } = LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"));

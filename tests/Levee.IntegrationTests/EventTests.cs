@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -49,26 +50,28 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains) => Build(works: true, drains);
+    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<DrainOptions>? More)[] drains) => Build(works: true, drains);
 
     /// <param name="works">Whether the Host works the queues; one that only serves requests has no jobs role (<c>AddLeveeOxbow(jobs: null)</c>).</param>
-    private IHost Build(bool works, params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains)
+    private IHost Build(bool works, params (string Name, EventsFrom From, IEventDrain Drain, Action<DrainOptions>? More)[] drains)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<SampleDbContext>();
-        var oxbow = builder.Services.AddLeveeOxbow(works ? postgres.JobsSource : null).AddLeveeJobs();
-        foreach (var (name, from, drain, more) in drains)
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e =>
         {
-            oxbow.AddLeveeEvents(name, from, _ => drain, o =>
+            foreach (var (name, from, drain, more) in drains)
             {
-                o.ConnectionString = postgres.Drain;
-                more?.Invoke(o);
-            });
-        }
+                e.Drain(name, from, _ => drain, d =>
+                {
+                    d.ConnectionString = postgres.Drain;
+                    more?.Invoke(d);
+                });
+            }
+        }));
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(works ? postgres.JobsSource : null).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }
@@ -447,7 +450,8 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         var stored = await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text");
 
         // A drain role is one installation's, as the runtime role is: this schema's has its own.
-        await postgres.ExecuteAsync($"create role {schema}_drain login password 'drain'; " + LeveeSchema.Upgrade(schema) + LeveeSchema.DrainGrants($"{schema}_drain", schema));
+        await postgres.ExecuteAsync($"create role {schema}_drain login password 'drain'; " + LeveeSchema.Upgrade(schema) + LeveeSchema.Modules(LeveeComposition.Modules, schema)
+            + LeveeSchema.DrainGrants($"{schema}_drain", schema));
 
         // History is immutable: the table isn't rewritten, and what was there keeps no transaction id.
         Assert.Equal(stored, await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text"));
