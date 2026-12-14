@@ -493,6 +493,12 @@ The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations
 …'s discard … …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] in …'s scope kind, as LEVEE123 says.
 ```
 
+### Drain hold
+
+```text wrap
+The drain …'s data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode, and this process works the drain's queue: a run holds the drain by a session lock across the transactions it commits, and the pooler hands the backend to another client between them, the lock still held on it. Fix: reach Postgres itself for the drain's login, the same database: o.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDrainLogin>"), its Host and Port Postgres's own, not the pooler's, with no PoolMode.
+```
+
 ### Guard holds no operation
 
 ```text wrap
@@ -503,6 +509,12 @@ The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations
 
 ```text wrap
 Oxbow's queue isn't held to who enqueues: …. Fix: as the owner, run what dotnet levee db jobs-guard prints (an install from before 0.0.1-alpha.5), then what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Jobs listen
+
+```text wrap
+Oxbow works the queue on the … login's data source, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: Oxbow listens on it for new jobs, and the pooler hands the backend, the LISTEN with it, to another client between transactions. Fix: reach Postgres itself for the jobs login, the same database: Postgres:Logins:…:Host and :Port Postgres's own, not the pooler's, with no PoolMode; or, to keep it behind the pooler, poll only: AddLeveeOxbow(<yourJobsDataSource>, o => o.PollOnly = true).
 ```
 
 ### Jobs role reach
@@ -903,6 +915,12 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 
 ## Security
 
+### Cant stand in
+
+```text wrap
+Under dotnet levee dev, Levee's dev provider stands in for every external scheme, and …'s handler (…) is neither OAuth 2.0 nor OpenID Connect, so it can't, and nothing is guessed. Fix: sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }, with its own settings; or add it as an OAuth or OpenID Connect handler.
+```
+
 ### Certificate outlived
 
 ```text wrap
@@ -1047,6 +1065,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Outside development
+
+```text wrap
+The Host is handed dotnet levee dev's collector (…) in …, outside Development: it would send what each call did, who made it and its SQL to whatever listens there. Fix: unset LEVEE_DEV_COLLECTOR and LEVEE_DEV_TOKEN in this environment; only dotnet levee dev sets them, for a Host it runs in Development.
+```
+
 ### Overlapping
 
 ```text wrap
@@ -1107,6 +1131,12 @@ The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_'
 The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
 ```
 
+### Unusable
+
+```text wrap
+The Host is handed dotnet levee dev's collector as …, …. Fix: run the Host with dotnet levee dev, which sets LEVEE_DEV_COLLECTOR (http://127.0.0.1:<port>/) and LEVEE_DEV_TOKEN together, or unset both.
+```
+
 ### Vouch unoffered
 
 ```text wrap
@@ -1138,6 +1168,28 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 ```text wrap
 The app's settings aren't what their records declare:…
 Each is read by its key, or by the environment variable after it (… for …). Fix: set each, in appsettings.json if it isn't a secret; a [Secret] one in the environment or the secret store the configuration reads (Key Vault, Secrets Manager), in Development with dotnet user-secrets set … <YourValue>, never in a committed appsettings file. One the app can do without is nullable in its record, or has a default.
+```
+
+## Sign-in
+
+### Pooled
+
+```text wrap
+Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
+```
+
+## Subscriptions
+
+### Pool under two
+
+```text wrap
+The data source AddLeveePostgres<…> was handed to listen on pools … connection, and the LISTEN holds it for as long as the Host runs, so readiness's probe of it waits for one that never comes. Fix: leave its pool at two or more: LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>") without a Maximum Pool Size, or o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2.
+```
+
+### Pooled
+
+```text wrap
+Signals are listened for on …, the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: it hands the backend to another client between transactions, and the LISTEN goes with it, so no subscription hears a change. Fix: listen on a login reached at Postgres itself, the same database: AddLeveePostgres<…>(listen: _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>")), its settings under Postgres:Logins:<YourDirectLogin> with no PoolMode and its Host and Port Postgres's own, not the pooler's.
 ```
 
 ## Vendor calls
@@ -1262,6 +1314,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
+### Outside development
+
+```text wrap
+The Host is handed … in …, outside Development: a provider would be answered by a stand-in, or not sent at all, where its vendor is meant. Fix: unset LEVEE_DEV_PROVIDERS and LEVEE_DEV_RECORDINGS in this environment; only dotnet levee dev sets them, for a Host it runs in Development.
+```
+
 ### Overgranted
 
 ```text wrap
@@ -1322,6 +1380,18 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
 ```
 
+### Stand in missing
+
+```text wrap
+… is answered by a stand-in in Development (Dev = DevUses.StandIn), and … has none. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).
+```
+
+### Unknown scenario
+
+```text wrap
+The run chooses the scenario '…' for …, and … declares …. Fix: dotnet levee dev --scenario …=<one of those>, or declare it: [StandIn(typeof(…), Scenario = "…")].
+```
+
 ### Unmade
 
 ```text wrap
@@ -1332,6 +1402,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 …'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
+```
+
+### Unreadable
+
+```text wrap
+The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
 ```
 
 ## Webs

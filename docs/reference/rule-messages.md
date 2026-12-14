@@ -214,6 +214,10 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
+… registers a stand-in by hand, where nothing holds it to answering every action of its provider's, or to the provider it names. Fix: declare it beside the provider, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action, and let its project's generated registration add it
+```
+
+```text wrap
 …: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher
 ```
 
@@ -1081,4 +1085,34 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 
 ```text wrap
 … references …, a Host part sending …'s operations, and …, where it composes, serves none of …: the module isn't composed, so each is refused operation.unknown as it's sent. Fix: compose the module by one reference to its Adapters, <ProjectReference Include="<YourModuleAdapters>" />, from the Adapter project that declares the app's context where the module has tables, else from …
+```
+
+## LEVEE205: A provider declares what it uses in dev
+
+```text wrap
+… ([Provider("…")]) …, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
+```
+
+## LEVEE206: Drop is for a provider that answers nothing
+
+```text wrap
+… is dropped in Development (Dev = DevUses.Drop), and its action … …: dropped, it answers its caller as sent with nothing the caller can read, where Off would have failed it. Fix: answer it with a stand-in instead, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn; or fail every action as the vendor down, Dev = DevUses.Off
+```
+
+## LEVEE207: Development reaching the real vendor says why
+
+```text wrap
+… reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. Fix: [Provider("…", Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>")]
+```
+
+## LEVEE208: A delivery's capture names a delivery
+
+```text wrap
+AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [Delivers]: nothing is captured for it under dotnet levee dev, and the Host refuses it as it registers. Fix: mark the action [Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction], or name the action that delivers: nameof(….<YourAction>)
+```
+
+## LEVEE209: A delivery is a provider action
+
+```text wrap
+….… is marked [Delivers] and isn't one of …'s actions: a delivery is something the vendor is sent, declared by what it does there. Fix: beside it, [ProviderAction("<your-action>", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, or [ProviderAction("<your-action>", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action
 ```
