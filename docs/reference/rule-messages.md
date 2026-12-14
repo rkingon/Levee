@@ -1147,4 +1147,16 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … composes …, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include="Levee.Invitations" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+## LEVEE240: A plan, a flag and a tenant's settings are declared records
+
+```text wrap
+… names …, …: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. Fix: declare it in Contracts, beside the operations it's for: […("…")] public sealed record …;
+```
+
+```text wrap
+… is a […], but …. Fix: declare it in Contracts, beside the operations it's for: […("…")] public sealed record …;
+```
+
+```text wrap
+… is a […] in a project that declares no operation, and the Host finds plans, flags and tenant settings where it finds the operations: a plan's limit here would hold no quota, and a Host without Levee.Plans would start. Fix: move … to the Contracts project that declares the operations it's for
 ```

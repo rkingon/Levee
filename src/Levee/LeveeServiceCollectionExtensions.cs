@@ -75,7 +75,10 @@ public static class LeveeServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         // Every port's setting and settings record before the first operation, however the process began: a host's start checks
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
-        services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
+        // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
+        services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
+                .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), (provider.GetService<ComposedModules>()?.All ?? []).Select(m => m.Name)))
+                .ToList() is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true,
@@ -86,6 +89,7 @@ public static class LeveeServiceCollectionExtensions
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();
         services.TryAddScoped<ICallerAddresses, CallerAddresses>();
+        services.TryAddScoped<IPlans, UncomposedPlans>();
         return services;
     }
 

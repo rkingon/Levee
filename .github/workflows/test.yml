@@ -60,6 +60,9 @@ jobs:
       - run: dotnet test tests/Levee.Modules.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Plans.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}

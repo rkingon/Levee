@@ -29,6 +29,7 @@
         "sign-in",
         "security",
         "modules",
+        "plans",
         "telemetry",
         "events",
         "testing",

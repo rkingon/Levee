@@ -132,8 +132,8 @@ app by the same one reference, so an app gets a feature's tables and services on
 address are one, `Levee.Invitations` ([An invitation by address](security.md#an-invitation-by-address)). A module of
 Levee's own ships in lockstep with Levee, at the version every Levee package shares.
 
-Its package is referenced where an app's own module with tables is, from the Adapter project that declares the app's
-context, so every root that composes the app (each Host, the Tool, a pipeline test) composes it too
+`Levee.Plans` is one ([Plans, flags and settings per tenant](plans.md)). Its package is referenced where an app's own
+module with tables is, from the Adapter project that declares the app's context, so every root that composes the app (each Host, the Tool, a pipeline test) composes it too
 ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)):
 
 ```xml

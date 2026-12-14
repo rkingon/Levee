@@ -1117,6 +1117,21 @@ internal static class Descriptors
         "{0} composes {1}, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: "
         + "every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context "
         + "(<PackageReference Include=\"Levee.Invitations\" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+    public static readonly DiagnosticDescriptor PlanUndeclared = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} names {1}, {3}: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. "
+        + "Fix: declare it in Contracts, beside the operations it's for: [{2}(\"{4}\")] public sealed record {1};");
+
+    public static readonly DiagnosticDescriptor PlanMisdeclared = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} is a [{1}], but {2}. Fix: declare it in Contracts, beside the operations it's for: [{1}(\"{3}\")] public sealed record {0};");
+
+    public static readonly DiagnosticDescriptor PlanBesideNoOperation = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} is a [{1}] in a project that declares no operation, and the Host finds plans, flags and tenant settings where it finds the operations: "
+        + "a plan's limit here would hold no quota, and a Host without Levee.Plans would start. "
+        + "Fix: move {0} to the Contracts project that declares the operations it's for",
+        WellKnownDiagnosticTags.CompilationEnd);
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
@@ -1146,5 +1161,6 @@ internal static class Descriptors
         "LEVEE205", "LEVEE206", "LEVEE207",
         "LEVEE208", "LEVEE209", "LEVEE210",
         "LEVEE235",
+        "LEVEE240",
     ];
 }

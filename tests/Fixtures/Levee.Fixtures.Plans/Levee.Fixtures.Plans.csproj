@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Plans, flags and settings declared as the build would refuse them, and operations no root composes: no role, the
+    generator and the analyzers not run, so the checks a Host makes at start are proven on what no build lets through.
+  -->
+  <ItemGroup>
+    <ProjectReference Remove="$(MSBuildThisFileDirectory)../../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+  </ItemGroup>
+</Project>

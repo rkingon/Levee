@@ -851,6 +851,44 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
 ```
 
+## Plans
+
+### Not composed
+
+```text wrap
+IPlans was asked …, and the app doesn't compose Levee.Plans, which keeps a tenant's plan, flags and settings. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
+```
+
+### Not declared
+
+```text wrap
+… isn't a […] record, so IPlans has nothing to read it by. Fix: […("…")] public sealed record …; in Contracts (LEVEE240).
+```
+
+### Outside partition
+
+```text wrap
+IPlans.… was called …, and it reads the operation's own partition. Fix: call it from an operation in a partition's scope (IScopedOperation), its handler or one of its admissions.
+```
+
+### Outside platform write
+
+```text wrap
+IPlans.… was called …, and what the platform decides for a tenant is written by the platform alone. Fix: call it from the handler of a platform write, [Operation("<your.operation>", "<your.access>", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)].
+```
+
+### Settings unread
+
+```text wrap
+The partition …'s … (…) as kept doesn't read as … now: …. Fix: set them again from a platform write, IPlans.SetSettingsAsync("…", <YourSettings>, ct), or keep … reading what it was written as.
+```
+
+### Stored plan undeclared
+
+```text wrap
+The partition … is on the plan …, which no [Plan] declares now, so what it allows is unknown. Fix: put it on a declared plan from a platform write, IPlans.SetPlanAsync("…", "<your.plan>", ct), or declare [Plan("…")] again.
+```
+
 ## Postgres
 
 ### Across scopes not owner

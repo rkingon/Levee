@@ -310,6 +310,16 @@ there to write it with.
 - `Pending { get; init; } -> bool`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
+**`Levee.FlagAttribute`**: A flag, on or off for each partition: on where its plan turns it on (`PlanAttribute.Flags`) unless the platform set it otherwise for the partition (`IPlans.SetFlagAsync`). A public sealed record in Contracts, named by its argument, referenced by its type (LEVEE240): an operation behind it is `GatedAttribute`, a handler asks `IPlans.IsOnAsync`.
+
+- `FlagAttribute(string! name) -> void`
+- `Name { get; } -> string!`
+
+**`Levee.GatedAttribute`**: An operation behind a `FlagAttribute`: where the flag is off for the partition it runs in, it's refused `LeveeErrors.FlagOff` before its handler, and a listing at that partition leaves it out. Only on an operation that runs in a partition's scope, in a Host composing `Levee.Plans`, which refuses to start otherwise.
+
+- `Flag { get; } -> System.Type!`
+- `GatedAttribute(System.Type! flag) -> void`
+
 **`Levee.HandedCredential<TCredential>`**: A sealed credential opened for the call it's handed to (`ICredentialHandover`): the members selected, read by name. It prints as its connection alone, isn't written as JSON, and reads nothing once its call has ended.
 
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
@@ -493,6 +503,15 @@ there to write it with.
 
 - `ClaimAsync(Levee.ClaimKind kind, string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.PartitionClaim!>!`: Claims `key` under the transaction's parent for its partition, in the write's own transaction: the partition's mapping row is held from the unit's pin to its commit, so a move waits for it. Only from the handler of a write a caller held to a parent sends, in a partition under that parent.
 - `FindAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The partition holding `key`'s route claim under the caller's parent; null when none does. Only from a parent-level read.
+
+**`Levee.IPlans`**: What the platform decided for a partition (its plan, its flags, its settings), kept by `Levee.Plans`, which the app composes by referencing it: read by the partition's operations in their own transaction, written by a platform write alone, Postgres refusing any other. Each call holds to its place, throwing otherwise.
+
+- `IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`
+- `PlanAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The operation's partition's plan, as its `PlanAttribute` names it: the one the platform set, else the `PlanAttribute.Default`; null where no plan is declared. From an operation in a partition.
+- `SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Turns `flag` on or off for `partition` whatever its plan says, or back to its plan's with null: from a platform write's handler. One no `FlagAttribute` declares is `LeveeErrors.InvalidInput`.
+- `SetPlanAsync(string! partition, string! plan, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Puts `partition` on `plan` from a platform write's handler, committing with it; one no `PlanAttribute` declares is `LeveeErrors.InvalidInput`. Set after the partition is founded: a founding write takes a partition with none of the platform's rows.
+- `SetSettingsAsync<TSettings>(string! partition, TSettings settings, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+- `SettingsAsync<TSettings>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TSettings>!`
 
 **`Levee.IProcess<TInput>`**: A process: long-running work an operation starts (an agent's turn that runs for minutes, a backfill between pauses), run as a job, outside any transaction. It reaches the app only by sending operations, as the caller that started it and in the scope it was started in, so each one commits on its own and nothing is held open while it waits. A run that's retried or snoozed starts again from the top, and resumes where it was through its steps (`ProcessContext.StepAsync`): each one done is answered from its record, not done again. Implemented in Application, its I/O through ports; started with `IJobs.StartAsync`.
 
@@ -892,6 +911,7 @@ there to write it with.
 - `const DeviceExpired = "device.expired" -> string!`: The sign-in code expired unanswered: start the sign-in again.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
 - `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
+- `const FlagOff = "flag.off" -> string!`: The operation is behind a flag (`GatedAttribute`) that's off for the partition it runs in: its plan doesn't turn it on, or the platform turned it off there.
 - `const GuestElsewhere = "scope.guest" -> string!`: An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants.
 - `const GuestKeyMissing = "guest.key_missing" -> string!`: The request that would start a guest carries no key of its form's (`<GuestKey />`, or an `HxForm`'s), or no antiforgery cookie to tie it to its browser: nothing was made, since a resubmission couldn't be told from a second visitor.
 - `const GuestRefused = "guest.refused" -> string!`: The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no.
@@ -1204,6 +1224,19 @@ there to write it with.
 
 - `PersonalAttribute() -> void`
 
+**`Levee.PlanAttribute`**: A plan a partition is on (`free`, `pro`): the flags it turns on and, by `PlanLimitAttribute`, the quota limits it allows. A public sealed record in Contracts, named by its argument (LEVEE240); one plan is the `PlanAttribute.Default` every partition the platform set none for is on. Which plan a partition is on is the platform's to set (`IPlans.SetPlanAsync`), kept by `Levee.Plans`.
+
+- `Default { get; set; } -> bool`: The plan of every partition the platform set none for: exactly one, where any plan is declared.
+- `Flags { get; set; } -> System.Type![]!`: The `FlagAttribute` records it turns on, by type; a partition's own setting of a flag comes first.
+- `Name { get; } -> string!`
+- `PlanAttribute(string! name) -> void`
+
+**`Levee.PlanLimitAttribute`**: A quota's limit on a `PlanAttribute` record: in place of the `QuotaAttribute.Limit` it declares, up or down, for each partition on the plan. Only for a quota counted `QuotaBy.Scope`, which a partition's plan decides; each scope keeps its own count, as it does without one.
+
+- `Limit { get; } -> int`
+- `PlanLimitAttribute(string! quota, int limit) -> void`
+- `Quota { get; } -> string!`
+
 **`Levee.PortAttribute`**: What the application needs from outside it: data, a vendor, a store. Declared in Application, where handlers depend on it and nothing else does I/O; implemented in an Adapter project by an `AdapterAttribute` class, bound by the Host's generated composition. A repository (`IRepository`) is a port without the attribute.
 
 - `Default { get; set; } -> string?`: The adapter that serves this port when `PortAttribute.SelectedBy` isn't set: for an optional port, its null object (`"none"`), so a deployment that doesn't use it needn't say so.
@@ -1509,6 +1542,11 @@ there to write it with.
 
 - `static Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>`: `url` as a tenant's endpoint, judged by its syntax alone (no lookup): https, a host, no user info or fragment, an IP literal in no range a tenant may not reach (loopback, private, link-local, CGNAT, reserved, multicast, unspecified, unique-local, IPv6 forms of IPv4). Its host is judged again by every address it resolves to as each connection is made. Refused `LeveeErrors.ProviderEndpointRefused`, the URL never quoted.
 - `Origin { get; } -> string!`: The scheme, host and port it's sent to (`https://hooks.example.com`): what records, logs and spans name, never its path.
+
+**`Levee.TenantSettingsAttribute`**: Settings the platform decides for each partition (its seats, how long it keeps its history), kept per partition, read in the operation's own transaction (`IPlans.SettingsAsync`) and set by a platform write (`IPlans.SetSettingsAsync`). A public sealed record in Contracts, every member defaulted: what a partition the platform set nothing for reads. Not a deployment's settings (`SettingsAttribute`), read from configuration, nor what a tenant decides for itself, which is its own aggregate.
+
+- `Name { get; } -> string!`
+- `TenantSettingsAttribute(string! name) -> void`
 
 **`Levee.Uncounted`**: What a read whose `QuotaAttribute` count can't be taken does.
 
@@ -1997,6 +2035,12 @@ there to write it with.
 
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 - `S3EventDrain(Amazon.S3.IAmazonS3! s3, string! bucket, string! prefix = "events/") -> void`
+
+## Levee.Plans
+
+**`Levee.Plans.PlansModule`**: Levee's module of what the platform decides for each tenant: the plan it's on, the flags that turns on and the quota limits it allows, the platform's own setting of a flag for it, and its settings. Kept in three tables each partition reads its own rows of and only a platform operation writes; read in the operation's own transaction. In every process that composes it: `IPlans`, an admission refusing an operation behind a flag that's off, and each scope-counted quota's limit by the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
+
+- `PlansModule() -> void`
 
 ## Levee.Http
 

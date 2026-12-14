@@ -14,6 +14,8 @@
     <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />
     <!-- A module of Levee's own, referenced where the app's context is: invitations by address. -->
     <ProjectReference Include="../../../src/Levee.Invitations/Levee.Invitations.csproj" />
+    <!-- A module of Levee's own with tables, referenced where the app's context is (LEVEE210): a tenant's plan, flags and settings. -->
+    <ProjectReference Include="../../../src/Levee.Plans/Levee.Plans.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <!-- dotnet ef's alone (migrations add), never the app's. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
