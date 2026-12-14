@@ -949,7 +949,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
-        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(LeveeSchema.Upgrade() + "\n" + PostgresFixture.Modules);
         // The upgrade alone grants every writer to the runtime role it names: an instance of any release keeps recording
         // before the grants are run again.
         await using (var upgraded = new NpgsqlConnection(tls.Verified(container.GetConnectionString())))
