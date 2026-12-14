@@ -41,6 +41,7 @@ public sealed partial class SignInTests : IAsyncDisposable
     private readonly List<string> _asked = [];
     private Func<string, Task<HttpResponseMessage>> _provider = _ => Task.FromResult(Tokens("next-access", "next-refresh", 900));
     private WebApplication? _web;
+    private MemorySessions? _sessions;
     private string _pathBase = "";
     private int _ran;
 
@@ -80,6 +81,7 @@ public sealed partial class SignInTests : IAsyncDisposable
             ["Identity:ClientSecret"] = "web-secret",
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
+        builder.Services.AddSingleton<IWebSessionStore>(_sessions = new MemorySessions(_time));
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
         {
             o.Recheck = recheck ?? TimeSpan.FromMinutes(5);
@@ -356,7 +358,7 @@ public sealed partial class SignInTests : IAsyncDisposable
     /// <summary>The session's cookie as a response wrote it, as the browser would send it next.</summary>
     private static string Kept(HttpResponseMessage response) =>
         string.Join("; ", SetCookieHeaderValue.ParseList([.. response.Headers.GetValues("Set-Cookie")])
-            .Where(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Value.Length > 0).Select(c => $"{c.Name}={c.Value}"));
+            .Where(c => c.Name.Value!.StartsWith(".Levee.Session.", StringComparison.Ordinal) && c.Value.Length > 0).Select(c => $"{c.Name}={c.Value}"));
 
     // The web's own credentials refused (a secret rolled on one replica first) is a refresh the web couldn't make, as the
     // provider asking to be asked again is: neither decided anything of the session.

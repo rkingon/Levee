@@ -236,7 +236,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     /// <summary>Whether a response clears the session's cookie.</summary>
     private static bool Clears(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var set)
-        && SetCookieHeaderValue.ParseList([.. set]).Any(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Expires < DateTimeOffset.UtcNow);
+        && SetCookieHeaderValue.ParseList([.. set]).Any(c => c.Name.Value!.StartsWith(".Levee.Session.", StringComparison.Ordinal) && c.Expires < DateTimeOffset.UtcNow);
 
     private enum As
     {

@@ -78,7 +78,17 @@ public static partial class LeveeSignIn
             return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
         }
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, properties);
-        GuestMerge.Forget(http);
+        if (http.Items.ContainsKey(SessionCookies.Unbegun))
+        {
+            // The browser's session changed while the guest was made (another tab's sign-in): it stays, and this guest, which
+            // nothing holds, ends.
+            if (properties.GetTokenValue("refresh_token") is { } orphan)
+            {
+                await Provider(http).RevokeAsync(orphan, ct);
+            }
+            LogGuestUnavailable(log, StatusCodes.Status409Conflict, "the browser's session changed");
+            return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+        }
         // The page's next post carries the antiforgery token of who it is now.
         if (http.RequestServices.GetService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>() is not null)
         {
@@ -246,15 +256,12 @@ internal static partial class GuestMerge
     /// <summary>How long a sign-in carrying the guest is kept to try again: as long as the provider keeps a finished merge's record.</summary>
     private static readonly TimeSpan Kept = TimeSpan.FromHours(1);
 
-    /// <summary>A sign-in carrying a guest, answered by <see cref="Until"/> at the latest, however often it's tried again.</summary>
-    private sealed record Reference(string Guest, string Session, string Transfer, DateTimeOffset Until);
-
     /// <summary>
     /// Whether a sign-in carrying the browser's guest is still to be answered: its reference kept, which its next try carries,
     /// and the cookie as the browser sent it still that guest's session.
     /// </summary>
     public static async Task<bool> OutstandingAsync(HttpContext http) =>
-        Read(http) is { } kept && await HeldAsync(http) is { } held && IsGuest(held.Principal)
+        await WebSessions.Of(http).ReferenceAsync(http) is { } kept && await HeldAsync(http) is { } held && IsGuest(held.Principal)
         && held.Principal.FindFirst(LeveeClaims.Subject)?.Value == kept.Guest && held.Principal.FindFirst(LeveeClaims.SessionId)?.Value == kept.Session;
 
     public static bool MadeByTheWeb(AuthenticationProperties? session) => session?.Items.ContainsKey(MadeHere) == true;
@@ -270,8 +277,8 @@ internal static partial class GuestMerge
     {
         var http = context.HttpContext;
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        var kept = Read(http);
-        Reference? reference;
+        var kept = await WebSessions.Of(http).ReferenceAsync(http);
+        MergeReference? reference;
         if (session is { Succeeded: true, Principal: { } principal } && IsGuest(principal))
         {
             var (guest, sid) = (principal.FindFirst(LeveeClaims.Subject)?.Value, principal.FindFirst(LeveeClaims.SessionId)?.Value);
@@ -292,7 +299,10 @@ internal static partial class GuestMerge
         {
             return;
         }
-        Keep(http, reference);
+        if (reference != kept && !await WebSessions.Of(http).KeepReferenceAsync(http, reference))
+        {
+            return;
+        }
         context.ProtocolMessage.Prompt = OpenIdConnectPrompt.Login;
         var items = context.Properties.Items;
         (items[BoundGuest], items[BoundSession], items[BoundTransfer]) = (reference.Guest, reference.Session, reference.Transfer);
@@ -329,7 +339,7 @@ internal static partial class GuestMerge
     {
         var http = context.HttpContext;
         var properties = context.Properties!;
-        var kept = Read(http);
+        var kept = await WebSessions.Of(http).ReferenceAsync(http);
         var log = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge));
         if (!properties.Items.TryGetValue(BoundTransfer, out var transfer) || transfer is null)
         {
@@ -358,11 +368,9 @@ internal static partial class GuestMerge
         {
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } merged }
                 when merged.TryGetProperty("merged", out var done) && done.ValueKind == JsonValueKind.True:
-                Forget(http);
                 return true;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_gone" or "guest_stranded" }:
                 LogWithout(log, guest, answer.Error);
-                Forget(http);
                 return true;
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:
                 LogPersonRefused(log, guest);
@@ -382,7 +390,7 @@ internal static partial class GuestMerge
     // A sign-in its challenge bound to no guest writes no cookie over a guest the browser holds since (another tab's), the web's
     // or the provider's, whose cookie may be its only credential and whose work only a bound sign-in merges, nor leaves one's
     // merge unanswered; the one exception is a guest's link taken again over the very guest it began on, as it was asked to.
-    private static async Task<bool> UnboundAsync(TicketReceivedContext context, Reference? kept, ILogger log)
+    private static async Task<bool> UnboundAsync(TicketReceivedContext context, MergeReference? kept, ILogger log)
     {
         var properties = context.Properties!;
         var byLink = properties.Items.TryGetValue(LeveeSignIn.GuestParameter, out var asked) ? asked : null;
@@ -423,11 +431,6 @@ internal static partial class GuestMerge
         {
             return await RefuseAsync(context, refused: false, revoke: false);
         }
-        // A guest's link leaves another tab's sign-in carrying a guest to finish it; anyone else's sign-in is done with it.
-        if (kept is not null && byLink is null)
-        {
-            Forget(context.HttpContext);
-        }
         return true;
     }
 
@@ -459,22 +462,70 @@ internal static partial class GuestMerge
     private static string? EndEndpoint(OpenIdConnectConfiguration configuration) =>
         Uri.TryCreate(configuration.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, "guest/end").AbsoluteUri : null;
 
-    /// <summary>The session's ticket as the browser sent it, read through the cookie's store where one keeps it, and never refreshed.</summary>
-    internal static async Task<AuthenticationTicket?> HeldAsync(HttpContext http)
+    /// <summary>The session's ticket as the store keeps it for the browser's credential, never refreshed: a guest's lapsed session is still its guest's.</summary>
+    internal static async Task<AuthenticationTicket?> HeldAsync(HttpContext http) => (await WebSessions.Of(http).LoadAsync(http)).Ticket;
+
+    private const string BoundId = "levee.bound_session";
+    private const string BoundEpoch = "levee.bound_epoch";
+
+    /// <summary>The browser's session a challenge began from, kept in its state: its callback writes only over that one.</summary>
+    public static async Task NoteStartAsync(RedirectContext context)
     {
-        var cookies = http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
-        if (cookies.Cookie.Name is not { } name || cookies.CookieManager.GetRequestCookie(http, name) is not { Length: > 0 } cookie
-            || cookies.TicketDataFormat.Unprotect(cookie) is not { } ticket)
-        {
-            return null;
-        }
-        return cookies.SessionStore is { } store
-            ? ticket.Principal.FindFirst(StoreKey)?.Value is { } key ? await store.RetrieveAsync(key, http, http.RequestAborted) : null
-            : ticket;
+        var (id, epoch) = await StartedFromAsync(context.HttpContext);
+        (context.Properties.Items[BoundId], context.Properties.Items[BoundEpoch]) = (id, epoch);
     }
 
-    /// <summary>The claim ASP.NET's cookie handler names a stored ticket by.</summary>
-    private const string StoreKey = "Microsoft.AspNetCore.Authentication.Cookies-SessionId";
+    private static async Task<(string Id, string Epoch)> StartedFromAsync(HttpContext http) =>
+        await WebSessions.Of(http).LoadAsync(http) is { Selected: { } credential } session ? (credential.Id, session.State?.Epoch ?? "-") : ("-", "-");
+
+    /// <summary>
+    /// Whether the browser's session is the one the challenge began from: renewed meanwhile, never begun, ended or moved anew
+    /// (another tab's sign-in, a sign-out, another guest). Otherwise the callback writes nothing and nothing is merged or ended
+    /// for it, its tokens not revoked (another session may share the provider's sign-in), and the page to try again from.
+    /// </summary>
+    public static async Task<bool> StillAsync(TicketReceivedContext context)
+    {
+        var properties = context.Properties!;
+        if (await WebSessions.Of(context.HttpContext).LoadAsync(context.HttpContext) is { Status: SessionStatus.Unavailable })
+        {
+            context.HandleResponse();
+            await LeveeSignIn.UnavailablePageAsync(context.HttpContext);
+            return false;
+        }
+        if (properties.Items.TryGetValue(BoundId, out var id) && properties.Items.TryGetValue(BoundEpoch, out var epoch)
+            && await StartedFromAsync(context.HttpContext) == (id, epoch))
+        {
+            return true;
+        }
+        LogGuestMeanwhile(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
+        await RefuseAsync(context, refused: true, revoke: false);
+        return false;
+    }
+
+    /// <summary>
+    /// The callback's sign-in, written over the session the challenge began from and nothing since, then back to where it was
+    /// going; otherwise its page to try again from, its tokens not revoked (a merge already moved the guest's work to them).
+    /// </summary>
+    public static async Task SignInAsync(TicketReceivedContext context)
+    {
+        var http = context.HttpContext;
+        context.HandleResponse();
+        var sessions = WebSessions.Of(http);
+        if (!await sessions.BeginAsync(http, context.Principal!, context.Properties!, await sessions.LoadAsync(http)))
+        {
+            LogGuestMeanwhile(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
+            await LeveeSignIn.SignInFailedAsync(http, context.Properties, context.ReturnUri, refused: true);
+            return;
+        }
+        http.Response.Redirect(LeveeSignIn.Local(context.ReturnUri));
+    }
+
+    /// <summary>The binding's and the start's items, the challenge's alone: never carried into the session.</summary>
+    public static void Unstart(AuthenticationProperties properties)
+    {
+        properties.Items.Remove(BoundId);
+        properties.Items.Remove(BoundEpoch);
+    }
 
     // A sign-in that writes no cookie, and the page to try again from; a bound one's tokens revoked, since nothing holds them now
     // and its session is the fresh one its challenge asked for.
@@ -493,61 +544,6 @@ internal static partial class GuestMerge
     /// <summary>The provider's merge, beside its token endpoint.</summary>
     private static string? MergeEndpoint(OpenIdConnectConfiguration configuration) =>
         Uri.TryCreate(configuration.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, "guest/merge").AbsoluteUri : null;
-
-    /// <summary>The sign-in carrying a guest is done with: merged, gone, signed out, or another session begun.</summary>
-    public static void Forget(HttpContext http)
-    {
-        if (http.Request.Cookies.ContainsKey(Name(http)))
-        {
-            http.Response.Cookies.Delete(Name(http), Options(http, DateTimeOffset.UnixEpoch));
-        }
-    }
-
-    private static void Keep(HttpContext http, Reference reference)
-    {
-        var sealedReference = Protector(http).Protect(JsonSerializer.Serialize(new[]
-        {
-            reference.Guest, reference.Session, reference.Transfer, reference.Until.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
-        }));
-        http.Response.Cookies.Append(Name(http), sealedReference, Options(http, reference.Until));
-    }
-
-    private static Reference? Read(HttpContext http)
-    {
-        if (!http.Request.Cookies.TryGetValue(Name(http), out var sealedReference) || sealedReference is null)
-        {
-            return null;
-        }
-        try
-        {
-            return JsonSerializer.Deserialize<string[]>(Protector(http).Unprotect(sealedReference)) is [var guest, var session, var transfer, var until]
-                && long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
-                && DateTimeOffset.FromUnixTimeSeconds(seconds) is var deadline && deadline > http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()
-                    ? new(guest, session, transfer, deadline)
-                    : null;
-        }
-        catch (Exception e) when (e is CryptographicException or JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static IDataProtector Protector(HttpContext http) =>
-        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Web.GuestMerge");
-
-    private static string Name(HttpContext http) =>
-        LeveeCookies.Name(LeveeCookies.GuestMerge, http.RequestServices.GetRequiredService<IHostEnvironment>().ApplicationName);
-
-    // Sent on the provider's redirect back, a top-level navigation, so Lax is enough.
-    private static CookieOptions Options(HttpContext http, DateTimeOffset expires) => new()
-    {
-        HttpOnly = true,
-        Secure = http.Request.IsHttps,
-        SameSite = SameSiteMode.Lax,
-        Path = http.Request.PathBase.HasValue ? http.Request.PathBase.Value : "/",
-        Expires = expires,
-        IsEssential = true,
-    };
 
     [LoggerMessage(LogLevel.Warning, "A sign-in carrying guest {Guest} came back to a browser whose session had changed (a sign-out, another guest): nothing was written.")]
     private static partial void LogChanged(ILogger logger, string guest);
@@ -572,52 +568,85 @@ internal static partial class GuestMerge
 }
 
 /// <summary>
-/// The web's cookie handler, which answers a ticket it signed in during this request (a guest made server-to-server) to the
-/// rest of that request: ASP.NET's caches the request's first, anonymous answer, so a platform call made after the sign-in
-/// (<c>GetTokenAsync("access_token")</c>) would carry no token.
+/// The web's cookie scheme over the session store (<see cref="WebSessions"/>): authenticating reads the browser's session
+/// there, signing in begins one under a new credential, signing out ends it in the store, conditional on what this request
+/// read, and neither ever writes over the browser's credential. A ticket signed in during this request (a guest made
+/// server-to-server) is what the rest of the request authenticates as: ASP.NET's caches the request's first, anonymous answer,
+/// so a platform call made after the sign-in (<c>GetTokenAsync("access_token")</c>) would carry no token.
 /// </summary>
 internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions> options, ILoggerFactory logger, UrlEncoder encoder)
     : CookieAuthenticationHandler(options, logger, encoder), IAuthenticationHandler
 {
-    private AuthenticationTicket? _signedIn;
+    /// <summary>Set on a request whose sign-in found the browser's session changed since it was read: nothing was written.</summary>
+    internal static readonly object Unbegun = new();
 
-    private bool _keeping;
+    /// <summary>Why the session ends as it's signed out here: <see cref="WebSessions.EndedHere"/> unless the request says otherwise.</summary>
+    internal static readonly object EndReason = new();
+
+    private AuthenticationTicket? _signedIn;
 
     async Task<AuthenticateResult> IAuthenticationHandler.AuthenticateAsync() =>
         _signedIn is { } ticket ? AuthenticateResult.Success(ticket) : await AuthenticateAsync();
 
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var session = await WebSessions.Of(Context).LoadAsync(Context);
+        switch (session.Status)
+        {
+            case SessionStatus.None:
+            case SessionStatus.NoOne:
+                return AuthenticateResult.NoResult();
+            case SessionStatus.Unavailable:
+                LeveeSignIn.Unavailable(Context);
+                return AuthenticateResult.Fail("The web's session store couldn't be asked.");
+            case SessionStatus.Ended:
+                LeveeSignIn.Ended(Context);
+                return AuthenticateResult.Fail("The session is gone.");
+        }
+        var ticket = session.Ticket!;
+        if (ticket.Properties.ExpiresUtc is { } expires && expires < TimeProvider.GetUtcNow())
+        {
+            LeveeSignIn.Ended(Context);
+            return AuthenticateResult.Fail("The session expired.");
+        }
+        var validating = new CookieValidatePrincipalContext(Context, Scheme, Options, new AuthenticationTicket(ticket.Principal.Clone(), ticket.Properties.Clone(), Scheme.Name));
+        await Events.ValidatePrincipal(validating);
+        return validating.Principal is null
+            ? AuthenticateResult.Fail("The session was refused as it was validated.")
+            : AuthenticateResult.Success(new AuthenticationTicket(validating.Principal, validating.Properties, Scheme.Name));
+    }
+
     protected override async Task HandleSignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties)
     {
         properties ??= new AuthenticationProperties();
-        await base.HandleSignInAsync(user, properties);
-        if (!_keeping)
+        var now = TimeProvider.GetUtcNow();
+        properties.IssuedUtc ??= now;
+        properties.ExpiresUtc ??= now + Options.ExpireTimeSpan;
+        var sessions = WebSessions.Of(Context);
+        if (!await sessions.BeginAsync(Context, user, properties, await sessions.LoadAsync(Context)))
         {
-            _signedIn = new AuthenticationTicket(user, properties, Scheme.Name);
+            Context.Items[Unbegun] = true;
+            return;
         }
-    }
-
-    /// <summary>
-    /// The session written as a sign-in writes it (its store, if one keeps it), for the next request, while this one stays
-    /// refused: a refresh answered with a token already expired.
-    /// </summary>
-    public async Task KeepAsync(ClaimsPrincipal user, AuthenticationProperties properties)
-    {
-        _keeping = true;
-        try
-        {
-            await HandleSignInAsync(user, properties);
-        }
-        finally
-        {
-            _keeping = false;
-        }
+        _signedIn = new AuthenticationTicket(user, properties, Scheme.Name);
     }
 
     protected override async Task HandleSignOutAsync(AuthenticationProperties? properties)
     {
         _signedIn = null;
-        await base.HandleSignOutAsync(properties);
+        var reason = Context.Items[EndReason] as string ?? WebSessions.EndedHere;
+        try
+        {
+            await WebSessions.Of(Context).EndAsync(Context, reason);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !Context.RequestAborted.IsCancellationRequested)
+        {
+            // The store couldn't be asked: the session stays as it is, ended at its next refresh.
+        }
     }
+
+    // Nothing is renewed on the cookie: the session's renewals are the store's.
+    protected override Task FinishResponseAsync() => Task.CompletedTask;
 }
 
 internal sealed partial class Provider

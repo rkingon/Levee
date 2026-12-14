@@ -69,7 +69,7 @@ public sealed partial class SignInTests
 
     private static string? SessionCookie(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var set)
-            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.SignIn", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
+            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.Session", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
                 ? $"{cookie.Name}={cookie.Value}"
                 : null
             : null;
@@ -204,7 +204,7 @@ public sealed partial class SignInTests
     }
 
     private static bool Cleared(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn", StringComparison.Ordinal)
+        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Session", StringComparison.Ordinal)
             && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
