@@ -22,6 +22,7 @@ public sealed class BriefTests
         ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
         ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
         ["Levee.IDelegatePrincipal"] = "Levee.IConsents",
+        ["Levee.IHeldOperation"] = "Levee.IHeldPrincipal",
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
         ["Levee.IPlans"] = "Levee.PlanAttribute",
         ["Levee.GatedAttribute"] = "Levee.FlagAttribute",

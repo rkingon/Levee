@@ -455,7 +455,7 @@ what's still missing as Levee's gap.
 
 ### Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings
 
-- `IHeldPrincipal`: The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, "&lt;YourHolderColumn>") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication ("agent:&lt;id>"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]. Never a holder filter in a handler, nor the holder in the scope key. ([Postgres & RLS: A holder inside a scope](../postgres.md#a-holder-inside-a-scope))
+- `IHeldPrincipal`: The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, "&lt;YourHolderColumn>") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication ("agent:&lt;id>"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey). Never a holder filter in a handler, nor the holder in the scope key. ([Postgres & RLS: A holder inside a scope](../postgres.md#a-holder-inside-a-scope))
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
