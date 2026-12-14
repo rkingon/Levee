@@ -140,6 +140,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var signedIn = await CookieAsync(http, user, method, login: login);
+        LoginProofs.Note(http, user.Id, signedIn);
         if (existing && await EstablishedAsync(user, ct) && PendingLogin.Read(http) is { Subject: null } pending
             && (pending with { Subject = user.Id, SignIn = signedIn }).Keep(http))
         {
@@ -152,9 +153,15 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         return SignedIn.Yes;
     }
 
-    /// <summary>Where a sign-in goes on to: the confirmation of a login this browser chose to link to the account, or back.</summary>
-    public static string Next(HttpContext http, string returnUrl) =>
-        http.Items.ContainsKey(PendingLogin.Bound) ? $"{http.Request.PathBase}{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
+    /// <summary>
+    /// Where a sign-in goes on to: back, an authorization request's way back bound to this sign-in (<see cref="LoginProofs"/>), or by
+    /// the confirmation of a login this browser chose to link to the account, which goes on to that same bound address.
+    /// </summary>
+    public static string Next(HttpContext http, string returnUrl)
+    {
+        var back = LoginProofs.Bind(http, returnUrl);
+        return http.Items.ContainsKey(PendingLogin.Bound) ? $"{http.Request.PathBase}{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(back)}" : back;
+    }
 
     /// <summary>A session ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>): a sign-out's, a revocation's or a grant's.</summary>
     public Task EndSessionAsync(string subject, string session, CancellationToken ct) => guests.EndSessionAsync(subject, session, ct);

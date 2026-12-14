@@ -98,12 +98,13 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// A transfer recorded while its guest was live (its merge then raced by another transfer's), asked again once that one moved
-    /// the guest: gone, kept so, and answered so to every asker; a guest's session ended before is that, whatever became of the guest.
+    /// the guest: answered, to every asker, that the work went to that one's member, whatever became of the guest's session since;
+    /// nothing of it begins.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_transfer_whose_guest_another_moved_answers_gone_to_every_asker_and_one_whose_session_ended_first_ended(bool endedFirst)
+    public async Task A_transfer_whose_guest_another_moved_answers_every_asker_that_the_work_went_to_its_member(bool endedFirst)
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -124,10 +125,9 @@ public sealed partial class IdentityHostTests
         var again = await MergeAsync(api, bea, Access(body), guest, second, since);
 
         Assert.Equal((HttpStatusCode.OK, "True"), moved);
-        var expected = endedFirst ? (HttpStatusCode.Conflict, "guest_ended") : (HttpStatusCode.Conflict, "guest_gone");
-        Assert.Equal(expected, answered);
-        Assert.Equal(expected, again);
-        Assert.Contains(endedFirst ? "cancelled" : "gone", await MovesAsync(host, guest));
+        Assert.Equal((HttpStatusCode.Conflict, "guest_moved"), answered);
+        Assert.Equal((HttpStatusCode.Conflict, "guest_moved"), again);
+        Assert.Contains("pending", await MovesAsync(host, guest));
     }
 
     /// <summary>

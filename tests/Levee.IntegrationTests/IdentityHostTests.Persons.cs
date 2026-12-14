@@ -44,7 +44,8 @@ public sealed partial class IdentityHostTests
         var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
         using var sent = await PostAsync(http, "Identity/Account/Code", "Send", ("Via", via), ("Address", address), ("ReturnUrl", back));
         using var verified = await VerifyAsync(http, Levee.Identity.Addresses.Classify(address)!.Value.Address);
-        Assert.Equal(back, verified.Headers.Location?.ToString());
+        // Back to the authorization, bound to the sign-in made for it.
+        Assert.StartsWith(back + "&levee_proved=", verified.Headers.Location?.ToString(), StringComparison.Ordinal);
         using var coded = await http.GetAsync(back.TrimStart('/'), Ct);
         var tokens = await RedeemAsync(http, authorization, coded);
         return (await SendAsync(http, "identity.whoami", new { }, Access(tokens))).Body.GetProperty("subject").GetString()!;

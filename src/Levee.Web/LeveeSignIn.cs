@@ -139,6 +139,8 @@ public static partial class LeveeSignIn
                 + "Fix: name a path of the app's, no query, o => o.SignInPath = \"/<your-path>\", or leave it as LeveeSignIn.SignInPath.", nameof(configure));
         }
         authentication.Services.AddSingleton(options);
+        // A browser is told apart by its antiforgery cookie: a sign-in begun with no session is bound to it, and a sign-out checks it.
+        authentication.Services.AddAntiforgery();
         authentication.Services.TryAddSingleton(TimeProvider.System);
         authentication.Services.TryAddSingleton<SessionRefreshes>();
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();
@@ -186,17 +188,22 @@ public static partial class LeveeSignIn
                         context.Properties.Items[StartedByItsGet] = "1";
                     }
                 }
+                // Every challenge that can install a session takes its same-site step first, a guest's start included.
+                if (await GuestMerge.BounceAsync(context))
+                {
+                    return;
+                }
                 if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest == "1")
                 {
+                    if (await GuestMerge.HeldAlreadyAsync(context))
+                    {
+                        return;
+                    }
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
                 else
                 {
-                    if (await GuestMerge.BounceAsync(context))
-                    {
-                        return;
-                    }
-                    await GuestMerge.ResumeUnpresentedAsync(context.HttpContext);
+                    await GuestMerge.ResumeHeldAsync(context.HttpContext);
                     await GuestMerge.BindAsync(context);
                 }
                 await GuestMerge.NoteStartAsync(context);

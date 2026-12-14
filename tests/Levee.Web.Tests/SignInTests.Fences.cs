@@ -208,7 +208,8 @@ public sealed partial class SignInTests
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         http.Request.Headers.Cookie = cookie;
         var sessions = WebSessions.Of(http);
-        Assert.NotNull(await sessions.MarkAsync(http, (await sessions.LoadAsync(http)).State!.Epoch));
+        // Its epoch moved on, as a mark moves it, whatever transfer it's held to.
+        Assert.NotNull(await sessions.UpdateAsync(http, (await sessions.LoadAsync(http)).Selected!, s => s with { Epoch = WebSessions.NewId() }));
     }
 
     /// <summary>A refresh's claim taken over as abandoned, as another replica past its deadline does.</summary>

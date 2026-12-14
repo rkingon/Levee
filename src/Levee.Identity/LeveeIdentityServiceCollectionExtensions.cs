@@ -102,6 +102,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
+        services.AddScoped<IGuestWrites, GuestWrites>();
         services.AddScoped<SessionEnds>();
         services.AddScoped<Provisionings>();
         services.AddScoped<ClientAdmissions>();

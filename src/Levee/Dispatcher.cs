@@ -850,6 +850,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 return unentitled;
             }
+            var (moved, turned, entered) = await GuestTurnAsync(principal, scope, unit, observed, services.ServiceProvider, ct);
+            // Disposed before the unit: its rollback releases the turn's lock only once every write in the turn has ended.
+            await using var ending = new GuestTurn.Ending(turned, entered);
+            if (moved is not null)
+            {
+                return moved;
+            }
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)
@@ -882,6 +889,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
+                GuestTurn = turned,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
@@ -1088,6 +1096,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (job?.Committing is { } committing)
             {
                 await committing(services.ServiceProvider, ct);
+            }
+            // Every write in its turn ended before it commits, releasing the turn's lock.
+            if (turned is not null)
+            {
+                await turned.CloseAsync();
             }
             await unit.CommitAsync(ct);
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.

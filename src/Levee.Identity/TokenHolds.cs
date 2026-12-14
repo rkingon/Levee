@@ -117,3 +117,9 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         }
     }
 }
+
+/// <summary>A guest writes while it's still a guest and no move of its work has begun: read as its write holds its turn against the move.</summary>
+internal sealed class GuestWrites(GuestStore guests) : IGuestWrites
+{
+    public async Task<bool> HoldsAsync(string guest, CancellationToken ct) => await guests.FindAsync(guest, ct) is { Live: true, Moving: false };
+}

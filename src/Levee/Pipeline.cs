@@ -63,6 +63,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>A job's discard: it sends no write and no billed or vendor-changing action, so its record covers what it did.</summary>
     internal bool Discarding { get; init; }
 
+    /// <summary>The turn against its guest's move this call's transaction holds: a write sent from here, or below, goes beside it.</summary>
+    internal GuestTurn? GuestTurn { get; init; }
+
     private readonly Lock _ids = new();
     private long _idSequence = -1;
 
@@ -837,6 +840,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// after its last write and its audit: the key's lifetime runs from there.
     /// </summary>
     void Keep(IdempotencyKey key, string? result);
+
+    /// <summary>
+    /// Takes this transaction's turn against <paramref name="guest"/>'s move, held until it ends: shared for the guest's write,
+    /// exclusive for the move, so a write either commits before the move reads the guest's work or waits for it.
+    /// </summary>
+    Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>
     /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:
