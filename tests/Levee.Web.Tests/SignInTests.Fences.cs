@@ -22,7 +22,7 @@ public sealed partial class SignInTests
         {
             if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
             {
-                await gate.Task;
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
                 return Tokens("next-access", "next-refresh", 900);
             }
             return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) && !reachable ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
@@ -90,7 +90,7 @@ public sealed partial class SignInTests
                 var mine = Interlocked.Increment(ref next);
                 if (mine == 1)
                 {
-                    await gate.Task;
+                    await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
                 }
                 return Tokens($"access-{mine}", $"refresh-{mine}", 900);
             }
@@ -123,7 +123,7 @@ public sealed partial class SignInTests
         {
             if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
             {
-                await gate.Task;
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
                 return Tokens("next-access", "next-refresh", 900);
             }
             return new HttpResponseMessage(HttpStatusCode.OK);
@@ -274,7 +274,7 @@ public sealed partial class SignInTests
             if (holding && form.Contains("grant_type=urn", StringComparison.Ordinal))
             {
                 asked.TrySetResult();
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return await guests(form);
         };
@@ -289,7 +289,7 @@ public sealed partial class SignInTests
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, htmx: true, guestKey: RenderedNow));
         holding = true;
         var making = SendAsync("/start", jar.Header, method: HttpMethod.Post, htmx: true, guestKey: RenderedNow);
-        await asked.Task;
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         // Another tab, its cookies gone but the browser's own, signs out.
         using (await SendAsync("/leave", Browser, method: HttpMethod.Post))
@@ -310,7 +310,7 @@ public sealed partial class SignInTests
         {
             if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
             {
-                await gate.Task;
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
                 return Tokens("next-access", "next-refresh", 900);
             }
             return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);

@@ -48,9 +48,13 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
             }
         };
 
-        var answered = await page.GotoAsync(sites.Web + "me");
+        // A browser with no cookie of the web's takes the sign-in's one step of the web's own first: the page it lands on is the one
+        // the callback sends it back to.
+        var answered = await page.RunAndWaitForResponseAsync(() => page.GotoAsync(sites.Web + "me"),
+            r => r.Request.IsNavigationRequest && r.Request.RedirectedFrom?.Url.Contains("/signin-oidc", StringComparison.Ordinal) == true, new() { Timeout = 30_000 });
+        await page.WaitForLoadStateAsync(LoadState.Load, new() { Timeout = 30_000 });
 
-        Assert.Equal("ada", await page.TextContentAsync("body"));
+        Assert.Equal("ada", await page.TextContentAsync("body", new() { Timeout = 30_000 }));
         Assert.Equal(200, answered!.Status);
         var callback = Assert.Single(callbacks);
         Assert.Equal("GET", callback.Method);
@@ -66,11 +70,13 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
         await using var context = await (await browsers.LaunchAsync(engine)).NewContextAsync(new() { IgnoreHTTPSErrors = true });
         var page = await context.NewPageAsync();
 
-        var answered = await page.GotoAsync(sites.Web + "me?tab=2");
+        var answered = await page.RunAndWaitForResponseAsync(() => page.GotoAsync(sites.Web + "me?tab=2"),
+            r => r.Request.IsNavigationRequest && r.Url.Contains("/signin-oidc", StringComparison.Ordinal), new() { Timeout = 30_000 });
+        await page.WaitForLoadStateAsync(LoadState.Load, new() { Timeout = 30_000 });
 
-        Assert.Equal(400, answered!.Status);
-        Assert.Equal("Sign-in didn't finish", await page.TextContentAsync("h1"));
-        Assert.Equal("/me?tab=2", await page.GetAttributeAsync("a", "href"));
+        Assert.Equal(400, answered.Status);
+        Assert.Equal("Sign-in didn't finish", await page.TextContentAsync("h1", new() { Timeout = 30_000 }));
+        Assert.Equal("/me?tab=2", await page.GetAttributeAsync("a", "href", new() { Timeout = 30_000 }));
     }
 
     private sealed class Running(WebApplication provider, WebApplication web, Stub stub, string providerAt, string webAt) : IAsyncDisposable

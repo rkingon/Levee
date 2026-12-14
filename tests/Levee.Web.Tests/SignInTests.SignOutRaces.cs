@@ -28,7 +28,7 @@ public sealed partial class SignInTests
             {
                 // The callback marked the guest's session and asks for its merge: the sign-out that read it before goes on now.
                 released.SetResult();
-                await leaving!;
+                await leaving!.WaitAsync(TimeSpan.FromSeconds(30), Ct);
                 return Merged();
             }
             return await guests(form);
@@ -44,11 +44,11 @@ public sealed partial class SignInTests
             {
                 first = false;
                 read.SetResult();
-                await released.Task;
+                await released.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
         };
         leaving = SendAsync("/leave", jar.Header, method: HttpMethod.Post);
-        await read.Task;
+        await read.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         var answered = await PersonCallbackAsync(state, $"{jar.Header}; {given}");
         jar.Apply(await leaving);

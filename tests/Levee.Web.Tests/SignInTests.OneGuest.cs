@@ -34,7 +34,7 @@ public sealed partial class SignInTests
         {
             if (form.Contains("grant_type=urn", StringComparison.Ordinal))
             {
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return await guests(form);
         };
@@ -170,7 +170,7 @@ public sealed partial class SignInTests
             var answer = await guests(form);
             if (form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref asked) == 1)
             {
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return answer;
         };
@@ -249,14 +249,14 @@ public sealed partial class SignInTests
             if (form.Contains("grant_type=urn", StringComparison.Ordinal))
             {
                 asked.TrySetResult();
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return await guests(form);
         };
         await WebAsync();
         // A first form claims the browser and waits on the provider; the challenge reads that claim, unpublished.
         var making = SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow);
-        await asked.Task;
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var (state, _) = await ChallengedAsync("/me", cookie: Browser);
         held.SetResult();
         using (await making)
