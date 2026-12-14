@@ -104,6 +104,9 @@ public static partial class LeveeSignIn
     /// <summary>When the session ends, set as it signs in: a refresh renews the session, never this.</summary>
     private const string Ends = "levee.session_ends";
 
+    /// <summary>The session's end as its sign-in stamped it, which no renewal changes.</summary>
+    internal const string EndsItem = Ends;
+
     /// <summary>
     /// Beside each instant's item in Unix seconds, as every version reads and writes it, the instant to the tick: an earlier
     /// version reads only the seconds, and on a refresh rewrites them and leaves this as it was.
@@ -544,6 +547,8 @@ public static partial class LeveeSignIn
                     context.RejectPrincipal();
                     return;
                 }
+                // Refused for this generation: a refresh another request published since is never ended by it.
+                http.Items[EndOf] = generation;
                 await EndAsync(context);
                 return;
             }
@@ -634,12 +639,17 @@ public static partial class LeveeSignIn
             }
             if (current.Refreshing is { } abandoned && abandoned.Until <= now && current.Generation == generation)
             {
-                await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != abandoned.By ? null
-                    : s with { Refreshing = null, Uncertain = true });
+                // Lost to a write since (its holder publishing at the last moment): read again before deciding anything.
+                if (await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != abandoned.By ? null
+                    : s with { Refreshing = null, Uncertain = true }) is null)
+                {
+                    continue;
+                }
                 current = current with { Uncertain = true };
             }
             if (current.Uncertain && expires <= now)
             {
+                http.Items[EndOf] = current.Generation;
                 await EndAsync(context);
                 return;
             }
@@ -870,6 +880,9 @@ public static partial class LeveeSignIn
         context.RejectPrincipal();
         return Task.CompletedTask;
     }
+
+    /// <summary>The generation a refresh this request made or waited on ended the session at: its end is conditional on it.</summary>
+    internal static readonly object EndOf = new();
 
     /// <summary>This request's session couldn't be read: refused, its credential kept.</summary>
     internal static void Unavailable(HttpContext http) => http.Items[KeptThisRequest] = Unrefreshed;

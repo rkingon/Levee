@@ -55,6 +55,12 @@ internal static class WebRefreshes
                 return;
             }
             var ct = context.CancellationToken;
+            // A confidential web's alone: a public client's refresh token answered again would outlive its reuse window for anyone holding it.
+            var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
+            if (await applications.FindByClientIdAsync(client, ct) is not { } application || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct))
+            {
+                return;
+            }
             var db = services.GetRequiredService<LeveeIdentityServerDb>();
             var transaction = await db.Database.BeginTransactionAsync(ct);
             var presented = SHA256.HashData(Encoding.UTF8.GetBytes(refresh));

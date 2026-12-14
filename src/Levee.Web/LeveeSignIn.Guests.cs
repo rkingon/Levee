@@ -394,8 +394,7 @@ internal static partial class GuestMerge
     {
         var properties = context.Properties!;
         var byLink = properties.Items.TryGetValue(LeveeSignIn.GuestParameter, out var asked) ? asked : null;
-        // The cookie as the browser sent it, unvalidated: a validation would refresh the session and renew its cookie on this
-        // response, written over whatever another tab signed in meanwhile. A guest's lapsed session is still its guest's here.
+        // The session as the store holds it, unrefreshed: a guest's lapsed session is still its guest's here.
         var held = await HeldAsync(context.HttpContext);
         var over = held is { Principal: var here } && IsGuest(here)
             ? !(byLink == "resume" && properties.Items.TryGetValue(Replaces, out var replaced) && replaced is not null
@@ -501,6 +500,8 @@ internal static partial class GuestMerge
         if (properties.Items.TryGetValue(BoundId, out var id) && properties.Items.TryGetValue(BoundEpoch, out var epoch)
             && await StartedFromAsync(context.HttpContext) == (id, epoch))
         {
+            // The epoch this was checked against is the one the sign-in moves on from, whatever this request reads after.
+            context.HttpContext.Items[BoundEpoch] = epoch;
             return true;
         }
         LogGuestMeanwhile(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
@@ -516,7 +517,8 @@ internal static partial class GuestMerge
         var http = context.HttpContext;
         context.HandleResponse();
         var sessions = WebSessions.Of(http);
-        if (!await sessions.BeginAsync(http, context.Principal!, context.Properties!, await sessions.LoadAsync(http)))
+        var bound = http.Items[BoundEpoch] as string is { } checkedEpoch && checkedEpoch != "-" ? checkedEpoch : null;
+        if (!await sessions.BeginAsync(http, context.Principal!, context.Properties!, await sessions.LoadAsync(http), bound))
         {
             LogGuestMeanwhile(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
             await LeveeSignIn.SignInFailedAsync(http, context.Properties, context.ReturnUri, refused: true);
@@ -639,7 +641,7 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
         try
         {
             // Only the guard signs out through the scheme; a person's sign-out ends its session as signed out itself.
-            await WebSessions.Of(Context).EndAsync(Context, WebSessions.EndedHere);
+            await WebSessions.Of(Context).EndAsync(Context, WebSessions.EndedHere, Context.Items[LeveeSignIn.EndOf] as long?);
         }
         catch (Exception e) when (e is not OperationCanceledException || !Context.RequestAborted.IsCancellationRequested)
         {

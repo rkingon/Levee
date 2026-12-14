@@ -373,7 +373,8 @@ public sealed partial class IdentityHostTests
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
         Assert.StartsWith("https://localhost/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        Assert.Contains(fragment.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
+        Assert.False(fragment.Headers.Contains("Set-Cookie"));
         // A page is sent to sign in again, and back to itself.
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://localhost/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);

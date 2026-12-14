@@ -222,7 +222,8 @@ public sealed partial class SignInTests
         Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("id_token_hint=the-id-token", left.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.True(Cleared(left));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
         Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
         Assert.Equal("/bye", again.Headers.Location!.ToString());
         // htmx would follow a redirect in place: the whole page goes instead.
@@ -246,15 +247,15 @@ public sealed partial class SignInTests
         using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", guest, method: HttpMethod.Post);
 
         // A guest the web made has no session at the provider to end: its session ended there first, its refresh token revoked,
-        // its cookie cleared, back.
+        // ended in the store, back.
         Assert.Equal("/bye", local.Headers.Location!.ToString());
         Assert.Equal(2, asked.Count);
         Assert.Contains("id_token=the-id-token", asked[0], StringComparison.Ordinal);
         Assert.Contains("token=the-refresh", asked[1], StringComparison.Ordinal);
-        Assert.True(Cleared(local));
+        Assert.False(Cleared(local));
         Assert.Equal("/bye", noOne.Headers.Location!.ToString());
         Assert.Equal("/", elsewhere.Headers.Location!.ToString());
-        Assert.True(Cleared(elsewhere));
+        Assert.False(Cleared(elsewhere));
     }
 
     [Theory]
@@ -288,7 +289,8 @@ public sealed partial class SignInTests
         using var left = await SendAsync("/leave?returnUrl=%2F%2Fevil.test", person, method: HttpMethod.Post);
 
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
-        Assert.True(Cleared(left));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
         Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
         Assert.Equal("/", ComesBackTo(left));
     }
