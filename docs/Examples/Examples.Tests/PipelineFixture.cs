@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Examples.Adapters;
 using Examples.Composition;
 using Examples.Host;
@@ -34,7 +35,7 @@ public sealed class PipelineFixture : IAsyncLifetime
     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
 
     /// <summary>The secret of the web's client the Tool registered, as the deployment's secrets would hold it.</summary>
-    public string PortalSecret { get; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+    public string PortalSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
