@@ -410,7 +410,8 @@ the server, the logins and the webs' URLs, and runs the Tool from its directory,
 `appsettings.Development.json` gives it the clients ([Sign-in](sign-in.md#clients)); a deploy sets every one from its
 secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
 
-`OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
+`OwnerWork.RunAsync` checks first that the upgrade is one this release can finish (`LeveeIdentitySetup.CheckUpgradeAsync`),
+then runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
 the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
 given (`first-member`, [above](#a-tenant-the-platform-seeds); `first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
 [Security](security.md#switching-routing-to-claims); `adopt-clients`,
@@ -442,7 +443,11 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
         throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
             + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
     }
-    // The app's migrations first, as the owner, then every step after on one connection of the owner's.
+    // Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+    // running release's, so that release can go on running.
+    await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+
+    // The app's migrations, as the owner, then every step after on one connection of the owner's.
     using (LeveeOwner.Run())
     {
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);

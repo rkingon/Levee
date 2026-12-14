@@ -47,12 +47,6 @@ internal enum SignedIn
     NotAllowed,
 
     /// <summary>
-    /// The browser carries as many sign-ins waiting on their last step as it may, so this one's proof wasn't taken: the page asks
-    /// to finish or close one first.
-    /// </summary>
-    Unpromoted,
-
-    /// <summary>
     /// The app's provisioning of the login that proved it wasn't sent, or didn't commit, so no one was signed in: the login
     /// is the account's, and its next sign-in, or the sweep, sends it again.
     /// </summary>
@@ -66,40 +60,13 @@ internal enum SignedIn
 
 }
 
-/// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync(HttpContext, CancellationToken)"/>).</summary>
-internal abstract record BrowserGuest
-{
-    /// <summary>No guest the sign-in carries: none, a web's, or one moved or gone.</summary>
-    public sealed record None : BrowserGuest;
-
-    /// <summary>
-    /// A live guest: moved into whoever signs in, at the end of their sign-in, while <paramref name="Session"/>, the cookie's
-    /// sign-in that carries it, holds; <paramref name="Until"/> when the cookie stops, whatever renews it, if it does (a native
-    /// app's guest's). Null where the cookie names no session.
-    /// </summary>
-    public sealed record Live(IdentityUser User, string? Session, DateTimeOffset? Until = null) : BrowserGuest;
-}
-
 /// <summary>
-/// A cookie made ready before it's written (<see cref="Accounts.ReadyHandoffCookieAsync"/>): writing it reads nothing, and its
-/// lifetime counts from the write.
+/// Every sign-in's last step on the provider's pages: the account's cookie, carrying when and how it was proved, which stays as
+/// the stamp is checked on each page. A guest on the browser is never carried: its web merges it at its own sign-in. An
+/// address is only ever stored confirmed, and only one account holds a confirmed one.
 /// </summary>
-internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, string Session, Func<AuthenticationProperties> Properties)
-{
-    public async Task WriteAsync(HttpContext http)
-    {
-        await http.SignInAsync(Scheme, Principal, Properties());
-        http.User = Principal;
-    }
-}
-
-/// <summary>
-/// Every sign-in's last step: a guest's work moved to the account it signs into, made just now or there before, before the
-/// account's cookie is issued, never after; then the cookie, carrying when and how it was proved, which stays as the stamp is
-/// checked on each page. An address is only ever stored confirmed, and only one account holds a confirmed one.
-/// </summary>
-internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestMoveStore moves, GuestMoveFlow flow,
-    TimeProvider time, SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
+internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
+    SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
     Provisionings provisionings, HeldConnections held)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
@@ -118,20 +85,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
-
-    /// <summary>The guest this browser is signed in as, read before anything signs anyone in: read, never changed.</summary>
-    public async Task<BrowserGuest> GuestAsync(HttpContext http, CancellationToken ct)
-    {
-        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        // A web's server-made guest is that web's cookie's alone: never one a browser signed in here carries in.
-        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null, Live: true })
-        {
-            return new BrowserGuest.None();
-        }
-        var items = cookie.Properties?.Items;
-        return new BrowserGuest.Live(user, items?.TryGetValue(SignInId, out var session) == true && session is { Length: > 0 } ? session : null,
-            items?.TryGetValue(Until, out var until) == true && long.TryParse(until, out var seconds) ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null);
-    }
 
     /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
@@ -161,17 +114,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         channel != CodeChannel.Email || Levee.Addresses.Email(holder.Email) == address;
 
     /// <summary>
-    /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>, going on to <paramref name="returnUrl"/>. Where the
-    /// browser holds a guest that isn't them, nothing about the guest is decided here: the proof is recorded as its move
-    /// (<see cref="GuestMoves"/>), the guest's cookie left as it is, and the sign-in goes on to its last step, which moves the
-    /// guest once nothing can refuse it any more: the authorization request it returns to, a device's approval, or, for the
-    /// provider's own pages, Finish. <paramref name="move"/> names that move where the proof is one its flow can be asked for
-    /// again (a code's), so asking again finds the same one. <paramref name="existing"/> says the branch proved an account that
-    /// was there before: only that sign-in, of an established person, takes a login this browser chose to link
-    /// (<see cref="PendingLogin"/>); any other ends it.
+    /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>, as themselves: a guest the browser holds is left as
+    /// it is, its session going on for the web that holds it, which merges it at its own sign-in. <paramref name="existing"/>
+    /// says the branch proved an account that was there before: only that sign-in, of an established person, takes a login this
+    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
-    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, BrowserGuest guest, string method, string proof, string returnUrl, CancellationToken ct,
-        bool existing = false, string? login = null, UserLoginInfo? provisions = null, (string Id, byte[] Secret)? move = null)
+    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, string method, CancellationToken ct, bool existing = false,
+        string? login = null, UserLoginInfo? provisions = null)
     {
         // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
@@ -190,20 +139,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
-        if (guest is BrowserGuest.Live(var live, { } carried, var until) && live.Id != user.Id)
-        {
-            return await MoveAsync(http, user, live, carried, until, method, login, returnUrl, existing, move, ct);
-        }
-        await EndRawGuestAsync(http, ct);
         var signedIn = await CookieAsync(http, user, method, login: login);
-        Bind(http, existing && await EstablishedAsync(user, ct), user.Id, signedIn);
-        return SignedIn.Yes;
-    }
-
-    // A login this browser chose to link, bound to the established person's sign-in, or ended.
-    private static void Bind(HttpContext http, bool established, string subject, string signedIn)
-    {
-        if (established && PendingLogin.Read(http) is { Subject: null } pending && (pending with { Subject = subject, SignIn = signedIn }).Keep(http))
+        if (existing && await EstablishedAsync(user, ct) && PendingLogin.Read(http) is { Subject: null } pending
+            && (pending with { Subject = user.Id, SignIn = signedIn }).Keep(http))
         {
             http.Items[PendingLogin.Bound] = true;
         }
@@ -211,94 +149,15 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             PendingLogin.End(http);
         }
-    }
-
-    /// <summary>How long a proof waits for its sign-in's last step.</summary>
-    public static readonly TimeSpan MoveLifetime = TimeSpan.FromHours(1);
-
-    private static readonly object MoveNext = new();
-
-    private async Task<SignedIn> MoveAsync(HttpContext http, IdentityUser user, IdentityUser guest, string carried, DateTimeOffset? until, string method, string? login,
-        string returnUrl, bool existing, (string Id, byte[] Secret)? keyed, CancellationToken ct)
-    {
-        if (GuestMoveFlow.Full(http))
-        {
-            return SignedIn.Unpromoted;
-        }
-        var (id, secret) = keyed ?? GuestMoveStore.New();
-        var now = time.GetUtcNow();
-        // One whose client can't be read is refused before anything's recorded, as its decision would refuse it.
-        if (GuestMoveFlow.DestinationOf(http.Request.PathBase, returnUrl) is not { } destination)
-        {
-            return SignedIn.Unadmitted;
-        }
-        var expires = until is { } deadline && deadline < now + MoveLifetime ? deadline : now + MoveLifetime;
-        var move = await moves.RecordAsync(new GuestMove(id, guest.Id, carried, user.Id, await users.GetSecurityStampAsync(user), Guid.NewGuid().ToString("N"), now,
-            method, login, destination, System.Security.Cryptography.SHA256.HashData(secret), null, null, null, GuestMove.Pending, expires), ct);
-        flow.Keep(http, move.Id, secret, move.ExpiresAt);
-        // A login to link waits for the person's cookie, which only a sign-in on the provider's own pages writes (Finish binds it).
-        if (!(existing && destination.StartsWith("local:", StringComparison.Ordinal) && await EstablishedAsync(user, ct)))
-        {
-            PendingLogin.End(http);
-        }
-        http.Items[MoveNext] = destination.StartsWith("local:", StringComparison.Ordinal)
-            ? $"{SignInPages.Finish}?{GuestMoveFlow.Parameter}={Uri.EscapeDataString(move.Id)}&returnUrl={Uri.EscapeDataString(returnUrl)}"
-            : GuestMoveFlow.Carry(returnUrl, move.Id);
         return SignedIn.Yes;
     }
 
-    /// <summary>
-    /// Where a sign-in goes on to: its move's last step, the confirmation of a login this browser chose to link to the account,
-    /// or back.
-    /// </summary>
+    /// <summary>Where a sign-in goes on to: the confirmation of a login this browser chose to link to the account, or back.</summary>
     public static string Next(HttpContext http, string returnUrl) =>
-        http.Items.TryGetValue(MoveNext, out var moving) && moving is string next ? next
-        : http.Items.ContainsKey(PendingLogin.Bound) ? $"{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
+        http.Items.ContainsKey(PendingLogin.Bound) ? $"{http.Request.PathBase}{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
 
-    /// <summary>
-    /// The person's cookie a move done on the provider's own pages ends in (<see cref="SignInPages.Finish"/>): its own sign-in,
-    /// proved when and how its proof was, then a login this browser chose to link, bound to it.
-    /// </summary>
-    public async Task FinishedCookieAsync(HttpContext http, IdentityUser user, GuestMove move, CancellationToken ct)
-    {
-        var properties = Properties(move.Method, login: move.Evidence, session: move.MemberSession);
-        properties.Items[AuthTime] = move.ProvedAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        await signIn.SignInAsync(user, properties, move.Method);
-        Bind(http, await EstablishedAsync(user, ct), user.Id, move.MemberSession);
-    }
-
-    /// <summary>
-    /// The guest's sign-in a cookie about to be written replaces, ended first, where the browser presents one no longer live (its
-    /// guest moved or gone, or its session ended): so a move's last step sent before this, and answered after, writes nothing over it.
-    /// </summary>
-    public async Task EndRawGuestAsync(HttpContext http, CancellationToken ct)
-    {
-        if (RawSignIn.Guest(http) is var (subject, session))
-        {
-            await guests.EndSessionAsync(subject, session, null, ct);
-        }
-    }
-
-    /// <summary>
-    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>),
-    /// and, a guest's, what its moves became: every person's session they made or may make, since a sign-out sent while the browser
-    /// still held the guest never leaves the person signed in; pending ones cancelled.
-    /// </summary>
-    public async Task SignOutAsync(string subject, string session, CancellationToken ct)
-    {
-        // One transaction, so no stop between them leaves the guest's sign-in ended and what its moves made going on.
-        await using var together = await guests.BeginAsync(ct);
-        foreach (var (member, memberSession) in await moves.SignedOutAsync(session, together, ct))
-        {
-            await guests.EndSessionAsync(member, memberSession, null, ct, within: together);
-        }
-        await guests.EndSessionAsync(subject, session, null, ct, within: together);
-        await together.CommitAsync(ct);
-    }
-
-    /// <summary>A session ended (<see cref="GuestStore.EndSessionAsync"/>): a revocation's, a grant's, or a web's replacement.</summary>
-    public Task<SessionEnd> EndSessionAsync(string subject, string session, CancellationToken ct, string? replacement = null) =>
-        guests.EndSessionAsync(subject, session, replacement, ct);
+    /// <summary>A session ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>): a sign-out's, a revocation's or a grant's.</summary>
+    public Task EndSessionAsync(string subject, string session, CancellationToken ct) => guests.EndSessionAsync(subject, session, ct);
 
     /// <summary>A person whose account was there before: no live guest, no registration still waiting on its code.</summary>
     private async Task<bool> EstablishedAsync(IdentityUser user, CancellationToken ct) =>
@@ -454,8 +313,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         return true;
     }
 
-    public static string Login(string provider, string key) => $"login:{provider}:{key}";
-
     private void Hold(IdentityUser user, CodeChannel channel, string address)
     {
         if (channel == CodeChannel.Email)
@@ -468,20 +325,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
     }
 
-    /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
-    public Task GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime, string? session = null) =>
-        CookieAsync(http, guest, GuestMethod, lifetime, session: session);
-
-    /// <summary>When the cookie stops, whatever renews it: a native app's guest is this browser's only for its sign-in.</summary>
-    public const string Until = "levee.until";
-
-    /// <summary>How long a native app's guest holds the system browser for its sign-in.</summary>
-    public static readonly TimeSpan HandoffWindow = TimeSpan.FromMinutes(15);
-
-    /// <summary>Whether a cookie's own deadline (<see cref="Until"/>) has passed.</summary>
-    public static bool Past(AuthenticationProperties properties, TimeProvider time) =>
-        properties.Items.TryGetValue(Until, out var until) && long.TryParse(until, out var seconds)
-        && time.GetUtcNow() >= DateTimeOffset.FromUnixTimeSeconds(seconds);
+    /// <summary>Whether a cookie's ticket is a guest's.</summary>
+    public static bool IsGuest(AuthenticationProperties properties) => properties.Items.TryGetValue(Method, out var method) && method == GuestMethod;
 
     /// <summary>Whether the cookie's sign-in was proved within <see cref="FreshFor"/>, by a person, not a guest.</summary>
     public bool Fresh(AuthenticateResult cookie) =>
@@ -491,44 +336,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// The account's cookie; <paramref name="login"/> the external login that proved it (<see cref="SignInEvidence"/>), which
     /// Identity's renewal of the ticket keeps with the rest of its properties.
     /// </summary>
-    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null,
-        string? session = null)
+    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, string? login = null)
     {
-        var properties = Properties(method, lifetime, login, session: session);
+        var properties = Properties(method, login);
         await signIn.SignInAsync(user, properties, method);
         return properties.Items[SignInId]!;
     }
 
-    /// <summary>
-    /// A native app's guest's cookie, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer, made
-    /// ready to write: its principal read from the store now, so writing it in the replacement's transaction takes no connection.
-    /// </summary>
-    public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) =>
-        ReadyAsync(guest, session => Properties(GuestMethod, HandoffWindow, until: true, session: session));
-
-    /// <summary>A guest's cookie (<see cref="GuestCookieAsync"/>), made ready to write as <see cref="ReadyHandoffCookieAsync"/> is.</summary>
-    public Task<ReadyCookie> ReadyGuestCookieAsync(IdentityUser guest, TimeSpan lifetime) => ReadyAsync(guest, session => Properties(GuestMethod, lifetime, session: session));
-
-    // The principal SignInManager would write, so a cookie made ready reads as one it signed in.
-    private async Task<ReadyCookie> ReadyAsync(IdentityUser user, Func<string, AuthenticationProperties> properties)
+    private AuthenticationProperties Properties(string method, string? login)
     {
-        var principal = await signIn.CreateUserPrincipalAsync(user);
-        principal.Identities.First().AddClaim(new Claim(ClaimTypes.AuthenticationMethod, GuestMethod));
-        var session = Guid.NewGuid().ToString("N");
-        return new(signIn.AuthenticationScheme, principal, session, () => properties(session));
-    }
-
-    private AuthenticationProperties Properties(string method, TimeSpan? lifetime = null, string? login = null, bool until = false, string? session = null)
-    {
-        var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
-        if (until && properties.ExpiresUtc is { } deadline)
-        {
-            properties.Items[Until] = deadline.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
+        var properties = new AuthenticationProperties { IsPersistent = true };
         properties.Items[AuthTime] = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         properties.Items[Method] = method;
-        var id = session ?? Guid.NewGuid().ToString("N");
-        properties.Items[SignInId] = id;
+        properties.Items[SignInId] = Guid.NewGuid().ToString("N");
         if (login is not null)
         {
             properties.Items[SignInEvidence.Login] = login;

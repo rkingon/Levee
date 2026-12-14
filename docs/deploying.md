@@ -171,11 +171,21 @@ from the moment the Tool commits. In order:
 
 1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
    (the orchestrator scaled to zero, or the old deployment deleted). A guest's merge 0.14 decided and didn't finish is
-   finished there first: sign-in's migration refuses the upgrade while one is left, naming each guest, since 0.15 moves a
-   guest's work only at the end of a sign-in of its own and finishes nothing 0.14 decided (`select subject, member,
-   decided_at from identity.levee_guests where member is not null and promoted_at is null and deleted_at is null` returns
-   none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at Error as too old to send is an
-   operator's to settle under 0.14.
+   finished there first, since 0.15 moves a guest's work only at the end of its web's sign-in and finishes nothing 0.14
+   decided (`select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null
+   and deleted_at is null` returns none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at
+   Error as too old to send is an operator's to settle under 0.14. The Tool checks it before anything is migrated, its
+   first step, so a refusal leaves every schema as 0.14 has it and 0.14 can be started again to finish them; sign-in's
+   migration refuses the same, naming each guest:
+
+<!-- snippet: tool-check-upgrade -->
+```csharp
+// Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+// running release's, so that release can go on running.
+await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+```
+<!-- end-snippet -->
+
 2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
    leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
    processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
@@ -189,7 +199,9 @@ from the moment the Tool commits. In order:
    its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
    0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
    through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
-   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)).
+   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). A guest's link and a native app's
+   handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
+   ([Sign-in](sign-in.md#guests)).
 
 ## Every replica
 

@@ -65,6 +65,50 @@ public sealed class ToolTests
         Assert.Equal(refused, said.Contains($"the owner login's data source: SSL Mode={mode}", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A sign-in store 0.14 left with a guest's merge decided and unfinished: the Tool refuses before its first migration, so the
+    /// app's schema is the one 0.14 runs on and 0.14 can finish it; settled, the Tool runs.
+    /// </summary>
+    [Fact]
+    public async Task The_tool_refuses_an_upgrade_this_release_cant_finish_before_it_migrates_anything()
+    {
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(Ct);
+        var owner = container.GetConnectionString();
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        // The rows the check reads, as 0.14's store keeps them.
+        await using (var setup = new NpgsqlCommand("""
+            create role app login password 'app' nosuperuser nobypassrls; create role jobs login password 'jobs' nosuperuser nobypassrls;
+            create schema identity;
+            create table identity.levee_guests (subject text primary key, member text, decided_at timestamptz, promoted_at timestamptz, deleted_at timestamptz);
+            insert into identity.levee_guests values ('g1', 'ada', now(), null, null);
+            """, connection))
+        {
+            await setup.ExecuteNonQueryAsync(Ct);
+        }
+
+        InvalidOperationException refused;
+        await using (var source = Owner(owner))
+        {
+            refused = await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, [], Ct));
+        }
+        await using var migrated = new NpgsqlCommand("""select to_regclass('public."__EFMigrationsHistory"') is not null""", connection);
+        var appMigrated = (bool)(await migrated.ExecuteScalarAsync(Ct))!;
+        await using (var settle = new NpgsqlCommand("drop schema identity cascade", connection))
+        {
+            await settle.ExecuteNonQueryAsync(Ct);
+        }
+        await using (var source = Owner(owner))
+        {
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, [], Ct);
+        }
+
+        Assert.Contains("(g1)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+        Assert.False(appMigrated);
+    }
+
     /// <summary>A queue an earlier Oxbow made: the Tool takes it to this release's version before Levee's guard goes over it.</summary>
     [Fact]
     public async Task The_tool_brings_an_earlier_oxbows_queue_up_to_this_release_first()

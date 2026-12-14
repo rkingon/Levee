@@ -16,8 +16,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
 
     public IReadOnlyList<OfferedScheme> External { get; private set; } = [];
 
-    public bool Guest { get; private set; }
-
     /// <summary>The provider of a login this browser chose to add to the account it signs into, if one waits.</summary>
     public string? Linking { get; private set; }
 
@@ -46,9 +44,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
 
     public async Task OnGetAsync() => await ShowAsync(null);
 
-    /// <summary>A proof not taken: the browser carries as many sign-ins waiting on their last step as it may.</summary>
-    public const string Crowded = "You have too many sign-ins open on this browser, so you weren't signed in. Finish one, or try again within the hour.";
-
     public async Task<IActionResult> OnPostPasswordAsync()
     {
         if (!methods.PasswordsDeclared)
@@ -56,7 +51,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             return NotFound();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         var user = Name is { Length: > 0 } name
             ? (Addresses.Normalize(CodeChannel.Email, name) is { } mailbox ? await accounts.HolderAsync(CodeChannel.Email, mailbox, ct) : null)
                 ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
@@ -66,7 +60,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         // so no failure is counted on the guest.
         if (user is null || Password is not { Length: > 0 } password || await accounts.GuestAccountAsync(user.Id, ct))
         {
-            await ShowAsync("That username or password isn't right.", guest);
+            await ShowAsync("That username or password isn't right.");
             return Page();
         }
         var checkedPassword = await signIn.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
@@ -76,7 +70,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         if (!checkedPassword.Succeeded)
         {
-            await ShowAsync("That username or password isn't right.", guest);
+            await ShowAsync("That username or password isn't right.");
             return Page();
         }
         if (methods.SecondFactor)
@@ -103,11 +97,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             {
                 if (routed is not null)
                 {
-                    return await AddressRoutes.Challenge(signIn, Url, routed, ReturnUrl);
+                    return AddressRoutes.Challenge(signIn, Url, routed, ReturnUrl);
                 }
                 await ShowAsync(unknown
                     ? "This account's second code can't be sent just now. Try again in a few minutes."
-                    : "This account has no confirmed address to send its second code to. Sign in with a code instead.", guest);
+                    : "This account has no confirmed address to send its second code to. Sign in with a code instead.");
                 return Page();
             }
             var stamp = await users.GetSecurityStampAsync(user);
@@ -121,7 +115,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             }
             return RedirectToPage("Code", new { flow = challenge });
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct, existing: true), guest);
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -134,30 +128,25 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             return NotFound();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         var asserted = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAssertionAsync(credential) : null;
         if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey } || await accounts.GuestAccountAsync(user.Id, ct))
         {
-            await ShowAsync("That passkey didn't sign you in. Try again, or another way.", guest);
+            await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
             return Page();
         }
         // Its signature count and state, kept as Identity's own sign-in keeps them.
         if (!(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
         {
-            await ShowAsync("That passkey didn't sign you in. Try again, or another way.", guest);
+            await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
             return Page();
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), Addresses.Local(ReturnUrl), ct,
-            existing: true), guest);
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "passkey", ct, existing: true));
     }
 
-    /// <summary>A sign-in the app refused, a guest on the browser kept as it was.</summary>
+    /// <summary>A sign-in the app refused.</summary>
     public const string Unadmitted = "That sign-in isn't admitted here, so you weren't signed in.";
 
-    /// <summary>A sign-in whose guest's work the app refused to move, the guest on the browser kept as it was.</summary>
-    public const string Unmerged = "What you made here couldn't be moved to that account, so you weren't signed in.";
-
-    private async Task<IActionResult> DoneAsync(SignedIn outcome, BrowserGuest guest)
+    private async Task<IActionResult> DoneAsync(SignedIn outcome)
     {
         switch (outcome)
         {
@@ -165,14 +154,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted:
-                await ShowAsync(Crowded, guest);
-                return Page();
             case SignedIn.Unadmitted:
-                await ShowAsync(Unadmitted, guest);
+                await ShowAsync(Unadmitted);
                 return Page();
             default:
-                await ShowAsync("This account can't sign in yet.", guest);
+                await ShowAsync("This account can't sign in yet.");
                 return Page();
         }
     }
@@ -190,8 +176,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             && hints.Count == 1 ? Addresses.Classify(hints[0]) : null;
     }
 
-    // A sign-in passes the guest it read: reading it again would wait on an unresolved promotion's turn once more.
-    private async Task ShowAsync(string? error, BrowserGuest? guest = null)
+    private async Task ShowAsync(string? error)
     {
         Error = error;
         ReturnUrl = Addresses.Local(ReturnUrl);
@@ -201,7 +186,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             (CodeChannel.Sms, var phone) when methods.Sms is not null => ((string?)null, phone),
             _ => (null, null),
         };
-        Guest = (guest ?? await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted)) is BrowserGuest.Live;
         Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
         External = methods.ExternalDeclared ? await schemes.ListedAsync(HttpContext.RequestAborted) : [];
     }

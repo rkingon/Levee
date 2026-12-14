@@ -1,3 +1,4 @@
+using System.Text;
 using System.Globalization;
 using System.Net;
 using System.Security.Claims;
@@ -33,7 +34,7 @@ public sealed partial class SignInTests
         {
             if (form.Contains("grant_type=urn", StringComparison.Ordinal))
             {
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return await guests(form);
         };
@@ -169,7 +170,7 @@ public sealed partial class SignInTests
             var answer = await guests(form);
             if (form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref asked) == 1)
             {
-                await held.Task;
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return answer;
         };
@@ -210,20 +211,61 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_person_callback_begun_with_no_session_signs_in_over_a_guest_claim_unchanged_since_its_challenge()
+    public async Task A_guest_a_first_form_made_and_never_answered_is_the_one_a_sign_in_begun_after_it_carries()
     {
-        _provider = Guests;
-        await WebAsync(services: s => s.AddAntiforgery());
-        // A guest the browser never got the cookie of: the claim is there before the challenge reads it.
+        var guests = Guests;
+        string? merging = null;
+        _provider = form =>
+        {
+            if (form.Contains("transfer=", StringComparison.Ordinal))
+            {
+                merging = form;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"merged":true}""", Encoding.UTF8, "application/json") });
+            }
+            return guests(form);
+        };
+        await WebAsync();
+        // The guest's note committed and its answer lost: the browser never had its cookie, and its claim names the guest.
         using (await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow))
         {
         }
-        var (state, _) = await ChallengedAsync("/me", cookie: Browser);
+        var (state, given) = await ChallengedAsync("/me", cookie: Browser);
 
         var jar = new Jar();
-        jar.Apply(await PersonCallbackAsync(state, Browser));
+        jar.Apply(await PersonCallbackAsync(state, $"{Browser}; {given}"));
 
+        Assert.Contains("guest=g1", merging, StringComparison.Ordinal);
         Assert.Equal("Person", await CallerAsync(jar.Header));
+    }
+
+    [Fact]
+    public async Task A_person_callback_whose_claim_a_first_form_took_before_its_challenge_and_published_after_writes_nothing()
+    {
+        var held = new TaskCompletionSource();
+        var asked = new TaskCompletionSource();
+        var guests = Guests;
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=urn", StringComparison.Ordinal))
+            {
+                asked.TrySetResult();
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            }
+            return await guests(form);
+        };
+        await WebAsync();
+        // A first form claims the browser and waits on the provider; the challenge reads that claim, unpublished.
+        var making = SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow);
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var (state, _) = await ChallengedAsync("/me", cookie: Browser);
+        held.SetResult();
+        using (await making)
+        {
+        }
+
+        var answered = await PersonCallbackAsync(state, Browser);
+
+        Assert.DoesNotContain(".Levee.Session", Kept(answered), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -303,7 +345,7 @@ public sealed partial class SignInTests
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         http.Request.Scheme = "https";
         http.Request.Host = new HostString("web.test");
-        http.Request.Headers.Cookie = cookie;
+        http.Request.Headers.Cookie = Browsed(cookie, browser: null).Header;
         http.Response.Body = new MemoryStream();
         var options = _web.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
         var properties = options.StateDataFormat.Unprotect(state)!;

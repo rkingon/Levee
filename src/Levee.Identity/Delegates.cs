@@ -22,21 +22,13 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     Microsoft.Extensions.Options.IOptions<IdentityOptions> identity)
 {
     // The fields the consent page adds to the request it posts back; the words, the server's own, kept with it and posted back.
-    /// <summary>The consent ask a grant answered, so the same answer asked again finds its grant.</summary>
-    private const string AskProperty = "levee_consent_ask";
-
     private static readonly string[] Answer = [ThirdParty.ConsentField, ThirdParty.DecisionField, ThirdParty.PartitionField, "__RequestVerificationToken"];
 
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
     /// <paramref name="proof"/>'s sign-in): asks their consent, or, answering it, grants it.
     /// </summary>
-    /// <param name="move">
-    /// The guest's move the member's sign-in carries, if it does: their consent is its last step, so the move is made once they
-    /// allow it and everything else that could refuse has answered (<paramref name="moving"/>), before the grant.
-    /// </param>
-    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof, DateTimeOffset? authenticated,
-        string? move = null, Func<Guid, CancellationToken, Task<IResult?>>? moving = null)
+    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof, DateTimeOffset? authenticated)
     {
         var ct = http.RequestAborted;
         if (request.GetResources() is not [var named] || resources.Find(named) is not { } resource)
@@ -54,7 +46,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         var original = Original(http);
         if (http.Request.HasFormContentType && http.Request.Form.TryGetValue(ThirdParty.ConsentField, out var answered))
         {
-            return await AnswerAsync(http, request, application, subject, clientId, resource, original, answered.ToString(), proof, authenticated, move, moving, ct);
+            return await AnswerAsync(http, request, application, subject, clientId, resource, original, answered.ToString(), proof, authenticated, ct);
         }
         original[ThirdParty.WordsField] = string.Join(' ', words);
         IReadOnlyList<Membership> partitions;
@@ -71,19 +63,14 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're a member of no partition a client could act in.");
         }
         var id = await store.AskAsync(subject, clientId, original, [.. partitions.Select(p => p.Partition)], ct);
-        var page = QueryString.Create("id", id.ToString());
-        return Results.Redirect(http.Request.PathBase + ThirdParty.ConsentPage + (move is null ? page : page.Add(GuestMoveFlow.Parameter, move)));
+        return Results.Redirect(http.Request.PathBase + ThirdParty.ConsentPage + QueryString.Create("id", id.ToString()));
     }
 
     private async Task<IResult> AnswerAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,
-        IReadOnlyDictionary<string, string> original, string answered, Proof proof, DateTimeOffset? authenticated, string? move,
-        Func<Guid, CancellationToken, Task<IResult?>>? moving, CancellationToken ct)
+        IReadOnlyDictionary<string, string> original, string answered, Proof proof, DateTimeOffset? authenticated, CancellationToken ct)
     {
-        // Answered once: Allow and Deny meet on the ask, and an Allow asked again for the same move (a reload past a move not
-        // settled, or a stop after it) is that Allow.
-        var allowed = (string?)http.Request.Form[ThirdParty.DecisionField] == "allow";
         if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
-            || await store.AnswerAsync(id, subject, allowed, allowed ? (string?)http.Request.Form[ThirdParty.PartitionField] : null, move, ct) is not { } consent
+            || await store.AnswerAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
@@ -94,14 +81,8 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope, $"{resource.Mark.Name} no longer takes what was asked; start again.");
         }
-        if (!allowed)
+        if ((string?)http.Request.Form[ThirdParty.DecisionField] != "allow")
         {
-            // Refused before it moved: the guest the sign-in carried stays as it was.
-            if (move is not null)
-            {
-                await http.RequestServices.GetRequiredService<GuestMoveStore>().CancelAsync(move, ct);
-                GuestMoveFlow.End(http, move);
-            }
             return IdentityEndpoints.Refused(Errors.AccessDenied, "The member didn't allow it.");
         }
         var partition = (string?)http.Request.Form[ThirdParty.PartitionField];
@@ -127,14 +108,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             return IdentityEndpoints.Refused(Errors.InvalidScope,
                 $"{LeveeErrors.AccessBeyondIssuer}: no role you hold there grants {string.Join(", ", beyond)}, so you can't let a client do it.");
         }
-        if (moving is not null && await moving(consent.Id, ct) is { } unmoved)
-        {
-            return unmoved;
-        }
-        if (await GrantAsync(application, subject, clientId, partition, resource, words, consent.Id, ct) is not { } authorization)
-        {
-            return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent was revoked since it was given.");
-        }
+        var authorization = await GrantAsync(application, subject, clientId, partition, resource, words, ct);
         await store.UsedAsync(clientId, ct);
         // The request is the one the consent was asked for (Same, above), so the protocol scopes it names are those it asked with.
         return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, Asked(request.GetScopes()), authorization, proof, authenticated),
@@ -145,21 +119,12 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     /// The consent kept: a permanent authorization of the member's for the client, the partition and the resource, replacing
     /// the one before it and everything issued under that, one at a time on every replica.
     /// </summary>
-    private async Task<string?> GrantAsync(object application, string subject, string clientId, string partition, Resource resource,
-        ImmutableArray<string> words, Guid asked, CancellationToken ct)
+    private async Task<string> GrantAsync(object application, string subject, string clientId, string partition, Resource resource,
+        ImmutableArray<string> words, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         await using var turn = await store.TurnAsync($"{subject}\n{clientId}\n{partition}\n{resource.Id}", ct);
         List<object> replaced = [];
-        // The grant this same answer made already (asked again after a stop): that one, never replaced by its own retry, nor made
-        // again once it's revoked.
-        await foreach (var answered in authorizations.FindAsync(subject, applicationId, status: null, AuthorizationTypes.Permanent, scopes: null, ct))
-        {
-            if (Text(await authorizations.GetPropertiesAsync(answered, ct), AskProperty) == asked.ToString())
-            {
-                return await authorizations.HasStatusAsync(answered, Statuses.Valid, ct) ? (await authorizations.GetIdAsync(answered, ct))! : null;
-            }
-        }
         await foreach (var earlier in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
         {
             var properties = await authorizations.GetPropertiesAsync(earlier, ct);
@@ -181,7 +146,6 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         descriptor.Scopes.UnionWith(words);
         descriptor.Properties[ThirdParty.ScopeProperty] = JsonSerializer.SerializeToElement(partition);
         descriptor.Properties[ThirdParty.ResourceProperty] = JsonSerializer.SerializeToElement(resource.Id);
-        descriptor.Properties[AskProperty] = JsonSerializer.SerializeToElement(asked.ToString());
         var made = await authorizations.CreateAsync(descriptor, ct);
         return (await authorizations.GetIdAsync(made, ct))!;
     }

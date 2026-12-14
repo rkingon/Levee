@@ -61,15 +61,16 @@ public sealed partial class IdentityHostTests
     /// </summary>
     private async Task<string> StartedAsync(WebApplication host, HttpClient browser)
     {
-        // The page that renders the form: its antiforgery cookie, which the form's key is tied to.
-        using (await browser.GetAsync("https://web.test/form", Ct))
-        {
-        }
+        // The page that renders the form: its antiforgery cookie, which the form's key is tied to, and the token the form posts.
+        var token = await browser.GetStringAsync("https://web.test/form", Ct);
         var key = Guid.CreateVersion7().ToString();
         async Task<HttpResponseMessage> StartAsync()
         {
             // As htmx, so a refusal's body names its code.
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key }, { "HX-Request", "true" } } };
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start")
+            {
+                Headers = { { "Idempotency-Key", key }, { "HX-Request", "true" }, { "RequestVerificationToken", token } },
+            };
             return await browser.SendAsync(request, Ct);
         }
         var started = await StartAsync();

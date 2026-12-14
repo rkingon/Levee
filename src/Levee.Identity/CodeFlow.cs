@@ -39,7 +39,7 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
             HttpOnly = true,
             Secure = http.Request.IsHttps,
             SameSite = SameSiteMode.Lax,
-            Path = "/Identity",
+            Path = SignInPages.CookiePath(http),
             MaxAge = SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5),
         });
     }
@@ -77,14 +77,14 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
     }
 
     /// <summary>This flow ended: its sign-in made, or the browser starting over.</summary>
-    public void End(HttpContext http) => http.Response.Cookies.Delete(Name, new CookieOptions { Path = "/Identity" });
+    public void End(HttpContext http) => http.Response.Cookies.Delete(Name, new CookieOptions { Path = SignInPages.CookiePath(http) });
 
     /// <summary>Every flow this browser holds ended (a sign-out).</summary>
     public static void EndAll(HttpContext http)
     {
         foreach (var name in http.Request.Cookies.Keys.Where(k => k.StartsWith(Cookie + ".", StringComparison.Ordinal) || k == Cookie))
         {
-            http.Response.Cookies.Delete(name, new CookieOptions { Path = "/Identity" });
+            http.Response.Cookies.Delete(name, new CookieOptions { Path = SignInPages.CookiePath(http) });
         }
     }
 }

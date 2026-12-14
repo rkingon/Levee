@@ -319,7 +319,7 @@ public sealed partial class SignInTests
     [InlineData("/signin-oidc/help", null, true)]
     [InlineData("/login", "/login", false)]
     [InlineData("/signin-oidc", null, false)]
-    [InlineData("/_levee/guest/link", null, false)]
+    [InlineData("/_levee/sign-in/continue", null, false)]
     [InlineData("/_levee/sign-out", null, false)]
     public async Task A_sign_in_path_the_provider_answers_already_is_refused_as_the_web_maps_it(string path, string? callback, bool mapped)
     {

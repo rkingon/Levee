@@ -289,10 +289,6 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(guest, StringComparison.Ordinal));
         Assert.Equal(true, await OwnerScalarAsync(db, $"select member is null from identity.levee_guests where subject = '{guest}'"));
         Assert.Equal(0L, await CountAsync(db, $"""select count(*) from identity."AspNetUsers" where "Email" = '{final}'"""));
-        // Still the guest at the provider: its next authorization asks no one to sign in.
-        var again = Authorization.New("&levee_guest=1");
-        using var guestBack = await http.GetAsync(again.Url, Ct);
-        Assert.Equal(guest, (await SendAsync(http, "identity.whoami", new { }, Access(await RedeemAsync(http, again, guestBack)))).Body.GetProperty("subject").GetString());
     }
 
     [Fact]
