@@ -149,7 +149,8 @@ What it keeps in the app's database (its tables, under Levee's own isolation or 
 functions, its triggers) is installed by the owner after the app's migrations and before the roles' grants, every deploy:
 `LeveeSchema.Modules(LeveeComposition.Modules)`, which installs each composed module the first time and brings it up to its
 package's release after, and installs nothing of a module the app doesn't compose. The grants then give each role the
-functions its modules declare for it, and do again whenever they're run. The scaffold's Tool runs it after the migrations;
+functions its modules declare for it, and a drain's role the tables they declare for it with what it may do on each,
+which is then all it may hold of them through any grant; they do again whenever they're run. The scaffold's Tool runs it after the migrations;
 one that grants too runs it in the grants' transaction:
 
 <!-- snippet: tool-grants -->

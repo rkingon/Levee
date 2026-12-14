@@ -94,49 +94,6 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditAggregateTable}
               add column if not exists version_from bigint,
               add column if not exists version_to bigint;
-            -- Each drain's own place in the audit: none of the runtime role's, granted to a drain's role alone (LeveeSchema.DrainGrants).
-            create table if not exists {schema}.{EventCursorTable} (
-              drain text primary key,
-              txid xid8 not null default '0',
-              id uuid not null default '00000000-0000-0000-0000-000000000000'
-            );
-            -- A drain from now skips what its starting snapshot saw committed; a batch in flight is delivered again, exactly, after a lost answer.
-            alter table {schema}.{EventCursorTable}
-              add column if not exists since pg_snapshot,
-              add column if not exists phase text not null default 'txid' check (phase in ('before', 'txid')),
-              add column if not exists before_at timestamptz not null default '-infinity',
-              add column if not exists pending_at timestamptz,
-              add column if not exists pending_txid xid8,
-              add column if not exists pending_id uuid;
-            -- A drain's pass (0.11.0): the snapshot it reads up to, the last record it delivered and its batch in flight. What
-            -- commits past a transaction still running is read without waiting for it, and that transaction's records once it
-            -- commits. txid, id and since move only as a pass ends, so they stay what a worker from before reads by.
-            alter table {schema}.{EventCursorTable}
-              add column if not exists pass pg_snapshot,
-              add column if not exists pass_txid xid8,
-              add column if not exists pass_id uuid,
-              add column if not exists pass_pending_txid xid8,
-              add column if not exists pass_pending_id uuid;
-            -- A pass's place and its batch in flight each a record's (txid, id), and neither without the pass's snapshot: a pass
-            -- cleared by hand is cleared whole, or not at all.
-            do $levee$
-            begin
-              if not exists (select 1 from pg_constraint c where c.conrelid = '{schema}.{EventCursorTable}'::regclass and c.conname = 'levee_event_cursor_pass') then
-                alter table {schema}.{EventCursorTable} add constraint levee_event_cursor_pass
-                  check ((pass_txid is null) = (pass_id is null) and (pass_pending_txid is null) = (pass_pending_id is null)
-                    and (pass is not null or (pass_txid is null and pass_pending_txid is null)));
-              end if;
-            end $levee$;
-            -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
-            create table if not exists {schema}.{EventRejectedTable} (
-              drain text not null,
-              event_id text not null,
-              source text not null,
-              reason text not null,
-              at timestamptz not null default now(),
-              event jsonb not null,
-              primary key (drain, event_id)
-            );
             -- The parent a member's write at its level changed (0.10.0), from the pin alone, never the input: its scope is no one's.
             alter table {schema}.{AuditTable} add column if not exists parent text;
             -- The holder the write held inside its scope, and whether it reached every holder's (0.17.0): its transaction's own, never the input's.

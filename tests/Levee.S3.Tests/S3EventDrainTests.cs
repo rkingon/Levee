@@ -120,7 +120,7 @@ public sealed class S3EventDrainTests : IAsyncLifetime
     }
 
     /// <summary>A bucket over HTTP, path-style, as a real client writes to it: what each PUT's key and body were.</summary>
-    private sealed class FakeS3 : IAsyncDisposable
+    internal sealed class FakeS3 : IAsyncDisposable
     {
         private WebApplication? _app;
 

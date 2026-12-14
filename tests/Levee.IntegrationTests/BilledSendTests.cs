@@ -153,7 +153,7 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
             Assert.True((await dispatcher.SendAsync(new PinMeter(globex, "p-1", "pin:7"), alan, Ct)).IsSuccess);
         }
         var secret = Convert.FromHexString(await postgres.TextAsync($"select encode(secret, 'hex') from {LeveeSchema.VendorKeySecretTable}"));
-        await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        await postgres.ExecuteAsync(PostgresFixture.Upgraded() + LeveeSchema.Grants("app"));
         using (var restarted = Build())
         {
             Assert.True((await restarted.Services.GetRequiredService<Dispatcher>().SendAsync(new PinMeter(acme, "p-1", "pin:7"), ada, Ct)).IsSuccess);

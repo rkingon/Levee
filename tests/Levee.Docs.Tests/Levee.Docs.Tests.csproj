@@ -19,6 +19,7 @@
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.S3/Levee.S3.csproj" />
     <ProjectReference Include="../../src/Levee.Plans/Levee.Plans.csproj" />
+    <ProjectReference Include="../../src/Levee.Events/Levee.Events.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />

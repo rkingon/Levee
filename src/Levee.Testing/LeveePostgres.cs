@@ -80,7 +80,7 @@ public sealed record LeveePostgresOptions
     public string? Grants { get; init; }
 
     /// <summary>
-    /// For an app that drains product events (<c>AddLeveeEvents</c>): a role of its own for the drains, granted
+    /// For an app that drains product events (Levee.Events): a role of its own for the drains, granted
     /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>. Made with the other roles
     /// before <see cref="Migrate"/>, so a migration may name it; granted after Levee's grants.
     /// </summary>

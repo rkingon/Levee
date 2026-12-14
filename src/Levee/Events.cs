@@ -493,8 +493,8 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
-    Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`",
+    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
+    Index = "`o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`",
     Doc = "docs/events.md#Product analytics")]
 public interface IEventDrain
 {
@@ -916,8 +916,8 @@ internal static class EventChecks
         "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
 
     public static readonly RunTimeCheck NotRegisteredHere = new(Area,
-        "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the "
-        + "composition every process shares (AddLeveeEvents).");
+        "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: declare every drain in the "
+        + "composition every process shares (o.Events(e => e.Drain(...)) in AddLeveeOperations).");
 
     public static readonly RunTimeCheck TrackedNoEvent = new(Area,
         "{0} tracked a {1}, which isn't a product event, so nothing names it or redacts it. Fix: declare it a [ProductEvent] record in Contracts, "

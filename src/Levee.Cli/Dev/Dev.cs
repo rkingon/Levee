@@ -24,7 +24,9 @@ internal static partial class Dev
     /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
     /// <param name="SignsIn">A Host that signs people in with Levee.Identity, as <see cref="DevDatabase.SigningAsync"/> reads it:
     /// its stores connect as a role of their own, and a web's authority is its URL.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false);
+    /// <param name="Drains">A Host composing Levee's events module, as <see cref="DevDatabase.SigningAsync"/> reads it: its drains
+    /// connect as a role of their own.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, bool Drains = false);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
@@ -47,7 +49,7 @@ internal static partial class Dev
             throw new CliException(problem);
         }
         var installs = Installs(chosen, PackageManager.Runs);
-        var app = DevDatabase.Read(root);
+        var app = DevDatabase.Read(root) with { Drains = all.Any(r => r.Drains) };
         var jobs = app.Jobs;
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
             : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable, app.Drains);

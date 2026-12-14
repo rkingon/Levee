@@ -18,6 +18,8 @@
     <InternalsVisibleTo Include="Levee.Http" />
     <!-- An object store's drain writes a batch's lines as the reference drain does. -->
     <InternalsVisibleTo Include="Levee.S3" />
+    <!-- A module of Levee's own: product events' drains. -->
+    <InternalsVisibleTo Include="Levee.Events" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- Sign-in's startup checks too. -->

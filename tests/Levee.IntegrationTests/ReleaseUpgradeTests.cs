@@ -1,5 +1,6 @@
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.Authentication;
@@ -83,7 +84,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
 
         Assert.Equal(2, await NotesAsync(login, "on"));
 
-        await OwnerAsync(owner, by == "upgrade" ? LeveeSchema.Upgrade() : PostgresFixture.Grants);
+        await OwnerAsync(owner, by == "upgrade" ? PostgresFixture.Upgraded() : PostgresFixture.Grants);
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => NotesAsync(login, "on"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
@@ -129,10 +130,10 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(postgres.App) { Database = database }.ConnectionString));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => sink,
+            d => d.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Database = database }.ConnectionString)));
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(null).AddLeveeJobs()
-            .AddLeveeEvents(name, EventsFrom.Now, _ => sink, o => o.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Database = database }.ConnectionString);
+        builder.Services.AddLeveeOxbow(null).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         using var host = builder.Build();
         var drains = host.Services.GetRequiredService<DrainEventsWorker>();

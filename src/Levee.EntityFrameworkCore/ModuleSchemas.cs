@@ -31,6 +31,13 @@ internal abstract class ModuleSchema
     public virtual IReadOnlyDictionary<string, Error> States { get; } = new Dictionary<string, Error>();
 
     /// <summary>
+    /// The tables a drain's role reaches directly, each with what it may do there: granted after each reset of the role, and
+    /// the whole of what <see cref="LeveeSchema.DrainGrants"/> lets it hold of them, through any grant. The runtime role
+    /// reaches a module's table through Levee's isolation policies instead, which its grants and the isolation check judge.
+    /// </summary>
+    public virtual IReadOnlyList<ModuleTable> Tables(string schema) => [];
+
+    /// <summary>
     /// <paramref name="isolation"/> (<see cref="LeveeSchema.PartitionIsolation"/>, <see cref="LeveeSchema.Isolation"/>, …) on the
     /// module's <paramref name="table"/>, made again each install: Levee's own policies on it are dropped first, since a
     /// policy can't be made where it is, and the same transaction makes them again.
@@ -40,6 +47,20 @@ internal abstract class ModuleSchema
 
 /// <summary>A function of a module's that <paramref name="Role"/> executes.</summary>
 internal sealed record ModuleFunction(ModuleRole Role, string Signature);
+
+/// <summary>A table of a module's (<c>schema.name</c>) that <paramref name="Role"/> holds <paramref name="Privileges"/> on, and nothing more.</summary>
+internal sealed record ModuleTable(ModuleRole Role, string Table, TablePrivileges Privileges);
+
+/// <summary>What a role may do on a module's table, as Postgres names each privilege.</summary>
+[Flags]
+internal enum TablePrivileges
+{
+    None = 0,
+    Select = 1,
+    Insert = 2,
+    Update = 4,
+    Delete = 8,
+}
 
 /// <summary>The roles a module's functions are granted to: those whose grants Levee resets and gives back.</summary>
 internal enum ModuleRole

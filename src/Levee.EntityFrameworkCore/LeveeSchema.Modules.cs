@@ -8,6 +8,9 @@ public static partial class LeveeSchema
     /// <summary>The functions each installed module's roles execute, which the roles' grants give back after their reset.</summary>
     internal const string ModuleFunctionTable = "levee_module_function";
 
+    /// <summary>The tables each installed module's drain role reaches, with what it may do there: what the drain's grants give and allow.</summary>
+    internal const string ModuleTableTable = "levee_module_table";
+
     /// <summary>
     /// The Levee modules the app composes, installed after Levee's own schema, run by the owner after the app's migrations and
     /// before the roles' grants, every deploy: <c>LeveeSchema.Modules(LeveeComposition.Modules)</c> in the Tool. Each module's
@@ -65,6 +68,11 @@ public static partial class LeveeSchema
             {
                 Signature(function.Signature);
             }
+            var tables = m.Schema.Tables(schema);
+            foreach (var table in tables)
+            {
+                Granted(m.Name, table);
+            }
             return $"""
                 insert into {schema}.{ModuleTable} (name, version) values ('{m.Name}', {m.Version})
                   on conflict (name) do update set version = excluded.version, installed_at = now();
@@ -74,12 +82,17 @@ public static partial class LeveeSchema
                     revoke all on function {f.Signature} from public;
 
                     """))}
+                delete from {schema}.{ModuleTableTable} where module = '{m.Name}';
+                {string.Concat(tables.Select(t => $"""
+                    insert into {schema}.{ModuleTableTable} (module, role, relation, privileges) values ('{m.Name}', '{Role(t.Role)}', '{t.Table}', array[{Privileges(t.Privileges)}]);
+
+                    """))}
                 """;
         }));
         return $"""
               perform {CredentialLeadsLock};
               perform pg_advisory_xact_lock({ModulesLock});
-              if to_regclass('{schema}.{ModuleTable}') is null then
+              if to_regclass('{schema}.{ModuleTable}') is null or to_regclass('{schema}.{ModuleTableTable}') is null then
                 raise exception 'Levee''s schema in {schema} records no modules (an installation from before 0.17.0, or none)'
                   using hint = 'Fix: as the owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) before Levee''s modules.';
               end if;
@@ -106,7 +119,14 @@ public static partial class LeveeSchema
               function text not null check (function <> ''),
               primary key (module, role, function)
             );
-            revoke all on table {{schema}}.{{ModuleTable}}, {{schema}}.{{ModuleFunctionTable}} from public;
+            create table if not exists {{schema}}.{{ModuleTableTable}} (
+              module text not null references {{schema}}.{{ModuleTable}} (name),
+              role text not null check (role = 'drain'),
+              relation text not null check (relation <> ''),
+              privileges text[] not null check (cardinality(privileges) > 0 and privileges <@ array['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
+              primary key (module, role, relation)
+            );
+            revoke all on table {{schema}}.{{ModuleTable}}, {{schema}}.{{ModuleFunctionTable}}, {{schema}}.{{ModuleTableTable}} from public;
             create or replace function {{schema}}.levee_module_version(p_name text) returns integer language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select m.version from {{schema}}.{{ModuleTable}} m where m.name = p_name $$;
@@ -133,6 +153,33 @@ public static partial class LeveeSchema
               end if;
             """;
 
+    /// <summary>
+    /// Each table the installed modules recorded for a drain's role, granted what each was declared: part of a <c>do</c> block
+    /// that declares <c>r record</c>, after the role's reset. A table since dropped grants nothing.
+    /// </summary>
+    private static string ModuleTableGrants(string schema, string role) => $"""
+              if to_regclass('{schema}.{ModuleTableTable}') is not null then
+                for r in select t.relation, t.privileges from {schema}.{ModuleTableTable} t where t.role = 'drain' order by t.relation loop
+                  if to_regclass(r.relation) is not null then
+                    execute format('grant %s on %s to {role}', array_to_string(r.privileges, ', '), to_regclass(r.relation));
+                  end if;
+                end loop;
+              end if;
+            """;
+
+    /// <summary>
+    /// Every (table, privilege) the installed modules allow a drain's role, as <c>oid:PRIVILEGE</c>, into <c>allowed text[]</c>: part of
+    /// a <c>do</c> block that declares it, read by the allow-list over the role's effective privileges. Empty without the registry.
+    /// </summary>
+    private static string ModuleTablesAllowed(string schema) => $"""
+              allowed := array[]::text[];
+              if to_regclass('{schema}.{ModuleTableTable}') is not null then
+                select coalesce(array_agg(to_regclass(t.relation)::oid::text || ':' || p), array[]::text[]) into allowed
+                  from {schema}.{ModuleTableTable} t cross join unnest(t.privileges) p
+                  where t.role = 'drain' and to_regclass(t.relation) is not null;
+              end if;
+            """;
+
     /// <summary>Levee's own policies on <paramref name="table"/> dropped, where it's there, for them to be made again.</summary>
     internal static string Reisolated(string table)
     {
@@ -148,6 +195,27 @@ public static partial class LeveeSchema
     }
 
     private static string Role(ModuleRole role) => role == ModuleRole.Runtime ? "runtime" : "drain";
+
+    private static string Privileges(TablePrivileges privileges) => string.Join(", ",
+        new[] { TablePrivileges.Select, TablePrivileges.Insert, TablePrivileges.Update, TablePrivileges.Delete }
+            .Where(p => privileges.HasFlag(p)).Select(p => $"'{p.ToString().ToUpperInvariant()}'"));
+
+    /// <summary>A table a module declares for a role: a drain's, schema-qualified, granted something.</summary>
+    private static void Granted(string module, ModuleTable table)
+    {
+        if (table.Role != ModuleRole.Drain)
+        {
+            throw new ArgumentException($"Levee's module {module} declares the table {table.Table} for the runtime role, which reaches a module's table through Levee's isolation policies, never a grant of the module's.", nameof(table));
+        }
+        if (!System.Text.RegularExpressions.Regex.IsMatch(table.Table, "^[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*$"))
+        {
+            throw new ArgumentException($"'{table.Table}' isn't a table as a module declares one: schema.name.", nameof(table));
+        }
+        if (table.Privileges == TablePrivileges.None || (table.Privileges & ~(TablePrivileges.Select | TablePrivileges.Insert | TablePrivileges.Update | TablePrivileges.Delete)) != 0)
+        {
+            throw new ArgumentException($"Levee's module {module} declares the table {table.Table} with no privilege, or one Postgres doesn't name.", nameof(table));
+        }
+    }
 
     private static void ModuleName(string name)
     {

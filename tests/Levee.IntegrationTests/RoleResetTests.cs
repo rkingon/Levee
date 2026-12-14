@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -241,7 +242,7 @@ public sealed class RoleResetTests(OwnPostgresFixture postgres) : IClassFixture<
             await using (var connection = new NpgsqlConnection(fresh.ConnectionString))
             {
                 await connection.OpenAsync(Ct);
-                await using var setup = new NpgsqlCommand($"{LeveeSchema.Sql}\n{LeveeSchema.Grants(runtime)}\n{LeveeSchema.DrainGrants(drain)}", connection);
+                await using var setup = new NpgsqlCommand($"{LeveeSchema.Sql}\n{LeveeSchema.Modules(LeveeComposition.Modules)}\n{LeveeSchema.Grants(runtime)}\n{LeveeSchema.DrainGrants(drain)}", connection);
                 await setup.ExecuteNonQueryAsync(Ct);
             }
 
@@ -279,11 +280,12 @@ public sealed class RoleResetTests(OwnPostgresFixture postgres) : IClassFixture<
         await postgres.ExecuteAsync(grant);
         Assert.Null(await AsAsync(role, "select 1 from public.levee_audit"));
         var other = $"o{role}";
-        await postgres.ExecuteAsync($"create schema {other};\n{LeveeSchema.Create(other)}");
+        await postgres.ExecuteAsync($"create schema {other};\n{LeveeSchema.Create(other)}\n{LeveeSchema.Modules(LeveeComposition.Modules, other)}");
 
         await postgres.ExecuteAsync(LeveeSchema.DrainGrants(role, other));
 
         Assert.Null(await AsAsync(role, $"select 1 from {other}.levee_audit"));
+        Assert.Null(await AsAsync(role, $"update {other}.levee_event_cursor set id = id"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await AsAsync(role, "select 1 from public.levee_audit"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await AsAsync(role, "select 1 from public.levee_event_cursor"));
     }

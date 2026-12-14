@@ -10,7 +10,7 @@ namespace Levee;
 /// <param name="Runtime">The role Levee's grants name as the app's (<c>levee_runtime()</c>), where they've run.</param>
 /// <param name="Worker">The role Oxbow's grants name as the jobs role, where they've run.</param>
 /// <param name="Enqueues">Whether <paramref name="Runtime"/> holds Oxbow's grants now: Levee's reset of the role takes them back.</param>
-/// <param name="Drains">The roles that read every scope's audit as a drain does, and may move a drain's cursor: what the drains' grants gave.</param>
+/// <param name="Drains">The roles that read every scope's audit and its aggregates as a drain does, and hold what each installed module declares for a drain (the events module's cursor and replay): what the drains' grants gave.</param>
 /// <param name="DrainReaders">The roles a drain's policy still lets read every scope's audit, whatever else of the drains' grants they've lost.</param>
 /// <param name="Modules">Each module of Levee's own installed, at its schema's version, where Levee's schema records them.</param>
 internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied, string? Runtime = null, string? Worker = null,
@@ -100,14 +100,29 @@ internal static partial class OwnerSetup
         if (levee)
         {
             var audit = $"{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.AuditTable}";
+            var aggregates = $"{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.AuditAggregateTable}";
             var cursor = $"{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.EventCursorTable}";
+            // Its own statement: an installation from before 0.17.0 has no registry to name.
+            await using var registered = new NpgsqlCommand($"select to_regclass('{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.ModuleTableTable}') is not null "
+                + $"and to_regclass('{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.ModuleFunctionTable}') is not null", connection);
+            // What the modules installed declare for a drain, each privilege apart; before 0.17.0, the drains' cursor and replay, which core made.
+            var declared = (bool)(await registered.ExecuteScalarAsync(ct).ConfigureAwait(false))! ? $"""
+                not exists (select from {Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.ModuleTableTable} t cross join unnest(t.privileges) v
+                  where t.role = 'drain' and to_regclass(t.relation) is not null and not pg_catalog.has_table_privilege(r.oid, to_regclass(t.relation), v))
+                and not exists (select from {Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.ModuleFunctionTable} f
+                  where f.role = 'drain' and to_regprocedure(f.function) is not null and not pg_catalog.has_function_privilege(r.oid, to_regprocedure(f.function), 'execute'))
+                """ : $"""
+                to_regclass('{cursor}') is not null and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'select')
+                  and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'insert') and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'update')
+                  -- The replay's functions, where the schema has them (0.10.0): null where it doesn't.
+                  and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_take(text, text, integer)'), 'execute'), true)
+                  and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_settle(text, text[], text)'), 'execute'), true)
+                """;
             await using var read = new NpgsqlCommand($"""
                 select distinct r.rolname,
-                  to_regclass('{cursor}') is not null and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'select')
-                    and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'insert') and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'update')
-                    -- The replay's functions, where the schema has them (0.10.0): null where it doesn't.
-                    and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_take(text, text, integer)'), 'execute'), true)
-                    and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_settle(text, text[], text)'), 'execute'), true)
+                  pg_catalog.has_table_privilege(r.oid, '{aggregates}', 'select')
+                    and exists (select from pg_catalog.pg_policy a where a.polrelid = to_regclass('{aggregates}') and a.polname = left('levee_drain_' || r.rolname, 63))
+                    and {declared}
                 from pg_catalog.pg_policy p join pg_catalog.pg_roles r on r.oid = any(p.polroles)
                 -- Its name as Postgres keeps it: cut to 63 bytes, for a role named near the limit.
                 where p.polrelid = to_regclass('{audit}') and p.polname = left('levee_drain_' || r.rolname, 63)

@@ -415,14 +415,19 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
-    /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), with what the owner asked of those again taken and settled through two functions
-    /// (<c>levee_event_replay_take</c>, <c>levee_event_replay_settle</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
+    /// scope's (a policy of their own, for this role alone), and the tables and functions each Levee module installed here
+    /// declares for a drain (the events module's: each drain's cursor, what it rejected for good, and the owner's replay of those
+    /// taken and settled through two functions), each table with only the privileges declared, and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
     /// the app's and reads none of its tables.
     /// </summary>
+    private static string EventsUninstalled(string schema, string role) => $"""
+        raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'
+                    using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
+        """;
+
     public static string DrainGrants(string role, string schema = "public")
     {
         Identifier(role, nameof(role));
@@ -434,6 +439,7 @@ public static partial class LeveeSchema
             declare residue text;
             declare reached text;
             declare belongs text;
+            declare allowed text[];
             begin
               -- Asked only once the function exists: the expression is planned whole, so a missing function would fail it either way.
               if to_regprocedure('{schema}.levee_runtime()') is not null then
@@ -449,22 +455,32 @@ public static partial class LeveeSchema
                 raise exception '{role} is the jobs role, which works the queue and reaches none of the app''s tables: a drain reads every scope''s audit'
                   using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
               end if;
+              -- The drains' tables from before 0.17.0, which the events module installs and declares now: a role that reaches them
+              -- (a drain still working) is granted again only once it has, or it would lose its cursor here; refused before anything
+              -- changes. A role that doesn't reach them loses nothing.
+              if to_regclass('{schema}.{EventCursorTable}') is not null
+                 and (has_table_privilege('{role}', '{schema}.{EventCursorTable}', 'SELECT, INSERT, UPDATE, DELETE')
+                   or (to_regclass('{schema}.{EventRejectedTable}') is not null
+                     and has_table_privilege('{role}', '{schema}.{EventRejectedTable}', 'SELECT, INSERT, UPDATE, DELETE'))) then
+                if to_regclass('{schema}.{ModuleTableTable}') is null then
+                  {EventsUninstalled(schema, role)}
+                end if;
+                if not exists (select 1 from {schema}.{ModuleTableTable} t where t.role = 'drain' and to_regclass(t.relation) = '{schema}.{EventCursorTable}'::regclass) then
+                  {EventsUninstalled(schema, role)}
+                end if;
+              end if;
             {Reset(role, "the drain's role holds the drain's grants", "the drain's grants")}
               execute 'grant usage on schema {schema} to {role}';
               execute 'grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role}';
-              execute 'grant select, insert, update on {schema}.{EventCursorTable} to {role}';
-              execute 'grant select, insert on {schema}.{EventRejectedTable} to {role}';
-              -- The replay's requests are the owner's: the role takes and settles them through these, and reaches the table not at all.
-              if to_regprocedure('{EventReplayFunctions(schema)[0]}') is not null then
-                execute 'grant execute on function {string.Join(", ", EventReplayFunctions(schema))} to {role}';
-              end if;
+            {ModuleTableGrants(schema, role)}
             {ModuleFunctionGrants(schema, role, ModuleRole.Drain)}
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditAggregateTable} for select to {role} using (true)';
               -- What the role holds in effect, through itself, a role it belongs to, PUBLIC or ownership, against the drain's list:
-              -- an allow-list over the ACLs, as the runtime role's is.
+              -- an allow-list over the ACLs, as the runtime role's is, each module's tables from what it recorded, as they were granted.
+            {ModuleTablesAllowed(schema)}
               with held as (
                 select c.oid, x.grantee, x.privilege_type from pg_class c cross join lateral aclexplode(c.relacl) x where c.relacl is not null
                 union all
@@ -477,11 +493,8 @@ public static partial class LeveeSchema
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
-                      and h.privilege_type <> all (case
-                        when c.oid in ('{schema}.{AuditTable}'::regclass, '{schema}.{AuditAggregateTable}'::regclass) then array['SELECT']
-                        when c.oid = '{schema}.{EventCursorTable}'::regclass then array['SELECT', 'INSERT', 'UPDATE']
-                        when c.oid = '{schema}.{EventRejectedTable}'::regclass then array['SELECT', 'INSERT']
-                        else array[]::text[] end)));
+                      and not (c.oid in ('{schema}.{AuditTable}'::regclass, '{schema}.{AuditAggregateTable}'::regclass) and h.privilege_type = 'SELECT')
+                      and (c.oid::text || ':' || h.privilege_type) <> all (allowed)));
               if reached is not null then
                 raise exception '{role} reaches more than the drain''s tables allow: %', reached
                   using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run the drain''s grants again.';
