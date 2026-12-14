@@ -273,11 +273,15 @@ public sealed partial class IdentityHostTests
         Assert.Contains("An address is sent 5 codes an hour at most; past that, none is sent until the hour is up.", limited, StringComparison.Ordinal);
 
         static string Page(string html, string address) =>
-            AntiforgeryValue().Replace(WebUtility.HtmlDecode(html).Replace(address, "<address>", StringComparison.Ordinal), "");
+            FlowValue().Replace(AntiforgeryValue().Replace(WebUtility.HtmlDecode(html).Replace(address, "<address>", StringComparison.Ordinal), ""), "");
     }
 
     [System.Text.RegularExpressions.GeneratedRegex("name=\"__RequestVerificationToken\" type=\"hidden\" value=\"[^\"]*\"")]
     private static partial System.Text.RegularExpressions.Regex AntiforgeryValue();
+
+    /// <summary>Each code page's own flow, one per address sent to.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex("name=\"flow\" value=\"[^\"]*\"")]
+    private static partial System.Text.RegularExpressions.Regex FlowValue();
 }
 
 /// <summary>A partition's name made as a write: not what the consent page sends.</summary>

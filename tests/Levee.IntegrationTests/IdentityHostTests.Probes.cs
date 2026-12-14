@@ -387,6 +387,9 @@ internal static class Staffing
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingClients = new();
 
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DecideSignIn>> Asked = new();
+
+    /// <summary>Subjects whose next decision, once it's entered, waits until it's released, and is then answered as things are.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Outbox.Gate> Held = new();
 }
 
 /// <summary>
@@ -400,15 +403,20 @@ public sealed record DecideSignIn(string Subject, string Client, string Method, 
 
 internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
 {
-    public Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct)
+    public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct)
     {
         Staffing.Asked.GetOrAdd(operation.Subject, _ => new()).Enqueue(operation);
+        if (Staffing.Held.TryRemove(operation.Subject, out var gate))
+        {
+            gate.Entered.TrySetResult();
+            await gate.Released.Task.WaitAsync(ct);
+        }
         if (Staffing.FailingOnce.TryRemove(operation.Subject, out _) || Staffing.FailingClients.TryRemove(operation.Client, out _))
         {
-            return Task.FromResult<Result<SignInAs>>(Error.Unavailable("probe.unavailable", "The staff table couldn't be read."));
+            return Error.Unavailable("probe.unavailable", "The staff table couldn't be read.");
         }
         var staff = Staffing.Staff.ContainsKey(operation.Subject);
-        return Task.FromResult<Result<SignInAs>>((operation.Client, operation.Method) switch
+        return (operation.Client, operation.Method) switch
         {
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
             (_, "guest") => operation.Client is "web" or "app" or "funnel" or "members" ? SignInAs.Guest : SignInAs.Refused,
@@ -418,7 +426,7 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
             ({ } client, _) when client.StartsWith("staff-cli", StringComparison.Ordinal) => staff ? SignInAs.Staff : SignInAs.Refused,
             _ => staff ? SignInAs.Staff : SignInAs.Person,
-        });
+        };
     }
 }
 

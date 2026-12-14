@@ -302,8 +302,9 @@ public sealed partial class IdentityHostTests
         var secondMember = (await SendAsync(api, "identity.whoami", new { }, second)).Body.GetProperty("subject").GetString()!;
         Assert.Equal(1, Outbox.Promotions[$"{shared}->{firstMember}"]);
         Assert.Single(racing, answer => answer == (HttpStatusCode.OK, "True"));
-        // The other's token waited as the first move did (kept for a try), or found the guest moved.
-        Assert.Single(racing, answer => answer is (HttpStatusCode.Conflict, "guest_gone" or "guest_unproved"));
+        // The other's token waited as the first move did (kept for a try), its move found the first under way (try again), or it
+        // found the guest moved.
+        Assert.Single(racing, answer => answer is (HttpStatusCode.Conflict, "guest_gone" or "guest_unproved") or (HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"));
         var winner = racing[0].Status == HttpStatusCode.OK ? firstMember : secondMember;
         var loser = winner == firstMember ? secondMember : firstMember;
         Assert.Equal(1, Outbox.Promotions[$"{contested}->{winner}"]);
