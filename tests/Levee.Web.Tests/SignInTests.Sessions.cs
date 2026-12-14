@@ -107,6 +107,9 @@ public sealed partial class SignInTests
             var ticket = Microsoft.AspNetCore.Authentication.TicketSerializer.Default.Deserialize(s.Ticket!)!;
             ticket.Properties.UpdateTokenValue("access_token", "published-access");
             ticket.Properties.UpdateTokenValue("expires_at", now.AddMinutes(15).ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            // Refreshed as of now, as a publication is: a request that reads it only after it landed has nothing to refresh.
+            ticket.Properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ticket.Properties.Items["levee.refreshed.exact"] = now.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             return s with { Ticket = Microsoft.AspNetCore.Authentication.TicketSerializer.Default.Serialize(ticket), Generation = s.Generation + 1, Refreshing = null };
         });
         using var answer = await WhileTimePassesAsync(waiting);

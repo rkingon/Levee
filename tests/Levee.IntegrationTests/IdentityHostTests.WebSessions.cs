@@ -68,7 +68,8 @@ public sealed partial class IdentityHostTests
         var key = Guid.CreateVersion7().ToString();
         async Task<HttpResponseMessage> StartAsync()
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key } } };
+            // As htmx, so a refusal's body names its code.
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key }, { "HX-Request", "true" } } };
             return await browser.SendAsync(request, Ct);
         }
         var started = await StartAsync();
