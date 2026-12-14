@@ -145,22 +145,41 @@ public sealed class HostTests
         enqueuing.Services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
         await using var enqueues = enqueuing.Build();
         var working = Builder(postgres, activate: false);
+        working.Services.AddSingleton<IJobPrincipals, RestoreMembers>();
         working.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(postgres.Jobs!), o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 2 };
             o.FetchPollInterval = TimeSpan.FromMilliseconds(100);
         }).AddLeveeJobs();
         await using var works = working.Build();
+        await using var jobs = NpgsqlDataSource.Create(postgres.Jobs!);
+        async Task<long> CountAsync(string where)
+        {
+            await using var count = jobs.CreateCommand($"select count(*) from public.oxbow_job where {where}");
+            return (long)(await count.ExecuteScalarAsync(Ct))!;
+        }
+        async Task<string> UntilAsync(string where, long expected)
+        {
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            while (await CountAsync(where) != expected && DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(100, Ct);
+            }
+            await using var rows = jobs.CreateCommand("select coalesce(string_agg(format('%s %s %s %s', id, kind, state, errors), E'\n'), '') from public.oxbow_job");
+            return (string)(await rows.ExecuteScalarAsync(Ct))!;
+        }
         await enqueues.StartAsync(Ct);
         var tenant = $"a-{Guid.NewGuid():N}";
         var dispatcher = enqueues.Services.GetRequiredService<Dispatcher>();
-        foreach (var body in new[] { "one", "two" })
-        {
-            Assert.True((await dispatcher.SendAsync(new NoteTally(Guid.CreateVersion7(), tenant, body), new Member("ada", tenant), Ct)).IsSuccess);
-        }
+        var ada = new Member($"ada@{tenant}", tenant);
+
+        Assert.True((await dispatcher.SendAsync(new NoteTally(Guid.CreateVersion7(), tenant, "one"), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new NoteTallyLater(Guid.CreateVersion7(), tenant, "two"), ada, Ct)).IsSuccess);
+        Assert.Equal(1L, await CountAsync("kind = 'levee_operation' and state = 'available'"));
 
         await works.StartAsync(Ct);
-        await using var jobs = NpgsqlDataSource.Create(postgres.Jobs!);
+        var noted = await UntilAsync("kind = 'levee_operation' and state = 'completed'", 1);
+        Assert.True(await CountAsync("kind = 'levee_operation' and state = 'completed'") == 1, noted);
         long queued;
         await using (var connection = await jobs.OpenConnectionAsync(Ct))
         await using (var transaction = await connection.BeginTransactionAsync(Ct))
@@ -170,28 +189,20 @@ public sealed class HostTests
                 new InsertOptions { Queue = "default" }, Ct)).Job.Id;
             await transaction.CommitAsync(Ct);
         }
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
-        (long Queued, long Periodic) completed = default;
-        while (completed != (1, 1) && DateTimeOffset.UtcNow < deadline)
-        {
-            await Task.Delay(100, Ct);
-            await using var count = jobs.CreateCommand(
-                "select count(*) filter (where id = $1), count(*) filter (where metadata ->> 'oxbow:periodic_job' = 'levee_tally_recount') "
-                + "from public.oxbow_job where kind = 'levee_tally_recount' and state = 'completed'");
-            count.Parameters.AddWithValue(queued);
-            await using var read = await count.ExecuteReaderAsync(Ct);
-            await read.ReadAsync(Ct);
-            completed = (read.GetInt64(0), read.GetInt64(1));
-        }
+        const string Recounted = "kind = 'levee_tally_recount' and state = 'completed'";
+        var recounted = await UntilAsync($"{Recounted} and (id = {queued} or metadata ->> 'oxbow:periodic_job' = 'levee_tally_recount')", 2);
         await works.StopAsync(Ct);
         await enqueues.StopAsync(Ct);
 
-        Assert.Equal((1L, 1L), completed);
-        Assert.Equal([new TallyRecounted(null, 0, "app"), new TallyRecounted(tenant, 2, "app")],
-            works.Services.GetRequiredService<TallyRecord>().Recounts.OrderBy(r => r.Partition, StringComparer.Ordinal));
-        Assert.Empty(enqueues.Services.GetRequiredService<TallyRecord>().Recounts);
-        await using var periodic = jobs.CreateCommand("select count(*) from public.oxbow_job where kind = 'levee_tally_recount' and metadata ? 'oxbow:periodic_job'");
-        Assert.Equal(1L, await periodic.ExecuteScalarAsync(Ct));
+        Assert.True(await CountAsync($"{Recounted} and id = {queued}") == 1, recounted);
+        Assert.True(await CountAsync($"{Recounted} and metadata ->> 'oxbow:periodic_job' = 'levee_tally_recount'") == 1, recounted);
+        Assert.Equal(1L, await CountAsync("kind = 'levee_tally_recount' and metadata ? 'oxbow:periodic_job'"));
+        var worker = works.Services.GetRequiredService<TallyRecord>();
+        Assert.Equal([new TallyRecounted(null, 0, "app"), new TallyRecounted(tenant, 2, "app")], worker.Recounts.OrderBy(r => r.Partition, StringComparer.Ordinal));
+        Assert.Equal(["tally.note"], worker.Outcomes);
+        var enqueuer = enqueues.Services.GetRequiredService<TallyRecord>();
+        Assert.Empty(enqueuer.Recounts);
+        Assert.Equal(["tally.note", "tally.note_later"], enqueuer.Outcomes);
     }
 
     [Fact]
