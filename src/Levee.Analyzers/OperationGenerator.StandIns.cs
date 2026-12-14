@@ -52,7 +52,8 @@ public sealed partial class OperationGenerator
                 .AppendLine($"            where TStandIn : class, {name} =>")
                 .AppendLine($"            global::Levee.Http.StandInRegistry.Add<{type}>(services, typeof(TStandIn), scenario, static (standIn, action, request) => action switch")
                 .AppendLine("            {");
-            foreach (var member in members)
+            // An action's name two methods share is refused (LEVEE023); an arm for each would leave the second unreachable, a second error.
+            foreach (var member in members.GroupBy(m => m.Action, StringComparer.Ordinal).Select(g => g.First()))
             {
                 source.AppendLine($"                {Literal(member.Action)} => (global::Levee.Http.StandInAnswer)(({name})standIn).{member.Member}(request),");
             }
