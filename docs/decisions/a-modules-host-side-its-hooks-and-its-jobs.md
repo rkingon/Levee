@@ -14,7 +14,8 @@ Built ([A module of Levee's own](../modules.md#a-module-of-levees-own)), on [a m
   whichever of that and the composition comes first: its workers, its queued jobs, and periodic ones it schedules only
   where the process works a queue.
 - **Its Host side** (endpoints, an authentication scheme, middleware, a store of its own) is a package of its own
-  (`[assembly: LeveeModuleHost("<module>")]`), referenced by a Host alone (LEVEE002), activated by its `Add…` and mapped by
+  (`[assembly: LeveeModuleHost("<module>")]`), referenced by a Host, or a Tool for the module's owner verbs, and nothing else
+  (LEVEE002), activated by its `Add…` and mapped by
   its `Map…` with the caller the Host makes every request's (LEVEE196), its module composed where the Host composes
   (LEVEE198). It is the second reference a module with a Host side takes: the 0.14 Host part's contract, under which each
   process decides what it serves.

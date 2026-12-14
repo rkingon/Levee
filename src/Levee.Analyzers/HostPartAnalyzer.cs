@@ -114,7 +114,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
             {
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostUnmapped, Location.None, c.Compilation.AssemblyName, host.Name, module, Fix(host)));
             }
-            var activations = Members(host).Where(Activation).Select(m => $"builder.Services.{m.Name}({Arguments(m)})").Distinct(StringComparer.Ordinal).ToList();
+            var activations = Members(host).Where(Activation).Select(m => $"builder.Services.{m.Name}{TypeArguments(m)}({Arguments(m)})").Distinct(StringComparer.Ordinal).ToList();
             if (activations.Count > 0 && !activated.ContainsKey(host))
             {
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostInactive, Location.None, c.Compilation.AssemblyName, host.Name, module,
@@ -129,12 +129,15 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
 
     /// <summary>A public <c>Add…</c> extension on the Host's services: how a module's Host side is activated.</summary>
     private static bool Activation(IMethodSymbol method) =>
-        method is { IsExtensionMethod: true, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public, ContainingType.DeclaredAccessibility: Accessibility.Public }
+        method is { IsExtensionMethod: true, DeclaredAccessibility: Accessibility.Public, ContainingType.DeclaredAccessibility: Accessibility.Public }
         && method.Name.StartsWith("Add", StringComparison.Ordinal) && method.Parameters[0].Type is INamedTypeSymbol first
         && first.ToDisplayString() == "Microsoft.Extensions.DependencyInjection.IServiceCollection";
 
     private static IEnumerable<IMethodSymbol> Members(IAssemblySymbol assembly) =>
         OperationGenerator.AllTypes(assembly.GlobalNamespace).SelectMany(t => t.GetMembers().OfType<IMethodSymbol>()).OrderBy(m => m.Name, StringComparer.Ordinal);
+
+    private static string TypeArguments(IMethodSymbol method) =>
+        method.IsGenericMethod ? $"<{string.Join(", ", method.TypeParameters.Select(t => $"<Your{t.Name.TrimStart('T')}>"))}>" : "";
 
     private static string Arguments(IMethodSymbol method) =>
         string.Join(", ", method.Parameters.Skip(1).Where(p => !p.IsOptional).Select(p => $"<Your{char.ToUpperInvariant(p.Name[0])}{p.Name.Substring(1)}>"));

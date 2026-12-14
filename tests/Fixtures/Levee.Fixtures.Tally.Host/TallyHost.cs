@@ -35,7 +35,9 @@ public static class TallyHostExtensions
         services.AddSingleton<TallyHostActivated>();
         services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TallySignIn>(Scheme, null);
         services.AddTransient<IStartupFilter, TallyHeader>();
-        services.AddLeveeSeparateContext<TallyStore>((sp, o) => o.UseNpgsql(store(sp)));
+        // One data source for the Host's life, disposed with it, however often the context's options are made.
+        services.AddKeyedSingleton(Scheme, (sp, _) => store(sp));
+        services.AddLeveeSeparateContext<TallyStore>((sp, o) => o.UseNpgsql(sp.GetRequiredKeyedService<NpgsqlDataSource>(Scheme)));
         return services;
     }
 

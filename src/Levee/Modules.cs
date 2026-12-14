@@ -68,8 +68,9 @@ public sealed class LeveeComposedModuleAttribute(string name, int schema) : Attr
 
 /// <summary>
 /// Declares the Host side of the Levee module named <paramref name="module"/>: what only a Host serves (its endpoints, its
-/// authentication, its middleware), referenced by the Host alone, which activates it with the package's <c>Add…</c> and maps it
-/// with its <c>Map…</c> (LEVEE196), its module composed (LEVEE198). Written by Levee's own packages.
+/// authentication, its middleware), referenced by a Host, which activates it with the package's <c>Add…</c> and maps it with its
+/// <c>Map…</c> (LEVEE196), its module composed (LEVEE198); a Tool may reference it too, for the module's owner verbs, and
+/// nothing else may (LEVEE002). Written by Levee's own packages.
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly)]
 [EditorBrowsable(EditorBrowsableState.Never)]

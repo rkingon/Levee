@@ -126,8 +126,8 @@ public sealed class HostTests
         }
         using var provider = services.BuildServiceProvider();
 
-        Assert.Contains(services, d => d.ServiceType == typeof(TallyRecountWorker) || d.ImplementationType == typeof(TallyRecountWorker));
-        Assert.Contains(provider.GetRequiredService<IOptions<OxbowOptions>>().Value.PeriodicJobs, j => j.Name == "levee_tally_recount");
+        Assert.Single(services, d => d.ServiceType == typeof(TallyRecountWorker) || d.ImplementationType == typeof(TallyRecountWorker));
+        Assert.Single(provider.GetRequiredService<IOptions<OxbowOptions>>().Value.PeriodicJobs, j => j.Name == "levee_tally_recount");
     }
 
     [Fact]
