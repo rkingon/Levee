@@ -149,6 +149,7 @@ public static partial class LeveeSignIn
         authentication.Services.TryAddSingleton<SessionRefreshes>();
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();
         authentication.Services.TryAddSingleton<WebSessions>();
+        authentication.Services.AddHostedService<PendingRevocations>();
         authentication.Services.Configure<AuthenticationOptions>(o =>
         {
             o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
