@@ -374,7 +374,7 @@ The inbound source … holds its connections open from …, whose table is isola
 ### Holder unbound
 
 ```text wrap
-The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>(...) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
+The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
 ```
 
 ### Kept unrooted
