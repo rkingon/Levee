@@ -639,8 +639,8 @@ internal sealed class ProviderGrants
         var verifier = Random();
         var id = Guid.CreateVersion7(_time.GetUtcNow());
         // Microseconds, as the store keeps it: the until the verifier is sealed under is the one read back.
-        var now = _time.GetUtcNow() + _options.AttemptLifetime;
-        var until = new DateTimeOffset(now.UtcTicks - now.UtcTicks % 10, TimeSpan.Zero);
+        var ends = _time.GetUtcNow() + _options.AttemptLifetime;
+        var until = new DateTimeOffset(ends.UtcTicks - ends.UtcTicks % 10, TimeSpan.Zero);
         var redirect = client.RedirectUri.OriginalString;
         ct.ThrowIfCancellationRequested();
         if (!await Grants.BeginAttemptAsync(key, id, OAuthGrants.StateDigest(state), client.ClientId, redirect, verifier, until, call, ct))
