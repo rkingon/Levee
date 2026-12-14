@@ -12,8 +12,6 @@
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- The generator itself, run over the scaffold new writes, so its published catalog is proved to be what its build serves. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-    <!-- dev ui's page in a real browser. -->
-    <PackageReference Include="Microsoft.Playwright" />
     <!-- The cases docs/aggregates.md tabulates, as the integration tests assert them, so the page is checked against the same data. -->
     <Compile Include="../Levee.IntegrationTests/AggregateCases.cs" Link="AggregateCases.cs" />
     <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" ReferenceOutputAssembly="false" />

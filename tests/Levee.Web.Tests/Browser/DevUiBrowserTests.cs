@@ -1,11 +1,14 @@
+extern alias cli;
+
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using cli::Levee.Cli;
 using Microsoft.Playwright;
 
-namespace Levee.Cli.Tests;
+namespace Levee.Web.Tests.Browser;
 
 /// <summary>
 /// dev ui in a real browser, opened through its launch URL on the collector's own origin: a delivery's HTML renders in its
@@ -50,10 +53,20 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         }
     }
 
+    private static JsonObject Send(string id, string? html, bool codeBearing = false, string text = "Hello.")
+    {
+        var send = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Dev", "send.v1.json")))!.AsObject();
+        send["id"] = id;
+        send["html"] = html;
+        send["text"] = text;
+        send["codeBearing"] = codeBearing;
+        return send;
+    }
+
     private async Task IngestAsync(params JsonObject[] sends)
     {
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = _collector.Url };
-        using var request = new HttpRequestMessage(HttpMethod.Post, DevShapes.SendsIngest.TrimStart('/'))
+        using var request = new HttpRequestMessage(HttpMethod.Post, cli::Levee.DevShapes.SendsIngest.TrimStart('/'))
         {
             Content = new StringContent(new JsonArray([.. sends]).ToJsonString(), Encoding.UTF8, "application/json"),
         };
@@ -96,7 +109,7 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
             <a id="away" href="http://example.com/" target="_top">away</a>
             <form action="http://example.com/" target="_top"><button id="post">post</button></form>
             """;
-        await IngestAsync(DevUiTests.Send("hostile", Hostile));
+        await IngestAsync(Send("hostile", Hostile));
         var (page, outside, _) = await OpenAsync();
 
         await page.GotoAsync($"{_collector.BrowserOrigin}/#/inbox/hostile");
@@ -121,8 +134,8 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
     [Fact]
     public async Task A_code_shows_only_when_asked_for_and_only_its_own()
     {
-        await IngestAsync(DevUiTests.Send("first", null, codeBearing: true, text: "Your code is 111111."),
-            DevUiTests.Send("second", null, codeBearing: true, text: "Your code is 222222."));
+        await IngestAsync(Send("first", null, codeBearing: true, text: "Your code is 111111."),
+            Send("second", null, codeBearing: true, text: "Your code is 222222."));
         var (page, _, _) = await OpenAsync();
 
         await page.GotoAsync($"{_collector.BrowserOrigin}/#/inbox/first");
