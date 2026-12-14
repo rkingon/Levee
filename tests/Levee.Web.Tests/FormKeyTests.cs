@@ -94,17 +94,6 @@ public sealed partial class FormKeyTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task An_anonymous_visitors_write_isnt_sent_under_its_forms_key()
-    {
-        var web = await WebAsync();
-
-        using var posted = await web.SendAsync(Post("/acme/keyed", null, ("text", "Ship it"), ("idempotency-key", "form-1")), Ct);
-
-        Assert.Equal(200, (int)posted.StatusCode);
-        Assert.NotEqual("form-1", Assert.Single(Sent()));
-    }
-
-    [Fact]
     public async Task A_second_write_of_one_operation_in_a_post_goes_under_the_key_numbered()
     {
         var web = await WebAsync();

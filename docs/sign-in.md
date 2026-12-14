@@ -158,8 +158,8 @@ each made as [the Tool, whole](postgres.md#the-tool-whole) shows, `LeveeIdentity
 <!-- snippet: tool-identity -->
 ```csharp
 // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-// the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
-// platform's back office, limited to the access words it's registered for (PlatformAccess).
+// the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for (its
+// funnel's /try starts a guest), and the platform's back office, limited to the access words it's registered for (PlatformAccess).
 await LeveeIdentitySetup.MigrateAsync(owner, ct);
 await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
 {
@@ -167,7 +167,7 @@ await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(id
 }
 if (web is not null)
 {
-    await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+    await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, ct);
 }
 if (platform is not null)
 {

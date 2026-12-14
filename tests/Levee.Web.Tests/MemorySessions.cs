@@ -9,6 +9,20 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     private readonly ConcurrentDictionary<string, WebSessionRecord> _records = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
+    /// <summary>
+    /// Whether a read or write asked under a token already canceled is refused, as a store over the network refuses it: a test
+    /// whose web's clock jumps ahead inside a provider's answer leaves it off, since its deadlines pass in no time.
+    /// </summary>
+    public bool ObservesCancellation { get; set; }
+
+    private void Observe(CancellationToken ct)
+    {
+        if (ObservesCancellation)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
     /// <summary>Run before each read: a test throws here, as a store that can't answer would.</summary>
     public Action? BeforeRead { get; set; }
 
@@ -22,6 +36,7 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
         {
             await reading(key);
         }
+        Observe(ct);
         return _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null;
     }
 
@@ -37,6 +52,8 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
         {
             await before();
         }
+        // A write asked under a token already canceled is never sent; one canceled after it's kept (AfterWrite) has landed.
+        Observe(ct);
         var kept = Write(key, expected, record);
         if (kept)
         {

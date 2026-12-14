@@ -135,8 +135,9 @@ internal static class FragmentEndpoints
             }
         }
         var key = await PostedKey.ReadAsync(http, type, route.ToDictionary(b => b.Name, b => values[b.Parameter.Name], StringComparer.OrdinalIgnoreCase));
-        // The platform refuses a key from no one, so a visitor who isn't signed in sends as before.
-        using (key is not null && http.User.SignedIn() ? FormKey.Use(key) : null)
+        // Whoever is signed in as each write is sent, a guest the component itself started included: the client asks then,
+        // and sends no key as no one, whom the platform refuses one.
+        using (key is not null ? FormKey.Use(key) : null)
         {
             await new RazorComponentResult(type, values) { PreventStreamingRendering = true }.ExecuteAsync(http);
         }

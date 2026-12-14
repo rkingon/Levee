@@ -2535,7 +2535,7 @@ there to write it with.
 - `Html { get; set; } -> Levee.Web.SseEvent`: The live page's event whose HTML it adds: `Html="@ReplyEvents.Written"`.
 - `HxFeed() -> void`
 
-**`Levee.Web.HxForm`**: A form that posts to a fragment and is answered in its own place: the answer replaces it (`outerHTML`), a refusal (422, the form again, each error by its field, `aria-invalid="true"`) as a success is, and focus goes to the first field the new form marks invalid. It carries an idempotency key, fresh as it's shown and kept across its refusal, which its post fragment's write is sent under for a signed-in visitor: sent again after its answer was lost, it gets the first.
+**`Levee.Web.HxForm`**: A form that posts to a fragment and is answered in its own place: the answer replaces it (`outerHTML`), a refusal (422, the form again, each error by its field, `aria-invalid="true"`) as a success is, and focus goes to the first field the new form marks invalid. It carries an idempotency key, fresh as it's shown and kept across its refusal, which its post fragment's write is sent under by whoever is signed in as it's sent: sent again after its answer was lost, it gets the first.
 
 - `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The form's other attributes (`class`, `id`); never htmx's, which are the form's.
 - `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`

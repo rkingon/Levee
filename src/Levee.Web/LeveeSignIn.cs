@@ -413,20 +413,117 @@ public static partial class LeveeSignIn
         {
             cleared = await sessions.EndAsync(http, WebSessions.SignedOut);
         }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        catch (Exception e)
         {
+            // Its end may have landed with the token to revoke before its answer was lost: read back, under a bound of its own.
+            await RevokeUnrevokedAsync(http, readBack: true);
+            if (e is OperationCanceledException && http.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
             return new UnavailableResult();
         }
         var ended = cleared is not null;
-        // The ticket the end cleared, not the one this request first read: a refresh may have rotated its token since.
-        if ((cleared ?? (guest ? held : null))?.Properties.GetTokenValue("refresh_token") is { } refresh)
+        // The ticket the end cleared, not the one this request first read: a refresh may have rotated its token since. Its
+        // token was kept with the end, so it's asked here however the request goes, and again as the browser comes back; so is
+        // one an end whose answer was lost kept, which this request reads as another's.
+        await RevokeUnrevokedAsync(http);
+        if (!ended && guest && held!.Properties.GetTokenValue("refresh_token") is { } refresh)
         {
-            await Provider(http).RevokeAsync(refresh, http.RequestAborted);
+            using var bounded = new CancellationTokenSource(RevokeFor);
+            await Provider(http).RevokeAsync(refresh, bounded.Token);
         }
         var local = held is not null ? !ended || GuestMerge.MadeByTheWeb(held.Properties) : !noOneAtProvider;
         return local
             ? Results.LocalRedirect(back)
             : Results.SignOut(new AuthenticationProperties { RedirectUri = back }, [OpenIdConnectDefaults.AuthenticationScheme]);
+    }
+
+    /// <summary>How long a revocation waits for the provider: its own, never the request's, which may stop as the session ends.</summary>
+    internal static readonly TimeSpan RevokeFor = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The refresh tokens a sign-out kept on the browser's credential, revoked each under a bound of its own, the latest first,
+    /// each the provider acknowledged no longer kept; one it didn't is kept, asked again as the browser comes back. With
+    /// <paramref name="readBack"/>, as the store holds them now rather than as the request read them.
+    /// </summary>
+    internal static async Task RevokeUnrevokedAsync(HttpContext http, bool readBack = false)
+    {
+        var sessions = WebSessions.Of(http);
+        if (await sessions.LoadAsync(http) is not { Selected: { } credential } session)
+        {
+            return;
+        }
+        var unrevoked = session.State?.Unrevoked;
+        if (readBack)
+        {
+            using var bounded = new CancellationTokenSource(RevokeFor);
+            try
+            {
+                unrevoked = (await sessions.StateAsync(credential, bounded.Token))?.Unrevoked;
+            }
+            catch (Exception e) when (e is not OperationCanceledException || bounded.IsCancellationRequested)
+            {
+                LogUnforgotten(Log(http), e);
+                return;
+            }
+        }
+        if (unrevoked is { Count: > 0 })
+        {
+            await RevokeAsync(sessions, Provider(http), credential, unrevoked, Log(http));
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="RevokeUnrevokedAsync"/>, for a request that isn't the sign-out: begun beside it, never waited on, one at a
+    /// time per credential in this process, so a provider slow to answer holds up no page.
+    /// </summary>
+    internal static async Task RevokeUnrevokedBesideAsync(HttpContext http)
+    {
+        var sessions = WebSessions.Of(http);
+        if (await sessions.LoadAsync(http) is { Selected: { } credential, State.Unrevoked: { Count: > 0 } unrevoked } && sessions.Revoking.TryAdd(credential.Key, 0))
+        {
+            var (provider, log) = (Provider(http), Log(http));
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await RevokeAsync(sessions, provider, credential, unrevoked, log);
+                }
+                finally
+                {
+                    sessions.Revoking.TryRemove(credential.Key, out _);
+                }
+            });
+        }
+    }
+
+    private static async Task RevokeAsync(WebSessions sessions, Provider provider, Credential credential, IReadOnlyList<string> unrevoked, ILogger log)
+    {
+        List<string> acknowledged = [];
+        // The latest first, each bounded alone: one the provider is slow to answer never starves another.
+        foreach (var refresh in unrevoked.Reverse())
+        {
+            using var bounded = new CancellationTokenSource(RevokeFor);
+            if (await provider.RevokeAsync(refresh, bounded.Token))
+            {
+                acknowledged.Add(refresh);
+            }
+        }
+        if (acknowledged.Count == 0)
+        {
+            return;
+        }
+        using var forgetting = new CancellationTokenSource(RevokeFor);
+        try
+        {
+            await sessions.RevokedAsync(credential, acknowledged, forgetting.Token);
+        }
+        // Kept, then: revoked again as the browser comes back, which a provider answers alike.
+        catch (Exception e) when (e is not OperationCanceledException || forgetting.IsCancellationRequested)
+        {
+            LogUnforgotten(log, e);
+        }
     }
 
     /// <summary>A request whose session can't be ended or refreshed just now: 503, htmx the problem, a page the web's own page.</summary>
@@ -986,6 +1083,9 @@ public static partial class LeveeSignIn
     private static bool Refused(Exception? failure) =>
         failure is AuthenticationFailureException || failure?.Data["error"] is string error && error is not ("server_error" or "temporarily_unavailable");
 
+    [LoggerMessage(LogLevel.Warning, "The web's session store couldn't be asked to forget a sign-out's refresh token the provider revoked: it's revoked again as the browser comes back.")]
+    private static partial void LogUnforgotten(ILogger logger, Exception exception);
+
     [LoggerMessage(LogLevel.Warning, "The web's session store couldn't be asked as a session was refreshed: the request is refused, its session kept.")]
     private static partial void LogStoreUnavailable(ILogger logger, Exception exception);
 
@@ -1095,6 +1195,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         {
             return false;
         }
+        await LeveeSignIn.RevokeUnrevokedBesideAsync(_http);
         var session = await _http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
@@ -1316,24 +1417,32 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
         }
     }
 
-    /// <summary>Revokes the session's refresh token; a provider that can't be asked leaves it to expire.</summary>
-    public async Task RevokeAsync(string refresh, CancellationToken ct)
+    /// <summary>
+    /// Revokes the session's refresh token: whether it's done, the provider acknowledging it (RFC 7009's 200, a token it no
+    /// longer holds too) or naming no revocation endpoint at all. One it names that the web's credentials may not go to, or a
+    /// provider that couldn't be asked, isn't.
+    /// </summary>
+    public async Task<bool> RevokeAsync(string refresh, CancellationToken ct)
     {
         try
         {
-            if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), c => c.RevocationEndpoint) is not { } endpoint)
+            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+            if (Endpoint(configuration, c => c.RevocationEndpoint) is not { } endpoint)
             {
-                return;
+                return string.IsNullOrEmpty(configuration.RevocationEndpoint);
             }
             using var response = await options.Backchannel.PostAsync(endpoint, Form(("token", refresh), ("token_type_hint", "refresh_token")), ct);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 LogUnrevoked(log, (int)response.StatusCode);
+                return false;
             }
+            return true;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             LogUnreachable(log, e);
+            return false;
         }
     }
 

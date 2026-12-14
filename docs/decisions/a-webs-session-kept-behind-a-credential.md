@@ -27,7 +27,8 @@ makes for a browser that holds a session that isn't live goes into a credential 
 the browser held before it, and no answer lost or late on the way takes it or signs it back in after a sign-out. A
 visitor with no credential at all starts its guest in one request, under its form's key (`<GuestKey />`, an `HxForm`'s):
 the form sent again from the same browser (the key is tied to its antiforgery cookie) after its answer was lost is that
-guest again, never a second, and its first write, sent under the same key, is made once.
+guest again, never a second, and its first write, sent under the same key, is made once: an `HxForm`'s post fragment
+that starts the guest itself sends it under the form's key with no code of its own, a send as no one before it taking none.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call:
@@ -38,13 +39,16 @@ redemption and its answer committed together in the session's turn, and a refres
 `levee_session_moved`, before it's read, so a delayed or retried request ends nothing. The turn holds a connection while
 the refresh's checks take another, so it's admitted before it takes the first, with the rest of sign-in's work that holds
 one (the sweep, a consent's turn, a way in removed under its lock), one fewer at once than the identity login's pool: at
-a ceiling's least, refreshes at once take turns rather than all waiting on the pool. A web over another provider
+a ceiling's least, refreshes at once take turns rather than all waiting on the pool, and a Host whose identity pool holds
+one connection, however its size was set, is refused at start, since no refresh could finish. A web over another provider
 registers its own store (`IWebSessionStore`: read, and write over the version read, atomically), and there a refresh
 token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been lost is
 never sent again: the session holds while its access token does, then ends. A refresh is claimed, asked and published by
 the refresh its requests share, within its claim, so a request that stops waiting loses nothing the provider answered. A
-sign-out revokes the refresh token of the ticket it cleared, and a refresh answered after the browser signed out of its
-generation revokes the token it was answered. A session an earlier release kept whole in its cookie moves into the store
+sign-out revokes the refresh token of the ticket it cleared, kept with the end that cleared it until the provider
+acknowledges it: asked under a bound of its own, never the request's, so a browser that disconnects as its sign-out lands
+loses nothing, and asked again as the browser comes back, from whichever credential it goes on with. A refresh answered
+after the browser signed out of its generation revokes the token it was answered. A session an earlier release kept whole in its cookie moves into the store
 at its first request, once, under an id its own sign-in fixed (its key in the app's ticket store, else its identity
 token's `jti`, else its claims, whose cookie then reads as the import only with the token it was imported with), and that
 cookie reads as the session only until it begins, ends or moves anew.
