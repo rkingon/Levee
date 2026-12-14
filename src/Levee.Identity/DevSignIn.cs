@@ -844,7 +844,7 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
             }
             else
             {
-                problems.Add(CantStandIn.Format(scheme.Name, scheme.HandlerType?.Name ?? "none"));
+                problems.Add(DevSignInAtStart.CantStandIn.Format(scheme.Name, scheme.HandlerType?.Name ?? "none"));
             }
         }
         if (problems.Count == 0)

@@ -84,11 +84,11 @@ internal static class DevSinks
             var name = environment(services);
             if (!string.Equals(name, "Development", StringComparison.OrdinalIgnoreCase))
             {
-                return OutsideDevelopment.Format(shown, name ?? "a process with no host environment");
+                return DevSinks.OutsideDevelopment.Format(shown, name ?? "a process with no host environment");
             }
-            return string.IsNullOrEmpty(collector) ? Unusable.Format(shown, $"without {DevShapes.CollectorVariable}")
-                : string.IsNullOrEmpty(token) ? Unusable.Format(shown, $"without {DevShapes.TokenVariable}")
-                : !DevShapes.Loopback(collector) ? Unusable.Format(shown, "which isn't http on a loopback address, with nothing past its port")
+            return string.IsNullOrEmpty(collector) ? DevSinks.Unusable.Format(shown, $"without {DevShapes.CollectorVariable}")
+                : string.IsNullOrEmpty(token) ? DevSinks.Unusable.Format(shown, $"without {DevShapes.TokenVariable}")
+                : !DevShapes.Loopback(collector) ? DevSinks.Unusable.Format(shown, "which isn't http on a loopback address, with nothing past its port")
                 : null;
         }
 

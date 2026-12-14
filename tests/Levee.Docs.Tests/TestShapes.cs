@@ -21,6 +21,8 @@ internal static class TestShapes
     {
         [(Overheard, "tests/Levee.IntegrationTests/Traced.cs")] =
             "It keeps every span, and is read back only by trace (InTrace, LinkedTo).",
+        [(WallClock, "tests/Levee.Tests/LoadMeasureTests.cs")] =
+            "Its samples' times are Stopwatch ticks it writes itself, at Stopwatch.Frequency: nothing is timed.",
     };
 
     public sealed record Finding(string Shape, string Path, int Line, string Message)

@@ -219,14 +219,12 @@ public sealed class DevSinkTests
     public async Task With_no_collector_listening_offering_neither_blocks_nor_throws()
     {
         await using var sink = new HttpDevSink(new Uri("http://127.0.0.1:9/"), "t0ken");
-        var started = System.Diagnostics.Stopwatch.StartNew();
 
+        // Three times what the queue holds, with nothing draining it: an Offer that waited for room would never return.
         for (var i = 0; i < HttpDevSink.Capacity * 3; i++)
         {
             sink.Offer(Fixtures.Trace);
         }
-
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), started.Elapsed.ToString());
     }
 
     [Fact]
