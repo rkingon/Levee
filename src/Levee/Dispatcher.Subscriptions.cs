@@ -59,6 +59,9 @@ public sealed partial class Dispatcher
         var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct);
         return opened.IsSuccess
             ? new OpenedSubscription(Json(Marked(opened.Value), descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
+            {
+                Held = HeldPlace(principal),
+            }
             : opened.Error;
     }
 
@@ -93,6 +96,12 @@ public sealed partial class Dispatcher
         {
             return Error.Unauthenticated("The stream's caller changed: open it again.");
         }
+        // The stream's handler sends as its opener, whatever scope the stream itself is in: a held caller's holder, and the
+        // scope it holds it in, are what it opened as.
+        if (HeldPlace(now) != opened.Held)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, "The stream's caller now holds another holder, or holds it elsewhere: open it again.");
+        }
         var scope = ScopeOf(opened.Descriptor, opened.Subscription, now, opened.Scope.Key);
         if (!scope.IsSuccess)
         {
@@ -114,6 +123,10 @@ public sealed partial class Dispatcher
             return Unexpected(e, opened.Descriptor);
         }
     }
+
+    /// <summary>Where a held caller holds its holder, its scope's key and the holder; null for a caller holding none.</summary>
+    private static (string? Scope, string Holder)? HeldPlace(Principal principal) =>
+        HeldBy(principal) is { } holder ? ((principal as IScopedPrincipal)?.ScopeKey, holder) : null;
 
     private async Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input,
         Principal principal, CancellationToken ct)

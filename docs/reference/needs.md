@@ -97,6 +97,7 @@ what's still missing as Levee's gap.
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
 - [Plans a tenant is on (free, pro) and what each allows](#plans-a-tenant-is-on-free-pro-and-what-each-allows) → a `[Plan(name)]` record, set by `IPlans.SetPlanAsync`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`
+- [Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings](#rows-and-credentials-of-one-agent-a-source-a-connection-inside-a-project-kept-from-its-siblings) → an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`
 - [Rows belonging above the tenant (an organization's members, read by each of its projects)](#rows-belonging-above-the-tenant-an-organizations-members-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
@@ -451,6 +452,10 @@ what's still missing as Levee's gap.
 ### Product analytics: what every caller did, without instrumenting each screen
 
 - `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events: Product analytics](../events.md#product-analytics))
+
+### Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings
+
+- `IHeldPrincipal`: The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, "&lt;YourHolderColumn>") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication ("agent:&lt;id>"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]. Never a holder filter in a handler, nor the holder in the scope key. ([Postgres & RLS: A holder inside a scope](../postgres.md#a-holder-inside-a-scope))
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 

@@ -46,6 +46,34 @@ public interface IParentScopedOperation
 }
 
 /// <summary>
+/// The platform's own operation acting for one holder inside its partition's scope (<see cref="WorkScope.Holder"/>), which its
+/// input names: sent by the platform alone (a <see cref="SystemPrincipal"/>, or a job it enqueued), any other caller refused
+/// <see cref="LeveeErrors.HolderElsewhere"/>, so it's declared <c>Internal = true</c> (LEVEE215). A client's call takes its
+/// holder from its caller (<see cref="IHeldPrincipal"/>), never its input.
+/// </summary>
+public interface IHeldOperation
+{
+    /// <summary>The holder, compared exactly as the database's holder column reads as text; null or empty for none.</summary>
+    string? HolderKey { get; }
+}
+
+/// <summary>
+/// Whose held rows an operation reaches (<see cref="OperationAttribute.Holders"/>): its own holder's, or every holder's in its
+/// scope. Shown in the catalog, and a change to it is breaking.
+/// </summary>
+public enum Holders
+{
+    /// <summary>Its holder's own rows and every unheld one; with no holder, the unheld ones alone.</summary>
+    Own,
+
+    /// <summary>
+    /// Every holder's rows in its scope: what manages each holder's rows (an admin listing or rotating each agent's connections),
+    /// sent by a caller that holds none.
+    /// </summary>
+    Any,
+}
+
+/// <summary>
 /// An edit made against the version of an aggregate its caller saw, its precondition: the root it names
 /// (<see cref="IVersionedOperation{TId}.RootId"/>) loaded at any other version refuses the edit as
 /// <see cref="LeveeErrors.Stale"/> before its handler acts on it, and is written only if it's still at that version.
@@ -202,6 +230,13 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     /// its scope's one declaration, in place of the four above (LEVEE106).
     /// </summary>
     public ScopeLevel Level { get; set; }
+
+    /// <summary>
+    /// <see cref="Holders.Any"/>: its unit of work reaches every holder's rows in its scope (<c>EnableScopeHolderIsolation</c>),
+    /// declared, never the default, and refused to a caller that holds one. <see cref="Holders.Own"/>: its holder's and the
+    /// unheld rows alone.
+    /// </summary>
+    public Holders Holders { get; set; }
 
     /// <summary>
     /// A person (<see cref="IMemberPrincipal"/>) who isn't yet a member of its partition joins it as its unit of work opens,

@@ -196,7 +196,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         var generatedRegistration = (method.ContainingType.Name.StartsWith("LeveeRegistration_", StringComparison.Ordinal)
                 || method.ContainingType.Name.StartsWith("LeveeModule_", StringComparison.Ordinal))
             && method.ContainingType.ContainingNamespace?.ToDisplayString() == "Levee.Generated";
-        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription" or "HoldingResult")
+        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription" or "HoldingResult" or "ReachingEveryHolder")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name is "AddLeveePart" or "AddLeveeComposition")
             || generatedRegistration
             || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Offers" or "Offer" or "Bind"))

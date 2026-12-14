@@ -210,6 +210,9 @@ protected override void Up(MigrationBuilder migrationBuilder)
   `EnableScopePartitionIsolation`. A partition under a parent (a project under its organization) reads that parent's rows
   through `EnableScopeParentIsolation`, the parents named by `EnableScopeParents` in the app's own table, never in the key
   ([Postgres](postgres.md#setup-as-the-owner)).
+- Inside a scope, a holder (an app's agent, a source) holds rows its siblings never reach: its caller's
+  (`IHeldPrincipal`), never part of the key, read as `context.Scope.Holder`. An operation reaching every holder's rows
+  declares `Holders = Holders.Any`, shown in the catalog ([a holder inside a scope](postgres.md#a-holder-inside-a-scope)).
 
 **Held:** exactly one scope per operation ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the
 dispatcher refuses a blank key, the Host doesn't start while a table the context maps has no policy, and Postgres's

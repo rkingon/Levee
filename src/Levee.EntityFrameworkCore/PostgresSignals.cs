@@ -49,6 +49,12 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
         {
             throw new InvalidOperationException(SignalChecks.PlatformWithoutScope.Format(context.Descriptor.Name, kind));
         }
+        // Every watcher in the scope hears it, a sibling holder's too: a held call's key could name a row only its holder sees,
+        // so it says only that something of the kind changed.
+        if (context.Scope.Holder is not null || context.Scope.EveryHolder)
+        {
+            key = null;
+        }
         // The scope is the transaction's own setting, so a signal can't claim a scope its operation wasn't authorized in.
         // Typed: a null key or scope is a parameter Postgres can't infer a type for inside json_build_object's variadic any.
         await db.Database.ExecuteSqlAsync(

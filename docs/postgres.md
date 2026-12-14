@@ -370,6 +370,71 @@ partitions' reads and the platform's writes, and the runtime role learns no pare
 ([the runtime role](#the-runtime-role)). **You decide:** what a parent is, the table naming each partition's and its
 columns, which tables are a parent's, and the platform operation that moves a partition.
 
+### A holder inside a scope
+
+Inside a project, its agents (a source, a destination, a connection) each hold rows and credentials of their own, which
+the project's other agents never reach. Each is a holder: an opaque key inside the scope (`agent:{id}`), never part of
+the scope's key, so the project's quotas, kept reads and partition rows stay the project's. The holder's table takes its
+scope's isolation first, then the holder's on the column naming each row's holder; a row with none is the project's,
+seen by every operation in it.
+
+<!-- snippet: holder-migration -->
+```csharp
+// Each agent's connections in its project: the project's scope first, then the holder inside it. A row with no holder is the project's.
+migrationBuilder.EnableScopeIsolation("agent_connections", "Project");
+migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
+```
+<!-- end-snippet -->
+
+The holder comes from the caller, as its scope can: an `IHeldPrincipal`, an `IScopedPrincipal` too, made where the app
+authenticates the agent's credential. It runs only in its own scope's key, or in no one's.
+
+<!-- snippet: held-principal -->
+```csharp
+// An app's agent, as the Host authenticates its credential: its project is its scope and the agent its holder there, so every
+// table held by holder shows it its own rows and the project's unheld ones, never a sibling agent's.
+internal sealed record AgentCaller(string Project, Guid Agent) : Principal($"agent/{Agent}"), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Project;
+
+    string IHeldPrincipal.Holder => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+The unit of work sets the holder beside the scope as its transaction opens, and the holder's policy reads it:
+
+- **A held row** is read and written only by an operation holding the same holder, compared exactly as every key is, or
+  by one reaching every holder.
+- **An operation with no holder** (a member's, the platform's) sees no held row: closed by default.
+- **Every holder's rows**, what an admin listing or rotating each agent's connections reads, is declared on the operation,
+  `[Operation(..., Holders = Holders.Any)]`; the catalog shows it, `dotnet levee diff` reports a change to it as
+  breaking, and a caller holding a holder is refused it, `scope.holder`.
+- **The platform's own work for one holder** names it in its input (`IHeldOperation.HolderKey`), sent by a
+  `SystemPrincipal` or a job it enqueued alone: any other caller is refused `scope.holder`, and the operation is internal
+  ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)).
+
+The policy is restrictive: it narrows what the scope's isolation admits and never widens it. A holder may write its own
+rows and the project's unheld ones, so it may also clear its own row's holder or take an unheld row as its own: neither
+reaches anything it couldn't read or change already. A module's table declares it on its mapping,
+`e.HasScopeHolderIsolation(c => c.Holder)` (a string or a Guid, nullable), installed by `EnableDeclaredIsolation`. The
+owner's work across scopes (`LeveeOwner.AcrossScopesAsync`) reaches every holder's rows. An aggregate whose root is held
+keeps its holder not null, its parts' key to it covering the holder. Until a kept read's key, an idempotency key, the
+audit and a job carry the holder, a held call's read isn't kept, its signals carry no key, and a job it enqueues runs
+holding none ([the decision](decisions/a-holder-below-the-scope.md)).
+
+**Held:** Postgres's restrictive policy, whatever code reads or writes; the dispatcher refuses a held caller outside its
+own scope's key, at a parent's level, across every scope or reaching every holder, and an input's holder from anyone but
+the platform, `scope.holder`, before anything opens; a held table whose holder policy isn't Levee's, or that isn't over
+exactly one scope's or partition's isolation, or that its mapping declares held without the policy, stops the Host
+([Holder unheld](reference/startup-checks.md#holder-unheld)); sharing a held table fails its migration; setting the
+holder by hand fails the build ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)), and so does an
+input's holder on an operation a client can call
+([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)). A policy installed by hand
+and later dropped is noticed only where the mapping declares it. **You decide:** what a holder is and its key's
+spelling, which tables are held and the column naming each row's, which operations reach every holder, and who may
+call them.
+
 ### The Tool, whole
 
 The docs' Tool is every step above, in its order, compiled with the rest; on Levee.Identity it opens

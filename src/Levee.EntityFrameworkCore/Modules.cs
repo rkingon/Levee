@@ -55,23 +55,57 @@ public static class LeveeIsolationExtensions
         entity.Metadata.SetAnnotation(DeclaredIsolation.Annotation, property.Name);
         return entity;
     }
+
+    /// <summary>
+    /// Declares the entity's table held by holder inside its scope, by <paramref name="column"/> (a string or a Guid, null for a row
+    /// no holder holds): what <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredIsolation"/> installs after the table's
+    /// scope (<see cref="LeveeMigrationBuilderExtensions.EnableScopeHolderIsolation"/>), and what the Host's start holds it to.
+    /// </summary>
+    public static EntityTypeBuilder<T> HasScopeHolderIsolation<T>(this EntityTypeBuilder<T> entity, Expression<Func<T, object?>> column)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(column);
+        var body = column.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : column.Body;
+        if (body is not MemberExpression { Member: { } member, Expression: ParameterExpression } || member.DeclaringType?.IsAssignableFrom(typeof(T)) != true)
+        {
+            throw new ArgumentException($"HasScopeHolderIsolation takes the property its table's holder is in, as e => e.Holder; {column} isn't one.", nameof(column));
+        }
+        var property = entity.Property(member.Name).Metadata;
+        DeclaredIsolation.ColumnType(property, typeof(T).Name, nullable: true);
+        entity.Metadata.SetAnnotation(DeclaredHolders.Annotation, property.Name);
+        return entity;
+    }
 }
+
+/// <summary>Each table a model declares held by holder (<see cref="LeveeIsolationExtensions.HasScopeHolderIsolation"/>), as its columns map.</summary>
+internal static class DeclaredHolders
+{
+    public const string Annotation = "Levee:HolderIsolation";
+
+    public static IEnumerable<(IReadOnlyEntityType Type, string Table, string Column, string ColumnType)> Of(IReadOnlyModel model) =>
+        DeclaredIsolation.Of(model, Annotation);
+}
+
 
 /// <summary>Each table a model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>), as its columns map.</summary>
 internal static class DeclaredIsolation
 {
     public const string Annotation = "Levee:ScopeIsolation";
 
-    public static IEnumerable<(IReadOnlyEntityType Type, string Table, string Column, string ColumnType)> Of(IReadOnlyModel model) =>
+    public static IEnumerable<(IReadOnlyEntityType Type, string Table, string Column, string ColumnType)> Of(IReadOnlyModel model) => Of(model, Annotation);
+
+    /// <summary>Each table whose entity carries <paramref name="annotation"/>, naming the property its key is in.</summary>
+    internal static IEnumerable<(IReadOnlyEntityType Type, string Table, string Column, string ColumnType)> Of(IReadOnlyModel model, string annotation) =>
         model.GetEntityTypes()
-            .Where(e => e.FindAnnotation(Annotation)?.Value is string && e.GetTableName() is not null)
+            .Where(e => e.FindAnnotation(annotation)?.Value is string && e.GetTableName() is not null)
             .Select(e =>
             {
-                var property = e.FindProperty((string)e.FindAnnotation(Annotation)!.Value!)
-                    ?? throw new InvalidOperationException($"{e.DisplayName()} declares its scope in {e.FindAnnotation(Annotation)!.Value}, which it doesn't map.");
+                var property = e.FindProperty((string)e.FindAnnotation(annotation)!.Value!)
+                    ?? throw new InvalidOperationException($"{e.DisplayName()} declares its {(annotation == Annotation ? "scope" : "holder")} in {e.FindAnnotation(annotation)!.Value}, which it doesn't map.");
                 var table = StoreObjectIdentifier.Table(e.GetTableName()!, e.GetSchema());
                 var relation = e.GetSchema() is { } schema ? $"{schema}.{table.Name}" : table.Name;
-                return (e, relation, property.GetColumnName(table)!, ColumnType(property, e.DisplayName()));
+                return (e, relation, property.GetColumnName(table)!, ColumnType(property, e.DisplayName(), nullable: annotation != Annotation));
             })
             .OrderBy(t => t.Item2, StringComparer.Ordinal);
 
@@ -79,10 +113,12 @@ internal static class DeclaredIsolation
     /// The type the scope is compared as: a string as text, never cast to a bounded varchar, which would truncate the scope and
     /// admit another tenant's; a Guid as uuid; nothing else holds a scope.
     /// </summary>
-    public static string ColumnType(IReadOnlyProperty property, string owner)
+    /// <param name="nullable">A holder's column, whose null is a row no holder holds; a scope's holds every row to one.</param>
+    public static string ColumnType(IReadOnlyProperty property, string owner, bool nullable = false)
     {
         // HasConversion<T>() names the provider's type alone, its converter found only once the store's mapping is.
         var stored = property.GetValueConverter()?.ProviderClrType ?? property.GetProviderClrType() ?? property.ClrType;
+        stored = nullable ? Nullable.GetUnderlyingType(stored) ?? stored : stored;
         return stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
             : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
     }

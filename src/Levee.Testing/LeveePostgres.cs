@@ -241,7 +241,8 @@ public sealed class LeveePostgres : IAsyncDisposable
         // made in the read itself may come after its rows.
         await using (var scoped = new Npgsql.NpgsqlCommand("""
             select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.membered', '', true),
-              set_config('levee.member', '', true), set_config('levee.parent', '', true)
+              set_config('levee.member', '', true), set_config('levee.parent', '', true), set_config('levee.holder', '', true),
+              set_config('levee.holders', '', true)
             """, connection, tx))
         {
             scoped.Parameters.Add(new() { Value = scope });

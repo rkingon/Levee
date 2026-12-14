@@ -164,7 +164,7 @@ public sealed partial class Dispatcher
         private static WorkScope ListingScope(Principal principal)
         {
             var none = new WorkScope(null, ReadOnly: true) { Unscoped = true };
-            var own = principal is IScopedPrincipal { ScopeKey: { } key } && !string.IsNullOrWhiteSpace(key) ? new WorkScope(key, ReadOnly: true)
+            var own = principal is IScopedPrincipal { ScopeKey: { } key } && !string.IsNullOrWhiteSpace(key) ? new WorkScope(key, ReadOnly: true) { Holder = HeldBy(principal) }
                 : principal is IParentScopedPrincipal { ParentKey: { } parent } && !string.IsNullOrWhiteSpace(parent) ? new WorkScope(null, ReadOnly: true) { Parent = parent }
                 : none;
             return CallerRefused("A listing", principal, own) is null ? own : none;

@@ -47,6 +47,7 @@ jobs and `LeveeClient` try it again.
 | `quota.exceeded` | Unavailable | 429 | yes | The operation's `QuotaAttribute` is spent this window: try again after `RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
 | `scope.guest` | Forbidden | 403 | no | An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants. |
+| `scope.holder` | Forbidden | 403 | no | A holder where none may be: a caller held to one (`IHeldPrincipal`) outside its own scope's key or reaching every holder (`Any`), an input naming one (`IHeldOperation`) sent by anyone but the platform, or named outside a partition; or a stream's caller now holding another. Nothing was read. |
 | `scope.last_owner` | Conflict | 409 | no | It would leave no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, revoking them included, or a lesser role granted where no one holds it yet. Nothing was written. |
 | `scope.member` | Forbidden | 403 | no | An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |

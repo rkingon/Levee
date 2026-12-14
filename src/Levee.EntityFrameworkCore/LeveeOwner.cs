@@ -18,7 +18,7 @@ public static class LeveeOwner
     internal static bool IsActive => Depth.Value is { Value: > 0 };
 
     /// <summary>
-    /// Holds <paramref name="transaction"/>, the owner's own, across every scope until it ends, as a platform operation's is.
+    /// Holds <paramref name="transaction"/>, the owner's own, across every scope and every holder's rows until it ends.
     /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
     /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
     /// </summary>
@@ -46,7 +46,7 @@ public static class LeveeOwner
         // decided, and a member of the owner's role may hold it without its rights (granted with neither inherit nor set).
         // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
         platform.CommandText = $"""
-            select set_config('levee.platform', 'on', true), current_user::text
+            select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true), current_user::text
             from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
             where n.nspname = '{schema}' and c.relname = 'levee_audit' and c.relowner = (select oid from pg_catalog.pg_roles where rolname = current_user)
             """;

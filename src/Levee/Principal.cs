@@ -143,6 +143,22 @@ public interface IScopedPrincipal
 }
 
 /// <summary>
+/// A principal that is one holder inside its scope (an app's agent, a source), by its credentials: an
+/// <see cref="IScopedPrincipal"/> too, it runs only in its own scope's key, or in no one's, and there the database shows it its
+/// own held rows and every unheld one, never a sibling holder's (<see cref="WorkScope.Holder"/>). Never across every scope,
+/// at a parent's level, or in an operation reaching every holder (<see cref="Holders.Any"/>), whatever the policy grants.
+/// </summary>
+[Brief("Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings",
+    Shape = "The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, \"<YourHolderColumn>\") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication (\"agent:<id>\"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]. Never a holder filter in a handler, nor the holder in the scope key.",
+    Index = "an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`",
+    Doc = "docs/postgres.md#A holder inside a scope")]
+public interface IHeldPrincipal
+{
+    /// <summary>The holder, opaque to Levee (<c>agent:42</c>), compared exactly with the holder column's text; blank holds none.</summary>
+    string Holder { get; }
+}
+
+/// <summary>
 /// A principal held to a parent by its credentials (a webhook authenticated for an organization's vendor connection): it
 /// may run an operation in a partition under that parent, which the database holds as the unit of work opens, refusing
 /// any other partition with <see cref="LeveeErrors.ParentElsewhere"/> before anything is read; and a read at the parent's

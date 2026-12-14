@@ -14,6 +14,15 @@ public sealed record Key(string Subject, string Tenant) : Principal(Subject), IS
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
+/// <summary>An app's agent inside a tenant: its credentials carry the scope and its holder there.</summary>
+public sealed record Agent(string Subject, string Tenant, string Holder) : Principal(Subject), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Tenant;
+}
+
+/// <summary>A holder whose credentials carry no scope it's inside.</summary>
+public sealed record Unbound(string Subject, string Holder) : Principal(Subject), IHeldPrincipal;
+
 /// <summary>A caller whose own scope can change while a call of theirs runs, granted wherever it is.</summary>
 public sealed record Moving(string Subject) : Principal(Subject), IScopedPrincipal
 {
@@ -33,7 +42,7 @@ internal sealed class TestAccess : IAccessPolicy
         Member m when request.Scope.Key is { } key && key != m.Tenant => Error.Forbidden("access.tenant", "Not your tenant."),
         Member => null,
         Key k when request.Scope.Key == k.Tenant => null,
-        Moving => null,
+        Moving or Agent or Unbound => null,
         _ => Error.Forbidden("access.unknown", "Who?"),
     });
 }

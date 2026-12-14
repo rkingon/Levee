@@ -4266,6 +4266,48 @@ with no tables may be referenced from the root alone.
 <PackageReference Include="Levee.<YourModule>" />
 ```
 
+## LEVEE215: A holder named by the input is the platform's own operation's
+
+A holder (an app's agent, a source, a connection inside a project) holds rows its siblings never reach, and a client's
+holder is who its credentials say it is: its caller, an `IHeldPrincipal`. An input that names a holder
+(`IHeldOperation`) names whatever its sender writes, so Levee refuses it to every caller but the platform's own work (a
+`SystemPrincipal`, or a job it enqueued), `scope.holder`. An operation a client can call with such an input is refused on
+every call, and written to work it would let one agent name another. So an input that names its holder is the platform's
+own operation's, `Internal = true`; a client's operation takes its holder from its caller.
+
+Wrong: the agent names itself.
+
+<!-- snippet: levee215-wrong -->
+```csharp
+// The agent says which agent it is: any agent's client could name a sibling's, so Levee refuses every client's call.
+[Operation("agents.connections", "agent", Summary = "The agent's connections.")]
+public sealed record AgentConnections(string Project, Guid Agent) : IOperation<IReadOnlyList<string>>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+
+    string? IHeldOperation.HolderKey => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+Right: the agent is its caller, and the operation doesn't name it.
+
+<!-- snippet: held-principal -->
+```csharp
+// An app's agent, as the Host authenticates its credential: its project is its scope and the agent its holder there, so every
+// table held by holder shows it its own rows and the project's unheld ones, never a sibling agent's.
+internal sealed record AgentCaller(string Project, Guid Agent) : Principal($"agent/{Agent}"), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Project;
+
+    string IHeldPrincipal.Holder => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+What manages every holder's rows (an admin listing or rotating each agent's connections) declares it,
+`[Operation(..., Holders = Holders.Any)]`, and is refused to a caller holding one
+([a holder inside a scope](postgres.md#a-holder-inside-a-scope)).
 ## LEVEE235: An invitation's acceptance is composed with Levee's invitations
 
 A person joins a partition, or a parent, by accepting an invitation in their own write (`Joins = Join.Invited`): Levee's

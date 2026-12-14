@@ -40,6 +40,12 @@ internal static class PostgresChecks
         "{0} declares its table {1} one scope's by {2} (HasScopeIsolation), but {3}. Fix: in a migration (dotnet ef migrations add, then in its Up), "
         + "migrationBuilder.EnableDeclaredIsolation(TargetModel), which installs the policy its mapping declares, replacing the one it has.");
 
+    public static readonly StartupCheck HolderUnheld = new(Area,
+        "A table the app's role reaches is held by holder otherwise than Levee holds it: {0}. A holder's policy narrows its scope's isolation, "
+        + "so it's held only over exactly one scope's or partition's policy, and only as Levee's installer writes it. Fix: in a migration, the table's scope "
+        + "(migrationBuilder.EnableScopeIsolation or EnableScopePartitionIsolation) and no other policy, then migrationBuilder.EnableScopeHolderIsolation(\"<your_table>\", \"<YourHolderColumn>\"); "
+        + "for a table its mapping declares held (HasScopeHolderIsolation), migrationBuilder.EnableDeclaredIsolation(TargetModel).");
+
     public static readonly StartupCheck AnotherContext = new(Area,
         "{0} is a DbContext besides {1}, Levee's unit of work: it reaches the database outside every operation's transaction. "
         + "Fix: map its entities in {1}; a Tool's owner work builds its own context; a separate bounded context the app doesn't model "
