@@ -108,7 +108,7 @@ internal static class GuestMerges
                     : Gone("The guest is gone, or its work went to another sign-in.");
             }
             move = await moves.RecordAsync(new GuestMove(id, subject, guestSession, member, null, person.GetClaim(LeveeClaims.SessionId)!,
-                DateTimeOffset.FromUnixTimeSeconds(authenticated), person.GetClaim(SignInEvidence.Method) ?? "", person.GetClaim(SignInEvidence.Login),
+                DateTimeOffset.FromUnixTimeSeconds(authenticated), person.GetClaim(SignInEvidence.Method) is { Length: > 0 } method ? method : "web", person.GetClaim(SignInEvidence.Login),
                 $"web:{client}", null, null, null, null, GuestMove.Pending, now + ChallengeLifetime), ct);
         }
         if (move.Guest != subject || move.Member != member || move.Destination != $"web:{client}")
@@ -152,6 +152,8 @@ internal static class GuestMerges
         return await accounts.EndSessionAsync(subject, session, ct, replacement.Length > 0 ? replacement : null) switch
         {
             SessionEnd.Ended => Results.Json(new Dictionary<string, object> { ["ended"] = true }),
+            SessionEnd.Moved => Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable,
+                "A move of the guest's work is under way: nothing replaces its session until it's settled; try again."),
             _ => Answer(StatusCodes.Status409Conflict, "guest_ended", "The guest's session ended before this replacement, outright or by another: the browser may hold another's since."),
         };
     }

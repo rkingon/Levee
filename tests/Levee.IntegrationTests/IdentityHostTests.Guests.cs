@@ -105,16 +105,14 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_0_14_promoted_in_place_is_the_persons_and_one_it_left_decided_is_never_sent_or_removed()
+    public async Task A_guest_0_14_promoted_in_place_and_finished_is_the_persons()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Guests);
-        using var http = Client(app);
-        var left = await SubjectOfAsync(http, await GuestAsync(http));
         using var other = Client(app);
         var (promoted, address) = (await SubjectOfAsync(other, await GuestAsync(other)), Address());
-        // As 0.14 left them: one promoted in place and finished, its address confirmed on the guest's own account; one decided in
-        // place, its Host stopped before it finished, its send perhaps committed.
+        // As 0.14 left it: promoted in place and finished, its address confirmed on the guest's own account. (One 0.14 decided and
+        // didn't finish refuses the upgrade: ReleaseUpgradeTests.)
         using (var scope = app.Services.CreateScope())
         {
             var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
@@ -125,8 +123,6 @@ public sealed partial class IdentityHostTests
         await OwnerAsync(db, $"""
             update identity.levee_guests set member = subject, proof = '{Accounts.Proof(CodeChannel.Email, address)}', decided_at = now() - interval '10 minutes',
               promoted_at = now() - interval '10 minutes' where subject = '{promoted}';
-            update identity.levee_guests set member = subject, proof = 'email:left-{left}@example.test', decided_at = now() - interval '10 minutes'
-            where subject = '{left}';
             """);
 
         using var person = Client(app);
@@ -138,9 +134,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(promoted, await SubjectOfAsync(person, tokens));
         Assert.True((await RefreshedAsync(person, tokens, "web")).TryGetProperty("access_token", out _));
         Assert.Equal(promoted, await SubjectOfAsync(person, await AuthorizedAsync(person)));
-        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(left + "->", StringComparison.Ordinal));
-        Assert.Equal((true, left), ((await GuestRowAsync(app, left))!.Live, (await GuestRowAsync(app, left))!.Member));
-        Assert.NotNull(await FindAsync(app, left));
+        Assert.NotNull(await FindAsync(app, promoted));
     }
 
     private static async Task<GuestRow?> GuestRowAsync(WebApplication app, string subject)
@@ -150,7 +144,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task More_than_a_page_of_promotions_past_their_window_hold_back_no_promotion_decided_since()
+    public async Task More_than_a_page_of_moves_left_under_way_are_each_settled_by_one_sweep()
     {
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -160,33 +154,19 @@ public sealed partial class IdentityHostTests
             {
                 s.AddSingleton<TimeProvider>(clock);
                 s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep)));
-            },
-            levee: o => o.IdempotencyKeyLifetime = SignInCaller.ShortestLifetime);
-        List<string> stranded = [];
-        using (var scope = app.Services.CreateScope())
-        {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-            for (var i = 0; i < 3; i++)
-            {
-                var user = new IdentityUser();
-                user.UserName = user.Id;
-                Assert.True((await users.CreateAsync(user)).Succeeded);
-                stranded.Add(user.Id);
-            }
-        }
-        await OwnerAsync(db, string.Concat(stranded.Select((subject, i) => $"""
-            insert into identity.levee_guests (subject, member, proof, decided_at)
-              values ('{subject}', 'member-{subject}', 'email:stranded-{i}@example.test', now() - interval '1 hour' - interval '{i} seconds');
-            """)));
-        using var http = Client(app);
-        var guest = await GuestAsync(http);
-        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
-        var address = Address();
+            });
         string member;
         using (var scope = app.Services.CreateScope())
         {
             member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
-            Assert.NotNull(await DecidedAsync(scope.ServiceProvider.GetRequiredService<GuestStore>(), subject, member, Accounts.Proof(CodeChannel.Email, address)));
+        }
+        List<string> left = [];
+        for (var i = 0; i < 3; i++)
+        {
+            using var http = Client(app);
+            var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+            await BegunMoveAsync(app, subject, member);
+            left.Add(subject);
         }
         clock.Advance(SignInCaller.Settle + TimeSpan.FromMinutes(1));
 
@@ -195,9 +175,11 @@ public sealed partial class IdentityHostTests
             await IdentitySweep.ResumeAsync(scope.ServiceProvider, clock.GetUtcNow(), Ct, page: 2);
         }
 
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{member}"]);
-        Assert.Null(await FindAsync(app, subject));
-        Assert.All(stranded, s => Assert.False(Outbox.Promotions.ContainsKey($"{s}->member-{s}")));
+        Assert.All(left, s => Assert.Equal(1, Outbox.Promotions[$"{s}->{member}"]));
+        foreach (var subject in left)
+        {
+            Assert.Null(await FindAsync(app, subject));
+        }
     }
 
     [Fact]
@@ -211,7 +193,7 @@ public sealed partial class IdentityHostTests
         var address = Address();
 
         using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
-        using var verified = await VerifyAsync(http, address);
+        using var verified = await MovedAsync(http, await VerifyAsync(http, address));
 
         Assert.Equal("/", verified.Headers.Location?.ToString());
         var member = (await FindAsync(app, await AccountOfAsync(app, address)))!;

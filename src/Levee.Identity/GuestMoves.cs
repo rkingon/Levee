@@ -275,13 +275,16 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
     public async Task SweepAsync(NpgsqlConnection connection, TimeSpan kept, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        await using var command = new NpgsqlCommand("""
-            update identity.levee_guest_moves set state = 'cancelled', resolved_at = $1 where state = 'pending' and expires_at <= $1;
-            delete from identity.levee_guest_moves where state in ('done', 'abandoned', 'cancelled') and created_at < $2;
-            """, connection);
-        command.Parameters.Add(new() { Value = now });
-        command.Parameters.Add(new() { Value = now - kept });
-        await command.ExecuteNonQueryAsync(ct);
+        await using (var cancel = new NpgsqlCommand(
+            "update identity.levee_guest_moves set state = 'cancelled', resolved_at = $1 where state = 'pending' and expires_at <= $1", connection))
+        {
+            cancel.Parameters.Add(new() { Value = now });
+            await cancel.ExecuteNonQueryAsync(ct);
+        }
+        await using var forget = new NpgsqlCommand(
+            "delete from identity.levee_guest_moves where state in ('done', 'abandoned', 'cancelled') and created_at < $1", connection);
+        forget.Parameters.Add(new() { Value = now - kept });
+        await forget.ExecuteNonQueryAsync(ct);
     }
 
     private async Task<bool> SetAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string id, string from, string to, CancellationToken ct)

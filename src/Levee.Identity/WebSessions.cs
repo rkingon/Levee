@@ -33,8 +33,11 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
     /// <summary>As much as a session's ticket takes, several times over: a web's state is never near it.</summary>
     private const int MostState = 256 * 1024;
 
-    /// <summary>A browser-session record outlives no sign-in's lifetime a web would choose.</summary>
-    private static readonly TimeSpan Longest = TimeSpan.FromDays(400);
+    /// <summary>
+    /// A browser-session record outlives no sign-in's lifetime a web would choose, a day past it for a web whose clock runs ahead
+    /// of the provider's: a sign-out's record kept for its tokens to revoke asks for the longest.
+    /// </summary>
+    private static readonly TimeSpan Longest = TimeSpan.FromDays(401);
 
     public static async Task<IResult> ReadAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
     {

@@ -119,11 +119,11 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// At its least with third-party clients and guests (four: three for sign-in), a consent's turn held while the sweep finishes
-    /// a guest's merge: the guest's turn on its own connection, its sessions ended once that's let go.
+    /// At its least with third-party clients and guests (four: three for sign-in), a consent's turn held while the sweep settles
+    /// a guest's move left under way: no connection held across its send, its tokens ended once it's done.
     /// </summary>
     [Fact]
-    public async Task The_sweep_finishes_a_guests_merge_beside_a_consents_turn_at_the_identity_logins_least()
+    public async Task The_sweep_settles_a_guests_move_beside_a_consents_turn_at_the_identity_logins_least()
     {
         var db = await DatabaseAsync();
         await using var app = await ThirdPartyHostAsync(db, methods: Guests, settings: IdentityCeiling(4), services: NoHostedSweep);
@@ -134,10 +134,8 @@ public sealed partial class IdentityHostTests
         {
             member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
         }
-        await OwnerAsync(db, $"""
-            update identity.levee_guests set member = '{member}', proof = '{Accounts.Proof(CodeChannel.Email, Address())}', decided_at = now() - interval '10 minutes'
-            where subject = '{subject}'
-            """);
+        await BegunMoveAsync(app, subject, member);
+        await OwnerAsync(db, $"update identity.levee_guest_moves set created_at = now() - interval '10 minutes' where guest = '{subject}'");
 
         bool finished;
         await using (var scope = app.Services.CreateAsyncScope())

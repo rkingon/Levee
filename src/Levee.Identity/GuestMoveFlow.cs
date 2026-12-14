@@ -81,32 +81,40 @@ internal sealed class GuestMoveFlow(IDataProtectionProvider protection)
 
     /// <summary>
     /// Where a sign-in going on to <paramref name="returnUrl"/> ends: the innermost authorization request, as its parameters
-    /// read but the move's own (<c>authorize:</c>), a device's code (<c>device:</c>), or the provider's page (<c>local:</c>).
+    /// read but the move's own (<c>authorize:</c>), a device's code (<c>device:</c>), or the provider's page or the app's
+    /// (<c>local:</c>); null for a chain of the provider's pages longer than it's followed, or naming two returns, which the
+    /// decision's client can't be read from either (<see cref="SignInDecisions.ClientOf"/>).
     /// </summary>
-    public static string DestinationOf(PathString pathBase, string returnUrl)
+    public static string? DestinationOf(PathString pathBase, string returnUrl)
     {
-        var (authorize, verify) = (pathBase.Add("/" + IdentityEndpoints.Authorize).Value!, pathBase.Add("/" + IdentityEndpoints.Verify).Value!);
+        var (authorize, verify, pages) = (pathBase.Add("/" + IdentityEndpoints.Authorize).Value!, pathBase.Add("/" + IdentityEndpoints.Verify).Value!,
+            pathBase.Add("/" + SignInPages.Area + "/Account/").Value!);
         var url = returnUrl;
-        for (var depth = 0; depth < 4; depth++)
+        for (var depth = 0; depth < 4 && url.Length > 0; depth++)
         {
             var at = url.IndexOf('?', StringComparison.Ordinal);
-            var path = (at < 0 ? url : url[..at]).TrimEnd('/');
+            // As the endpoint reached reads it (a dot segment, a trailing slash), as the decision's client is found.
+            var path = SignInDecisions.Reached(at < 0 ? url : url[..at]);
             var query = at < 0 ? [] : QueryHelpers.ParseQuery(url[at..]);
-            if (string.Equals(path, authorize, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(path.TrimEnd('/'), authorize, StringComparison.OrdinalIgnoreCase))
             {
                 return Authorize(query);
             }
-            if (string.Equals(path, verify, StringComparison.OrdinalIgnoreCase) && query.TryGetValue("user_code", out var code) && code is [{ Length: > 0 } userCode])
+            if (string.Equals(path.TrimEnd('/'), verify, StringComparison.OrdinalIgnoreCase) && query.TryGetValue("user_code", out var code) && code is [{ Length: > 0 } userCode])
             {
                 return "device:" + userCode;
             }
-            if (!query.TryGetValue("returnUrl", out var next) || next is not [{ Length: > 0 } inner])
+            if (!path.StartsWith(pages, StringComparison.OrdinalIgnoreCase) || !query.TryGetValue("returnUrl", out var next) || next.Count == 0)
             {
-                break;
+                return "local:" + returnUrl;
+            }
+            if (next is not [{ Length: > 0 } inner])
+            {
+                return null;
             }
             url = inner;
         }
-        return "local:" + returnUrl;
+        return url.Length > 0 ? null : "local:" + returnUrl;
     }
 
     /// <summary>

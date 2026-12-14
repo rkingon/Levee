@@ -225,7 +225,8 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         {
             guest.Parameters.Add(new() { Value = subject });
             await using var reader = await guest.ExecuteReaderAsync(ct);
-            if (await reader.ReadAsync(ct) && revision is { } observed && (reader.GetInt64(0) != observed || reader.GetBoolean(1)))
+            // A replacement never lands over a guest a move of which is under way: the move began over the session it would end.
+            if (await reader.ReadAsync(ct) && (revision is { } observed && reader.GetInt64(0) != observed || replacement is not null && reader.GetBoolean(1)))
             {
                 return SessionEnd.Moved;
             }

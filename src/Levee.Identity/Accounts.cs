@@ -227,7 +227,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
         var (id, secret) = keyed ?? GuestMoveStore.New();
         var now = time.GetUtcNow();
-        var destination = GuestMoveFlow.DestinationOf(http.Request.PathBase, returnUrl);
+        // One whose client can't be read is refused before anything's recorded, as its decision would refuse it.
+        if (GuestMoveFlow.DestinationOf(http.Request.PathBase, returnUrl) is not { } destination)
+        {
+            return SignedIn.Unadmitted;
+        }
         var expires = until is { } deadline && deadline < now + MoveLifetime ? deadline : now + MoveLifetime;
         var move = await moves.RecordAsync(new GuestMove(id, guest.Id, carried, user.Id, await users.GetSecurityStampAsync(user), Guid.NewGuid().ToString("N"), now,
             method, login, destination, System.Security.Cryptography.SHA256.HashData(secret), null, null, null, GuestMove.Pending, expires), ct);

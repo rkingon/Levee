@@ -90,7 +90,7 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
     /// </summary>
     private async Task<IdentityUser?> EnrollingAsync() =>
         Add && Move is not null
-            ? await flow.CallerAsync(HttpContext, GuestMoveFlow.DestinationOf(Request.PathBase, Addresses.Local(ReturnUrl)), HttpContext.RequestAborted, Move)
+            ? await flow.CallerAsync(HttpContext, GuestMoveFlow.DestinationOf(Request.PathBase, Addresses.Local(ReturnUrl)) ?? "", HttpContext.RequestAborted, Move)
                 is var (_, person) ? person : null
             : await PersonAsync();
 

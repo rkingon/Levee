@@ -203,7 +203,7 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
     /// The path a browser asks for, and the server routes, from one it's sent to: its dot segments resolved, a backslash read
     /// as a slash, its escapes undone; so <c>/connect/./authorize/</c> is the authorization endpoint, as OpenIddict takes it.
     /// </summary>
-    private static string Reached(string path) =>
+    internal static string Reached(string path) =>
         Uri.TryCreate(Here, path.Split('#')[0], out var resolved) ? Uri.UnescapeDataString(resolved.AbsolutePath) : path;
 
     /// <summary>The kind admitted; with <see cref="StaffGrant"/>, the platform's grant a staff session is held to.</summary>
