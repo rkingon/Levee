@@ -345,9 +345,21 @@ public sealed partial class SignInTests : IAsyncDisposable
         };
         await WebAsync(recheck: TimeSpan.Zero);
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        // Each request held at its read of the session until all five have read it: all ask to refresh the same generation,
+        // where one arriving after the refresh was published would rightly refresh the next one.
+        var (arrived, read) = (0, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        _sessions!.OnRead = _ =>
+        {
+            var at = Interlocked.Increment(ref arrived);
+            if (at == 5)
+            {
+                read.SetResult();
+            }
+            return at <= 5 ? read.Task : Task.CompletedTask;
+        };
 
         var sent = Enumerable.Range(0, 5).Select(_ => SendAsync("/anyone", cookie, htmx: true)).ToArray();
-        await Task.Delay(100, Ct);
+        await read.Task.WaitAsync(Ct);
         gate.SetResult();
         var answers = await Task.WhenAll(sent);
 

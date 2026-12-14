@@ -2,7 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
-using Examples.Tool;
+using Levee.Identity;
 using Levee.Web;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
@@ -48,10 +48,12 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
     public async Task The_funnels_form_starts_a_guest_under_the_tools_registration_and_sent_again_writes_its_note_once()
     {
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        // The Tool's step for its web, alone: its whole deploy, run again on the database every test shares, would take its
+        // locks under other tests' writes.
         await using (var owner = NpgsqlDataSource.Create(pipeline.Owner))
         {
-            await OwnerWork.RunAsync(owner, "app", "jobs", "identity",
-                new Examples.Tool.WebClient("portal", secret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")), null, [], Ct);
+            await LeveeIdentitySetup.WebClientAsync(owner, "portal", secret, new Uri("https://web.test/signin-oidc"),
+                new Uri("https://web.test/signout-callback-oidc"), guests: true, Ct);
         }
         using var browser = Web(secret).CreateClient(new WebApplicationFactoryClientOptions
         {

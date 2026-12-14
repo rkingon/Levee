@@ -74,7 +74,7 @@ internal static partial class Dev
             var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
             var docker = new DevDatabase.Cli();
             database = await DevDatabase.StartAsync(docker, names, image, args.Flag("reset-database"),
-                moved => DevDatabase.Port(moved ?? remembered, DevPorts.Reserved(ports), DevPorts.Free), ct);
+                refused => DevDatabase.Port(remembered, [.. DevPorts.Reserved(ports), .. refused], DevPorts.Free), ct);
             DevPorts.Remember(root, names.Container, database.Port);
             // Said when this checkout's is made, where a developer would look for the data the app-wide one held.
             legacy = database.Did.StartsWith("made", StringComparison.Ordinal) ? await DevDatabase.LegacyAsync(docker, names, ct) : null;
