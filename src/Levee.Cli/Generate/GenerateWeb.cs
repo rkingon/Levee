@@ -169,10 +169,6 @@ internal static partial class GenerateWeb
     }
 
     /// <summary>
-    /// The app's BrowserTest project, where a web's tests are written: planned with the first web's (or the first a generator
-    /// writes into an app made before tests were split), beside the app's unit and pipeline projects, in its solution.
-    /// </summary>
-    /// <summary>
     /// Whether a Host's project references sign-in's Host side, as an item of its own: never a comment or a property naming it,
     /// and never the module alone (Levee.Identity), which every root composing the app's context references, a worker's too.
     /// </summary>
@@ -182,6 +178,10 @@ internal static partial class GenerateWeb
             && (string.Equals(include, DevDatabase.IdentityHostSide, StringComparison.OrdinalIgnoreCase)
                 || Path.GetFileNameWithoutExtension(include.Replace('\\', '/')) == DevDatabase.IdentityHostSide));
 
+    /// <summary>
+    /// The app's BrowserTest project, where a web's tests are written: planned with the first web's (or the first a generator
+    /// writes into an app made before tests were split), beside the app's unit and pipeline projects, in its solution.
+    /// </summary>
     internal static string BrowserTests(GenerateAdapter.Plan plan, WebApp app, bool signsIn)
     {
         if (app.TestsUnclear is { } unclear)
