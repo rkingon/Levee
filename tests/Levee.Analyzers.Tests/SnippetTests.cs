@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
@@ -98,8 +99,14 @@ public sealed partial class SnippetTests
             .Where(p => Path.GetFileNameWithoutExtension(p).Count(c => c == '.') == 1)
             .SingleOrDefault(p => File.ReadAllText(p).Contains($"<LeveeRole>{role}</LeveeRole>", StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"No project in docs/Examples is a {role}: a wrong shape's role is one an example has.");
-        var written = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "obj"), "references.*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
-            ?? throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built: build the solution first.");
+        // The configuration these tests were built in, never the newest file: a manifest is rewritten only when it differs, so a
+        // Release one unchanged since is older than a Debug one written since, and would lose to it.
+        var configuration = typeof(SnippetTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+        var written = Path.Combine(Path.GetDirectoryName(project)!, "obj", $"references.{configuration}.txt");
+        if (!File.Exists(written))
+        {
+            throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built in {configuration}: build the solution in {configuration} first.");
+        }
         // Less the Host parts a Host maps, and the Host sides of Levee's modules it activates or maps: a wrong shape shows one thing
         // wrong, and a part or a Host side it doesn't map or activate would be another (LEVEE196).
         var parts = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)

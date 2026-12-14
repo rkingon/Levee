@@ -44,8 +44,16 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
             await reading(key);
         }
         Observe(ct);
-        return _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null;
+        var read = _records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null;
+        if (AfterRead is { } after)
+        {
+            await after(key);
+        }
+        return read;
     }
+
+    /// <summary>Awaited once a read has taken what it answers: a test holds a request here, with the record as it was.</summary>
+    public Func<string, Task>? AfterRead { get; set; }
 
     /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>
     public Func<Task>? BeforeWrite { get; set; }
