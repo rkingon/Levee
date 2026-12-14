@@ -26,6 +26,7 @@ internal static class SignInPages
     public const string Lockout = "/Identity/Account/Lockout";
     public const string AccessDenied = "/Identity/Account/AccessDenied";
     public const string SignedOut = "/Identity/Account/SignedOut";
+    public const string Finish = "/Identity/Account/Finish";
 
     /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
@@ -40,6 +41,7 @@ internal static class SignInPages
         ("/Account/Guest", m => m.Guest is not null),
         ("/Account/GuestReturn", m => m.Guest is not null),
         ("/Account/GuestHandoff", m => m.Guest is not null),
+        ("/Account/Finish", m => m.Guest is not null),
         ("/Account/Logout", m => m.Any),
         ("/Account/Lockout", m => m.Any),
         ("/Account/AccessDenied", m => m.Any),

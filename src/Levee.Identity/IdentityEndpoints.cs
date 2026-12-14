@@ -142,7 +142,7 @@ public static class IdentityEndpoints
         var row = user is null ? null : await guests.FindAsync(user.Id, ct);
         if (user is not null && row is not { Web: not null })
         {
-            var guest = row is { Live: true, Member: null };
+            var guest = row is { Live: true };
             // A guest whose promotion is decided and not finished is no one's yet: neither a guest's token nor a member's.
             var promoting = row is { Live: true, Member: not null };
             if (!promoting && (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user)))
@@ -268,7 +268,7 @@ public static class IdentityEndpoints
             }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
             // merge is decided and not finished may yet be refused it and stay the guest: answered below, never ended.
-            if (await holds.RefusedAsync(issued, http.RequestAborted, pendingGuestHolds: true) is not null)
+            if (await holds.RefusedAsync(issued, http.RequestAborted, movingHolds: true) is not null)
             {
                 return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
@@ -299,13 +299,14 @@ public static class IdentityEndpoints
                 }
                 return await delegates.RedeemAsync(request, issued, user, http.RequestAborted);
             }
-            // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
+            // A guest is no confirmed account, and is one only while it's a guest; one whose move is under way waits for it, its
+            // grant kept: done, it ends; abandoned, it goes on.
             var row = await guests.FindAsync(subject, http.RequestAborted);
-            if (row is { Live: true, Member: not null })
+            if (row is { Live: true, Moving: true })
             {
-                return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+                return Refused(Errors.TemporarilyUnavailable, "The guest's work is being moved; try again.");
             }
-            var guest = row is { Live: true, Member: null };
+            var guest = row is { Live: true };
             var kind = LeveeClaims.Parse(issued.GetClaim(LeveeClaims.Caller));
             if (kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
                 || !guest && !await signIn.CanSignInAsync(user))
@@ -332,19 +333,16 @@ public static class IdentityEndpoints
     }
 
     /// <summary>
-    /// The grant refused for good, its session revoked; a guest's kept, asked to be asked again, while its merge is decided and
-    /// unresolved, since the app refusing the merge gives the guest back to this grant. A web's guest's session is the web's
-    /// alone, so it's ended in the guest's turn, as a web ending it does; any other guest's is its browser's too, so only waited on.
+    /// The grant refused for good, its session revoked. A web's guest's session is the web's alone, so it's ended as a web ending
+    /// it does; any other guest's sign-in is its browser's and its other clients' too, so only this grant ends.
     /// </summary>
     private static async Task<IResult> EndedAsync(Accounts accounts, GuestStore guests, IOpenIddictAuthorizationManager authorizations,
         IOpenIddictTokenManager tokens, ClaimsPrincipal issued, CancellationToken ct)
     {
         if (issued.GetClaim(Claims.Subject) is { } subject && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
-            && !(await guests.FindAsync(subject, ct) is { Web: not null }
-                ? await accounts.EndSessionAsync(subject, Proof.Of(issued, guest: true).Session, ct) != SessionEnd.Pending
-                : await accounts.UndecidedAsync(subject, ct)))
+            && await guests.FindAsync(subject, ct) is { Web: not null })
         {
-            return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+            await accounts.EndSessionAsync(subject, Proof.Of(issued, guest: true).Session, ct);
         }
         await EndAsync(authorizations, tokens, issued, ct);
         return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
@@ -463,7 +461,7 @@ public static class IdentityEndpoints
         }
         var now = time.GetUtcNow();
         var until = token.GetExpirationDate() is { } expires && expires < now + GuestStore.HandoffLifetime ? expires : now + GuestStore.HandoffLifetime;
-        if (await guests.HandoffAsync(subject, client!, token.GetAuthorizationId(), until, ct) is not { } proof)
+        if (await guests.HandoffAsync(subject, client!, token.GetAuthorizationId(), token.GetClaim(LeveeClaims.SessionId), until, ct) is not { } proof)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
@@ -636,7 +634,7 @@ public static class IdentityEndpoints
         var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
         (string Subject, string? Session)? signedIn = cookie.Principal?.FindFirstValue(userId) is { } live
             ? (live, cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null)
-            : EndedCookie.Of(http);
+            : EndedCookie.Of(http) ?? RawSignIn.Guest(http);
         if (signedIn is var (who, session))
         {
             var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
@@ -656,11 +654,7 @@ public static class IdentityEndpoints
             }
             if (matched && session is { Length: > 0 })
             {
-                // A guest whose merge is unresolved stays this browser's: refused, it's the guest's again.
-                if (await http.RequestServices.GetRequiredService<Accounts>().EndSessionAsync(who, session, http.RequestAborted) == SessionEnd.Pending)
-                {
-                    return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
-                }
+                await http.RequestServices.GetRequiredService<Accounts>().SignOutAsync(who, session, http.RequestAborted);
                 await sessions.SignedOutAsync(who, session, http.RequestAborted);
             }
             if (matched && cookie.Principal is not null)

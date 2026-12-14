@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -224,19 +225,19 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
     /// What a guest's session became through its moves: the member sessions of those begun or done, which a sign-out sent while
     /// the browser still held the guest ends too; the pending ones it cancels.
     /// </summary>
-    public async Task<IReadOnlyList<string>> SignedOutAsync(string guestSession, CancellationToken ct)
+    public async Task<IReadOnlyList<(string Member, string Session)>> SignedOutAsync(string guestSession, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
             with cancelled as (update identity.levee_guest_moves set state = 'cancelled', resolved_at = $2 where guest_session = $1 and state = 'pending')
-            select member_session from identity.levee_guest_moves where guest_session = $1 and state in ('moving', 'done')
+            select member, member_session from identity.levee_guest_moves where guest_session = $1 and state in ('moving', 'done')
             """);
         command.Parameters.Add(new() { Value = guestSession });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
-        var sessions = new List<string>();
+        var sessions = new List<(string, string)>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            sessions.Add(reader.GetString(0));
+            sessions.Add((reader.GetString(0), reader.GetString(1)));
         }
         return sessions;
     }

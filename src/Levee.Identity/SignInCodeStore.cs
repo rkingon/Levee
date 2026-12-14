@@ -66,15 +66,12 @@ internal sealed partial class SignInCodeStore(
     /// A new code for <paramref name="address"/>, or null when the address or the client has had its hour's codes: the caller
     /// answers the same either way, and the operator reads which in the log.
     /// </summary>
-    public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct,
-        GuestTurn? within = null)
+    public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
     {
         var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
-        // In a guest's turn, on the turn's own connection: one taken from the pool while the turn holds another could wait on it.
-        await using var own = within is null ? await identity.OpenConnectionAsync(ct) : null;
-        var connection = own ?? within!.Connection;
+        await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
         foreach (var held in client is null ? [address] : new[] { address, "client:" + client }.Order(StringComparer.Ordinal).ToArray())
@@ -127,15 +124,12 @@ internal sealed partial class SignInCodeStore(
 
     /// <summary>
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
-    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit. On <paramref name="within"/>'s
-    /// connection, in that turn.
+    /// spends it; one its own flow (<paramref name="challenge"/>) spent already verifies again for that flow. Every try is counted
+    /// before it's compared, so tries sent at once can't outnumber the limit.
     /// </summary>
-    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
-        GuestTurn? within = null)
+    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
     {
-        // In a guest's turn, on the turn's own connection, as an issue is.
-        await using var own = within is null ? await identity.OpenConnectionAsync(ct) : null;
-        var connection = own ?? within!.Connection;
+        await using var connection = await identity.OpenConnectionAsync(ct);
         Guid id;
         byte[] key, hash;
         await using (var attempt = new NpgsqlCommand($"""
@@ -150,11 +144,19 @@ internal sealed partial class SignInCodeStore(
             attempt.Parameters.Add(new() { Value = Attempts });
             attempt.Parameters.Add(new() { Value = challenge });
             await using var reader = await attempt.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct))
+            if (await reader.ReadAsync(ct))
             {
-                return Redeemed.NoLiveCode;
+                (id, key, hash) = (reader.GetGuid(0), reader.GetFieldValue<byte[]>(1), reader.GetFieldValue<byte[]>(2));
             }
-            (id, key, hash) = (reader.GetGuid(0), reader.GetFieldValue<byte[]>(1), reader.GetFieldValue<byte[]>(2));
+            else
+            {
+                id = Guid.Empty;
+                (key, hash) = ([], []);
+            }
+        }
+        if (id == Guid.Empty)
+        {
+            return await AgainAsync(connection, challenge, channel, address, purpose, code, ct);
         }
         byte[] opened;
         try
@@ -181,6 +183,41 @@ internal sealed partial class SignInCodeStore(
         spend.Parameters.Add(new() { Value = Attempts });
         spend.Parameters.Add(new() { Value = id });
         return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
+    }
+
+    /// <summary>
+    /// The code its own flow (<paramref name="challenge"/>) redeemed already, tried again by that flow, unexpired and within its
+    /// tries: verified again, so a flow whose answer was lost, or whose sign-in stopped after the code was spent, finishes
+    /// without another code. Only the browser that asked for it holds its flow.
+    /// </summary>
+    private async Task<Redeemed> AgainAsync(NpgsqlConnection connection, Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code,
+        CancellationToken ct)
+    {
+        await using var again = new NpgsqlCommand("""
+            update identity.levee_sign_in_codes c set attempts = c.attempts + 1
+            where c.id = $5 and c.address = $1 and c.purpose = $2 and c.consumed_at is not null and c.expires_at > $3 and c.attempts < $4
+            returning c.key, c.hash
+            """, connection);
+        again.Parameters.Add(new() { Value = address });
+        again.Parameters.Add(new() { Value = Purpose(channel, purpose) });
+        again.Parameters.Add(new() { Value = time.GetUtcNow() });
+        again.Parameters.Add(new() { Value = Attempts });
+        again.Parameters.Add(new() { Value = challenge });
+        await using var reader = await again.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return Redeemed.NoLiveCode;
+        }
+        try
+        {
+            return CryptographicOperations.FixedTimeEquals(Hash(_keys.Unprotect(reader.GetFieldValue<byte[]>(0)), Normalized(code)), reader.GetFieldValue<byte[]>(1))
+                ? Redeemed.Yes
+                : Redeemed.Wrong;
+        }
+        catch (CryptographicException)
+        {
+            return Redeemed.NoLiveCode;
+        }
     }
 
     // Unspent, unexpired, within its tries, and the newest for its address and purpose: a code sent since supersedes it.

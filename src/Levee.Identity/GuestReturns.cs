@@ -81,13 +81,13 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
     }
 
     /// <summary>
-    /// <paramref name="link"/> used now, which keeps its guest as long again, while it still opens it; on <paramref name="within"/>'s
-    /// connection, in that turn.
+    /// <paramref name="link"/> used now, which keeps its guest as long again, while it still opens it; in <paramref name="within"/>'s
+    /// transaction.
     /// </summary>
-    public async Task<bool> UseAsync(ReturnLink link, GuestTurn? within, CancellationToken ct)
+    public async Task<bool> UseAsync(ReturnLink link, GuestWrite? within, CancellationToken ct)
     {
         const string Use = $"update identity.levee_guests g set used_at = @now where {Opened}";
-        await using var command = within is null ? identity.CreateCommand(Use) : new NpgsqlCommand(Use, within.Connection);
+        await using var command = within is null ? identity.CreateCommand(Use) : new NpgsqlCommand(Use, within.Connection, within.Transaction);
         Opening(command, link.Guest, link.Hash);
         return await command.ExecuteNonQueryAsync(ct) == 1;
     }

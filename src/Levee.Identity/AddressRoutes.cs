@@ -77,10 +77,10 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
     }
 
     /// <summary>Off to <paramref name="scheme"/>'s provider from a form's post, back to the ExternalLogin page's callback, as its own challenge is.</summary>
-    public static ChallengeResult Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl)
+    public static async Task<ChallengeResult> Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl)
     {
         var back = url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = Addresses.Local(returnUrl) });
-        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
+        return new ChallengeResult(scheme.Name, await ExternalSchemes.CarryingAsync(signIn, scheme.Name, back));
     }
 
     [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was issued or honored for it, and it counted as no way in: {Operation} {Why}. "

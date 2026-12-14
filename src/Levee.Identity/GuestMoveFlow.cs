@@ -142,14 +142,18 @@ internal sealed class GuestMoveFlow(IDataProtectionProvider protection)
 }
 
 /// <summary>
-/// The sign-in an Identity cookie carried as this request presented it, kept as its principal is validated, whether or not it
-/// still signs anyone in: what a sign-out and a move's last step read to know which guest session the browser holds.
+/// The guest's sign-in an Identity cookie carried as this request presented it, kept as its principal is validated, whether or
+/// not it still signs anyone in (its guest moved, its session ended): what a sign-out, a cookie written over it and a move's
+/// last step read to know which guest session the browser holds.
 /// </summary>
 internal static class RawSignIn
 {
     private static readonly object Key = new();
 
-    public static void Keep(HttpContext http, string session) => http.Items[Key] = session;
+    public static void Keep(HttpContext http, string subject, string session) => http.Items[Key] = (subject, session);
 
-    public static string? Of(HttpContext http) => http.Items.TryGetValue(Key, out var session) ? session as string : null;
+    public static (string Subject, string Session)? Guest(HttpContext http) =>
+        http.Items.TryGetValue(Key, out var kept) && kept is (string subject, string session) ? (subject, session) : null;
+
+    public static string? Of(HttpContext http) => Guest(http)?.Session;
 }

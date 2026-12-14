@@ -11,7 +11,7 @@ namespace Levee.Identity.Pages.Account;
 /// address before posting it, so no server, log or referrer ever sees it. The post signs this browser in as that guest and
 /// goes straight back to its web; a browser a person is signed into stays theirs.
 /// </summary>
-internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+internal sealed class GuestReturnModel(Accounts accounts, GuestStore guests, GuestReturns returns, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
     SignInMethods methods, IOpenIddictApplicationManager applications) : PageModel
 {
     public string? Error { get; private set; }
@@ -36,9 +36,6 @@ internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, 
         {
             switch (await accounts.GuestAsync(HttpContext, ct))
             {
-                // Its guest's promotion unresolved, the browser stays that guest's: refused, it's the guest's again.
-                case BrowserGuest.Pending:
-                    return Unkept();
                 case BrowserGuest.Live live:
                     outgoing = live;
                     break;
@@ -47,39 +44,41 @@ internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, 
                     return Page();
             }
         }
-        // Read before the link is used, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
+        // The guest this browser holds, as this replacement first reads it: a move of it begun since (refused or not), or under way,
+        // makes this write nothing.
+        var observed = outgoing is null ? null : await guests.FindAsync(outgoing.User.Id, ct);
+        if (observed is { Moving: true })
+        {
+            return Unkept();
+        }
+        // Read before the link is used, so a move that lands in between leaves this cookie with a stamp that's no longer the account's.
         if (Key is null || await returns.OpenAsync(Key, ct) is not { } link || await GuestWeb.Async(applications, link.Client, link.ReturnUrl, ct) is not { } back
             || await users.FindByIdAsync(link.Guest) is not { } guest)
         {
             return Unopened();
         }
         var ready = await accounts.ReadyGuestCookieAsync(guest, methods.GuestLifetime);
-        // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
-        // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = outgoing is null ? (null, false) : await accounts.HoldAsync(outgoing, ct);
-        await using (turn)
+        // The link used and the outgoing guest's session ended together, over the revision first read (above): one failing leaves
+        // the link for another try and the browser as it is.
+        await using (var both = await guests.BeginAsync(ct))
         {
-            if (pending)
-            {
-                return Unkept();
-            }
-            // The link used and the outgoing guest's session ended together: one failing leaves the link for another try.
-            await using var both = turn is null ? null : await turn.Connection.BeginTransactionAsync(ct);
-            if (!await returns.UseAsync(link, turn, ct))
+            if (!await returns.UseAsync(link, both, ct))
             {
                 return Unopened();
             }
-            // Ended before it's replaced: a sign-in still carrying it decides nothing once the browser holds another.
-            if (outgoing?.Session is { } replaced)
+            if (outgoing is { Session: { } replaced }
+                && await guests.EndSessionAsync(outgoing.User.Id, replaced, ready.Session, ct, observed?.Revision ?? -1, both) != SessionEnd.Ended)
             {
-                await turn!.EndSessionAsync(replaced, ready.Session, ct);
+                return Unkept();
             }
-            if (both is not null)
+            // A guest's cookie that signs no one in any more (its guest moved): ended too, so its sign-in's last step, sent before this, writes nothing over it.
+            if (outgoing is null && RawSignIn.Guest(HttpContext) is var (rawGuest, rawSession) && rawGuest != link.Guest)
             {
-                await both.CommitAsync(ct);
+                await guests.EndSessionAsync(rawGuest, rawSession, ready.Session, ct, within: both);
             }
-            await ready.WriteAsync(HttpContext);
+            await both.CommitAsync(ct);
         }
+        await ready.WriteAsync(HttpContext);
         return Redirect(back);
     }
 

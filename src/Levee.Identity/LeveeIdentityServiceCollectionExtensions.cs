@@ -98,7 +98,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.TryAddSingleton<WebClients>();
         services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
-        services.AddScoped<GuestPromotions>();
+        services.AddScoped<GuestMoveStore>();
+        services.AddScoped<GuestMoves>();
+        services.AddSingleton<GuestMoveFlow>();
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
@@ -261,6 +263,19 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 var stamp = o.Events.OnValidatePrincipal;
                 o.Events.OnValidatePrincipal = async context =>
                 {
+                    var guest = context.Properties.Items.TryGetValue(Accounts.Method, out var method) && method == Accounts.GuestMethod;
+                    if (guest && context.Properties.Items.TryGetValue(Accounts.SignInId, out var carried) && carried is { Length: > 0 }
+                        && context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { Length: > 0 } holder)
+                    {
+                        RawSignIn.Keep(context.HttpContext, holder, carried);
+                    }
+                    // A guest moved is no one's, from the moment its move is recorded done, ahead of its account's removal.
+                    if (guest && context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { Length: > 0 } subject
+                        && await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is { Live: false })
+                    {
+                        context.RejectPrincipal();
+                        return;
+                    }
                     if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
                     {
                         context.RejectPrincipal();
