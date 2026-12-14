@@ -7,6 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="../Examples.Host/Examples.Host.csproj" />
     <ProjectReference Include="../Examples.Tool/Examples.Tool.csproj" />
+    <!-- The web whose funnel starts a guest against the client the Tool registers. -->
+    <ProjectReference Include="../Examples.Web/Examples.Web.csproj" />
     <ProjectReference Include="../../../src/Levee.Testing/Levee.Testing.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

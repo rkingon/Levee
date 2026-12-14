@@ -86,6 +86,13 @@ internal sealed record SessionState
     public long? SignedOutGeneration { get; init; }
 
     /// <summary>
+    /// The refresh tokens a sign-out cleared that the provider hasn't yet acknowledged revoked: kept with the end that cleared
+    /// them, so a request that stopped as it ended loses none, asked again as the browser presents this credential, and carried
+    /// to the one a sign-in or a guest's reservation moves it on to.
+    /// </summary>
+    public IReadOnlyList<string>? Unrevoked { get; init; }
+
+    /// <summary>
     /// The credential a sign-in on this browser moved the session to, or a sign-in after it took over from (forfeited): this
     /// one reads as no one from then.
     /// </summary>
@@ -255,6 +262,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     public static WebSessions Of(HttpContext http) => http.RequestServices.GetRequiredService<WebSessions>();
 
+    /// <summary>The credentials whose sign-out's refresh tokens a request is revoking beside it now.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, byte> Revoking { get; } = new(StringComparer.Ordinal);
+
     private CookieAuthenticationOptions Options => cookies.Get(CookieAuthenticationDefaults.AuthenticationScheme);
 
     private string Prefix => LeveeCookies.Name(LeveeCookies.Session, environment.ApplicationName) + ".";
@@ -363,7 +373,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 foreach (var retired in older)
                 {
-                    await RetireAsync(http, retired, session.Selected, session.State.Ends);
+                    await RetireAsync(http, retired, session.Selected, session.State.Epoch, session.State.Ends);
                 }
             }
             if (session.Status == SessionStatus.Live)
@@ -625,25 +635,46 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
     }
 
-    /// <summary>An older credential the browser still sends: its session, if still live, ended (it never outranks the latest again), its cookie deleted.</summary>
-    private async Task RetireAsync(HttpContext http, Credential older, Credential winner, DateTimeOffset winnerEnds)
+    /// <summary>
+    /// An older credential the browser still sends: its session, if still live, ended (it never outranks the latest again), its
+    /// cookie deleted, once the sign-out revocations it still holds are the winner's too, while the winner is still the
+    /// session the request read: until then the browser keeps sending it, and it's retired again.
+    /// </summary>
+    private async Task RetireAsync(HttpContext http, Credential older, Credential winner, string winnerEpoch, DateTimeOffset winnerEnds)
     {
-        Delete(http, older.Cookie);
+        // Until it's known what it held and that the winner holds it too: a store that throws leaves it kept.
+        var kept = true;
         try
         {
+            IReadOnlyList<string>? unrevoked = null;
             // Moved to the winner, and kept as long as it: a request still carrying it begins after the winner.
-            await UpdateAsync(http, older, s => s.MovedTo is not null ? null
-                : s with
-                {
-                    Ticket = null, Ended = s.Ended ?? EndedHere, MovedTo = winner.Id, Successor = winner.BegunAt, Epoch = NewId(), Refreshing = null,
-                    Ends = s.Ends > winnerEnds ? s.Ends : winnerEnds,
-                });
+            await UpdateAsync(http, older, s =>
+            {
+                unrevoked = s.Unrevoked;
+                return s.MovedTo is not null ? null
+                    : s with
+                    {
+                        Ticket = null, Ended = s.Ended ?? EndedHere, MovedTo = winner.Id, Successor = winner.BegunAt, Epoch = NewId(), Refreshing = null,
+                        Ends = s.Ends > winnerEnds ? s.Ends : winnerEnds,
+                    };
+            });
+            // Over the store's record, never the request's: the winner may have been refreshed since, and the request goes on with
+            // the ticket it read, its generation with it.
+            kept = unrevoked is { Count: > 0 } carried && !(await UpdateAsync(winner, null, s => s.Epoch != winnerEpoch || s.MovedTo is not null ? null
+                : s with { Unrevoked = Union(s.Unrevoked, carried) }, http.RequestAborted)).Written;
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
             Unavailable(e);
         }
+        if (!kept)
+        {
+            Delete(http, older.Cookie);
+        }
     }
+
+    private static IReadOnlyList<string> Union(IReadOnlyList<string>? kept, IEnumerable<string> more) =>
+        [.. kept ?? [], .. more.Where(t => kept?.Contains(t) != true).Distinct()];
 
     /// <summary>
     /// The selected credential's record changed by <paramref name="change"/>, which answers null where the record no longer
@@ -747,6 +778,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
     }
 
+    /// <summary>The credential's state as the store holds it now, for work no request owns.</summary>
+    public async Task<SessionState?> StateAsync(Credential credential, CancellationToken ct) =>
+        await store.ReadAsync(credential.Key, ct) is { } record ? Open(record) : null;
+
     /// <summary>The credential's state as the store holds it now, not as the request first read it.</summary>
     public async Task<SessionState?> ReadFreshAsync(HttpContext http, Credential credential)
     {
@@ -821,6 +856,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             BegunAt = begun,
             Ends = ends,
             Ticket = TicketSerializer.Default.Serialize(new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme)),
+            // Carried from the credential it moves on from, whose cookie this deletes.
+            Unrevoked = read?.Unrevoked,
         };
         var record = Seal(state, ends);
         try
@@ -833,6 +870,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 var since = epoch ?? read?.Epoch;
                 bool held;
+                IReadOnlyList<string>? latest = null;
                 if (read is null)
                 {
                     // Its record gone, or one no key ring opens: put in its place, moved, so a second sign-in from it is refused.
@@ -848,22 +886,36 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     // The session it moved on from decides first, at the epoch the callback began from: of two recoveries from it
                     // (or one and the browser's sign-out), one goes on, and the other touches nothing. Then what it moved to is
                     // taken over, unless the browser has presented it since: then it's the browser's, and this loses.
-                    held = await UpdateAsync(http, presented, s => s.Epoch != since || s.MovedTo != successor ? null
-                        : s with { Epoch = NewId(), Recoveries = s.Recoveries + 1, Ends = s.Ends > ends ? s.Ends : ends }) is { } fenced
+                    held = await UpdateAsync(http, presented, s =>
+                        {
+                            latest = s.Unrevoked;
+                            return s.Epoch != since || s.MovedTo != successor ? null
+                                : s with { Epoch = NewId(), Recoveries = s.Recoveries + 1, Ends = s.Ends > ends ? s.Ends : ends };
+                        }) is { } fenced
                         && await ForfeitAsync(successor, credential, ends, presented.Id, fenced.Recoveries, http.RequestAborted);
                 }
                 else
                 {
-                    held = await UpdateAsync(http, presented, s => s.Epoch != since || s.MovedTo != read.MovedTo ? null
-                        : s with
-                        {
-                            MovedTo = credential.Id, Successor = begun, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
-                            Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
-                        }) is not null;
+                    held = await UpdateAsync(http, presented, s =>
+                    {
+                        latest = s.Unrevoked;
+                        return s.Epoch != since || s.MovedTo != read.MovedTo ? null
+                            : s with
+                            {
+                                MovedTo = credential.Id, Successor = begun, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
+                                Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
+                            };
+                    }) is not null;
                 }
                 if (!held)
                 {
                     return false;
+                }
+                // Revocations another request's retirement gave the predecessor after it was read: its cookie is deleted below.
+                if (latest?.Except(state.Unrevoked ?? []).Any() == true
+                    && await UpdateAsync(credential, record, s => s with { Unrevoked = Union(s.Unrevoked, latest) }, http.RequestAborted) is { Record: { } carried, State: { } union })
+                {
+                    (record, state) = (carried, union);
                 }
             }
         }
@@ -1002,6 +1054,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         try
         {
             bool held;
+            // What the predecessor holds as the move wins, a retirement into it since the reservation was made included.
+            IReadOnlyList<string>? latest;
             var origin = new Credential(claim.From, "", default);
             if (claim.Forfeits is { Length: > 0 } successor)
             {
@@ -1010,6 +1064,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 var fenced = await UpdateAsync(origin, null, s => s.Epoch != claim.FromEpoch || s.MovedTo != successor ? null
                     : s with { Epoch = NewId(), Recoveries = s.Recoveries + 1, Ends = s.Ends > ends ? s.Ends : ends }, ct);
                 held = fenced is { Written: true, State: { } fence } && await ForfeitAsync(successor, credential, ends, claim.From, fence.Recoveries, ct);
+                latest = fenced.State?.Unrevoked;
             }
             else
             {
@@ -1019,6 +1074,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         MovedTo = credential.Id, Successor = credential.BegunAt, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
                         Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
                     }, ct);
+                latest = moved.State?.Unrevoked;
                 held = moved.Written || moved.State?.MovedTo == credential.Id
                     // Reserved from a credential whose record was gone: put in its place, moved, so no second one begins from it.
                     || moved.State is null && claim.FromEpoch is null && await store.WriteAsync(origin.Key, null, Seal(new SessionState
@@ -1042,7 +1098,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             try
             {
                 used = await UpdateAsync(credential, null, s => s.Epoch != pending.Epoch || s is not { Reserved: not null, Ticket: null, MovedTo: null, Ended: null } ? null
-                    : s with { Ticket = ticket, Reserved = null, Seen = true, Epoch = NewId(), Ends = ends }, ct);
+                    : s with { Ticket = ticket, Reserved = null, Seen = true, Epoch = NewId(), Ends = ends, Unrevoked = latest is { Count: > 0 } ? Union(s.Unrevoked, latest) : s.Unrevoked }, ct);
             }
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1118,7 +1174,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             var reserved = new SessionState
             {
                 Epoch = NewId(), BegunAt = begun, Ends = now + Options.ExpireTimeSpan,
-                Reserved = new(presented.Id, read?.Epoch, forfeits),
+                Reserved = new(presented.Id, read?.Epoch, forfeits), Unrevoked = read?.Unrevoked,
             };
             if (!await store.WriteAsync(credential.Key, null, Seal(reserved, reserved.Ends), http.RequestAborted))
             {
@@ -1350,6 +1406,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false, Imported = false,
                 Reference = reason == SignedOut ? null : s.Reference,
                 SignedOutGeneration = reason == SignedOut ? s.Generation : s.SignedOutGeneration,
+                Unrevoked = reason == SignedOut && s.Ticket is { } ticket && TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
+                    ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
             };
         });
         if (ended is null || cleared is null)
@@ -1360,6 +1418,14 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         session.Status = reason == SignedOut ? SessionStatus.NoOne : SessionStatus.Ended;
         return TicketSerializer.Default.Deserialize(cleared);
     }
+
+    /// <summary>
+    /// The refresh tokens <paramref name="credential"/>'s sign-out cleared that the provider has now acknowledged revoked, no
+    /// longer kept; a token cleared since stays. Work no request owns, under <paramref name="ct"/>, never the request's.
+    /// </summary>
+    public async Task RevokedAsync(Credential credential, IReadOnlyCollection<string> acknowledged, CancellationToken ct) =>
+        await UpdateAsync(credential, null, s => s.Unrevoked is not { } kept || !kept.Any(acknowledged.Contains) ? null
+            : s with { Unrevoked = kept.Where(t => !acknowledged.Contains(t)).ToList() is { Count: > 0 } left ? left : null }, ct);
 
     /// <summary>The selected credential's merge reference, while it lasts.</summary>
     public async Task<MergeReference?> ReferenceAsync(HttpContext http) =>

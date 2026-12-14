@@ -430,6 +430,12 @@ internal static class IdentityChecks
         + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 
+    public static readonly StartupCheck PoolUnderTwo = new("Postgres connections",
+        "The {0} login's data source pools {1} connection for sign-in, and a web's refresh holds one in its session's turn while "
+        + "its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more "
+        + "on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its "
+        + "connection string); where Postgres:Logins:{0}:MaxConnections holds it, 3 or more, one kept beside an operation's.");
+
     public static readonly StartupCheck CeilingUnderLeast = new("Postgres connections",
         "The {0} login's data source pools {1} connections for sign-in, and with third-party clients or guests it needs {3} at least: "
         + "one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its "

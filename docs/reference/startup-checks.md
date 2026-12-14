@@ -857,6 +857,12 @@ The … login's data source pools … connections for sign-in, and with third-pa
 The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
 ```
 
+### Pool under two
+
+```text wrap
+The … login's data source pools … connection for sign-in, and a web's refresh holds one in its session's turn while its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its connection string); where Postgres:Logins:…:MaxConnections holds it, 3 or more, one kept beside an operation's.
+```
+
 ## Product events
 
 ### Batch under one

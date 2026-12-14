@@ -97,6 +97,22 @@ public sealed partial class IdentityHostTests
         Assert.Contains("Fix: Postgres:Logins:auth:MaxConnections=4 or more", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A web's refresh holds one connection in its turn while its checks take another: a pool of one never finishes one.</summary>
+    [Fact]
+    public async Task An_identity_data_source_registered_in_the_defaults_place_with_a_pool_of_one_and_no_ceiling_is_refused_at_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, services: PoolOfOne));
+
+        Assert.Contains("The identity login's data source pools 1 connection for sign-in", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: a Maximum Pool Size of 2 or more", refused.Message, StringComparison.Ordinal);
+    }
+
+    private static void PoolOfOne(IServiceCollection services) =>
+        services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<IHostEnvironment>(), IdentitySchema.Login, o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 1));
+
     private static void PoolOfTwo(IServiceCollection services) =>
         services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(),
             sp.GetRequiredService<IHostEnvironment>(), IdentitySchema.Login, o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2));

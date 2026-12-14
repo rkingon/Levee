@@ -1342,19 +1342,21 @@ else
   already on a refused field stays there; anywhere else (the submit button htmx gave it back to, a field that wasn't
   refused) it moves.
 - **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
-  across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
+  across its own 422, and the post sends each write made signed in under it (a guest the post itself started included),
+  with no code of the post fragment's:
   `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
   the order the post calls them; sends of one operation started from branches that each await first aren't ordered, so
   give those keys of their own). So the form sent again after its answer was lost (the network dropped, the reader
   pressed again) gets the first answer, within the platform's key lifetime; edited in between, it's
   `idempotency.mismatch` (what a key answers: [A typed client](clients.md#a-typed-client)). A visitor who isn't signed
-  in has no key the platform holds, so their write goes with none and is sent once, never retried. The note's id is the
+  in has no key the platform holds, so their write goes with none and is sent once, never retried, and takes no number. The note's id is the
   form's too, so the same note sent under another key (the page loaded again) is the operation's own conflict. A
   transient failure is the `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
 **Held:** a post's parameters are its form's fields
 ([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)), refused at start too; a post carries the
-page's antiforgery token ([Antiforgery](#antiforgery)); a signed-in visitor's form writes once under its own key.
+page's antiforgery token ([Antiforgery](#antiforgery)); a form's write made signed in (a guest its post started too) writes once
+under its own key.
 `generate form` refuses a member no field can take, and an operation held to a version. **You decide:** the fields, the
 web's own refusals and their messages, and what a success raises.
 

@@ -65,14 +65,25 @@ public sealed partial class SignInTests : IAsyncDisposable
         Content = new StringContent("""{"error":"invalid_grant","error_description":"The specified refresh token has already been redeemed."}""", Encoding.UTF8, "application/json"),
     };
 
-    private sealed class Backchannel(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    private sealed class Backchannel(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);
+        // As over the wire: a request sent under a token already canceled never reaches the provider.
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            cancellationToken.IsCancellationRequested ? Task.FromCanceled<HttpResponseMessage>(cancellationToken) : answer(request, cancellationToken);
     }
+
+    /// <summary>
+    /// The provider, given the token its request was sent under, where a test's provider answers in its own time; unset, the
+    /// answer is <see cref="_provider"/>'s, whose clock may jump past any deadline while it answers.
+    /// </summary>
+    private Func<string, CancellationToken, Task<HttpResponseMessage>>? _cancellableProvider;
+
+    /// <summary>Held until it's set, the discovery document a web fetches the first time: a provider slow to answer it.</summary>
+    private TaskCompletionSource? _discoveryHeld;
 
     private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
         string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false,
-        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn")
+        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn", Action<WebApplication>? map = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = application });
         builder.WebHost.UseTestServer();
@@ -168,14 +179,19 @@ public sealed partial class SignInTests : IAsyncDisposable
             var expires = await http.GetTokenAsync("expires_at");
             return Results.Text(expires ?? "");
         });
+        map?.Invoke(web);
         await web.StartAsync(Ct);
         return _web = web;
     }
 
-    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
+            if (_discoveryHeld is { } held)
+            {
+                await held.Task;
+            }
             return new(HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks"}""",
@@ -191,7 +207,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         {
             _asked.Add(form);
         }
-        return await _provider(form);
+        return _cancellableProvider is { } cancellable ? await cancellable(form, ct) : await _provider(form);
     }
 
     /// <summary>The session the provider would have issued: an access token, a refresh token, its expiry, as of now.</summary>
