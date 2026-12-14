@@ -1,0 +1,213 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using OpenIddict.Core;
+using OpenIddict.EntityFrameworkCore.Models;
+using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// The sessions a web keeps for its browsers, each under a key of the web's (a hash of its browser's id) as state the web
+/// sealed, so nothing here opens one: read, and written only over the version the web read, so a response a browser receives
+/// late can't put back what a later one replaced. Every replica of every web over this provider shares them, with nothing
+/// of their own configured. Any confidential client reaches its own, and only its own.
+/// </summary>
+internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time)
+{
+    private readonly NpgsqlDataSource _identity = identity;
+    private readonly TimeProvider _time = time;
+
+    public const string ReadPath = "connect/web/session";
+
+    public const string WritePath = "connect/web/session/write";
+
+    /// <summary>As much as a session's ticket takes, several times over: a web's state is never near it.</summary>
+    private const int MostState = 256 * 1024;
+
+    /// <summary>A browser-session record outlives no sign-in's lifetime a web would choose.</summary>
+    private static readonly TimeSpan Longest = TimeSpan.FromDays(400);
+
+    public static async Task<IResult> ReadAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
+    {
+        var (web, refused) = await clients.AuthenticateAsync(http, environment);
+        if (web is null)
+        {
+            return refused!;
+        }
+        if (Key(web.Form) is not { } key)
+        {
+            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The session's key is 43 characters of base64url, a SHA-256.");
+        }
+        await using var command = sessions._identity.CreateCommand(
+            "select version, state, expires_at from identity.levee_web_sessions where client_id = $1 and key = $2 and expires_at > $3");
+        command.Parameters.Add(new() { Value = web.Client });
+        command.Parameters.Add(new() { Value = key });
+        command.Parameters.Add(new() { Value = sessions._time.GetUtcNow() });
+        await using var reader = await command.ExecuteReaderAsync(http.RequestAborted);
+        if (!await reader.ReadAsync(http.RequestAborted))
+        {
+            return Results.Json(new Dictionary<string, object?> { ["record"] = null });
+        }
+        return Results.Json(new Dictionary<string, object?>
+        {
+            ["record"] = new Dictionary<string, object>
+            {
+                ["version"] = reader.GetString(0),
+                ["state"] = Convert.ToBase64String(reader.GetFieldValue<byte[]>(1)),
+                ["expires"] = reader.GetFieldValue<DateTimeOffset>(2).ToUnixTimeMilliseconds(),
+            },
+        });
+    }
+
+    public static async Task<IResult> WriteAsync(HttpContext http, WebSessions sessions, WebClients clients, IHostEnvironment environment)
+    {
+        var (web, refused) = await clients.AuthenticateAsync(http, environment);
+        if (web is null)
+        {
+            return refused!;
+        }
+        var form = web.Form;
+        var now = sessions._time.GetUtcNow();
+        var expected = form["expected"].ToString();
+        if (Key(form) is not { } key || Version(form["version"].ToString()) is not { } version || expected.Length > 0 && Version(expected) is null
+            || State(form["state"].ToString()) is not { } state
+            || !long.TryParse(form["expires"].ToString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms)
+            || DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(ms, DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())) is var expires && (expires <= now || expires > now + Longest))
+        {
+            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
+                "A write names the session's key, the version it replaces (or none), its own version, its state and when it expires, within 400 days.");
+        }
+        // Over the version the web read, or over none: an expired record is none, and a version is the web's random choice, so
+        // one written before a record expired never matches the one written after.
+        await using var command = sessions._identity.CreateCommand(expected.Length == 0
+            ? """
+              insert into identity.levee_web_sessions (client_id, key, version, state, expires_at) values ($1, $2, $3, $4, $5)
+              on conflict (client_id, key) do update set version = excluded.version, state = excluded.state, expires_at = excluded.expires_at
+              where identity.levee_web_sessions.expires_at <= $6
+              """
+            : """
+              update identity.levee_web_sessions set version = $3, state = $4, expires_at = $5
+              where client_id = $1 and key = $2 and expires_at > $6 and version = $7
+              """);
+        command.Parameters.Add(new() { Value = web.Client });
+        command.Parameters.Add(new() { Value = key });
+        command.Parameters.Add(new() { Value = version });
+        command.Parameters.Add(new() { Value = state });
+        command.Parameters.Add(new() { Value = expires });
+        command.Parameters.Add(new() { Value = now });
+        if (expected.Length > 0)
+        {
+            command.Parameters.Add(new() { Value = expected });
+        }
+        var written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
+        return Results.Json(new Dictionary<string, object> { ["written"] = written });
+    }
+
+    /// <summary>Records past their expiry, a day on, so a web whose clock runs behind the provider's still reads its last.</summary>
+    public static async Task SweepAsync(NpgsqlConnection connection, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("delete from identity.levee_web_sessions where expires_at < $1", connection);
+        command.Parameters.Add(new() { Value = now.AddDays(-1) });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static string? Key(IFormCollection form) =>
+        form["key"].ToString() is { Length: 43 } key && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? key : null;
+
+    private static string? Version(string version) =>
+        version is { Length: >= 16 and <= 64 } && version.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? version : null;
+
+    private static byte[]? State(string state)
+    {
+        if (state.Length == 0 || state.Length > MostState * 4 / 3 + 4)
+        {
+            return null;
+        }
+        var bytes = new byte[state.Length];
+        return Convert.TryFromBase64String(state, bytes, out var written) ? bytes[..written] : null;
+    }
+
+    private static IResult Answer(int status, string error, string description) =>
+        Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);
+}
+
+/// <summary>
+/// A confidential client authenticated by its secret on every read and write of its sessions, which a web makes on every
+/// request it serves. Its registration is read from the database each time, never a cache, so every replica sees a secret
+/// rotated or a client removed at once; the costly comparison of the secret is remembered beside the stored value it was
+/// compared with, and runs again as soon as that value changes.
+/// </summary>
+internal sealed class WebClients
+{
+    private readonly ConcurrentDictionary<string, (string Stored, byte[] Presented)> _verified = new(StringComparer.Ordinal);
+
+    public sealed record Web(IFormCollection Form, string Client);
+
+    /// <summary>The client and its form, or what refuses it.</summary>
+    public async Task<(Web? Web, IResult? Refused)> AuthenticateAsync(HttpContext http, IHostEnvironment environment)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var ct = http.RequestAborted;
+        // Credentials in the body: refused unread over a connection anyone between could read, as OpenIddict's own endpoints are.
+        if (!http.Request.IsHttps && !environment.IsDevelopment())
+        {
+            return (null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "This endpoint is reached over https."));
+        }
+        if (!http.Request.HasFormContentType)
+        {
+            return (null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request is a form post."));
+        }
+        var form = await http.Request.ReadFormAsync(ct);
+        var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
+        if (client.Length == 0 || secret.Length == 0)
+        {
+            return (null, Unauthorized());
+        }
+        string stored;
+        await using (var command = http.RequestServices.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login).CreateCommand(
+            "select \"ClientSecret\" from identity.\"OpenIddictApplications\" where \"ClientId\" = $1 and \"ClientType\" = $2"))
+        {
+            command.Parameters.Add(new() { Value = client });
+            command.Parameters.Add(new() { Value = ClientTypes.Confidential });
+            if (await command.ExecuteScalarAsync(ct) is not string kept || kept.Length == 0)
+            {
+                return (null, Unauthorized());
+            }
+            stored = kept;
+        }
+        var presented = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
+        if (_verified.TryGetValue(client, out var known) && known.Stored == stored && CryptographicOperations.FixedTimeEquals(known.Presented, presented))
+        {
+            return (new(form, client), null);
+        }
+        if (!await http.RequestServices.GetRequiredService<SecretComparison>().MatchesAsync(secret, stored, ct))
+        {
+            return (null, Unauthorized());
+        }
+        _verified[client] = (stored, presented);
+        return (new(form, client), null);
+    }
+
+    private static IResult Unauthorized() => Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential one, or its secret is wrong.");
+
+    private static IResult Answer(int status, string error, string description) =>
+        Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);
+}
+
+/// <summary>OpenIddict's own comparison of a secret with its stored hash, given the stored value read fresh.</summary>
+internal sealed class SecretComparison(IOpenIddictApplicationCache<OpenIddictEntityFrameworkCoreApplication> cache,
+    ILogger<OpenIddictApplicationManager<OpenIddictEntityFrameworkCoreApplication>> logger, IOptionsMonitor<OpenIddictCoreOptions> options,
+    IOpenIddictApplicationStore<OpenIddictEntityFrameworkCoreApplication> store)
+    : OpenIddictApplicationManager<OpenIddictEntityFrameworkCoreApplication>(cache, logger, options, store)
+{
+    public ValueTask<bool> MatchesAsync(string secret, string stored, CancellationToken ct) => ValidateClientSecretAsync(secret, stored, ct);
+}

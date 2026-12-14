@@ -94,6 +94,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<GuestStore>();
         services.AddScoped<Registrations>();
         services.AddScoped<GuestReturns>();
+        services.AddScoped<WebSessions>();
+        services.TryAddSingleton<WebClients>();
+        services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
