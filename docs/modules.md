@@ -178,7 +178,8 @@ core into a module keeps its tables' names, and its install takes over what core
 What a module brings to every process that composes it comes with its registration, as any package's does: its services,
 an `IAdmission` asked beside the app's before each handler, an `IOperationOutcome` told how each operation ended, a hosted
 service, and its work on the queue (its workers, queued and periodic jobs) registered at Oxbow's builder with Levee's own
-wherever the app adds Levee's jobs, a periodic job scheduled only where the process works a queue.
+wherever the app adds Levee's jobs, a periodic job scheduled only where the process works a queue. Oxbow works them as
+the jobs login, and a worker's database work runs as the app's role, in a unit of Levee's own.
 
 What only a Host serves (its endpoints, its authentication scheme, its middleware, a store of its own) is the module's
 Host side: a package of its own, which a Host references beside the module, as an app's module's Host part is, and each

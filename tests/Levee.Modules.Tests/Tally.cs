@@ -11,6 +11,13 @@ public sealed record NoteTally(Guid Id, string Tenant, string Body) : IOperation
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>A tenant's line, noted later: a job enqueued with this write, as the caller, for whichever process works the queue.</summary>
+[Operation("tally.note_later", "member", Summary = "Queues a line to note in the caller's tenant.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record NoteTallyLater(Guid Id, string Tenant, string Body) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 /// <summary>The tenant's tally, read through the function the tally grants the runtime role.</summary>
 [Operation("tally.count", "member", Summary = "How many lines the caller's tenant noted.")]
 public sealed record CountTally(string Tenant) : IOperation<long>, IScopedOperation
@@ -27,6 +34,14 @@ internal sealed class NoteTallyHandler(TallyDb db) : IOperationHandler<NoteTally
     }
 }
 
+internal sealed class NoteTallyLaterHandler(IJobs jobs) : IOperationHandler<NoteTallyLater, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(NoteTallyLater operation, OperationContext context, CancellationToken ct) =>
+        await jobs.EnqueueAsync(new NoteTally(operation.Id, operation.Tenant, operation.Body), null, ct) is { IsSuccess: false, Error: { } refused }
+            ? refused
+            : Unit.Value;
+}
+
 internal sealed class CountTallyHandler(TallyDb db) : IOperationHandler<CountTally, long>
 {
     public async Task<Result<long>> HandleAsync(CountTally operation, OperationContext context, CancellationToken ct) =>
@@ -37,6 +52,13 @@ internal sealed class CountTallyHandler(TallyDb db) : IOperationHandler<CountTal
 public sealed class TallyDb(DbContextOptions<TallyDb> options) : DbContext(options);
 
 public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+
+/// <summary>A job runs as the member who enqueued it, found as the tests that enqueue name members: <c>ada@&lt;tenant&gt;</c>.</summary>
+internal sealed class RestoreMembers : IJobPrincipals
+{
+    public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) =>
+        ValueTask.FromResult<Principal>(new Member(job.Subject, job.Subject[(job.Subject.IndexOf('@', StringComparison.Ordinal) + 1)..]));
+}
 
 [Refuses("access.tenant")]
 internal sealed class TenantAccess : IAccessPolicy

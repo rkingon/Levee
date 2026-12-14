@@ -12,7 +12,9 @@ Built ([A module of Levee's own](../modules.md#a-module-of-levees-own)), on [a m
   beside the app's before each handler, an `IOperationOutcome` told how each operation ended, hosted services.
 - **Its work on the queue** is registered at Oxbow's builder with Levee's own, wherever the app adds Levee's jobs and
   whichever of that and the composition comes first: its workers, its queued jobs, and periodic ones it schedules only
-  where the process works a queue.
+  where the process works a queue. Oxbow works them as the jobs login; a worker's database work is the app's role's, in a
+  unit of Levee's own. The app's role enqueues only Levee's kinds: a module's job queued with a write is an app operation
+  through `IPlatformJobs`, or its own kind inserted by an owner function a runtime grant guards, as inbound's are.
 - **Its Host side** (endpoints, an authentication scheme, middleware, a store of its own) is a package of its own
   (`[assembly: LeveeModuleHost("<module>")]`), referenced by a Host, or a Tool for the module's owner verbs, and nothing else
   (LEVEE002), activated by its `Add…` and mapped by

@@ -15,8 +15,8 @@ namespace Levee.Fixtures.Tally;
 /// The tally: notes a partition keeps under Levee's own isolation, tallied by a trigger into a table no role is granted,
 /// read through a function the runtime role executes (its partition's tally) and, from version 2, one a drain's role does
 /// (every partition's). Its options greet whoever asks. In every process that composes it: an admission refusing the closed
-/// tenant's operations, a recorder of how each ended, a service that marks the process started, and a recount the queue works
-/// on a period where the process works a queue.
+/// tenant's operations, a recorder of how each ended, a service that marks the process started, and a recount the queue works,
+/// on a period (and as it starts) where the process works a queue.
 /// </summary>
 public sealed class TallyModule : LeveeModule, ISchemaModule, IJobsModule
 {
@@ -52,7 +52,7 @@ public sealed class TallyModule : LeveeModule, ISchemaModule, IJobsModule
             if (o.Queues.Count > 0)
             {
                 o.AddPeriodicJob("levee_tally_recount", PeriodicSchedule.Every(TimeSpan.FromMinutes(5)), () => new TallyRecount(),
-                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() }, runOnStart: true);
             }
         });
     }
@@ -157,12 +157,11 @@ public sealed class TallyRecord
 
     public System.Collections.Concurrent.ConcurrentQueue<string> Outcomes { get; } = new();
 
-    private int _recounts;
-
-    public int Recounts => _recounts;
-
-    internal void Recounted() => Interlocked.Increment(ref _recounts);
+    public System.Collections.Concurrent.ConcurrentQueue<TallyRecounted> Recounts { get; } = new();
 }
+
+/// <summary>A recount: the partition it counted (none for the platform's), the notes it found there, and the role it read them as.</summary>
+public sealed record TallyRecounted(string? Partition, long Notes, string Role);
 
 /// <summary>The closed tenant keeps nothing: its operations are refused before their handler.</summary>
 internal sealed class TallyAdmission : IAdmission
@@ -193,14 +192,28 @@ internal sealed class TallyStarted(TallyRecord record) : IHostedService
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>A partition's recount, or the platform's (no partition), whose tally reads none.</summary>
 [JobKind("levee_tally_recount")]
-internal sealed record TallyRecount : IJobArgs;
+internal sealed record TallyRecount(string? Partition = null) : IJobArgs;
 
-internal sealed class TallyRecountWorker(TallyRecord record) : IWorker<TallyRecount>
+/// <summary>
+/// Oxbow works the queue as the jobs role; the recount reads the tally as the app's role, in a unit of Levee's own in the
+/// partition it names, since only the runtime role executes the tally's function.
+/// </summary>
+internal sealed class TallyRecountWorker(Dispatcher dispatcher, TallyRecord record) : IWorker<TallyRecount>
 {
-    public Task WorkAsync(Job<TallyRecount> job, CancellationToken cancellationToken)
-    {
-        record.Recounted();
-        return Task.CompletedTask;
-    }
+    private static readonly SystemPrincipal Recounter = new("levee.tally");
+
+    public async Task WorkAsync(Job<TallyRecount> job, CancellationToken cancellationToken) =>
+        record.Recounts.Enqueue(await dispatcher.InUnitAsync(new WorkScope(job.Args.Partition, ReadOnly: true), Recounter, "the tally's recount",
+            async (services, ct) =>
+            {
+                var (connection, transaction) = services.GetRequiredService<IAmbientTransaction>().Current!.Value;
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = $"select current_user::text, {services.GetRequiredService<DbContext>().LeveeSchemaName()}.levee_tally_count()";
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                await reader.ReadAsync(ct);
+                return new TallyRecounted(job.Args.Partition, reader.GetInt64(1), reader.GetString(0));
+            }, cancellationToken));
 }
