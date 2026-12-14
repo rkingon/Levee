@@ -129,6 +129,13 @@ delivery declared with no capture, one made through the vendor's SDK, or one who
 refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call, captured or let
 through, is a step of its call's trace.
 
+**Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
+([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
+([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), which a Host also refuses as it registers; in
+Development a delivery with no capture, sent through an SDK, or whose capture can't read its body is refused before
+anything is claimed, recorded or sent. **You decide:** which actions deliver and on which channel, what the inbox shows
+of each and the answer it's given, and `CodeBearing` on a code the app sends outside Levee's own operations.
+
 ## A vendor's webhook, replayed
 
 ```sh

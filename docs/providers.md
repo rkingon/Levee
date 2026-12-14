@@ -1363,6 +1363,15 @@ before its token is had. An SDK's call is answered as its vendor's wire (`StandI
 a vendor is usually `Local`. A provider authenticated by client credentials is handed a development token by Levee's own
 token endpoint stand-in, so none is had from the vendor.
 
+**Held:** a provider with neither a stand-in nor a `Dev =` doesn't build
+([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), nor one dropped whose action reads an answer
+([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)), nor `Real` without its `Because`
+([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a stand-in missing an action doesn't
+implement its generated interface, and one registered by hand is refused
+([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
+doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
+Sandbox, Local or Real provider's Development settings.
+
 ## Testing an adapter
 
 The vendor's wire is the one thing faked, and only its provider's: compose as the app does

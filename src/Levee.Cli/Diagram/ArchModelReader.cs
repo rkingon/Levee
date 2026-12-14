@@ -181,7 +181,7 @@ internal static class ArchModelReader
 
     /// <summary>
     /// The modules a module's projects are named for (docs/modules.md): with the app named as its Host is, minus its last
-    /// part (<c>Shop</c> for <c>Shop.Host</c>), <c>Shop.&lt;Part&gt;</c> is the app's own and <c>Shop.&lt;Module&gt;.&lt;Part&gt;</c>
+    /// part (<c>Ledger</c> for <c>Ledger.Host</c>), <c>Ledger.&lt;Part&gt;</c> is the app's own and <c>Ledger.&lt;Module&gt;.&lt;Part&gt;</c>
     /// the module's. A name of any other shape is in none: the convention says nothing of it.
     /// </summary>
     private static List<ModuleView> Modules(string host, IEnumerable<string> names, List<Read> assemblies)
