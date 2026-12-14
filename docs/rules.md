@@ -4283,3 +4283,39 @@ is, from the Adapter project that declares the app's context, and the Tool insta
 <!-- Right: in the Adapter project that declares the app's context -->
 <PackageReference Include="Levee.Invitations" />
 ```
+## LEVEE240: A plan, a flag and a tenant's settings are declared records
+
+What the platform decides for a tenant (the plan it's on, the flags that turns on, the settings it's given) is kept by
+`Levee.Plans` under a name, and read and written by the type that declares it: `[Plan("pro")]`, `[Flag("exports.csv")]`,
+`[TenantSettings("retention")]`, each on a public sealed record in Contracts, beside the operations it's for. A string
+improvised in a handler, or a record that isn't one of these, would compile with a typo, keep its value where nothing
+reads it, and turn nothing on.
+
+So the build holds two things:
+
+- **What names one names a declared record, by its type**: `[Gated(typeof(...))]` and a plan's `Flags = [typeof(...)]`
+  a `[Flag]` record, `IPlans.IsOnAsync<...>` one too, and `IPlans.SettingsAsync<...>` and `SetSettingsAsync` a
+  `[TenantSettings]` record. A type parameter, which the build can't follow to what it is, is refused as well.
+- **A declaration is a public sealed record, top-level and not generic, in a project that declares an operation**:
+  Contracts, or a test's own project. The Host finds plans, flags and settings where it finds the operations, so one
+  declared anywhere else would be a plan whose limits hold no quota, and a Host without `Levee.Plans` would start
+  without refusing it.
+
+Wrong: settings read as a record nothing declares a tenant's.
+
+<!-- snippet: levee240-wrong -->
+```csharp
+public static Task<Exports> AllowedAsync(IPlans plans, CancellationToken ct) =>
+    plans.SettingsAsync<Exports>(ct);
+```
+<!-- end-snippet -->
+
+Right: the record declared in Contracts, every member defaulted, and read by its type.
+
+<!-- snippet: tenant-settings -->
+```csharp
+// What the platform decides for each tenant beyond its plan: every member defaulted, which a tenant the platform set nothing for reads.
+[TenantSettings("retention")]
+public sealed record Retention(int Days = 30);
+```
+<!-- end-snippet -->

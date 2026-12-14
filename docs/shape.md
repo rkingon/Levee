@@ -123,6 +123,9 @@ value (text, a number, a `bool`, a `TimeSpan`, a `Guid`, an absolute `Uri`, an e
 `[AdapterSetup]` or what a Composition, Host or Tool composes with (its `Program`, a method taking a builder or the
 service collection) fails the build (LEVEE039).
 
+A deployment's settings are one for every tenant. What the platform decides for each tenant (its plan, its flags, its
+seats) is a tenant's settings, kept in the database per partition ([Plans, flags and settings per tenant](plans.md)).
+
 ## An operation, end to end
 
 A contract in Contracts, its handler in Application, and where the app composes, the registration the generator wrote:

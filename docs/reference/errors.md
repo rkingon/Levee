@@ -16,6 +16,7 @@ jobs and `LeveeClient` try it again.
 | `effect.in_flight` | Unavailable | 503 | yes | Another run holds the effect's key: try again. |
 | `effect.may_have_acted` | Conflict | 409 | no | May have acted, unseen: a discard or an operator settles it. |
 | `effects.undeclared` | Forbidden | 403 | no | A write in a read-only unit of work: the contract or the handler is wrong. |
+| `flag.off` | Forbidden | 403 | no | The operation is behind a flag (`GatedAttribute`) that's off for the partition it runs in: its plan doesn't turn it on, or the platform turned it off there. |
 | `idempotency.invalid_key` | Validation | 400 | no | A key that isn't one (empty, over 255 characters, a control character), or any from an anonymous caller: a key is a signed-in caller's. |
 | `idempotency.mismatch` | Conflict | 409 | no | The key was sent before with other input: a key names one request. |
 | `idempotency.replayed` | Conflict | 409 | no | The key's request was done already, its result not kept: it carries a secret, shown once. |

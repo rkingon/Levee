@@ -635,6 +635,62 @@ The quota … is declared differently by the operations that share it (…), so 
 … is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Parent only where it runs in a partition's scope or at its parent's level, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
+## Plans
+
+### Defaults
+
+```text wrap
+The app declares plans, and … the Default, the plan of every partition the platform set none for. Fix: [Plan("<your.plan>", Default = true)] on exactly one.
+```
+
+### Gated outside
+
+```text wrap
+… is [Gated(typeof(…))], but …, and a flag is on or off for a partition. Fix: gate an operation that runs in a partition's scope (IScopedOperation), or take [Gated] off and decide it in the platform's own policy.
+```
+
+### Limit unfit
+
+```text wrap
+The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <YourLimit>)] for a quota an operation declares [Quota("<your.quota>", By = QuotaBy.Scope, ...)], once per plan, at least 1.
+```
+
+### No flag
+
+```text wrap
+…'s … names …, which isn't a [Flag] record, so nothing turns it on. Fix: [Flag("<your.flag>")] public sealed record …; in Contracts.
+```
+
+### Settings unmade
+
+```text wrap
+… is a tenant's settings, but …. Fix: default every member, public sealed record …(<YourType> <YourMember> = <YourDefault>), and keep a secret in a sealed credential, never a tenant's settings.
+```
+
+### Twice
+
+```text wrap
+… are each […("…")], and a name is what one of them is kept by. Fix: give each a name of its own.
+```
+
+### Uncomposed
+
+```text wrap
+… declares …, and the app doesn't compose Levee.Plans, which keeps it: …. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
+```
+
+### Unisolated
+
+```text wrap
+… isn't held as Levee.Plans installs it: …. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, which puts its isolation back.
+```
+
+### Unnamed
+
+```text wrap
+…'s […("…")] isn't lowercase and dotted, and it's what the platform sets it by. Fix: […("<your.name>")], named once and never renamed.
+```
+
 ## Postgres
 
 ### Another context

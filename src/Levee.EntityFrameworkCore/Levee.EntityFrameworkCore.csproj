@@ -34,5 +34,8 @@
     <InternalsVisibleTo Include="Levee.Modules.Tests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
+    <!-- A module of Levee's own, shipping in lockstep: its tests reach what it does. -->
+    <InternalsVisibleTo Include="Levee.Plans" />
+    <InternalsVisibleTo Include="Levee.Plans.Tests" />
   </ItemGroup>
 </Project>

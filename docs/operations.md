@@ -338,6 +338,9 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
   `Retry-After` header): `LeveeClient` waits for it only within its retry window, and a job snoozes until it. Over HTTP
   it's 429, not the 503 of its kind: it's the caller's own rate, and a client, a gateway or a balancer reads a 503 as the
   platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
+- **A limit per plan:** where the app composes `Levee.Plans`, a `[PlanLimit]` on a plan holds each partition on it to
+  its own limit for a quota counted by scope, in place of the declared one; the count is still this one, taken here
+  ([A quota's limit per plan](plans.md#a-quotas-limit-per-plan)).
 - A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
   which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
 
@@ -590,5 +593,5 @@ and whether a read whose count can't be taken runs, are the app's. Everything el
   `Join.Invited` on the generated write.
 - [A `Guid` scope key from `generate operation`](decisions/generate-operation-a-guid-scope-key.md): held; change the
   generated `string` to `Guid` and its key to `.ToString()`.
-- [A quota's limit changed at run time](decisions/a-quotas-limit-changed-at-run-time.md): the app's policy, under the
-  declared limit.
+- [A quota's limit changed at run time](decisions/a-quotas-limit-changed-at-run-time.md): per client, the app's policy,
+  under the declared limit; per plan, [`[PlanLimit]`](plans.md#a-quotas-limit-per-plan).

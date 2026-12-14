@@ -11,6 +11,8 @@
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
+    <!-- What only Levee.Plans holds, declared where no root composes it (PlanCompositionTests). -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
     <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
     <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />

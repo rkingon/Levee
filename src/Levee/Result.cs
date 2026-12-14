@@ -442,13 +442,20 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unavailable, Status = 429)]
     public const string QuotaExceeded = "quota.exceeded";
 
+    /// <summary>
+    /// The operation is behind a flag (<see cref="GatedAttribute"/>) that's off for the partition it runs in: its plan doesn't
+    /// turn it on, or the platform turned it off there.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string FlagOff = "flag.off";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
-        QuotaExceeded,
+        QuotaExceeded, FlagOff,
     };
 }
 

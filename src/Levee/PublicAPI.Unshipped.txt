@@ -25,3 +25,31 @@ Levee.LeveeModuleHostAttribute
 Levee.LeveeModuleHostAttribute.LeveeModuleHostAttribute(string! module) -> void
 *REMOVED*Levee.MembershipRoles.Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
 *REMOVED*Levee.MembershipRoles.ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
+Levee.FlagAttribute
+Levee.FlagAttribute.FlagAttribute(string! name) -> void
+Levee.FlagAttribute.Name.get -> string!
+Levee.GatedAttribute
+Levee.GatedAttribute.Flag.get -> System.Type!
+Levee.GatedAttribute.GatedAttribute(System.Type! flag) -> void
+Levee.IPlans
+Levee.IPlans.IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IPlans.PlanAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!
+Levee.IPlans.SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IPlans.SetPlanAsync(string! partition, string! plan, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IPlans.SetSettingsAsync<TSettings>(string! partition, TSettings settings, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.IPlans.SettingsAsync<TSettings>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TSettings>!
+Levee.PlanAttribute
+Levee.PlanAttribute.Default.get -> bool
+Levee.PlanAttribute.Default.set -> void
+Levee.PlanAttribute.Flags.get -> System.Type![]!
+Levee.PlanAttribute.Flags.set -> void
+Levee.PlanAttribute.Name.get -> string!
+Levee.PlanAttribute.PlanAttribute(string! name) -> void
+Levee.PlanLimitAttribute
+Levee.PlanLimitAttribute.Limit.get -> int
+Levee.PlanLimitAttribute.PlanLimitAttribute(string! quota, int limit) -> void
+Levee.PlanLimitAttribute.Quota.get -> string!
+Levee.TenantSettingsAttribute
+Levee.TenantSettingsAttribute.Name.get -> string!
+Levee.TenantSettingsAttribute.TenantSettingsAttribute(string! name) -> void
+const Levee.LeveeErrors.FlagOff = "flag.off" -> string!

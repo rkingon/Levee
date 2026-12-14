@@ -68,6 +68,9 @@ internal sealed class Store
     /// <summary>Every quota count taken.</summary>
     public int Counted;
 
+    /// <summary>The limit each count was taken against, in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<int> Limits { get; } = new();
+
     /// <summary>What a quota's take answers: the wait until its window ends, as one spent; null where it's counted.</summary>
     public TimeSpan? QuotaSpent { get; set; }
 
@@ -186,13 +189,14 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         return Task.CompletedTask;
     }
 
-    public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
+    public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, int limit, string subject, byte[]? value, CancellationToken ct)
     {
         if (store.QuotaDown)
         {
             throw new StoreRefusal(LeveeErrors.StoreUnavailable);
         }
         Interlocked.Increment(ref store.Counted);
+        store.Limits.Enqueue(limit);
         return Task.FromResult(store.QuotaSpent);
     }
 

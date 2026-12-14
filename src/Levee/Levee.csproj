@@ -33,6 +33,9 @@
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
+    <!-- A module of Levee's own, shipping in lockstep: its tests reach what it does. -->
+    <InternalsVisibleTo Include="Levee.Plans" />
+    <InternalsVisibleTo Include="Levee.Plans.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />

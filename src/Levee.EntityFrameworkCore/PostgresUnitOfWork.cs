@@ -111,7 +111,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// value is keyed in the database, by a secret no Host holds, so every Host counts it alike. A read's count by parent is
     /// taken under the parent its own transaction reads as, pinned in the count's: none there is none here, never a fresh lookup.
     /// </summary>
-    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
+    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, int limit, string subject, byte[]? value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(quota);
         var pin = scope.ReadOnly && quota.By == QuotaBy.Parent ? await ParentAsync(ct) : null;
@@ -145,7 +145,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
                 command.Parameters.Add(new() { Value = subject });
                 break;
         }
-        command.Parameters.Add(new() { Value = quota.Limit });
+        command.Parameters.Add(new() { Value = limit });
         command.Parameters.Add(new() { Value = quota.WindowSeconds });
         object? wait;
         try

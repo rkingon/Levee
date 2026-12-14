@@ -764,7 +764,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// The call counted against its quota, or refused: past the limit, until the window ends; a read's count that can't be
     /// taken (it's apart from the read's transaction) as the operation declares.
     /// </summary>
-    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, IOperation operation, Principal principal, IUnitOfWork unit, CancellationToken ct)
+    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, IOperation operation, Principal principal, IUnitOfWork unit,
+        OperationContext context, IServiceProvider services, CancellationToken ct)
     {
         var value = quota.By == QuotaBy.Member ? Quotas.Digest(descriptor, operation) : null;
         // Refused, never counted under one shared "nothing": leaving the member out isn't a way past its count.
@@ -772,10 +773,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} is counted by its {quota.Member}, which wasn't sent.");
         }
+        // Read in the call's own transaction, outside what a read may let through uncounted: a limit that can't be read is no
+        // limit to count against.
+        var limit = services.GetService<IQuotaLimits>() is { } limits && await limits.LimitAsync(quota, context, ct) is { } decided ? decided : quota.Limit;
         TimeSpan? wait;
         try
         {
-            wait = await unit.TakeQuotaAsync(quota, principal.Subject, value, ct);
+            wait = await unit.TakeQuotaAsync(quota, limit, principal.Subject, value, ct);
         }
         // As a member that isn't sent: no way past the count, whatever a read declares.
         catch (NoParentToCountException)
@@ -795,7 +799,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         Telemetry.Quota(quota.Name, descriptor.Name, wait is null ? "counted" : "exceeded", log);
         return wait is { } until
-            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
+            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
             : null;
     }
 
@@ -919,7 +923,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (scope.ReadOnly && !turn.Charged && descriptor.Quota is { } readQuota)
             {
                 (turn.Charged, turn.CountedAt) = (true, target);
-                if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, ct) is { } spent)
+                if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, context, services.ServiceProvider, ct) is { } spent)
                 {
                     return spent;
                 }
@@ -1006,7 +1010,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
             }
             // A write's call counts in its own transaction, after every answer its key gives: a repeat isn't counted, and a rollback gives it back.
-            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, operation, principal, unit, ct) is { } exceeded)
+            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, operation, principal, unit, context, services.ServiceProvider, ct) is { } exceeded)
             {
                 return exceeded;
             }
