@@ -1,5 +1,7 @@
 using System.Net;
 using System.Web;
+using Levee.Identity;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 
 namespace Levee.IntegrationTests;
@@ -88,6 +90,38 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.SeeOther, expired.StatusCode);
         Assert.Equal(("/Identity/Account/Login", "/after"), (again.AbsolutePath, HttpUtility.ParseQueryString(again.Query)["returnUrl"]));
         Assert.Contains(Expired, await browser.GetStringAsync(again.PathAndQuery.TrimStart('/'), Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_external_logins_form_outdated_is_the_sign_in_page_again_leaving_another_tabs_pending_login_as_it_was()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+        using var http = Client(app);
+        // A newer tab's external login, still choosing where it goes.
+        var written = new DefaultHttpContext { RequestServices = app.Services };
+        Assert.True(new PendingLogin("Test", "k", "Test", null, Guid.NewGuid(), "/after").Keep(written));
+        var cookie = written.Response.Headers.SetCookie.ToString().Split(';')[0];
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? token = null)
+        {
+            using var request = new HttpRequestMessage(method, path)
+            {
+                Content = token is null ? null : new FormUrlEncodedContent([KeyValuePair.Create("ReturnUrl", "/after"), KeyValuePair.Create("__RequestVerificationToken", token)]),
+            };
+            request.Headers.Add("Origin", "https://localhost");
+            request.Headers.Add("Cookie", cookie);
+            return await http.SendAsync(request, Ct);
+        }
+
+        using var expired = await SendAsync(HttpMethod.Post, "Identity/Account/ExternalLogin?handler=Confirm", "a-token-from-before");
+        using var again = await SendAsync(HttpMethod.Get, At(expired).PathAndQuery.TrimStart('/'));
+
+        Assert.Equal(HttpStatusCode.SeeOther, expired.StatusCode);
+        Assert.Equal(("/Identity/Account/Login", "/after"), (At(expired).AbsolutePath, HttpUtility.ParseQueryString(At(expired).Query)["returnUrl"]));
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Contains("to add Test to it", await again.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain(".Levee.Identity.Link", string.Join(";", expired.Headers.Concat(again.Headers).Where(h => h.Key == "Set-Cookie").SelectMany(h => h.Value)),
+            StringComparison.Ordinal);
     }
 
     [Fact]

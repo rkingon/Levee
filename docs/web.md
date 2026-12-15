@@ -1481,7 +1481,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
   a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   a post to the web's `/sign-out` (`o.Paths.SignOut`), its antiforgery token checked: the refresh token revoked at the provider (the session's every
-  token with it), the session cleared from the store (its cookie kept, the browser no one from then), the provider's own session ended without asking again, and the browser back at the
+  token with it), the session's tokens cleared from its record (the record and its cookie kept, the browser no one from then), the provider's own session ended without asking again, and the browser back at the
   `returnUrl` it posted (a path of the web's own); a guest's goes straight back, since none holds a sign-in in the browser at
   the provider. A `GET` there is the web's sign-out page, whose form posts it, for a link to reach; reached without the
   browser's antiforgery cookie (a link from another site), it takes one same-site step first (a refresh with nothing to
@@ -1638,7 +1638,7 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so it's the endpoint's result, never
   awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of the sign-out's post
-  (the refresh token revoked, the session cleared, the provider's session ended, so the next sign-in doesn't come straight back
+  (the refresh token revoked, the session's tokens cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest, which holds no sign-in in the
   browser at the provider, or no one, goes straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
   antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a

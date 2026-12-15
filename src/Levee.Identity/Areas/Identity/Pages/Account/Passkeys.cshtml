@@ -6,7 +6,7 @@
 @if (Model.Outdated)
 {
     <p role="alert">@PasskeysModel.OutdatedText</p>
-    <p><a href="@Model.ReturnUrl">Sign in again</a></p>
+    <p><a asp-page="Login" asp-route-returnUrl="@Model.ReturnUrl">Sign in again</a></p>
     return;
 }
 @if (Model.Error is { } error)

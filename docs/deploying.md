@@ -220,7 +220,6 @@ routed pages inside it:
 
 <!-- snippet: web-app -->
 ```razor
-@* The routed pages, inside the document every page shares. *@
 <Shell><Routes /></Shell>
 ```
 <!-- end-snippet -->

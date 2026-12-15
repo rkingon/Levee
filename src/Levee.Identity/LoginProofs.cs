@@ -45,13 +45,15 @@ internal static class LoginProofs
             return bound;
         }
         var (path, parameters) = Split(returnUrl);
-        // The offer is the registration page's one wrapper around where it goes on to, made while passkeys are declared.
+        // The offer is the registration page's one wrapper around where it goes on to, made while passkeys are declared; the
+        // person's own passkeys page, signed in to from it, is that page still.
         if (!SignInPages.IsRouted(nameof(LeveeIdentityPages.Passkeys), http.RequestServices.GetRequiredService<SignInMethods>(), thirdParty: false)
-            || !SignInPages.Is(path, http.Request.PathBase.Add(SignInPages.Of(http).Page(nameof(LeveeIdentityPages.Passkeys)))))
+            || !SignInPages.Is(path, http.Request.PathBase.Add(SignInPages.Of(http).Page(nameof(LeveeIdentityPages.Passkeys))))
+            || !parameters.Any(p => string.Equals(p.Key, "add", StringComparison.OrdinalIgnoreCase) && bool.TryParse(p.Value, out var add) && add)
+            || parameters.Where(p => string.Equals(p.Key, "returnUrl", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList() is not [{ Length: > 0 } onward])
         {
             return returnUrl;
         }
-        var onward = parameters.FirstOrDefault(p => string.Equals(p.Key, "returnUrl", StringComparison.OrdinalIgnoreCase)).Value.ToString();
         onward = Bound(http, onward, subject, session) ?? onward;
         return path + QueryString.Create([KeyValuePair.Create("add", new StringValues("True")), KeyValuePair.Create("returnUrl", new StringValues(onward)),
             KeyValuePair.Create(Parameter, new StringValues(Prove(http, subject, session, Offer(onward))))]);

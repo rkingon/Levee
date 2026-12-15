@@ -81,7 +81,6 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
             return Shown(http, url, registers ? "/Account/Register" : "/Account/Login", new { returnUrl = back });
         }
         var returnUrl = Addresses.Local(http, Posted("ReturnUrl") ?? (string?)http.Request.Query["returnUrl"]);
-        var handler = context.RouteData.Values["handler"] as string ?? (string?)http.Request.Query["handler"];
         return page switch
         {
             "/Account/Code" when Posted("flow") is { } flow => Shown(http, url, page, new { flow }),
@@ -89,9 +88,9 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
             {
                 ["add"] = Posted("Add") == "true" ? true : null, ["returnUrl"] = returnUrl, [LoginProofs.Parameter] = Posted(LoginProofs.Parameter),
             }),
-            "/Account/ExternalLogin" when handler is "Confirm" or "Decline" => Shown(http, url, page, new { handler = "Confirm", returnUrl }),
             "/Account/Login" or "/Account/Register" or "/Account/Logout" => Shown(http, url, page, new { returnUrl }),
-            // Posted from the sign-in page: a code's first send, an external login, or a callback's page whose state is spent.
+            // Posted from the sign-in page (a code's first send, an external login), or from a page of an external login's own,
+            // whose pending state may be another tab's newer one: the sign-in page reads it and changes nothing.
             "/Account/Code" or "/Account/ExternalLogin" => Shown(http, url, "/Account/Login", new { returnUrl }),
             "/Account/Device" => Shown(http, url, page, new { user_code = Posted("user_code") }),
             _ => Shown(http, url, page, new { }),

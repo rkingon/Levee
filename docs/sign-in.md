@@ -1100,7 +1100,7 @@ decision admits only members refuses a first-time person carrying a guest (its w
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
 out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#in-production)). A guest is held by its web's session alone: no link
 is made for it, and the provider writes no cookie for it. Its sign-out is the web's alone: its session ended at the provider
-with the sign-out's write, its tokens revoked and its session cleared. The provider counts the visitor's address the web names
+with the sign-out's write, its tokens revoked and cleared from its session. The provider counts the visitor's address the web names
 (`GuestsPerAddressPerHour`, ten an hour), which only a confidential web registered for guests may name: the web's
 `Connection.RemoteIpAddress`, so behind a proxy it runs `ForwardedHeaders` first; a web that names none is counted by its own
 address. Past the count the web is answered `guest.too_many` (429, with its wait), which the app shows; an unanswered decision
