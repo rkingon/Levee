@@ -270,13 +270,13 @@ internal static partial class DevDatabase
     private static partial Regex MigrationId();
 
     /// <summary>
-    /// The logins dev gives each Host it runs in Development with no <c>Postgres:Host</c> of its own, with the server they're
-    /// on: <see cref="AppLogin"/> and, for an app with jobs, <see cref="JobsLogin"/>; sign-in's and the drains' where they're
-    /// used. A Host with its own is left out.
+    /// The logins dev gives each Host it runs in Development naming no server of its own (<see cref="Own"/>), with the server
+    /// they're on: <see cref="AppLogin"/> and, for an app with jobs, <see cref="JobsLogin"/>; sign-in's and the drains' where
+    /// they're used. A Host with its own is left out.
     /// </summary>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment,
         bool drains = false) =>
-        chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
+        chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Own(r, environment) is null)
             .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. r.SignsIn ? [IdentityLogin] : Array.Empty<string>(),
                 .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
@@ -399,7 +399,7 @@ internal static partial class DevDatabase
 
     /// <summary>
     /// Why the run would put the app's Hosts on different databases, or null: some given the one dev provisions, others
-    /// naming a <c>Postgres:Host</c> of their own, as each one's environment reads it.
+    /// naming a server of their own (<see cref="Own"/>), as each one's environment reads it.
     /// </summary>
     internal static string? Split(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyCollection<Dev.Runnable> provisioned, Func<string, string?> environment)
     {
@@ -408,7 +408,7 @@ internal static partial class DevDatabase
             return null;
         }
         var own = chosen.Where(r => !r.Web && !provisioned.Contains(r))
-            .Select(r => (Host: r, Where: Configured(r.Project, "Postgres:Host", environment, Dev.EnvironmentOf(r, environment).Names)))
+            .Select(r => (Host: r, Where: Own(r, environment, Dev.EnvironmentOf(r, environment).Names)))
             .Where(o => o.Where is not null).ToList();
         if (own.Count == 0)
         {
@@ -417,7 +417,7 @@ internal static partial class DevDatabase
         var given = string.Join(" and ", provisioned.Select(h => h.Name));
         var one = provisioned.Count == 1;
         return $"dotnet levee dev would give {given} the database it provisions, while {string.Join(" and ", own.Select(o => $"{o.Host.Name} ({o.Where})"))} "
-            + $"name{(own.Count == 1 ? "s" : "")} a Postgres:Host of {(own.Count == 1 ? "its" : "their")} own: the app's Hosts on different databases. "
+            + $"name{(own.Count == 1 ? "s" : "")} a server of {(own.Count == 1 ? "its" : "their")} own: the app's Hosts on different databases. "
             + $"Fix: give {given} the same Postgres settings in {(one ? "its" : "their")} project directory ({(one ? "its" : "their")} appsettings.json, "
             + $"appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.";
     }
@@ -433,6 +433,17 @@ internal static partial class DevDatabase
                 .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && host.SignsIn) && !(n == DrainLogin && drains)
                     && Configured(host.Project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
+
+    /// <summary>
+    /// Where a Host names a server of its own, as <c>LeveeDataSource</c> reads it, or null: <c>Postgres:Host</c>, or a login's
+    /// own Host or Port, which the server's dev gives the Host doesn't override.
+    /// </summary>
+    internal static string? Own(Dev.Runnable host, Func<string, string?> environment, IReadOnlyList<string>? environments = null) =>
+        Endpoints.Select(k => Configured(host.Project, k, environment, environments) is { } where ? $"{k} in {where}" : null)
+            .FirstOrDefault(w => w is not null);
+
+    private static readonly string[] Endpoints = ["Postgres:Host",
+        .. new[] { AppLogin, JobsLogin, IdentityLogin, DrainLogin }.SelectMany(l => Levee.EntityFrameworkCore.LeveeDataSource.Endpoint.Select(n => $"Postgres:Logins:{l}:{n}"))];
 
     /// <summary>
     /// Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in any of <paramref name="environments"/>

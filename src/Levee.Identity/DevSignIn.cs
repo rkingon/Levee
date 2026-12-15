@@ -58,11 +58,22 @@ internal static class DevSignInComposition
         services.AddSingleton(provider => new DevSignIn(real, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
         services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
-        services.Replace(ServiceDescriptor.Transient(typeof(IOptionsFactory<>), typeof(DevSchemeOptionsFactory<>)));
-        services.Replace(ServiceDescriptor.Scoped<IAuthenticationService, DevChallenges>());
+        // Each decorates what the Host had, the app's own where it registered one, so nothing but a stood-in scheme changes.
+        var factory = services.LastOrDefault(d => d.ServiceType == typeof(IOptionsFactory<>) && !d.IsKeyedService)?.ImplementationType ?? typeof(OptionsFactory<>);
+        services.RemoveAll(typeof(IOptionsFactory<>));
+        services.AddSingleton(new DevOptionsFactoryUnder(factory));
+        services.AddTransient(typeof(IOptionsFactory<>), typeof(DevSchemeOptionsFactory<>));
+        var authentication = services.Last(d => d.ServiceType == typeof(IAuthenticationService) && !d.IsKeyedService);
+        services.RemoveAll<IAuthenticationService>();
+        services.AddScoped<IAuthenticationService>(provider => new DevChallenges(Under(authentication, provider), provider.GetRequiredService<DevSignIn>(),
+            provider.GetRequiredService<LeveeIdentityOptions>()));
         services.AddTransient<IStartupFilter, DevSignInRedirects>();
         StartChecks.Add(services, DevSignInAtStart.Instance);
     }
+
+    private static IAuthenticationService Under(ServiceDescriptor descriptor, IServiceProvider provider) =>
+        (IAuthenticationService)(descriptor.ImplementationInstance ?? descriptor.ImplementationFactory?.Invoke(provider)
+            ?? ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!));
 }
 
 /// <summary>Who a stood-in provider says signed in: the subject its logins are kept by, and what else it says of them.</summary>
@@ -726,10 +737,14 @@ internal class DevSignInCollector(Uri collector, string token)
     }
 }
 
+/// <summary>The options factory the Host had before dev's: the framework's, or the app's own.</summary>
+internal sealed record DevOptionsFactoryUnder(Type Factory);
+
 /// <summary>
-/// Options built as the framework builds them, every configuration and post-configuration the app and its packages added,
-/// then, for a start scheme's OAuth or OpenID Connect handler, the dev provider's last, so nothing registered later points
-/// it back at the real provider, and only then validated, so a scheme with no client id or secret set validates as stood in.
+/// The Host's options factory, and for a start scheme's OAuth or OpenID Connect handler the dev provider's word last, so
+/// nothing registered later points it back at the real provider. Built by the framework's factory, it comes before
+/// validation, so a scheme with no client id or secret set validates as stood in; an app's own factory validates what it
+/// built first.
 /// </summary>
 internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>
     : IOptionsFactory<TOptions>
@@ -737,18 +752,30 @@ internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(Dynami
 {
     private static readonly bool Remote = typeof(OAuthOptions).IsAssignableFrom(typeof(TOptions)) || typeof(OpenIdConnectOptions).IsAssignableFrom(typeof(TOptions));
 
-    private readonly OptionsFactory<TOptions> _inner;
+    private readonly IOptionsFactory<TOptions> _inner;
+
+    private readonly IServiceProvider? _after;
 
     // The provider is resolved only for a handler's options, so building AuthenticationOptions, which it reads, never comes back here.
-    public DevSchemeOptionsFactory(IEnumerable<IConfigureOptions<TOptions>> setups, IEnumerable<IPostConfigureOptions<TOptions>> posts,
-        IEnumerable<IValidateOptions<TOptions>> validations, IServiceProvider services)
+    public DevSchemeOptionsFactory(DevOptionsFactoryUnder under, IServiceProvider services)
     {
-        _inner = Remote
-            ? new OptionsFactory<TOptions>(setups, [.. posts, new Last(services)], validations)
-            : new OptionsFactory<TOptions>(setups, posts, validations);
+        if (under.Factory == typeof(OptionsFactory<>))
+        {
+            IEnumerable<IPostConfigureOptions<TOptions>> posts = services.GetServices<IPostConfigureOptions<TOptions>>();
+            _inner = new OptionsFactory<TOptions>(services.GetServices<IConfigureOptions<TOptions>>(), Remote ? [.. posts, new Last(services)] : posts,
+                services.GetServices<IValidateOptions<TOptions>>());
+            return;
+        }
+        _inner = (IOptionsFactory<TOptions>)ActivatorUtilities.CreateInstance(services, under.Factory.MakeGenericType(typeof(TOptions)));
+        _after = Remote ? services : null;
     }
 
-    public TOptions Create(string name) => _inner.Create(name);
+    public TOptions Create(string name)
+    {
+        var made = _inner.Create(name);
+        _after?.GetRequiredService<DevSignIn>().StandIn(name, (RemoteAuthenticationOptions)(object)made);
+        return made;
+    }
 
     private sealed class Last(IServiceProvider services) : IPostConfigureOptions<TOptions>
     {
@@ -757,23 +784,32 @@ internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(Dynami
 }
 
 /// <summary>
-/// ASP.NET's authentication service, which also marks a challenge of a stood-in scheme as Levee's: whatever page made it
-/// (Levee's or one an app put in its place), adding a login to an account or signing in, and for which web's sign-in.
+/// The Host's authentication service, the app's own where it registered one, which also marks a challenge of a stood-in
+/// scheme as Levee's: whatever page made it (Levee's or one an app put in its place), adding a login to an account or
+/// signing in, and for which web's sign-in.
 /// </summary>
-internal sealed class DevChallenges(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
-    IOptions<AuthenticationOptions> options, DevSignIn provider, LeveeIdentityOptions identity) : AuthenticationService(schemes, handlers, transform, options)
+internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn provider, LeveeIdentityOptions identity) : IAuthenticationService
 {
     // SignInManager's mark on the properties of a challenge that adds a login to the account signed in.
     private const string LinkItem = "XsrfId";
 
-    public override Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => inner.AuthenticateAsync(context, scheme);
+
+    public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
     {
         if (scheme is not null && provider.StandsIn(scheme))
         {
             context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri, identity.Paths.Authorize));
         }
-        return base.ChallengeAsync(context, scheme, properties);
+        return inner.ChallengeAsync(context, scheme, properties);
     }
+
+    public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.ForbidAsync(context, scheme, properties);
+
+    public Task SignInAsync(HttpContext context, string? scheme, System.Security.Claims.ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+        inner.SignInAsync(context, scheme, principal, properties);
+
+    public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.SignOutAsync(context, scheme, properties);
 
     /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
     internal static string? WebClient(string? redirect, string authorize)

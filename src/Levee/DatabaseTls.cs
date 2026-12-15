@@ -71,23 +71,32 @@ internal static class TransactionPools
     /// <see cref="HeldConnection"/>), and the login that declared it. Only the Host's own: another's, in the same process
     /// (a test's), is no route of this one's.
     /// </summary>
-    public static bool Holds(System.Data.Common.DbDataSource? source, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
+    public static bool Holds(System.Data.Common.DbDataSource? source, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login) =>
+        Holds(source is null ? null : new HeldDatabase(source, source.ConnectionString), services, out login);
+
+    /// <summary>
+    /// Whether <paramref name="held"/> is a declared transaction pool or takes the route of one this Host holds, as
+    /// <see cref="Holds(System.Data.Common.DbDataSource?, IServiceProvider, out string?)"/> judges a data source: a context's
+    /// connection by its connection string where no data source Levee made made it.
+    /// </summary>
+    public static bool Holds(HeldDatabase? held, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
     {
-        if (Holds(source, out login))
+        if (Holds(held?.Source, out login))
         {
             return true;
         }
-        if (source is null)
+        if (held is null)
         {
             return false;
         }
-        var route = RouteOf(source.ConnectionString);
-        foreach (var held in services.GetServices<HeldConnection>())
+        var source = held.Source;
+        var route = RouteOf(held.ConnectionString);
+        foreach (var connection in services.GetServices<HeldConnection>())
         {
             System.Data.Common.DbDataSource? other;
             try
             {
-                other = held.Resolve(services)?.Source;
+                other = connection.Resolve(services)?.Source;
             }
             // What it lacks is the other checks' to name, as they reach it.
             catch (Exception e) when (e is InvalidOperationException or ArgumentException)
