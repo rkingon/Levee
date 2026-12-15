@@ -12,11 +12,11 @@ namespace Levee.Cli;
 
 /// <summary>
 /// The UI's playground: <c>POST /playground</c> runs one operation on a Host dev runs in Development, through that Host's own
-/// <c>/ops</c>, its authentication and its principal's delegate, as a client of it would; without an operation, it lists the
+/// operations (<c>/ops</c>, or the path the call names), its authentication and its principal's delegate, as a client of it would; without an operation, it lists the
 /// catalog as that caller sees it. The credential is a Development token made from the claims given (the Host's
 /// <c>AddLeveeDevelopment()</c> reads it) or, for a Host on Levee.Identity, which takes its own tokens alone, one pasted.
 /// It goes only to a Host that proved, on the one connection it then rides, that it holds the run's token and maps Levee's
-/// operations at <c>/ops</c>.
+/// operations at that path.
 /// </summary>
 internal static partial class DevPlayground
 {
@@ -68,7 +68,7 @@ internal static partial class DevPlayground
             return (StatusCodes.Status400BadRequest, $"'{operation}' isn't an operation's name. Fix: name one as the catalog does, notes.create.", null);
         }
         var path = ask.Path ?? Prefix;
-        if ((AppPaths.Problem(path) ?? (path.Length > 256 ? "it's longer than a path is here" : null)) is { } problem)
+        if (AppPaths.Problem(path) is { } problem)
         {
             return (StatusCodes.Status400BadRequest, $"'{path}' isn't where a Host answers its operations: {problem}. "
                 + "Fix: name the Host's o.Paths.Operations, under any group it's mapped in: /ops unless it moved them.", null);

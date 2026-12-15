@@ -108,6 +108,15 @@ public sealed class OperationsHelloTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task In_a_group_under_a_path_it_answers_beneath_it_and_proves_that_path_alone()
+    {
+        var client = await HostAsync(handed: true, app => app.MapGroup("/v1").MapLeveeOperations(Anyone).RequireAuthorization());
+
+        Assert.Null(await ProofAsync(client));
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/v1/ops"), await ProofAsync(client, "/v1/ops"));
+    }
+
+    [Fact]
     public async Task Operations_at_another_path_answer_there_and_not_at_ops()
     {
         var client = await HostAsync(handed: true, app =>
