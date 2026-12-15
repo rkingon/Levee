@@ -267,7 +267,7 @@ public static partial class LeveeSignIn
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
-            var back = Local(returnUrl);
+            var back = Local(returnUrl, httpContext.Request);
             IResult ended;
             if (httpContext.RequestServices.GetService<LeveeSignInOptions>() is not null)
             {
@@ -426,9 +426,6 @@ internal static partial class GuestMerge
     public static async Task<bool> MadeByTheWebAsync(HttpContext http) =>
         await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is { Succeeded: true, Properties: var session } && MadeByTheWeb(session);
 
-    /// <summary>Where a sign-in's same-site step goes on (<see cref="BounceAsync"/>): the challenge it began, protected in its address.</summary>
-    public const string ContinuePath = "/_levee/sign-in/continue";
-
     private const string ContinueUntil = "levee.continue_until";
 
     private static readonly TimeSpan ContinueFor = TimeSpan.FromMinutes(1);
@@ -436,7 +433,7 @@ internal static partial class GuestMerge
     /// <summary>
     /// A sign-in begun by a browser presenting no session and no antiforgery cookie (a link from another site, which never
     /// carries the browser's Strict one), taken on one step of the web's own first: a page that goes on to
-    /// <see cref="ContinuePath"/> with the challenge it began, protected, so the app's handler isn't run again. Where the browser
+    /// <see cref="LeveeWebPaths.Continue"/> with the challenge it began, protected, so the app's handler isn't run again. Where the browser
     /// holds that cookie, the step carries it, and the guest claim it keys is read; where it still holds none, it's given its first
     /// now, and the sign-in is bound to the claim that cookie keys, so a first form another tab sends meanwhile claims under it and
     /// the callback finds the claim moved on. True where this request answered with the step.
@@ -502,7 +499,7 @@ internal static partial class GuestMerge
         (carried.Items[BounceNonce], carried.Items[BounceHops]) = (step, (hops + 1).ToString(CultureInfo.InvariantCulture));
         carried.Items[ContinueUntil] = (http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + ContinueFor).ToUnixTimeSeconds()
             .ToString(CultureInfo.InvariantCulture);
-        var again = HtmlEncoder.Default.Encode($"{request.PathBase}{ContinuePath}{QueryString.Create("state", Continuation(http).Protect(carried))}");
+        var again = HtmlEncoder.Default.Encode($"{request.PathBase}{LeveeWebPaths.Of(http.RequestServices).Continue}{QueryString.Create("state", Continuation(http).Protect(carried))}");
         http.Response.Cookies.Append(cookie, step, new CookieOptions
         {
             // Strict: the step's own refresh carries it; a link to its continuation from another site never does.
@@ -513,8 +510,7 @@ internal static partial class GuestMerge
         http.Response.Headers.CacheControl = "no-store";
         await http.Response.WriteAsync($"""
             <!DOCTYPE html>
-            <html lang="en"><head><meta charset="utf-8" /><meta http-equiv="refresh" content="0;url={again}" /><title>Signing in</title></head>
-            <body><a href="{again}">Continue to sign in</a></body></html>
+            <html lang="en"><head><meta charset="utf-8" /><meta http-equiv="refresh" content="0;url={again}" /><title></title></head><body></body></html>
             """);
         return true;
     }
@@ -571,7 +567,7 @@ internal static partial class GuestMerge
     public static async Task<bool> HeldAlreadyAsync(RedirectContext context)
     {
         var http = context.HttpContext;
-        var back = LeveeSignIn.Local(context.Properties.RedirectUri);
+        var back = LeveeSignIn.Local(context.Properties.RedirectUri, http.Request);
         if (http.User.SignedIn() || await ResumeHeldAsync(http))
         {
             context.HandleResponse();
@@ -758,7 +754,7 @@ internal static partial class GuestMerge
     {
         var properties = context.Properties!;
         if (properties.Items.ContainsKey(LeveeSignIn.StartedByItsGet) && properties.Items.TryGetValue(LeveeSignIn.StartedAt, out var started)
-            && started == LeveeSignIn.Local(context.ReturnUri))
+            && started == LeveeSignIn.Local(context.ReturnUri, context.Request))
         {
             properties.Items.Remove(LeveeSignIn.StartedAt);
         }
@@ -845,7 +841,7 @@ internal static partial class GuestMerge
             await LeveeSignIn.SignInFailedAsync(http, context.Properties, context.ReturnUri, refused: true);
             return;
         }
-        http.Response.Redirect(LeveeSignIn.Local(context.ReturnUri));
+        http.Response.Redirect(LeveeSignIn.Local(context.ReturnUri, http.Request));
     }
 
     /// <summary>The binding's and the start's items, the challenge's alone: never carried into the session.</summary>

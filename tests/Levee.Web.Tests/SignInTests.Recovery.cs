@@ -79,9 +79,9 @@ public sealed partial class SignInTests
         : form.Contains("id_token=", StringComparison.Ordinal) ? Ended()
         : Tokens("next-access", "next-refresh", 900));
 
-    private int GuestsAsked => _asked.Count(a => a.Contains("grant_type=urn", StringComparison.Ordinal));
+    private int GuestsAsked => Asked.Count(a => a.Contains("grant_type=urn", StringComparison.Ordinal));
 
-    private bool RevokedAny(string prefix) => _asked.Any(a => a.Contains("token_type_hint", StringComparison.Ordinal) && a.Contains("token=" + prefix, StringComparison.Ordinal));
+    private bool RevokedAny(string prefix) => Asked.Any(a => a.Contains("token_type_hint", StringComparison.Ordinal) && a.Contains("token=" + prefix, StringComparison.Ordinal));
 
     private static string? Code(string body) => System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("code").GetString();
 
@@ -328,7 +328,7 @@ public sealed partial class SignInTests
         _ = await SignInFromAsync(first, await EpochAsync(first));
         _ = await SignInFromAsync(first, await EpochAsync(first));
 
-        Assert.DoesNotContain(_asked, a => a.Contains("token_type_hint", StringComparison.Ordinal));
+        Assert.DoesNotContain(Asked, a => a.Contains("token_type_hint", StringComparison.Ordinal));
 
         // One the browser presented is the browser's: a callback from the session it moved on from loses.
         var presented = new Jar();

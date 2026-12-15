@@ -16,6 +16,10 @@ Levee doesn't hold every pattern. It holds enough that the correct patterns foll
 - **Hold the shape every app converges on.** What every product ends up writing (a client for its operations, retries
   that don't repeat a write, stale-edit conflicts, contract changes that strand clients) gets one conventional shape, so
   an agent in any repo writes it the same way.
+- **An app owns every URL and every page its people see.** Levee's defaults are plain and overridable; no Levee-branded
+  route: each path it maps is a plain one the app moves where it composes that part. Any page a person sees is fully the
+  app's, its own component in its own layout; Levee owns only a redirect-style step with no UI (a meta refresh, nothing
+  to read). All of it works under a path base, behind a reverse proxy.
 
 [The decisions](decisions/) record each request against these: built, held, declined or open, with why.
 

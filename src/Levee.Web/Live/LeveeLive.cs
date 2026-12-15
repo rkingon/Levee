@@ -267,7 +267,7 @@ public static class LeveeLive
                         }
                         asked = LiveCaller.Ask(caller!);
                         recheckAt = time.GetUtcNow() + options.LiveRecheck;
-                        yield return new SseItem<string>($"{http.Request.PathBase}{LiveCaller.RecheckPath}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
+                        yield return new SseItem<string>($"{http.Request.PathBase}{LeveeWebPaths.Of(http.RequestServices).LiveRecheck}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
                     }
                     CatchUp();
                     var now = time.GetUtcNow();

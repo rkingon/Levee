@@ -101,7 +101,7 @@ public sealed partial class IdentityHostTests
         using var _platform = platform;
         using var browser = new ModelBrowser(host, web);
         var elsewhere = new Uri("https://elsewhere.test/");
-        using var step = await browser.SendAsync(new Hop(HttpMethod.Get, new Uri(ModelWeb, LeveeSignIn.SignInPath + "?returnUrl=/whoami"), elsewhere, SameSite: false), Ct);
+        using var step = await browser.SendAsync(new Hop(HttpMethod.Get, new Uri(ModelWeb, AppSignIn.SignIn + "?returnUrl=/whoami"), elsewhere, SameSite: false), Ct);
         browser.Keep(ModelWeb, step);
         var at = new Uri(ModelWeb, WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
 

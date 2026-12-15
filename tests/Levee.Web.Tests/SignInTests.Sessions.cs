@@ -50,9 +50,9 @@ public sealed partial class SignInTests
         Assert.Equal("first-access", await unanswered.Content.ReadAsStringAsync(Ct));
         Assert.Equal("first-access", await held.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.Unauthorized, past.StatusCode);
-        Assert.Single(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
-        // What it may have been rotated into is ended by revoking it, asked until the provider answers.
-        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
+        Assert.Single(Asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        // What it may have been rotated into is ended by revoking it, asked beside the request, until the provider answers.
+        await UntilAsync(() => Task.FromResult(Asked.Any(a => Revoked(a, "first-refresh"))));
     }
 
     [Fact]
@@ -73,8 +73,8 @@ public sealed partial class SignInTests
         Assert.Equal(HttpStatusCode.Unauthorized, waited.StatusCode);
         Assert.True(_time.GetUtcNow() >= now + WebSessions.ClaimFor);
         Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
-        Assert.DoesNotContain(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
-        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
+        Assert.DoesNotContain(Asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        await UntilAsync(() => Task.FromResult(Asked.Any(a => Revoked(a, "first-refresh"))));
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed partial class SignInTests
         using var answer = await WhileTimePassesAsync(waiting);
 
         Assert.Equal("published-access", await answer.Content.ReadAsStringAsync(Ct));
-        Assert.Empty(_asked);
+        Assert.Empty(Asked);
     }
 
     private async Task<string> IdAsync(string cookie)

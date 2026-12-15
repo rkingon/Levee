@@ -15,6 +15,24 @@ internal static class WebChecks
         + "family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => "
         + "o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.");
 
+    public static readonly StartupCheck PathNotLocal = new(Area,
+        "LeveeWebPaths.{0} is '{1}', which isn't a literal path of the web's own: {2}. Routing, the browser and Levee each read the "
+        + "address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or "
+        + "trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck PathTaken = new(Area,
+        "LeveeWebPaths.{0} is {1}, which {2} answers already, so one of them would never run. Fix: move it to a path of its own "
+        + "where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck SignInUnmapped = new(Area,
+        "This web registers its sign-in ({0}) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, "
+        + "its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.{1}();");
+
+    public static readonly StartupCheck PageMissing = new(Area,
+        "{0} answers with the {1} page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. "
+        + "Fix: write it as a component of the web's, @inherits LeveePage<{2}>, saying what its State holds in the app's layout, and "
+        + "name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.{1}<<Your{1}Page>>()).");
+
     public static readonly StartupCheck ManifestMissing = new(Area,
         "This web has no Vite manifest at {0}, so <ViteAssets> has nothing to link and its pages would load without their scripts "
         + "and styles. Fix: publish it with dotnet publish, which runs the web's Vite build (ui/ to wwwroot/dist) through "

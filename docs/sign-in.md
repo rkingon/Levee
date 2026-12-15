@@ -1068,8 +1068,8 @@ may still move the guest, and only its person recovers that): that person's next
 sign-in is kept, another person's asks afresh; one whose answer was lost (the provider's, or the person's cookie on its way to
 the browser) is reported done to its retry, never sent twice, and to the person it moved the work to alone: another person's try
 on that browser is refused (`guest_moved`), the browser as it is, until that person signs in again or the browser signs out,
-and its page names both: finish signing in, or sign out, a page of the web's own (`GET /_levee/sign-out`) whose form posts
-the sign-out. The
+and its page names both: finish signing in, or sign out, the web's own sign-out page (`/sign-out`, unless `o.Paths` moves it) whose form
+posts the sign-out. The
 challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from any replica carries it,
 for an hour from the first try; two challenges at once carry one transfer, and a form starts no new guest while it's outstanding
 (the app is answered `unauthenticated`, so the browser signs in). A guest removed lets the person sign in without it, logged,
@@ -1083,8 +1083,8 @@ sign-in may be another client's too.
 A browser presenting no session whose guest claim holds a live guest (a first form's whose answer was lost, or one another tab
 presented while a sign-in's callback was on its way) is given that guest back as its sign-in begins, so the sign-in carries it,
 and a callback that finds one there writes nothing over it: its try carries it. Every challenge that can install a session, a
-guest's start (`/_levee/guest`) included, begun by a link from another site, which never carries the browser's antiforgery
-cookie, takes one step of the web's own first (`/_levee/sign-in/continue`, the challenge protected in its address, the app's
+guest's start (the web's `/guest`) included, begun by a link from another site, which never carries the browser's antiforgery
+cookie, takes one step of the web's own first (`/sign-in/continue`, the challenge protected in its address, the app's
 handler not run again), so that cookie is read; a browser that still has none is given its first, and a first form another tab
 sends meanwhile is the guest the sign-in's try carries. A guest's start whose browser holds a guest already is that guest,
 nothing asked of the provider. A continuation is its own browser's only (the nonce its step's cookie holds): any other is the
@@ -1111,8 +1111,8 @@ the check exempted, starts none), so the second is told to try again (`guest.una
 another, and its retry is that guest; a form sent before the browser had the guest's cookie is told the same, never given a
 second.
 
-**Or started through the provider.** A web may start a guest from a link to `/_levee/guest?returnUrl=/<your-path>`
-(`LeveeSignIn.SignInAsGuest`): the provider makes it with no page, and the web's session holds it, as one made on its server;
+**Or started through the provider.** A web may start a guest from a link to its `/guest?returnUrl=/<your-path>`
+(`o.Paths.Guest`), or an endpoint's `LeveeSignIn.SignInAsGuest`: the provider makes it with no page, and the web's session holds it, as one made on its server;
 its sign-in merges it the same way.
 
 **The move is the app's claim.** `Guests(...)`'s operation is sent once under a claim of the move's own, committed in its own

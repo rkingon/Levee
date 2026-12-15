@@ -1,0 +1,28 @@
+@* begin-snippet: web-development-sign-in-page *@
+@* Development's sign-in: who you are, by the fields the web names, no password. *@
+@inherits LeveePage<DevelopmentSignInState>
+<Shell>
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Sign in</h1>
+        @if (State.SignOut is { } signOut)
+        {
+            <PostForm To="signOut" class="flex items-center gap-2">
+                <span>Signed in as @string.Join(", ", State.SignedInAs.Select(v => $"{v.Key} {v.Value}")).</span>
+                <button type="submit" class="rounded-control border border-input px-3 py-1">Sign out</button>
+            </PostForm>
+        }
+        @if (State.Error is { } error)
+        {
+            <p role="alert" class="text-destructive">@error</p>
+        }
+        <PostForm To="State.SignIn" class="flex flex-col gap-2">
+            @foreach (var field in State.Fields)
+            {
+                <label for="field-@field.Name">@field.Label</label>
+                <input id="field-@field.Name" name="@field.Name" value="@field.Value" class="rounded-control border border-input px-3 py-1" />
+            }
+            <button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign in</button>
+        </PostForm>
+    </main>
+</Shell>
+@* end-snippet *@

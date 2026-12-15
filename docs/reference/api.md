@@ -2434,6 +2434,14 @@ there to write it with.
 - `Name { get; } -> string!`: The claim the Host's mapping reads, and the form field's name.
 - `Value { get; } -> string?`: What the form holds before anyone types.
 
+**`Levee.Web.DevelopmentSignInState`**: Development's sign-in: who you are, by the fields the app names, no password.
+
+- `Error { get; } -> string?`: Why the form came back (none of the fields given), 422; null otherwise.
+- `Fields { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Web.DevelopmentSignInField!>!`: What to ask, in order, each an input named `DevelopmentSignInField.Name` inside `DevelopmentSignInState.SignIn`'s form, holding `DevelopmentSignInField.Value` before anyone types.
+- `SignIn { get; } -> Levee.Web.PostTarget!`: The form that signs in.
+- `SignOut { get; } -> Levee.Web.PostTarget?`: The form that signs out, for someone signed in; null for no one.
+- `SignedInAs { get; } -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!`: Who's signed in now: each field's label and the value the caller was signed in with, in order; empty for no one.
+
 **`Levee.Web.FormRefusal`**: Why a form was refused, for the form rendered again: `FormRefusal.For` a field's error, beside it (`aria-invalid="@(Refused?.For("text") is null ? "false" : "true")"`), and `FormRefusal.Message` what the refusal says of the whole.
 
 - `Fields { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The fields it names, as it names them: a form's field names, or its operation's members, camelCase.
@@ -2571,11 +2579,10 @@ there to write it with.
 
 - `static RotateAntiforgery(this Microsoft.AspNetCore.Http.HttpContext! http, System.Security.Claims.ClaimsPrincipal! signedIn) -> Microsoft.AspNetCore.Http.HttpContext!`: After a sign-in (or out) mid-page, the token the page holds names the caller before it: this makes the signed-in caller's and hands it to the page (a `levee:antiforgery` event the runtime reads), so the next request isn't refused.
 
-**`Levee.Web.LeveeDevelopmentSignIn`**: Development's sign-in for a web, before the app's identity provider is wired: `/_levee/sign-in` asks who you are, by the fields the app names (no password), and signs you in with a cookie holding the token a Host's Development authentication reads, the one `ForwardCredentials` forwards, as it does the access token the app's own sign-in saves. What the fields are is the app's: each is a claim the Host's own mapping reads, as it reads its identity provider's. The web refuses to start outside Development with it registered.
+**`Levee.Web.LeveeDevelopmentSignIn`**: Development's sign-in for a web, before the app's identity provider is wired: the app's page at `LeveeWebPaths.SignIn` asks who you are, by the fields the app names (no password), and signs you in with a cookie holding the token a Host's Development authentication reads, the one `ForwardCredentials` forwards, as it does the access token the app's own sign-in saves. What the fields are is the app's: each is a claim the Host's own mapping reads, as it reads its identity provider's. The web refuses to start outside Development with it registered.
 
-- `static AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, params Levee.Web.DevelopmentSignInField![]! fields) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page `LeveeDevelopmentSignIn.Path` asking for `fields`, in their order, each a claim of its name on the caller the Host makes. Named for the web (`.Levee.DevelopmentSignIn.Acme.Admin`), so the app's webs on localhost each keep their own. Map its endpoints with `LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn`.
-- `static MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `GET /_levee/sign-in`, the form; `POST /_levee/sign-in` signs in as what it was given (a field left empty is left out, none at all is the form again, 422) and goes back to `returnUrl` (a path of this web's, else its root); `POST /_levee/sign-out` signs out.
-- `const Path = "/_levee/sign-in" -> string!`: Where it asks who you are, and where a page that needs a caller sends you.
+- `static AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, params Levee.Web.DevelopmentSignInField![]! fields) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page at `LeveeWebPaths.SignIn` asking for `fields`, in their order, each a claim of its name on the caller the Host makes. Named for the web (`.Levee.DevelopmentSignIn.Acme.Admin`), so the app's webs on localhost each keep their own. Map its endpoints with `LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn`.
+- `static MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `GET` at `LeveeWebPaths.SignIn`, the app's page (`LeveeWebPages.DevelopmentSignIn`); `POST` there signs in as what it was given (a field left empty is left out, none at all is the page again, 422) and goes back to `returnUrl` (a path of this web's, else its root); `POST` at `LeveeWebPaths.SignOut` signs out. Refuses to start without the page, or with a path that isn't a literal one of the web's own.
 - `const Scheme = "LeveeDevelopmentSignIn" -> string!`: The cookie scheme's name, the default one in Development unless the app names another.
 
 **`Levee.Web.LeveeEvents`**: The events Levee's own runtime and layout elements listen for.
@@ -2588,6 +2595,11 @@ there to write it with.
 - `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, System.Func<TItem, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.Web.LiveEvent>>! each) -> Microsoft.AspNetCore.Http.IResult!`
 - `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, params Levee.Web.LiveEvent[]! onChange) -> Microsoft.AspNetCore.Http.IResult!`
 
+**`Levee.Web.LeveePage<TState>`**: A page of the app's that Levee.Web answers with: `@inherits LeveePage<SignOutState>`, in the app's own layout, saying what `LeveePage.State` holds.
+
+- `LeveePage() -> void`
+- `State { get; set; } -> TState!`: What the page says, and where its forms and links go.
+
 **`Levee.Web.LeveeResults`**: What a web's endpoint answers: a component as a fragment for htmx to swap, the form again when its input was refused, or an operation's failure as the browser should see it.
 
 - `static Answer<T>(Levee.Result<T> result, System.Func<T, Microsoft.AspNetCore.Http.IResult!>! ok, System.Func<Levee.Error!, Microsoft.AspNetCore.Http.IResult!>? invalid = null) -> Microsoft.AspNetCore.Http.IResult!`
@@ -2598,14 +2610,11 @@ there to write it with.
 **`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: a session over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept in the web's session store, the browser holding a credential for them), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the Host's `LeveeSignIn`, which makes the caller from that token, is generated in `Levee.Generated`.
 
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. The session is kept in the web's session store (`IWebSessionStore`: Levee.Identity's, unless the app registers its own), the browser holding a credential for it. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, published to the store over the generation it refreshed; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
-- `const GuestPath = "/_levee/guest" -> string!`: Where a page links to start a guest (`?returnUrl=` a path of this web's): the provider makes one, with no page.
 - `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person`, `Caller.Staff` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's or staff's view from it with no call to the platform, which still decides what the caller may do.
-- `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the session ended, and the browser sent to end the provider's own session, then back to `returnUrl`. `GET` at `LeveeSignInOptions.SignInPath` signs in, and back; `GET /_levee/guest?returnUrl=` starts a guest by a link (`LeveeSignIn.SignInAsGuest`). A `returnUrl` that isn't a path of this web's is its root, never refused: it's the caller's input, and a link that carries a bad one still signs in.
+- `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: The web's sign-in, at the web's paths (`LeveeWebOptions.Paths`, each the app's to move), under its path base. `POST` at `LeveeWebPaths.SignOut`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the session ended, and the browser sent to end the provider's own session, then back to `returnUrl`; `GET` there, the app's sign-out page (`LeveeWebPages.SignOut`). `GET` at `LeveeWebPaths.SignIn` signs in, and back; at `LeveeWebPaths.Guest` starts a guest by a link (`LeveeSignIn.SignInAsGuest`); at `LeveeWebPaths.Continue` goes on with a sign-in's same-site step. A `returnUrl` that isn't a path of this web's is its root, never refused: it's the caller's input, and a link that carries a bad one still signs in. Refuses to start without each page it answers with, or with a path that isn't a literal one of the web's own, or that another answers.
 - `static SignInAsGuest(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: Starts a guest's session for whoever has none, as an endpoint's result: the provider makes a guest (no page), held to a partition of its own, which signing in later promotes, and the browser comes back to `returnUrl`. It's a challenge, which owns the response, so it's what the endpoint returns. A `returnUrl` that isn't a path of this web's is its root. Someone already signed in stays who they are.
 - `static SignInAsGuestAsync(this Microsoft.AspNetCore.Http.HttpContext! http, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!`: Makes this request's visitor a guest, the first time it needs a caller (its first write, the funnel's first answer): the web asks the provider for one server-to-server, with no redirect and no page, and signs this browser in with the web's own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in already (a person, staff, a guest) stays who they are, and nothing is asked. Browsing creates nothing: call it from the one action that needs a caller, never from several at once, since two calls from a browser with no cookie yet are two visitors. Signing in later carries what the guest made to the person who signs in, merged server-to-server; the guest has no link back, held by this browser's cookie alone. The web's client is registered for guests (`LeveeIdentitySetup.WebClientAsync(..., guests: true, ct)`), and the visitor's address the provider counts by is `Connection.RemoteIpAddress`, so behind a proxy the web runs `UseForwardedHeaders` first.
-- `const SignInPath = "/_levee/sign-in" -> string!`: Where a browser whose session ended is sent to sign in again (`?returnUrl=` a path of this web's, back to it once signed in), unless the app names another (`LeveeSignInOptions.SignInPath`): the provider's sign-in, or straight back for a person signed in already. Development's sign-in page has the same path.
 - `static SignOut(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: Signs this browser's caller out, as an endpoint's result, and sends it to `returnUrl`: the session's refresh token revoked at the provider, the web's cookie cleared, and the provider's own session ended, so the next sign-in doesn't come straight back as the same person (a guest, which has none there, goes straight back, as does a browser with no one signed in). It's the app's decision on its own check, after the sign-in callback's landing page finds someone it doesn't sign in (a verified person with no household, say); it checks no antiforgery token, so the endpoint that returns it is the app's to protect: a GET a link reaches signs anyone out who follows the link. htmx is answered with `HX-Redirect`. A `returnUrl` that isn't a path of this web's is its root. Under Development's sign-in, its cookie is cleared and the browser goes straight back.
-- `const SignOutPath = "/_levee/sign-out" -> string!`: Where a web's sign-out posts: the session ended, its tokens revoked, the provider's session ended.
 
 **`Levee.Web.LeveeSignInOptions`**: What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
 
@@ -2613,7 +2622,6 @@ there to write it with.
 - `ProviderRevokesRotatedTokens { get; set; } -> bool`: Over a session store of the web's own (a provider other than Levee.Identity), required: the app's word that its provider, asked to revoke a refresh token at its revocation endpoint, ends every refresh token rotated from it too (OAuth 2.0's refresh token family, RFC 9700 §4.14.2), or never rotates one. A rotation whose answer a replica received and lost before the store kept it (the replica stopped) is ended only so: another replica revokes the token it replaced. A web over Levee.Identity needs none; its store's own write ends a sign-in.
 - `Recheck { get; set; } -> System.TimeSpan`: How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes.
 - `SessionLifetime { get; set; } -> System.TimeSpan`: How long the session lasts at most: its refresh token's lifetime at the provider ends it sooner.
-- `SignInPath { get; set; } -> string!`: Where Levee sends a browser to sign in (a session's end, a live page's, a sign-in that didn't finish), under the web's path base, and where `MapLeveeSignIn` answers it: a path of the web's own, `/_levee/sign-in` unless the app names one (`/login`).
 
 **`Levee.Web.LeveeTheme`**: A brand, as the roles every page's markup is styled by: set here, emitted by the server as CSS variables (`<ThemeVariables>`, `--theme-color-primary`), which Levee's theme.css maps onto Tailwind's (`bg-primary`). One stylesheet serves every brand; a brand is this object. Every role is required, so a brand that leaves one out doesn't compile. A role of the app's own goes in `LeveeTheme.Colors`, mapped in its main.css's `@theme` as theme.css maps these. A record, so a web's brand that differs in a role derives it: `Brand.Theme with { Primary = "#0f766e" }`.
 
@@ -2647,19 +2655,36 @@ there to write it with.
 
 - `static MapLeveeWeb<TApp>(this Microsoft.AspNetCore.Builder.WebApplication! app) -> Microsoft.AspNetCore.Builder.RazorComponentsEndpointConventionBuilder!`
 
-**`Levee.Web.LeveeWebOptions`**: A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.
+**`Levee.Web.LeveeWebOptions`**: A web's settings. Its `LeveeWebOptions.Pages` are the app's to name; every other has the conventional default, a path a plain one of the web's, which a web sets only to move away from it.
 
 - `LeveeWebOptions() -> void`
 - `LiveCoalesce { get; set; } -> System.TimeSpan`: How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all.
 - `LiveKeepAlive { get; set; } -> System.TimeSpan`: How often an idle live page's stream sends something, so a proxy doesn't close it.
 - `LiveRecheck { get; set; } -> System.TimeSpan`: How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. It asks who, and never replaces the stream's token: the token a push is rendered with is held to `LeveeSignInOptions.Recheck`, whatever an answer here says.
 - `LiveRetry { get; set; } -> System.TimeSpan`: How long a browser waits to open a live page's stream again after it ended for a reason that may pass.
+- `Pages { get; } -> Levee.Web.LeveeWebPages!`: The pages a person reads that Levee.Web answers with, each the app's own component: none has a default.
+- `Paths { get; } -> Levee.Web.LeveeWebPaths!`: Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move.
 - `Prefetch { get; set; } -> Levee.Web.Prefetch`: How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts.
 - `RunVite { get; set; } -> bool`: Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `LeveeWebOptions.VitePort`.
 - `Ui { get; set; } -> string!`: The web's Vite project, relative to its content root.
 - `ViewTransitions { get; set; } -> bool`: Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once.
 - `VitePort { get; set; } -> int`: The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts.
 - `ViteStartTimeout { get; set; } -> System.TimeSpan`: How long the host waits for Vite to listen, a first install included, before it refuses to start.
+
+**`Levee.Web.LeveeWebPages`**: The pages a person reads that Levee.Web answers with, each the app's own component, rendered in its own layout: Levee gives it what to say (`LeveePage.State`), where its form posts and the form's antiforgery token. Each is named where the web composes (`AddLeveeWeb(o => o.Pages.SignOut<SignOut>())`), and the call that maps what answers with it refuses to start without it.
+
+- `DevelopmentSignIn<TPage>() -> void`
+- `SessionUnavailable<TPage>() -> void`
+- `SignInFailed<TPage>() -> void`
+- `SignOut<TPage>() -> void`
+
+**`Levee.Web.LeveeWebPaths`**: Where the web answers what Levee.Web maps for it, under the web's path base: each a plain path of the web's, never one branded Levee's, and each the app's to move where the web composes (`AddLeveeWeb(o => o.Paths.SignIn = "/login")`). The call that maps one refuses to start with it where it isn't a literal path of the web's own, or another answers it.
+
+- `Continue { get; set; } -> string!`: Where a sign-in begun from another site takes its one same-site step on, its challenge protected in the address. `/sign-in/continue` unless the app moves it.
+- `Guest { get; set; } -> string!`: Where a page links to start a guest (`?returnUrl=` a path of the web's): the provider makes one, with no page. `/guest` unless the app moves it.
+- `LiveRecheck { get; set; } -> string!`: Where a live page's browser answers who it's signed in as now. `/live/recheck` unless the app moves it.
+- `SignIn { get; set; } -> string!`: Where a browser signs in (`?returnUrl=` a path of the web's, back to it once signed in), and where Levee sends one whose session ended, a live page's included: the provider's sign-in, or Development's form. `/sign-in` unless the app moves it.
+- `SignOut { get; set; } -> string!`: Where a web's sign-out posts (the session ended, its tokens revoked, the provider's session ended), and the page whose form posts it, the app's `LeveeWebPages.SignOut`, for a link to reach. `/sign-out` unless the app moves it.
 
 **`Levee.Web.LeveeWebServiceCollectionExtensions`**
 
@@ -2686,12 +2711,41 @@ there to write it with.
 - `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
 - `Sizes { get; set; } -> string!`: How wide it shows, as `sizes` says it (`(min-width: 40rem) 20rem, 100vw`): the page's width unless it says otherwise.
 
+**`Levee.Web.PostForm`**: A form posting to one of Levee's (`PostForm.To`): its action and what it carries are Levee's, everything inside it and its other attributes the app's. `<PostForm To="@State.SignOut" class="..."><button>Sign out</button></PostForm>`.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`); never its method or action, which are Levee's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: The form's own content: its fields and its button.
+- `PostForm() -> void`
+- `To { get; set; } -> Levee.Web.PostTarget!`: Where it posts, as a page's state gives it.
+
+**`Levee.Web.PostTarget`**: Where one of Levee's forms posts, with what it carries (its antiforgery token, its return address): `PostForm` renders it.
+
 **`Levee.Web.Prefetch`**: How early a page's links are fetched before they're followed, as Speculation Rules' eagerness says it.
 
 - `Conservative = 1 -> Levee.Web.Prefetch`: As the link is pressed (a pointer down or a touch).
 - `Eager = 3 -> Levee.Web.Prefetch`: As soon as the browser judges the link likely to be followed, before any pointer reaches it.
 - `Moderate = 2 -> Levee.Web.Prefetch`: As the pointer rests on the link, or it's pressed.
 - `None = 0 -> Levee.Web.Prefetch`: Never: a link is fetched as it's followed.
+
+**`Levee.Web.SessionUnavailableState`**: A request whose session couldn't be checked just now, 503, nothing of it lost, and the ways on from it.
+
+- `FinishSignIn { get; } -> string?`: Where a sign-in carrying the browser's guest, still to be answered, finishes, back to the page; null when there's none.
+- `SignOut { get; } -> string?`: The sign-out's page, beside `SessionUnavailableState.FinishSignIn`, to start again; null otherwise.
+- `TraceId { get; } -> string!`: The request's trace id, as the log has it.
+- `TryAgain { get; } -> string?`: The page again, for a GET whose session may answer in a moment; null otherwise.
+
+**`Levee.Web.SignInFailedState`**: A sign-in that didn't finish, and the ways on from it.
+
+- `FinishSignIn { get; } -> string?`: Where the browser finishes the sign-in of the person who signed in on it before, whose answer never arrived and who now holds what was made here: until they sign in again, or the browser signs out (`SignInFailedState.SignOut`), any other sign-in is refused. Null otherwise.
+- `Refused { get; } -> bool`: Refused (the provider's answer, or a browser that came back without its state), 400; else the provider failed, 502.
+- `SignOut { get; } -> string?`: The sign-out's page, beside `SignInFailedState.FinishSignIn`; null otherwise.
+- `TraceId { get; } -> string!`: The request's trace id, as the log has it.
+- `TryAgain { get; } -> string?`: Where the sign-in starts again as it began (an app's own start from its page, a guest's as a guest's); null where the browser's work went to whoever signed in on it before, whose sign-in is `SignInFailedState.FinishSignIn`.
+
+**`Levee.Web.SignOutState`**: The sign-out's page: a form that signs the browser out, whoever is signed in and any sign-in still to finish; or, where the browser was carried here from another site and its one same-site step didn't hold, a link to take it.
+
+- `Continue { get; } -> string?`: The sign-out's same-site step, for the person to take (a link, never followed by itself: a browser that keeps no cookie would follow it forever); null where `SignOutState.SignOut` is the form.
+- `SignOut { get; } -> Levee.Web.PostTarget?`: The form that signs out, `<PostForm To="@State.SignOut"><button>Sign out</button></PostForm>`; null where `SignOutState.Continue` is the way on.
 
 **`Levee.Web.SseEvent`**: An event of a live page's stream, by its name: what the stream sends (`LiveEvent.Push(NoteEvents.Changed, ...)`) and what an `HxRegion` follows (`Push="@NoteEvents.Changed"`, or `Live="@NoteEvents.Changed"`). Declare each once, so the page and the stream name the same one.
 

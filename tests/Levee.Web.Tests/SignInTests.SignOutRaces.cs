@@ -36,7 +36,7 @@ public sealed partial class SignInTests
         await WebAsync();
         var jar = new Jar();
         jar.Apply(await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow));
-        var (state, given) = await ChallengedAsync(LeveeSignIn.SignInPath + "?returnUrl=%2Fme", cookie: jar.Header);
+        var (state, given) = await ChallengedAsync(AppSignIn.SignIn + "?returnUrl=%2Fme", cookie: jar.Header);
         var first = true;
         _sessions!.BeforeWrite = async () =>
         {
@@ -84,7 +84,7 @@ public sealed partial class SignInTests
         };
         await WebAsync();
         jar.Apply(await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow));
-        var (state, given) = await ChallengedAsync(LeveeSignIn.SignInPath + "?returnUrl=%2Fme", cookie: jar.Header);
+        var (state, given) = await ChallengedAsync(AppSignIn.SignIn + "?returnUrl=%2Fme", cookie: jar.Header);
 
         var answered = await PersonCallbackAsync(state, $"{jar.Header}; {given}");
 

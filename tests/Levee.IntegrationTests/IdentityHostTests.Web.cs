@@ -42,6 +42,7 @@ public sealed partial class IdentityHostTests
             builder.Services.AddDataProtection().PersistKeysToFileSystem(keys);
         }
         builder.Services.AddAntiforgery();
+        builder.Services.AddAppSignIn();
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck);
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
             o.BackchannelHttpHandler = (backchannel ?? (h => h))(host.GetTestServer().CreateHandler()));
@@ -218,7 +219,7 @@ public sealed partial class IdentityHostTests
         var (start, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), keys);
         await using var _start = start;
         using var browser = new HttpClient(new TwoSites(host, start));
-        await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        await browser.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/me", Ct);
         return (await browser.GetStringAsync("https://web.test/cookie", Ct), keys);
     }
 
@@ -280,12 +281,12 @@ public sealed partial class IdentityHostTests
         using var browser = new HttpClient(new TwoSites(host, web));
         using var api = Client(host);
 
-        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        using var started = await browser.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/me", Ct);
         var first = await AccessAsync(browser);
         var second = await AccessAsync(browser);
         var who = await SendAsync(api, "identity.whoami", new { }, second);
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
-        using var signOut = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + LeveeSignIn.SignOutPath)
+        using var signOut = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + AppSignIn.SignOut)
         {
             Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]),
         };
@@ -382,10 +383,10 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(0, ran.Count);
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("/_levee/sign-in?returnUrl=%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
         // A browser presenting nothing takes the sign-in's one step of the web's own first.
-        Assert.Contains("/_levee/sign-in/continue?state=", await signIn.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("/sign-in/continue?state=", await signIn.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
         Assert.False(fragment.Headers.Contains("Set-Cookie"));
@@ -405,7 +406,7 @@ public sealed partial class IdentityHostTests
         using var guest = new HttpClient(new TwoSites(host, web));
         using var person = new HttpClient(new TwoSites(host, web));
 
-        using var started = await guest.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/caller", Ct);
+        using var started = await guest.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/caller", Ct);
         // Signing in is the provider's page, then back.
         using var login = await person.GetAsync("https://web.test/caller", Ct);
         var page = await login.Content.ReadAsStringAsync(Ct);
@@ -434,7 +435,7 @@ public sealed partial class IdentityHostTests
         // A browser that hasn't a cookie of the web's yet: each start takes the same-site step first, then goes on.
         async Task<HttpResponseMessage> StartAsync(string returnUrl)
         {
-            using var step = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=" + returnUrl, Ct);
+            using var step = await client.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=" + returnUrl, Ct);
             Assert.Equal(HttpStatusCode.OK, step.StatusCode);
             var at = WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + at);
@@ -464,9 +465,9 @@ public sealed partial class IdentityHostTests
         var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
         await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web));
-        await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        await browser.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/me", Ct);
 
-        using var forged = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent([]), Ct);
+        using var forged = await browser.PostAsync("https://web.test" + AppSignIn.SignOut, new FormUrlEncodedContent([]), Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
         Assert.NotEqual("", await AccessAsync(browser));

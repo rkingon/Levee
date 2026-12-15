@@ -6,6 +6,9 @@ generated.
 
 - Hold the shape every app converges on: what every product ends up writing gets one conventional shape here, so agents
   in every repo write it the same way.
+- An app owns every URL and every page its people see. Levee's defaults are plain and overridable; no Levee-branded
+  route: every path Levee maps is one the app can move where it composes that part. Every person-facing page is fully
+  the app's, rendered in its layout; Levee owns only redirect-style steps with no UI. All of it works under a path base.
 - A rule belongs here only if leaving it out lets wrong code compile. A legitimate per-app choice goes behind a hook
   (`IAccessPolicy`, `IAdmission`).
 - A rule's message is the instructions: what's wrong, then `Fix:` and the conventional shape. Its section in

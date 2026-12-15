@@ -22,7 +22,7 @@ Every other sign-in signs the person in as themselves and carries no guest; the 
 Withdrawn: a guest's link back to itself (`/_levee/guest/link`, `LeveeSignIn.GuestLinkPath`, the provider's link pages) and a
 native app's handoff of its guest to the browser (`connect/guest/proof`, `GuestHandoff`); what 0.14 issued of either ends
 with the upgrade, which drops their columns. A take-back address a web's failure page once linked (`/_levee/guest?resume=1`)
-goes back where it was going and starts nothing. A guest's provider cookie an earlier release wrote is never written
+answers nothing: Levee has no path of its own ([an app's routes are its own](an-apps-routes-are-its-own.md)). A guest's provider cookie an earlier release wrote is never written
 back or deleted by a request it sent: a sign-out under it (the provider's page, or its web's end of the session) ends its
 sign-in and leaves the cookie, so one answered after a person signed in on that browser leaves them signed in.
 

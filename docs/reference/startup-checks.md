@@ -1402,6 +1402,24 @@ This web runs its Vite with Node.js, which isn't on the PATH the host runs with 
 This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
 ```
 
+### Page missing
+
+```text wrap
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+```
+
+### Path not local
+
+```text wrap
+LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Routing, the browser and Levee each read the address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
+### Path taken
+
+```text wrap
+LeveeWebPaths.… is …, which … answers already, so one of them would never run. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
 ### Pnpm missing
 
 ```text wrap
@@ -1412,6 +1430,12 @@ This web's packages are pnpm's (…), and neither pnpm nor corepack, which provi
 
 ```text wrap
 This web keeps its sessions in a store of its own (…), over a provider other than Levee.Identity, and hasn't said that the provider, asked to revoke a refresh token, ends every refresh token rotated from it: a rotated token a replica received and lost before the store kept it would live on, with nothing left to end it. Fix: once the provider's revocation endpoint is confirmed to end a token's family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.
+```
+
+### Sign in unmapped
+
+```text wrap
+This web registers its sign-in (…) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.…();
 ```
 
 ### Ui missing

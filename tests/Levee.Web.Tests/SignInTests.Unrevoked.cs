@@ -13,7 +13,7 @@ namespace Levee.Web.Tests;
 /// </summary>
 public sealed partial class SignInTests
 {
-    private int RevokesAsked(string token) => _asked.Count(a => Revoked(a, token));
+    private int RevokesAsked(string token) => Asked.Count(a => Revoked(a, token));
 
     /// <summary>The cookies a response deleted, by name.</summary>
     private static IEnumerable<string> Deleted(HttpResponseMessage response) =>

@@ -32,5 +32,7 @@ everywhere, what 0.14's trials and review left, and an agent's way in that grows
 - **Tests split by what they need:** a unit project run before every commit that reaches no database, container, Host
   or browser, a pipeline project run in parallel on Postgres, and a browser project
   ([its decision](decisions/tests-split-by-what-they-need.md)).
+- **An app's routes are its own:** every path Levee.Web maps a plain default the app moves, never a Levee-branded one, and
+  every page a person reads on the way the web's own component, in its own layout ([its decision](decisions/an-apps-routes-are-its-own.md)).
 - **A 0.14 session, or a sign-in 0.14 had under way, signs in again:** a web's 0.14 session and a code's flow 0.14 began
   aren't carried; the database's upgrade keeps everything a 0.14 Host finished ([its decision](decisions/a-0-14-session-signs-in-again.md)).
