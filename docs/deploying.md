@@ -261,7 +261,9 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    Levee port (an endpoint's subscription, a key, a membership, a job it enqueues) is refused as it calls it: it declares
    `Effects.Write` ([its decision](decisions/a-change-held-to-a-declared-write.md)). Levee's dev sign-in page is
    `/dev/sign-in` (`o.Paths.DevSignIn`), and nothing of 0.17's answers under `/_levee/`
-   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)).
+   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)). A Host whose own endpoint, or another of
+   Levee's, ties with a webhook's route or takes its requests doesn't start, naming both moves
+   ([one check for every route](decisions/one-check-for-every-route-levee-maps.md)).
 4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee017`):
    `migrationBuilder.UpgradeLeveeSchema()`, which records the modules and carries the holder.
 5. **The Tool, as the owner, every step of every deploy, in this order:** the app's migrations; Oxbow's schema, with jobs;
