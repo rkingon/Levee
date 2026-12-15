@@ -1,8 +1,8 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.Routing.Template;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -34,7 +34,8 @@ internal static class RouteClashes
     /// <summary>
     /// Adds the check of what <paramref name="endpoints"/> holds once the Host has built it, with what <paramref name="mapping"/>
     /// answers before routing; false where nothing composed registered the checks, which nothing registers once the app is
-    /// built, so the caller refuses to map. A group's endpoints are read with the routing table it's part of.
+    /// built, so the caller refuses to map. Only the endpoints the builder it's mapped on reaches are read: a branch's own
+    /// <c>UseEndpoints</c> is a routing table of its own, and a group names no builder it's in.
     /// </summary>
     public static bool CheckOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<Answered>> answered)
     {
@@ -42,25 +43,9 @@ internal static class RouteClashes
         {
             return false;
         }
-        var table = Table(endpoints);
-        checks.Add($"{mapping}:{RuntimeHelpers.GetHashCode(table)}", services =>
-            Problems(services, table is RouteGroupBuilder
-                ? services.GetService<EndpointDataSource>()?.Endpoints ?? []
-                : table.DataSources.SelectMany(d => d.Endpoints), answered(services)));
+        checks.Add($"{mapping}:{RuntimeHelpers.GetHashCode(endpoints)}", services =>
+            Problems(services, endpoints.DataSources.SelectMany(d => d.Endpoints), answered(services)));
         return true;
-    }
-
-    // A group names no builder it's in, and a branch's own UseEndpoints is a routing table of its own: a group's is found
-    // through the builder ASP.NET keeps it on. Where that's gone, every endpoint the Host has is read instead.
-    private static readonly FieldInfo? Outer = typeof(RouteGroupBuilder).GetField("_outerEndpointRouteBuilder", BindingFlags.NonPublic | BindingFlags.Instance);
-
-    private static IEndpointRouteBuilder Table(IEndpointRouteBuilder endpoints)
-    {
-        while (endpoints is RouteGroupBuilder group && Outer?.GetValue(group) is IEndpointRouteBuilder outer)
-        {
-            endpoints = outer;
-        }
-        return endpoints;
     }
 
     private static IEnumerable<string> Problems(IServiceProvider services, IEnumerable<Endpoint> all, IEnumerable<Answered> answered)
@@ -130,11 +115,17 @@ internal static class RouteClashes
             app.RoutePattern.InboundPrecedence.CompareTo(levee.RoutePattern.InboundPrecedence),
             Held(leveeMethods).CompareTo(Held(appMethods)),
             Held(leveeHosts).CompareTo(Held(appHosts)),
+            Specific(leveeHosts).CompareTo(Specific(appHosts)),
         ];
         return ranks.FirstOrDefault(r => r != 0) <= 0;
     }
 
     private static int Held(IReadOnlyList<string>? to) => to is { Count: > 0 } ? 1 : 0;
+
+    /// <summary>How narrowly a list of hosts holds an endpoint, as a request's host picks the narrower: a host named over a wildcard, a port over any.</summary>
+    private static int Specific(IReadOnlyList<string>? hosts) => hosts is { Count: > 0 }
+        ? hosts.Max(h => Split(h) is var (host, port) ? (host == "*" ? 0 : host.StartsWith("*.", StringComparison.Ordinal) ? 2 : 4) + (port == "*" ? 0 : 1) : 0)
+        : 0;
 
     /// <summary>Whether two lists of methods leave a request both take: none is any.</summary>
     private static bool Share(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
@@ -165,49 +156,69 @@ internal static class RouteClashes
 
     /// <summary>
     /// Whether <paramref name="pattern"/> matches a request <paramref name="parts"/> stands for, segment by segment as routing
-    /// does: a value as its constraints judge it, a parameter Levee names no value for wherever the two may take one value (a
-    /// literal it allows, a parameter unconstrained or held to the same constraints). A segment of several parts is never judged.
+    /// does: a value as the app's segment and its constraints judge it, a parameter Levee names no value for wherever the two
+    /// may take one value (a literal it allows, a parameter whose constraints share one).
     /// </summary>
     private static bool Matches(RoutePattern pattern, IReadOnlyList<Part> parts, ParameterPolicyFactory? policies)
     {
         var segments = pattern.PathSegments;
         for (var i = 0; i < segments.Count; i++)
         {
-            switch (segments[i].Parts)
+            var segment = segments[i];
+            if (segment.Parts is [RoutePatternParameterPart { IsCatchAll: true } rest])
             {
-                case [RoutePatternParameterPart { IsCatchAll: true }]:
-                    return true;
-                case [RoutePatternParameterPart { IsOptional: true }] when i >= parts.Count:
+                var after = parts.Skip(i).ToList();
+                return after.All(p => p.Value is not null) ? Allows(rest, string.Join('/', after.Select(p => p.Value)), policies) : true;
+            }
+            if (i >= parts.Count)
+            {
+                if (segment.Parts is [RoutePatternParameterPart optional] && (optional.IsOptional || pattern.Defaults.ContainsKey(optional.Name)))
+                {
                     continue;
-                case [RoutePatternParameterPart parameter] when pattern.Defaults.ContainsKey(parameter.Name) && i >= parts.Count:
-                    continue;
-                case [RoutePatternLiteralPart literal] when i < parts.Count:
-                    if (parts[i] is { Parameter: { IsCatchAll: true } })
-                    {
-                        return true;
-                    }
-                    if (parts[i].Value is { } value ? !string.Equals(value, literal.Content, StringComparison.OrdinalIgnoreCase)
-                        : parts[i].Parameter is not { } theirs || !Allows(theirs, literal.Content, policies))
-                    {
-                        return false;
-                    }
-                    break;
-                case [RoutePatternParameterPart parameter] when i < parts.Count:
-                    if (parts[i] is { Parameter: { IsCatchAll: true } })
-                    {
-                        return true;
-                    }
-                    if (parts[i].Value is { } given ? !Allows(parameter, given, policies)
-                        : parts[i].Parameter is not { } other || !Overlap(parameter, other))
-                    {
-                        return false;
-                    }
-                    break;
-                default:
-                    return false;
+                }
+                return false;
+            }
+            var part = parts[i];
+            if (part.Parameter is { IsCatchAll: true })
+            {
+                return true;
+            }
+            var matched = (segment.Parts, part) switch
+            {
+                (_, { Value: { } value }) => Segment(segment, value, policies),
+                ([RoutePatternLiteralPart literal], { Parameter: { } theirs }) => Allows(theirs, literal.Content, policies),
+                ([RoutePatternParameterPart ours], { Parameter: { } theirs }) => Samples.Any(v => Allows(ours, v, policies) && Allows(theirs, v, policies)),
+                // A segment of several parts beside a parameter of Levee's: it may take one of its values.
+                (_, { Parameter: not null }) => true,
+                _ => false,
+            };
+            if (!matched)
+            {
+                return false;
             }
         }
         return parts.Count <= segments.Count;
+    }
+
+    /// <summary>Values the constraints routing ships take, one or more each: two parameters that both take one of them may take one value.</summary>
+    private static readonly string[] Samples =
+        ["0", "1", "-1", "2147483648", "1.5", "a", "abc", "true", "2026-01-01", "00000000-0000-0000-0000-000000000001", "a-b", "a.b", "0x1"];
+
+    /// <summary>Whether one segment of the app's route (a literal, a parameter, several parts) matches <paramref name="value"/>.</summary>
+    private static bool Segment(RoutePatternPathSegment segment, string value, ParameterPolicyFactory? policies)
+    {
+        if (segment.Parts is [RoutePatternLiteralPart literal])
+        {
+            return string.Equals(value, literal.Content, StringComparison.OrdinalIgnoreCase);
+        }
+        if (segment.Parts is [RoutePatternParameterPart parameter])
+        {
+            return value.Length > 0 && Allows(parameter, value, policies);
+        }
+        var alone = RoutePatternFactory.Pattern(segment);
+        var values = new RouteValueDictionary();
+        return new TemplateMatcher(new RouteTemplate(alone), new RouteValueDictionary()).TryMatch("/" + value, values)
+            && segment.Parts.OfType<RoutePatternParameterPart>().All(p => !values.TryGetValue(p.Name, out var v) || v is not string text || Allows(p, text, policies));
     }
 
     /// <summary>Whether <paramref name="parameter"/>'s constraints take <paramref name="value"/>; one that reads the request is taken as taking it.</summary>
@@ -229,12 +240,6 @@ internal static class RouteClashes
         }
         return true;
     }
-
-    /// <summary>Whether two parameters may take one value: either unconstrained, or both held to the same constraints.</summary>
-    private static bool Overlap(RoutePatternParameterPart a, RoutePatternParameterPart b) =>
-        a.ParameterPolicies.Count == 0 || b.ParameterPolicies.Count == 0
-        || a.ParameterPolicies.Select(p => p.Content).Order(StringComparer.OrdinalIgnoreCase)
-            .SequenceEqual(b.ParameterPolicies.Select(p => p.Content).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether <paramref name="app"/> takes a request at <paramref name="answered"/>'s path, which never reaches it: its route

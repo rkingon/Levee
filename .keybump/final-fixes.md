@@ -9,7 +9,8 @@ bump: minor
   (OpenIddict's `/connect/*`, an OpenID Connect callback, beneath a web's built assets, `/dist`), where it started and failed
   on its first request (or never ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`,
   `o.Paths.Assets`, ...), or says to move the app's where the path is a specification's. One routing tells apart (another
-  method, a constrained parameter, a fallback, another branch's `UseEndpoints`) starts.
+  method, a constraint the request fails, a fallback, a narrower host, another branch's `UseEndpoints`) starts. A Levee
+  call is held to the endpoints of the builder it maps on: one mapped in a group, to that group's.
 - **A Levee call that maps in a host composing none of what it maps is refused as it maps:** `MapLeveeHealth()` or
   `MapLeveeOperations()` with no `AddLeveeOperations`, `MapLeveeSignIn()` with no `AddLeveeSignIn`, the message naming the
   registration, so every path Levee maps is held apart from the app's endpoints as the Host starts.
@@ -29,7 +30,13 @@ bump: minor
 - **`MapLeveeOperations` and `MapLeveeHealth` refuse an endpoint of the app's that would take their requests**, at their
   final route, a group's prefix included; one routing tells apart (another method, a constrained parameter, a fallback) starts.
 
+- **Two of the Host's paths that meet are refused with the Fix on the one the app moved** (`o.Paths.Ready = "/health/live"`
+  names `o.Paths.Ready`), where it named whichever it met first.
+
 ## Levee.Identity
+- **Two of the provider's paths that meet, or one beside the Host's, are refused with the Fix on the one the app moved**
+  (`o.Paths.Token = "/connect/authorize"` names `o.Paths.Token`, `o.Paths.Keys = "/health/live"` names `o.Paths.Keys` on
+  `AddLeveeIdentity`).
 - **The provider's endpoints, pages and documents are held apart from the app's endpoints as the Host starts:** OpenIddict's,
   the specifications' documents, a tenant's schemes' callbacks, and each sign-in page (an app's own page at a page's area
   path is that page, never a clash).

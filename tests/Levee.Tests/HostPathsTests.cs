@@ -17,7 +17,7 @@ public sealed class HostPathsTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null, Action<WebApplication>? apps = null, string? grouped = null,
-        Action<RouteGroupBuilder>? health = null)
+        Action<RouteGroupBuilder>? health = null, Action<IEndpointRouteBuilder>? beside = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -32,8 +32,10 @@ public sealed class HostPathsTests
         builder.Services.AddHealthChecks();
         var app = builder.Build();
         app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null);
-        var probes = (grouped is not null ? app.MapGroup(grouped) : (IEndpointRouteBuilder)app).MapLeveeHealth().AllowAnonymous();
+        var on = grouped is not null ? app.MapGroup(grouped) : (IEndpointRouteBuilder)app;
+        var probes = on.MapLeveeHealth().AllowAnonymous();
         health?.Invoke(probes);
+        beside?.Invoke(on);
         apps?.Invoke(app);
         await app.StartAsync(Ct);
         return app;
@@ -60,7 +62,7 @@ public sealed class HostPathsTests
     [InlineData("/tenants/{tenant:int}", "/tenants/{tenant:int}/health/live")]
     public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(string? grouped, string at)
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, apps: app => app.MapGet(at, () => "the app's")));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, beside: on => on.MapGet("/health/live", () => "the app's")));
 
         Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
@@ -81,11 +83,45 @@ public sealed class HostPathsTests
     [Fact]
     public async Task An_apps_own_endpoint_that_shares_no_request_with_a_probe_starts_beside_it()
     {
-        await using var app = await HostAsync(grouped: "/tenants/{tenant:int}", health: h => h.RequireHost("*:8081"), apps: app =>
+        await using var app = await HostAsync(grouped: "/tenants/{tenant:int}", health: h => h.RequireHost("*:8081"),
+            beside: on => on.MapGet("/health/ready", (int tenant) => tenant).RequireHost("*:8080"));
+        // A host named over the wildcard: the probe answers its own host, the app's every other on the port.
+        await using var named = await HostAsync(health: h => h.RequireHost("probes.test:8081"),
+            apps: app => app.Map("/health/live", () => "the app's").RequireHost("*:8081"));
+    }
+
+    [Fact]
+    public async Task Probes_mapped_in_a_group_are_held_to_the_routing_table_they_are_built_into_alone()
+    {
+        // Another branch's own UseEndpoints, which ASP.NET never routes the group's requests to.
+        await using var app = await HostAsync(grouped: "/api", apps: app => app.Map("/other", other =>
         {
-            app.MapGet("/tenants/{tenant:alpha}/health/live", (string tenant) => tenant);
-            app.MapGet("/tenants/{tenant:int}/health/ready", (int tenant) => tenant).RequireHost("*:8080");
-        });
+            other.UseRouting();
+            other.UseEndpoints(e => e.MapGet("/api/health/live", () => "the other's"));
+        }));
+    }
+
+    [Fact]
+    public void Levees_route_check_reads_only_the_public_surface_of_ASP_NET_Core()
+    {
+        var source = File.ReadAllText(Path.Combine(Repo, "src", "Shared", "RouteClashes.cs"));
+
+        Assert.DoesNotContain("System.Reflection", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("BindingFlags", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetField(", source, StringComparison.Ordinal);
+    }
+
+    private static string Repo
+    {
+        get
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Levee.slnx")))
+            {
+                dir = dir.Parent;
+            }
+            return dir!.FullName;
+        }
     }
 
     [Theory]
@@ -230,6 +266,17 @@ public sealed class HostPathsTests
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(p => (p.Live, p.Ready) = (live, ready)));
 
         Assert.Contains("one would answer the other's requests", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Ready", "/health/live", "Live")]
+    [InlineData("Operations", "/health", "Live")]
+    public async Task Two_paths_that_meet_are_refused_with_the_fix_on_the_one_the_app_moved(string moved, string path, string left)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(p => typeof(LeveePaths).GetProperty(moved)!.SetValue(p, path)));
+
+        Assert.Contains($"o => o.Paths.{moved} = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain($"o => o.Paths.{left} = ", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -109,7 +109,7 @@ public static class LeveeDevelopmentSignIn
             await http.SignOutAsync(Scheme);
             return Results.LocalRedirect(LeveeSignIn.Local(null, http.Request));
         }).WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignOut)));
-        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeDevelopmentSignIn), $"builder.Services.AddAuthentication().{Example}", _ => []);
+        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeDevelopmentSignIn), Registered(endpoints.ServiceProvider), $"builder.Services.AddAuthentication().{Example}", _ => []);
         return endpoints;
     }
 

@@ -22,6 +22,20 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task Two_of_the_providers_paths_that_meet_are_refused_with_the_fix_on_the_one_the_app_moved()
+    {
+        var db = await DatabaseAsync();
+
+        var provider = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.Paths.Token = "/connect/authorize"));
+        var host = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.Paths.Keys = "/health/live"));
+
+        Assert.Contains("o => o.Paths.Token = \"/<your-path>\"", provider.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("o => o.Paths.Authorize = ", provider.Message, StringComparison.Ordinal);
+        Assert.Contains("AddLeveeIdentity(configuration, environment, o => o.Paths.Keys = \"/<your-path>\")", host.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("o => o.Paths.Live = ", host.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_apps_own_endpoint_at_a_resources_metadata_is_refused_as_the_Host_starts()
     {
         var db = await DatabaseAsync();

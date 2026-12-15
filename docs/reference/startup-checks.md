@@ -594,7 +594,7 @@ AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its
 ### Overlapping
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, or one beneath the operations', so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
 ```
 
 ### Taken
@@ -1187,13 +1187,19 @@ AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is 
 ### Overlapping
 
 ```text wrap
-AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
 ```
 
 ### Shared
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Shared moved
+
+```text wrap
+AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
 ```
 
 ### Taken

@@ -121,7 +121,7 @@ public static class LeveeWebApplicationExtensions
             LiveCaller.Answer(token, http.User);
             return Results.NoContent();
         }).AllowAnonymous().ExcludeFromDescription().WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.LiveRecheck)));
-        LeveeWebPaths.CheckedOnceStarted(app, nameof(MapLeveeWeb), "builder.Services.AddLeveeWeb()", LeveeWebPaths.AssetsAnswered);
+        LeveeWebPaths.CheckedOnceStarted(app, nameof(MapLeveeWeb), registered: true, "builder.Services.AddLeveeWeb()", LeveeWebPaths.AssetsAnswered);
         return app.MapRazorComponents<TApp>();
     }
 }

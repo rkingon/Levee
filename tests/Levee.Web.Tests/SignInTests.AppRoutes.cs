@@ -71,6 +71,9 @@ public sealed partial class SignInTests
     {
         var first = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.MapGet("/{**page}", (string? page) => page).WithOrder(-1)));
+        var complex = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapGet("/sign-{step}", (string step) => step).WithOrder(-1)));
+        Assert.Contains("which the app's own endpoint 'HTTP: GET /sign-{step}' answers", complex.Message, StringComparison.Ordinal);
         var slashed = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.MapGet("/signin-oidc", () => "the app's"),
             services: s => s.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/signin-oidc/")));
@@ -92,6 +95,7 @@ public sealed partial class SignInTests
             web.MapFallback("/sign-in", () => "the app's");
             web.MapGet("/sign-in/{step}", (string step) => step);
             web.MapGet("/signin-oidc/{rest}", (string rest) => rest);
+            web.MapGet("/{**number:int}", (int number) => number).WithOrder(-1);
             // A branch of its own, its routes a table of their own.
             web.Map("/admin", admin =>
             {
@@ -118,7 +122,12 @@ public sealed partial class SignInTests
         var web = builder.Build();
 
         var refused = Assert.Throws<InvalidOperationException>(() => web.MapLeveeSignIn());
+        var webOnly = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        webOnly.WebHost.UseTestServer();
+        webOnly.Services.AddLeveeWeb(o => AppSignIn.Use(o));
+        var withWeb = webOnly.Build();
 
+        Assert.StartsWith("MapLeveeSignIn maps", Assert.Throws<InvalidOperationException>(() => withWeb.MapLeveeSignIn()).Message, StringComparison.Ordinal);
         Assert.StartsWith("MapLeveeSignIn maps the web's paths in a host that registers none of what it maps", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: register it before the app builds, builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration)", refused.Message, StringComparison.Ordinal);
     }
@@ -148,8 +157,9 @@ public sealed partial class SignInTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
         {
-            web.MapGroup("").MapGroup("").MapLeveeSignIn();
-            web.MapGet("/sign-in", () => "the app's");
+            var group = web.MapGroup("").MapGroup("");
+            group.MapLeveeSignIn();
+            group.MapGet("/sign-in", () => "the app's");
         }));
         Assert.Contains("LeveeWebPaths.SignIn is /sign-in", refused.Message, StringComparison.Ordinal);
     }

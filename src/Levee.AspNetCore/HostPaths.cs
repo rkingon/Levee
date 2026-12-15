@@ -11,8 +11,9 @@ internal static class HostPaths
         + "Fix: builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\"), or leave it as it was, {3}.");
 
     public static readonly StartupCheck Overlapping = new("Operations",
-        "AddLeveeOperations' o.Paths.{0} ({1}) is o.Paths.{2} ({3}) or beneath it, so one would answer the other's requests. "
-        + "Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
+        "AddLeveeOperations' o.Paths.{0} ({1}) meets o.Paths.{2} ({3}): the same route, or one beneath the operations', so one would answer "
+        + "the other's requests. Fix: give the one the app set a path of its own, "
+        + "builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck Taken = new("Operations",
         "AddLeveeOperations' o.Paths.{0} answers {1}, which {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
@@ -30,7 +31,7 @@ internal static class HostPaths
     /// <summary>The app's endpoints, once the Host has built them, held apart from those Levee maps, run by its unit of work's package.</summary>
     public static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping)
     {
-        if (!RouteClashes.CheckOnceStarted(endpoints, mapping, _ => []))
+        if (endpoints.ServiceProvider.GetService<LeveeOptions>() is null || !RouteClashes.CheckOnceStarted(endpoints, mapping, _ => []))
         {
             throw new InvalidOperationException(HostPaths.Uncomposed.Format(mapping));
         }
@@ -55,12 +56,14 @@ internal static class HostPaths
             }
         }
         // The operations own every path beneath theirs (an operation's name, its events); a probe is one route alone.
-        foreach (var (name, path, _) in all)
+        foreach (var one in all)
         {
-            if (all.FirstOrDefault(o => o.Name != name && (o.Name == nameof(paths.Operations) ? AppPaths.Within(path, o.Path)
-                : string.Equals(path, o.Path, StringComparison.OrdinalIgnoreCase))) is { Name: { } other } under)
+            if (all.FirstOrDefault(o => o.Name != one.Name && (o.Name == nameof(paths.Operations) ? AppPaths.Within(one.Path, o.Path)
+                : string.Equals(one.Path, o.Path, StringComparison.OrdinalIgnoreCase))) is { Name: not null } other)
             {
-                throw new InvalidOperationException(HostPaths.Overlapping.Format(name, path, other, under.Path));
+                // The Fix names the one the app moved from Levee's default, never the one it left alone.
+                var (moved, met) = one.Path == one.Default && other.Path != other.Default ? (other, one) : (one, other);
+                throw new InvalidOperationException(HostPaths.Overlapping.Format(moved.Name, moved.Path, met.Name, met.Path));
             }
         }
         return paths;
