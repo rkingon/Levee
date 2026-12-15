@@ -20,7 +20,8 @@ A Host or a web mounted under a path of a site, by a proxy that takes the mount 
 with ASP.NET Core's forwarded headers) or one that leaves it in for the app's own `UsePathBase`, writes every URL beneath
 its mount: redirects, cookie paths, form actions, a web's fragment, stream and asset URLs and the refresh a write asks
 for, the provider's discovery and issuer, a resource's metadata, and the fallback of a return address that would leave
-it. A web's built assets answer beneath the mount either way, before any page or middleware of the app's. A web finds the provider's own endpoints in its
+it. A web's built assets answer beneath the mount either way, as routing finds them and before any sign-in or middleware
+of the app's ([amended](a-webs-assets-ahead-of-its-routes.md)). A web finds the provider's own endpoints in its
 discovery; a client sends beneath its base address, path and all; a device asks the provider's discovery and sends nothing
 to another issuer's. With `o.Issuer` set, the provider answers RFC 8414's and RFC 9728's documents at the site's root as a
 proxy forwards them, and names a resource's metadata there. A test mounts the provider and a web under `/auth` and `/app`

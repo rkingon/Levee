@@ -59,7 +59,7 @@ internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri)
     /// path (a Host mounted at <c>/auth</c> is asked at <c>/.well-known/oauth-protected-resource/auth/mcp</c>, which its proxy
     /// forwards to it). The Host answers it under its mount too.
     /// </summary>
-    public string Metadata => new Uri(Uri.GetLeftPart(UriPartial.Authority) + ThirdParty.ProtectedResource + Uri.AbsolutePath).AbsoluteUri;
+    public string Metadata => new Uri(Uri.GetLeftPart(UriPartial.Authority) + ThirdParty.ProtectedResource + (Uri.AbsolutePath == "/" ? "" : Uri.AbsolutePath)).AbsoluteUri;
 }
 
 /// <summary>The resources the Host marked, found among its endpoints once they're mapped.</summary>
@@ -194,9 +194,11 @@ internal static class ResourceMetadata
             // At the origin, the resource's whole path as its URL has it, a significant slash kept (a resource at the mount's root).
             resources.AtPath(http.Request.PathBase.HasValue ? "/" + path.Trim('/') : "/" + path, atOrigin: !http.Request.PathBase.HasValue) is { } resource
                 ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
-        // A client that tries the root first finds the one resource there, when there's one.
-        endpoints.MapGet(ThirdParty.ProtectedResource, (ThirdPartyResources resources) =>
-            resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();
+        // At the origin, the resource at its root (RFC 9728 inserts nothing for it); and a client that tries the root first
+        // finds the one resource there, when there's one.
+        endpoints.MapGet(ThirdParty.ProtectedResource, (HttpContext http, ThirdPartyResources resources) =>
+            (!http.Request.PathBase.HasValue ? resources.AtPath("/", atOrigin: true) : null) is { } root ? Answer(root, resources)
+            : resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();
     }
 
     private static IResult Answer(Resource resource, ThirdPartyResources resources) => Results.Json(new Dictionary<string, object>

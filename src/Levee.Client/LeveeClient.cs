@@ -205,7 +205,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     }
 
     private Uri Path(string name, string? query = null) =>
-        AppPaths.Problem(_options.Prefix) is { } problem
+        AppPaths.Problem(_options.Prefix.Length > 1 ? _options.Prefix.TrimEnd('/') : _options.Prefix) is { } problem
             ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
                 + "a path beneath the client's BaseAddress. Fix: AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>, o => o.Prefix = \"/<your-path>\").")
             : Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");

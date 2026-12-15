@@ -10,10 +10,10 @@ using Microsoft.Extensions.Primitives;
 namespace Levee.Web.Vite;
 
 /// <summary>
-/// What a web's pages link, served ahead of the app's whole pipeline: WebApplication routes first, so served from
-/// MapLeveeWeb's place a page's route (/{org}/{project}/{mode}) would match an asset, its [Authorize] challenge it and
-/// the app's middleware read it as the page. Vite's prefix in Development is Levee's whole; under /dist a file of the build is
-/// answered here, and anything else, by MapLeveeWeb's own /dist as routing finds it, before any middleware of the app's.
+/// Vite in Development, served ahead of the app's whole pipeline: WebApplication routes first, so served from MapLeveeWeb's
+/// place a page's route (/{org}/{project}/{mode}) would match a module, its [Authorize] challenge it and the app's middleware
+/// read it as the page, and its HMR websocket needs UseWebSockets ahead of them. The build, everywhere else, is answered by
+/// MapLeveeWeb as routing finds it (<see cref="Build"/>), beneath whatever mount the app takes off itself.
 /// </summary>
 internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartupFilter
 {
@@ -41,14 +41,7 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
                 vite.UseWebSockets();
                 vite.Run(proxy.ForwardAsync);
             });
-            return;
         }
-        // A file of the build, answered here; anything else under /dist goes on, to MapLeveeWeb's own /dist, which answers it
-        // 404 as routing finds it, or, where the app's own mount is /dist (UsePathBase), to the app.
-        var under = ViteLayout.BuildBase.TrimEnd('/');
-        var files = Files(environment);
-        app.MapWhen(http => files is not null && http.Request.Path.StartsWithSegments(under, out var rest)
-            && files.GetFileInfo(rest.Value ?? "") is { Exists: true, IsDirectory: false }, ahead => ahead.Map(under, build => Build(build, environment)));
     }
 
     private static WithoutManifest? Files(IWebHostEnvironment environment) =>

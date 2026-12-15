@@ -37,8 +37,10 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
         || paths.Pages.All.Any(p => p.Path is not null && Route(path).Equals(p.Path, StringComparison.OrdinalIgnoreCase));
 
     /// <summary><paramref name="path"/> as routing matches it: one trailing slash is the same page.</summary>
-    public static PathString Route(PathString path) =>
-        path.Value is { Length: > 1 } value && value.EndsWith('/') ? new PathString(value[..^1]) : path;
+    public static PathString Route(PathString path) => path.HasValue ? new PathString(Route(path.Value!)) : path;
+
+    /// <summary>As <see cref="Route(PathString)"/>, for a path written in an address.</summary>
+    public static string Route(string path) => path.Length > 1 && path.EndsWith('/') ? path[..^1] : path;
 
     /// <summary>
     /// Where a cookie of the pages' own is sent, under the provider's mount: the segments every page shares, as a browser
@@ -84,6 +86,11 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
         // Where ending the provider's session lands when its client named nowhere to return, whatever's declared.
         ("/Account/SignedOut", _ => true),
     ];
+
+    /// <summary>Whether the page named <paramref name="name"/> is routed, as <see cref="Compose"/> routes it.</summary>
+    public static bool IsRouted(string name, SignInMethods methods, bool thirdParty) =>
+        All.FirstOrDefault(p => p.Page == "/Account/" + name) is { Page: not null } page ? page.Routed(methods)
+        : !ThirdParty.Contains("/Account/" + name) || thirdParty;
 
     /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
     public static IReadOnlyList<string> ThirdParty { get; } = ["/Account/Consent", "/Account/Consents"];

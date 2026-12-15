@@ -457,6 +457,7 @@ public sealed partial class IdentityHostTests
     [InlineData("/%61uth/x?y=1", "/auth/x?y=1")]
     [InlineData("/auth/../app/x", "/auth/")]
     [InlineData("/auth/%2e%2e/app", "/auth/")]
+    [InlineData("/auth/%252e%252e/app", "/auth/")]
     [InlineData("/app/x", "/auth/")]
     [InlineData("/Auth/x", "/auth/")]
     [InlineData("/auth", "/auth")]
@@ -502,6 +503,36 @@ public sealed partial class IdentityHostTests
         Assert.True(started.IsSuccess, started.Error?.Message);
         Assert.Equal(Site + "/auth/approve", started.Value.VerificationUri.GetLeftPart(UriPartial.Path));
         Assert.StartsWith(Site + "/auth/approve?", started.Value.VerificationUriComplete!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/auth/oauth/authorize?client_id=web")]
+    [InlineData("/auth/oauth/authorize/?client_id=web")]
+    public void A_fresh_sign_in_binds_its_proof_to_the_authorization_however_routing_takes_its_spelling(string returnUrl)
+    {
+        using var services = new ServiceCollection().AddSingleton(new LeveeIdentityOptions { Paths = { Authorize = "/oauth/authorize" } })
+            .AddDataProtection().Services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services, Request = { PathBase = "/auth" } };
+
+        var bound = LoginProofs.Bind(http, returnUrl, "subject", "session");
+
+        Assert.Contains(LoginProofs.Parameter + "=", bound, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task At_the_origins_root_a_resource_at_the_root_is_answered_where_RFC_9728_puts_it_beside_the_others()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, map: app => app.MapPost("/", () => "root").LeveeResource("Root", "integration"));
+        using var http = Connector(app);
+
+        using var challenged = await http.PostAsync("/", JsonContent.Create(new { }), Ct);
+        var root = await http.GetFromJsonAsync<JsonElement>(".well-known/oauth-protected-resource", Ct);
+        var mcp = await http.GetFromJsonAsync<JsonElement>(".well-known/oauth-protected-resource/mcp", Ct);
+
+        Assert.Contains("resource_metadata=\"https://app.test/.well-known/oauth-protected-resource\"", challenged.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
+        Assert.Equal("https://app.test/", root.GetProperty("resource").GetString());
+        Assert.Equal("https://app.test/mcp", mcp.GetProperty("resource").GetString());
     }
 
     /// <summary>Whether an address an app sent the browser to is on the site beneath one of its mounts, never its root's or an internal host's.</summary>

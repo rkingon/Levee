@@ -60,10 +60,9 @@ public static class LeveeWebApplicationExtensions
 {
     /// <summary>
     /// Maps the web's pages, <typeparamref name="TApp"/> its root component; antiforgery, checked on every request that
-    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served ahead of the app's
-    /// whole pipeline, its routing and sign-in included: Vite's build under /dist/ (hashed, cached for good) or, in
-    /// Development, Vite itself under /_vite/, its HMR websocket included. Under a mount still in the path (the app's
-    /// <c>UsePathBase</c>), the build answers as routing finds it, short of everything after. Call it after
+    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served before any sign-in or
+    /// middleware of the app's: Vite's build under /dist/ (hashed, cached for good), beneath the web's mount, as routing finds
+    /// it; in Development, Vite itself under /_vite/, its HMR websocket included, ahead of the whole pipeline. Call it after
     /// <c>UseAuthentication</c> and <c>UseAuthorization</c>. A live page's browser answers at <see cref="LeveeWebPaths.LiveRecheck"/>.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
@@ -96,14 +95,14 @@ public static class LeveeWebApplicationExtensions
         });
         if (!environment.IsDevelopment())
         {
-            // A mount left in the path (a proxy that keeps it, the app's own UsePathBase) is taken off only inside the
-            // pipeline, past the branch ahead of it: the build answers here too, beneath whatever the request's path base is,
-            // at once as routing finds it, so no sign-in, authorization or middleware of the app's reads it as a page.
+            // The build, beneath whatever mount the app takes off itself (a proxy's X-Forwarded-Prefix, its own UsePathBase),
+            // which only the pipeline knows: answered at once as routing finds it, its literal prefix outranking any page's
+            // parameters, so no sign-in, authorization or middleware of the app's reads it as a page.
             var build = ((IEndpointRouteBuilder)app).CreateApplicationBuilder();
             ViteAssetsFirst.Build(build, environment);
             var served = build.Build();
             var under = ViteLayout.BuildBase.TrimEnd('/');
-            app.MapMethods(under + "/{**file}", [HttpMethods.Get, HttpMethods.Head], http =>
+            app.Map(under + "/{**file}", http =>
             {
                 http.Request.Path.StartsWithSegments(under, out var rest);
                 http.Request.PathBase = http.Request.PathBase.Add(under);

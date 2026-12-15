@@ -174,8 +174,9 @@ internal static class IdentityPathChecks
             .. Named(paths).Where(n => n.Name is not (nameof(paths.Account) or nameof(paths.External)) && n.Name != unmapped)
                 .Select(n => new Route("Paths." + n.Name, n.Path!, false)),
             new("Paths." + nameof(paths.Account), paths.Account, Subtree: true),
-            new("Paths." + nameof(paths.External), paths.External, Subtree: true),
-            .. paths.Pages.All.Select(p => new Route("Paths.Pages." + p.Name, pages.Page(p.Name), false, Page: true)),
+            .. options.SignIn.Source is not null ? [new Route("Paths." + nameof(paths.External), paths.External, Subtree: true)] : Array.Empty<Route>(),
+            .. paths.Pages.All.Where(p => SignInPages.IsRouted(p.Name, options.SignIn, options.ThirdParty is not null))
+                .Select(p => new Route("Paths.Pages." + p.Name, pages.Page(p.Name), false, Page: true)),
             .. Discovery.Select(d => new Route("", d, false)),
             .. options.Issuer?.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount ? [new Route("", Discovery[1] + mount, false)] : Array.Empty<Route>(),
             .. options.ThirdParty is not null ? [new Route("", ThirdParty.ProtectedResource, Subtree: true)] : Array.Empty<Route>(),

@@ -168,7 +168,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     private (CodeChannel, string)? Hinted(string returnUrl)
     {
         var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
-        if (query < 0 || returnUrl[..query] != $"{Request.PathBase}{IdentityEndpoints.Paths(HttpContext).Authorize}")
+        if (query < 0 || SignInPages.Route(returnUrl[..query]) != $"{Request.PathBase}{IdentityEndpoints.Paths(HttpContext).Authorize}")
         {
             return null;
         }

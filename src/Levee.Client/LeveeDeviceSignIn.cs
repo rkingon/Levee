@@ -163,11 +163,13 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             : null;
     }
 
-    // The issuer is the address its discovery was asked under, as written, with or without the slash that asking added.
+    // The client is given the provider's address, not its issuer: the issuer is that address as discovery was asked under it,
+    // with or without the slash asking added, and nothing else.
     private bool Same(string issuer) =>
         http.BaseAddress is { } address && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.Directory(address).AbsoluteUri, StringComparison.Ordinal);
 
-    // Beneath the provider's own mount: a sibling's endpoint on the same origin is never sent a device's tokens.
+    // Beneath the provider's own mount: a sibling's endpoint on the same origin is never asked. Where a request goes after a
+    // redirect is the caller's HttpClient's to follow or not.
     private bool Beneath(string endpoint) =>
         http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at) && Mount.Beneath(at, Mount.Directory(address));
 

@@ -172,6 +172,9 @@ public sealed class AssetTests : IAsyncDisposable
         var linked = await client.GetStringAsync("/dist/head", Ct);
         Assert.Contains("src=\"/dist/dist/assets/main-1.js\"", linked, StringComparison.Ordinal);
         Assert.Equal("built", await AssetAsync(client, "/dist/dist/assets/main-1.js"));
+        // A route of the app's own named as a file of the build is: the app's, beneath its mount, where the build's is beneath that.
+        Assert.Equal("the app's", await client.GetStringAsync("/dist/version", Ct));
+        Assert.Equal("v1", await AssetAsync(client, "/dist/dist/version"));
     }
 
     [Fact]
@@ -217,6 +220,7 @@ public sealed class AssetTests : IAsyncDisposable
             app.UsePathBase(pathBase);
             app.UseRouting();
             app.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()).AllowAnonymous();
+            app.MapGet("/version", () => "the app's").AllowAnonymous();
         }
         if (mounted)
         {
