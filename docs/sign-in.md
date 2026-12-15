@@ -1100,7 +1100,7 @@ decision admits only members refuses a first-time person carrying a guest (its w
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
 out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#in-production)). A guest is held by its web's session alone: no link
 is made for it, and the provider writes no cookie for it. Its sign-out is the web's alone: its session ended at the provider
-with the sign-out's write, its tokens revoked and its cookie cleared. The provider counts the visitor's address the web names
+with the sign-out's write, its tokens revoked and its session cleared. The provider counts the visitor's address the web names
 (`GuestsPerAddressPerHour`, ten an hour), which only a confidential web registered for guests may name: the web's
 `Connection.RemoteIpAddress`, so behind a proxy it runs `ForwardedHeaders` first; a web that names none is counted by its own
 address. Past the count the web is answered `guest.too_many` (429, with its wait), which the app shows; an unanswered decision
@@ -1456,7 +1456,10 @@ one at a time, and an app's own page at a page's area path moves with it), each 
 it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logins, Logout, Lockout
 and AccessDenied, and SignedOut, where a sign-out lands that named nowhere to return ([Signing out](#signing-out)). Each form carries its antiforgery token, each field its label. They share one layout,
 `Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
-`Head` section; a page of the provider's own (a device's verification, a consent) takes it too, and so does
+`Head` section, and says "This page expired. Please try again." on a page shown with `?expired=1`: a form whose antiforgery
+token no longer holds (another tab signed in or out since it rendered) is sent back to the page it was on, its return and
+its code's flow kept, with a fresh token, never a blank 400, and a passkey's options asked with one are answered "This page
+expired. Reload it and try again."; an app's own layout says it too; a page of the provider's own (a device's verification, a consent) takes it too, and so does
 `ProviderError`, the view a browser is shown for an error at the authorization or end-session endpoint that can't go
 back to its client (an unknown client id, a redirect not registered): the error, its description and the request's trace
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it

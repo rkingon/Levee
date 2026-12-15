@@ -201,13 +201,29 @@ await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
    through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
    registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web that signs in names
    the pages its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Pages.SignOut<...>()`, `SignInFailed`,
-   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), or it doesn't start; it answers at
+   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), each rendered in the web's layout (below),
+   or it doesn't start; it answers at
    `/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest` and `/live/recheck` unless `o.Paths` moves one, and
    `/_levee/...` answers nothing from 0.15, so a link or test naming it names the web's own path. A provider's client
    registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
    the OpenID Connect handler's, not Levee's) ([Webs](web.md#a-page-levees-sign-in-answers-with)). A guest's link and a native app's
    handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
    ([Sign-in](sign-in.md#guests)).
+
+A 0.14 web's document is its `App.razor` (the `<html>`, its head and `<Routes />` in its body), and a page its sign-in
+answers with renders inside the web's layout component (`<Shell>`, as `levee new` and `generate web` write it), which a
+0.14 web doesn't have, so the pages don't compile (RZ10012, `Shell` not found). The document moves into
+`Components/Shell.razor`: `@ChildContent` where `<Routes />` was, a `[Parameter] public RenderFragment? ChildContent`,
+its `<base href>` the request's path base, and a parameter for whatever else its pages pass it (the docs' layout takes
+`Plain`, leaving its forms out of a page of links alone: [the layout](web.md#you-write)). `App.razor` then renders the
+routed pages inside it:
+
+<!-- snippet: web-app -->
+```razor
+@* The routed pages, inside the document every page shares. *@
+<Shell><Routes /></Shell>
+```
+<!-- end-snippet -->
 
 ## Every replica
 

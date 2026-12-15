@@ -1481,7 +1481,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
   a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   a post to the web's `/sign-out` (`o.Paths.SignOut`), its antiforgery token checked: the refresh token revoked at the provider (the session's every
-  token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
+  token with it), the session cleared from the store (its cookie kept, the browser no one from then), the provider's own session ended without asking again, and the browser back at the
   `returnUrl` it posted (a path of the web's own); a guest's goes straight back, since none holds a sign-in in the browser at
   the provider. A `GET` there is the web's sign-out page, whose form posts it, for a link to reach; reached without the
   browser's antiforgery cookie (a link from another site), it takes one same-site step first (a refresh with nothing to
@@ -1546,13 +1546,22 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
   GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be settled starts from it, and the
   page offers it: "Finish signing in", back to the page. A refresh
-  refused again ends the session, and so do a cookie that no longer holds (its session over) and a session that holds no
-  access token: that request is answered before anything of the app's runs, its cookie cleared, and
-  the browser sent to sign in again and back to the page it was on, as the page's own request is. A page is sent there
-  itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to the web's sign-in, `/sign-in?returnUrl=<the page>`
-  (`o.Paths.SignIn`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a live page's stream is
-  answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands; anything else is 401. A
-  fragment is never sent on to the platform as no one, nor its page reloaded as no one.
+  the provider refuses ends the session, and so do a session past its own end and one that holds no access token: that request,
+  and any sent with the same cookie in the thirty seconds after (another tab's at once), is answered before anything of
+  the app's runs, the browser sent to sign in again and back to the page it was on, as the page's own request is. A page
+  is sent there itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to the web's sign-in,
+  `/sign-in?returnUrl=<the page>` (`o.Paths.SignIn`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a
+  live page's stream is answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands;
+  anything else is 401. A fragment is never sent on to the platform as no one, nor its page reloaded as no one.
+- **A session that's over is no one, its cookie kept.** Neither an end nor a sign-out deletes the credential cookie: the
+  session it names stays in the store, ended, so the browser's next sign-in is ordered after it, and a sign-in's answer
+  arriving late writes nothing over it (a credential cookie no key ring opens is the one deleted, answered as ended). Past
+  those thirty seconds, from the next request after a sign-out in another tab or the provider's own sign-out, and once its
+  record is gone (swept a day past its end), the request runs as no one: the app sees an anonymous caller, as before
+  anyone signed in. A page renders for anyone; one that requires sign-in (`[Authorize]`, `RequireAuthorization()`)
+  challenges, the provider's sign-in and back to it; an operation is refused as it is for anyone who never signed in (one
+  that needs its caller 401 `unauthenticated`, which sends htmx to the web's sign-in and back; one the app's policy
+  refuses no one, as the policy answers); and an app's page offers its sign-in as it does to anyone (`o.Paths.SignIn`).
 - **Every path is the app's, and so is every page.** Levee's defaults are plain paths of the web's, never a Levee-branded
   one, each the app's to move where the web composes, `AddLeveeWeb(o => o.Paths.SignIn = "/login")`, under its path base:
   the sign-in at `/sign-in`, its sign-out at `/sign-out`, its same-site step at `/sign-in/continue`, a guest's start at
@@ -1629,7 +1638,7 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so it's the endpoint's result, never
   awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of the sign-out's post
-  (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
+  (the refresh token revoked, the session cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest, which holds no sign-in in the
   browser at the provider, or no one, goes straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
   antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
@@ -1709,7 +1718,9 @@ where a guest is made, and where an endpoint signs its caller out.
 
 ### A page Levee's sign-in answers with
 
-Every page a person reads on the way is the web's own component, rendered in its own layout, named where it composes:
+Every page a person reads on the way is the web's own component, rendered in its own layout (the layout component every
+page renders inside, `Shell` here, [above](#you-write); a web whose document is still `App.razor`, as 0.14's was, moves it
+into one first, [From 0.14 to 0.15](deploying.md#from-014-to-015)), named where it composes:
 `o.Pages.SignOut<SignOut>()`, `SignInFailed<SignInFailed>()`, `SessionUnavailable<SessionUnavailable>()`, and
 `DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each inherits `LeveePage<TState>`, and Levee gives
 it what to say as `State`: its links (already under the path base), the request's trace id, and each form's action and

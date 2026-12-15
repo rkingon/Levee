@@ -3,6 +3,12 @@
 @{
     ViewData["Title"] = "Passkeys";
 }
+@if (Model.Outdated)
+{
+    <p role="alert">@PasskeysModel.OutdatedText</p>
+    <p><a href="@Model.ReturnUrl">Sign in again</a></p>
+    return;
+}
 @if (Model.Error is { } error)
 {
     <p role="alert">@error</p>
@@ -13,6 +19,11 @@
 }
 <form method="post" asp-page-handler="Add" data-passkey="create" data-options="@Url.Page("Passkeys", "Options")">
     <input type="hidden" name="Credential" />
+    <input type="hidden" name="Add" value="@(Model.Add ? "true" : "false")" />
+    @if (Model.Add)
+    {
+        <input type="hidden" name="@LoginProofs.Parameter" value="@Model.Proved" />
+    }
     <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
     <button type="submit">Add a passkey</button>
     <p role="alert" aria-live="polite"></p>
