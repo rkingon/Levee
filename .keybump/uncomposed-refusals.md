@@ -1,5 +1,5 @@
 ---
-bump: patch
+bump: major
 ---
 
 ## Upgrading
@@ -19,6 +19,6 @@ bump: patch
 - **LEVEE235 covers what a module of Levee's own provides:** an invited join, a port taken where no module composed
   provides it, and a module's options (`o.Webhooks(...)`, `o.Events(...)`, `o.Invitations(...)`, `o.Staff()`) configured
   without its package, beside the compiler's CS1061.
-- **LEVEE216:** a handler of a `Holders = Holders.Any` operation handing a credential it read from a row to a port, or to
-  `ProviderCredential`, fails the build; Levee refused that send as it ran.
+- **LEVEE216:** a handler of a `Holders = Holders.Any` operation handing a credential it read from a row to a `[Port]`, to
+  `ProviderCredential` or to `ICredentialHandover` fails the build; Levee refused that send as it ran.
 - **LEVEE023 no longer says a key is put on a request it doesn't send** where the send didn't bind (CS0411).

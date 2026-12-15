@@ -68,18 +68,18 @@ public sealed class CredentialAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A credential read from a row (a member of a type <c>Sealed&lt;T&gt;</c>, read there, through a local it alone initializes,
-    /// or matched by a pattern) handed by the handler of an operation reaching every holder's rows to what opens one: a port of
-    /// the app's (an adapter is handed a credential to send with it, the conventional shape), Levee.Http's credential, or the
-    /// handover. Opened there, it's refused as it runs whatever row it's on, so the build says so. A helper of the handler's
-    /// own, or a framework's interface, only looks at it; one newly sealed (<c>Sealed.Of</c>) is a rotation's.
+    /// A credential read from a row (a member of a type <c>Sealed&lt;T&gt;</c>: read there, through a local its declaration alone
+    /// sets, or matched by a pattern) handed by the handler of an operation reaching every holder's rows to what opens one: a
+    /// port (<c>[Port]</c>, whose adapter is handed a credential to send with it), Levee.Http's credential, or the handover.
+    /// Opened there, it's refused as it runs whatever row it's on, so the build says so. A helper of the handler's own, or an
+    /// interface that isn't a port, only looks at it; one newly sealed (<c>Sealed.Of</c>) is a rotation's.
     /// </summary>
     private static void OnHandedOn(OperationAnalysisContext context, INamedTypeSymbol sealedType)
     {
         var argument = (IArgumentOperation)context.Operation;
         if (argument.Parent is not IInvocationOperation { TargetMethod: { } callee }
-            || !Opens(callee, context.Compilation)
-            || Read(argument.Value) is not { } read
+            || !Opens(callee)
+            || Read(argument.Value, []) is not { } read
             || read.Type is not INamedTypeSymbol { TypeArguments.Length: 1 } type || !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, sealedType)
             || context.ContainingSymbol is not IMethodSymbol { ContainingType: { } handler } method
             || EveryHolder(handler, method) is not { } operation)
@@ -90,17 +90,15 @@ public sealed class CredentialAnalyzer : DiagnosticAnalyzer
             argument.Value.Syntax.ToString(), $"{callee.ContainingType.Name}.{callee.Name}"));
     }
 
-    /// <summary>What's handed a credential to open it: a port the app declares, or Levee's own ways to one.</summary>
-    private static bool Opens(IMethodSymbol callee, Compilation compilation) =>
-        callee.ContainingType.ToDisplayString() is "Levee.Http.ProviderCredential" or "Levee.ICredentialHandover"
-        || (callee.ContainingType.TypeKind == TypeKind.Interface
-            && (SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, compilation.Assembly) || Roles.Of(callee.ContainingAssembly) != Role.None));
+    /// <summary>What's handed a credential to open it: a port, which an adapter serves, or Levee's own ways to one.</summary>
+    private static bool Opens(IMethodSymbol callee) =>
+        callee.ContainingType.ToDisplayString() is "Levee.Http.ProviderCredential" or "Levee.ICredentialHandover" || Known.IsPort(callee.ContainingType);
 
     /// <summary>
-    /// The member read <paramref name="value"/> is: directly, as a local its declaration alone initializes, or as a pattern's
-    /// variable matching a member (<c>is { Key: { } key }</c>); null for anything else.
+    /// The member read <paramref name="value"/> is: directly, as a local its declaration alone sets (followed once each), or as a
+    /// pattern's variable matching a member (<c>is { Key: { } key }</c>, <c>connection.Key is { } key</c>); null for anything else.
     /// </summary>
-    private static IOperation? Read(IOperation value)
+    private static IOperation? Read(IOperation value, HashSet<ILocalSymbol> followed)
     {
         while (value is IConversionOperation conversion)
         {
@@ -111,23 +109,26 @@ public sealed class CredentialAnalyzer : DiagnosticAnalyzer
             return value is IPropertyReferenceOperation or IFieldReferenceOperation ? value : null;
         }
         var declared = local.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (declared is null || Written(local.Local, declared, value.SemanticModel))
+        if (declared is null || value.SemanticModel is not { } model || !followed.Add(local.Local) || Written(local.Local, declared, model))
         {
             return null;
         }
         return declared switch
         {
-            VariableDeclaratorSyntax { Initializer.Value: { } initial } when value.SemanticModel?.GetOperation(initial) is { } initialized => Read(initialized),
-            SingleVariableDesignationSyntax { Parent: (RecursivePatternSyntax or DeclarationPatternSyntax or VarPatternSyntax) and { Parent: SubpatternSyntax matched } }
-                when matched.ExpressionColon is not null || matched.NameColon is not null => value,
+            VariableDeclaratorSyntax { Initializer.Value: { } initial } => model.GetOperation(initial) is { } initialized ? Read(initialized, followed) : null,
+            SingleVariableDesignationSyntax { Parent: (RecursivePatternSyntax or DeclarationPatternSyntax or VarPatternSyntax) and { Parent: var matched } } => matched switch
+            {
+                SubpatternSyntax { ExpressionColon: not null } or SubpatternSyntax { NameColon: not null } => value,
+                IsPatternExpressionSyntax { Expression: { } tested } => model.GetOperation(tested) is { } read ? Read(read, followed) : null,
+                _ => null,
+            },
             _ => null,
         };
     }
 
     /// <summary>Whether <paramref name="local"/> is assigned anywhere after its declaration, which a read of its initial value can't follow.</summary>
-    private static bool Written(ILocalSymbol local, SyntaxNode declared, SemanticModel? model) =>
-        model is null
-        || declared.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } member
+    private static bool Written(ILocalSymbol local, SyntaxNode declared, SemanticModel model) =>
+        declared.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } member
         || member.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a => a.Left is IdentifierNameSyntax { Identifier.ValueText: var name }
             && name == local.Name && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(a.Left).Symbol, local));
 

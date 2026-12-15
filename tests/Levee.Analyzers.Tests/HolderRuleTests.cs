@@ -72,8 +72,9 @@ public sealed class HolderRuleTests
             using Levee;
             using Acme.Contracts;
             namespace Acme.Application;
-            public interface IDestinations { Task<Result<Unit>> PushAsync(Sealed<DestinationKey> key, CancellationToken ct); }
-            public interface IConnections { Task<Connection> FindAsync(CancellationToken ct); }
+            [Port] public interface IDestinations { Task<Result<Unit>> PushAsync(Sealed<DestinationKey> key, CancellationToken ct); }
+            [Port] public interface IConnections { Task<Connection> FindAsync(CancellationToken ct); }
+            public interface IKeyIndex { bool Contains(Sealed<DestinationKey> key); }
             {{handler}}
             """, "Acme.Application", GeneratorTests.Levee, contracts.Reference());
     }
@@ -82,6 +83,7 @@ public sealed class HolderRuleTests
     [InlineData("await destinations.PushAsync((await connections.FindAsync(ct)).Key, ct)", "(await connections.FindAsync(ct)).Key")]
     [InlineData("await destinations.PushAsync(key, ct)", "key")]
     [InlineData("await connections.FindAsync(ct) is { Key: { } held } ? await destinations.PushAsync(held, ct) : Unit.Value", "held")]
+    [InlineData("(await connections.FindAsync(ct)).Key is { } held ? await destinations.PushAsync(held, ct) : Unit.Value", "held")]
     public async Task What_reaches_every_holder_hands_no_credential_it_read_to_a_port(string push, string handed)
     {
         var output = await Handling($$"""
@@ -123,12 +125,12 @@ public sealed class HolderRuleTests
 
                 private static bool Kept(Sealed<DestinationKey>? key) => key is not null;
             }
-            internal sealed class ListAnyHandler(IConnections connections, IDestinations destinations, System.Collections.Generic.ICollection<Sealed<DestinationKey>> seen)
-                : IOperationHandler<PushAny, Unit>
+            internal sealed class ListAnyHandler(IConnections connections, IDestinations destinations, System.Collections.Generic.ICollection<Sealed<DestinationKey>> seen,
+                IKeyIndex index) : IOperationHandler<PushAny, Unit>
             {
                 public async Task<Result<Unit>> HandleAsync(PushAny operation, OperationContext context, CancellationToken ct)
                 {
-                    if (seen.Contains((await connections.FindAsync(ct)).Key))
+                    if (seen.Contains((await connections.FindAsync(ct)).Key) || index.Contains((await connections.FindAsync(ct)).Key))
                     {
                         return Unit.Value;
                     }
@@ -158,5 +160,24 @@ public sealed class HolderRuleTests
 
         var refused = Assert.Single(output.Errors, d => d.Id == "LEVEE216");
         Assert.StartsWith("PushesHandler handles PushAny", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    /// <summary>Code the compiler refuses (a local initialized from itself) is its error alone, followed without end by nothing.</summary>
+    [Fact]
+    public async Task A_local_initialized_from_itself_is_the_compilers_error_alone()
+    {
+        var output = await Handling("""
+            internal sealed class PushAnyHandler(IDestinations destinations) : IOperationHandler<PushAny, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(PushAny operation, OperationContext context, CancellationToken ct)
+                {
+                    Sealed<DestinationKey> key = key;
+                    return await destinations.PushAsync(key, ct);
+                }
+            }
+            """);
+
+        Assert.Contains("CS0165", output.Ids);
+        Assert.DoesNotContain("LEVEE216", output.Ids);
     }
 }

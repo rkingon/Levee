@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: the 0.17 acceptance trial
+from: a trial
 ---
 
 # A module of Levee's own left out fails the build, by what it provides
@@ -24,7 +24,7 @@ whose Fix names the package to reference. One shape for every module, found by t
 
 With them, LEVEE216: a handler of an operation reaching every holder's rows (`Holders = Holders.Any`) handing a credential
 it read from a row (directly, through a local only its declaration sets, or a pattern's variable matching a member) to a
-port the app declares, to `ProviderCredential` or to `ICredentialHandover` fails the build. Levee refused the send as it
+port (`[Port]`, which an adapter serves), to `ProviderCredential` or to `ICredentialHandover` fails the build. Levee refused the send as it
 ran, a 500 to the client. And LEVEE023 no longer adds "puts an idempotency key on a request it doesn't send there" where
 the send didn't bind (CS0411).
 
@@ -37,8 +37,8 @@ would have had none.
 the rest); a walk of a referenced assembly's types from the root (its reference assembly leaves internal handlers out
 unless it names a friend); a start check for an adapter a setting chooses (it would need a generated registration per
 chosen adapter, for a shape no app has; its port's stand-in names the package at its first call); tracing a credential
-into the adapter that opens it (another project, which the Application's build doesn't see), so LEVEE216 reads a port of
-the app's as what opens what it's handed, the conventional shape, and the run time still refuses what the build can't
+into the adapter that opens it (another project, which the Application's build doesn't see), so LEVEE216 reads a `[Port]` as
+what opens the credential it's handed (an adapter's, the conventional shape; an interface that isn't a port passes), and the run time still refuses what the build can't
 follow (a whole row handed to a port); a refusal where the module is referenced and its options call left out
 (Levee.Webhooks already refuses the first subscription with `o.Webhooks(...)` named; a composed Events with no drain has
 nothing to drain).

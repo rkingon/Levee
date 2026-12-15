@@ -11,11 +11,13 @@ public sealed record EveryBalance(string Tenant, Guid Connection, string Account
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Port]
 public interface IAgentConnections
 {
     Task<TenantConnection?> FindAsync(Guid id, CancellationToken ct);
 }
 
+[Port]
 public interface ILedger
 {
     Task<Result<decimal>> BalanceAsync(string account, Sealed<AcmeLedgerClient> client, CancellationToken ct);

@@ -236,6 +236,28 @@ public sealed class LeveeModuleTests
         Assert.DoesNotContain(with.Errors, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IWebhooks", StringComparison.Ordinal));
     }
 
+    /// <summary>An adapter registered whatever the settings say is held to its port; one a setting chooses is left to its stand-in.</summary>
+    [Theory]
+    [InlineData("[Port]", "", true)]
+    [InlineData("[Port(SelectedBy = \"Providers:Hooks\")]", "[Adapter(\"levee\")]", false)]
+    public async Task An_adapter_taking_a_modules_port_is_held_to_it_where_no_setting_chooses_it(string port, string adapter, bool refused)
+    {
+        var application = await Compile("Application", "Acme.Application", $$"""
+            namespace Acme.Application;
+            {{port}} public interface IHooks { }
+            """);
+        var adapters = await Compile("Adapter", "Acme.Adapters", $$"""
+            using Acme.Application;
+            namespace Acme.Adapters;
+            {{adapter}} internal sealed class LeveeHooks(IWebhooks webhooks) : IHooks { }
+            """, application.Reference());
+
+        var composition = await Compile("Composition", "Acme.Composition", Root, application.Reference(), Interface(adapters));
+
+        Assert.Equal(refused, composition.Errors.Any(d => d.Id == "LEVEE235"
+            && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Acme.Composition composes what takes IWebhooks (Acme.Adapters.LeveeHooks)", StringComparison.Ordinal)));
+    }
+
     /// <summary>A module's options configured with its package unreferenced: the compiler can't name the package, so LEVEE235 does.</summary>
     [Theory]
     [InlineData("o => o.Webhooks(w => { })", "Webhooks", "Levee.Webhooks")]

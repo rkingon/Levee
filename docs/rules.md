@@ -4345,9 +4345,10 @@ A credential on a held row (an agent's connection inside a project) is its holde
 that holder, or for the platform's own `Internal = true` operation whose input names it (`IHeldOperation`), and refuses
 it to a call reaching every holder's rows (`Holders = Holders.Any`), whatever row it's on. What reaches every holder
 manages credentials (lists, rotates, disconnects) and opens none. A handler of such an operation handing a credential it
-read from a row (`connection.Key`, a local it initialized, a pattern's variable) to a port, or to `ProviderCredential`,
-is sending with it: refused as it runs, a 500 to the client. So the build refuses it where it's handed. A helper of the
-handler's own that only looks at it, and a credential newly sealed (`Sealed.Of(...)`, a rotation), pass.
+read from a row (`connection.Key`, a local it initialized, a pattern's variable) to a port (`[Port]`, whose adapter
+opens what it's handed), to `ProviderCredential` or to `ICredentialHandover` is sending with it: refused as it runs, a 500
+to the client. So the build refuses it where it's handed. A helper of the handler's own or an interface that isn't a port,
+which only look at it, and a credential newly sealed (`Sealed.Of(...)`, a rotation), pass.
 
 Wrong: the operation reaching every holder sends with one holder's credential.
 
