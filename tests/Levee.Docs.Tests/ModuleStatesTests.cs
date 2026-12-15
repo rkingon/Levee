@@ -42,15 +42,19 @@ public sealed partial class ModuleStatesTests
         Assert.Empty(owners.GroupBy(o => o.State).Where(g => g.Count() > 1).Select(g => $"{g.Key}: {string.Join(", ", g.Select(o => o.Owner))}"));
         foreach (var (name, schema) in modules)
         {
-            Assert.All(Raised(schema.Install("public")), state => Assert.True(schema.States.ContainsKey(state) || core.Contains(state), $"{name} raises {state}, declared by no one"));
+            Assert.All(Raised(schema.Install("public")), state =>
+            {
+                Assert.True(IsLevees(state), $"{name} raises {state}, which Postgres refuses: a SQLSTATE is upper case.");
+                Assert.True(schema.States.ContainsKey(state) || core.Contains(state), $"{name} raises {state}, declared by no one");
+            });
         }
         Assert.All(Raised(LeveeSchema.Create("public")), state => Assert.Contains(state, core));
     }
 
     [Fact]
-    public void A_raised_state_is_read_however_the_sql_spells_it()
+    public void A_raised_state_is_read_however_the_sql_spells_errcode_and_as_written()
     {
-        Assert.Equal(["LV901", "LV902", "LV903"], Raised("""
+        var raised = Raised("""
             raise exception 'a' using errcode = 'LV901';
             RAISE EXCEPTION 'b' USING ERRCODE='lv902';
             raise exception 'not ours' using errcode = '42501';
@@ -59,17 +63,23 @@ public sealed partial class ModuleStatesTests
                 ErrCode
                   =  'LV903',
                 hint = 'd';
-            """));
+            """);
+
+        Assert.Equal(["LV901", "lv902", "LV903"], raised);
+        Assert.False(IsLevees("lv902"));
     }
 
-    /// <summary>Each of Levee's states the SQL raises, upper-cased as Postgres reports it; Postgres's own (42501) aren't Levee's to declare.</summary>
+    /// <summary>Each state the SQL raises that's meant as Levee's, as written: Postgres's own (42501) aren't Levee's to declare.</summary>
     private static List<string> Raised(string sql) =>
-        [.. Errcode().Matches(sql).Select(m => m.Groups[1].Value.ToUpperInvariant()).Where(IsLevees).Distinct(StringComparer.Ordinal)];
+        [.. Errcode().Matches(sql).Select(m => m.Groups[1].Value).Where(s => LevLike().IsMatch(s)).Distinct(StringComparer.Ordinal)];
 
     private static bool IsLevees(string state) => LevState().IsMatch(state);
 
     [GeneratedRegex(@"errcode\s*=\s*'([^']*)'", RegexOptions.IgnoreCase)]
     private static partial Regex Errcode();
+
+    [GeneratedRegex("^LV[0-9]{3}$", RegexOptions.IgnoreCase)]
+    private static partial Regex LevLike();
 
     [GeneratedRegex("^LV[0-9]{3}$")]
     private static partial Regex LevState();

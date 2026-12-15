@@ -80,6 +80,12 @@ public sealed partial class InventoryTests
         Assert.Contains("names no lane", Refusal(new("tests/Levee.X.Tests/Levee.X.Tests.csproj", "Nightly", Adapter: true)), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("True")]
+    [InlineData("TRUE")]
+    public void A_property_set_true_in_any_case_is_true(string value) => Assert.True(Inventory.IsTrue(value));
+
     private static string? Refusal(Inventory.TestProject test)
     {
         var lanes = string.Join(", ", Inventory.Lanes.Select(l => l.Name));

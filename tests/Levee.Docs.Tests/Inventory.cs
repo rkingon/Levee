@@ -93,7 +93,7 @@ internal static class Inventory
     public static IReadOnlyList<TestProject> TestProjects() =>
         [.. Projects.AsParallel().AsOrdered().WithDegreeOfParallelism(Environment.ProcessorCount)
             .Select(p => (Project: p, Evaluated: Evaluate(p)))
-            .Where(p => Property(p.Evaluated, "IsTestProject") == "true")
+            .Where(p => IsTrue(Property(p.Evaluated, "IsTestProject")))
             .Select(p => new TestProject(p.Project, Property(p.Evaluated, "LeveeTestLane") is { Length: > 0 } lane ? lane : null,
                 p.Evaluated.GetProperty("Items").TryGetProperty("PackageReference", out var references)
                     && references.EnumerateArray().Any(r => r.GetProperty("Identity").GetString() == "xunit.runner.visualstudio")))];
@@ -118,12 +118,12 @@ internal static class Inventory
         foreach (var path in Projects.Where(p => p.StartsWith("src/", StringComparison.Ordinal) && p.Count(c => c == '/') == 2))
         {
             var csproj = XDocument.Parse(Repo.Read(path));
-            if (Says(csproj, "IsPackable") != "true")
+            if (!IsTrue(Says(csproj, "IsPackable")))
             {
                 continue;
             }
             var project = path.Split('/')[1];
-            var tool = Says(csproj, "PackAsTool") == "true";
+            var tool = IsTrue(Says(csproj, "PackAsTool"));
             var group = tool ? Group.Tooling
                 : project == contract || project == schemas ? Group.Core
                 : Declares(project, typeof(LeveeModuleAttribute)) ? Group.Module
@@ -133,6 +133,9 @@ internal static class Inventory
                 Says(csproj, "Description")!.Replace("$(LeveeTagline) ", "", StringComparison.Ordinal), tool, group);
         }
     }
+
+    /// <summary>As MSBuild reads a boolean: <c>True</c> is <c>true</c>.</summary>
+    public static bool IsTrue(string? value) => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
 
     private static string? Says(XDocument csproj, string property) => csproj.Descendants(property).FirstOrDefault()?.Value;
 
