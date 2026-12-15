@@ -63,8 +63,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
         {
             Dev = declared.Dev,
             Ships = typeof(TClient).Assembly.GetCustomAttribute<LeveeRoleAttribute>() is { Role: var role } && !TestRoles.Includes(role),
-            // The actions its sends are found by, as the build's rule reads them (LEVEE205): inherited ones included.
-            AllDelivered = ProviderActions<TClient>.Methods() is { Count: > 0 } actions && actions.All(DeliveredActions.Of<TClient>().ByMethod.ContainsKey),
+            AllDelivered = ProviderActionSet.AllDelivered(typeof(TClient)),
         };
     }
 
@@ -402,9 +401,6 @@ internal static class ProviderActions<TClient>
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
 
-    /// <summary>The methods that send as its actions: its own and those it inherits, by name.</summary>
-    public static IReadOnlyCollection<string> Methods() => ByMethod.Value.Keys;
-
     /// <summary>The names of the actions done once.</summary>
     public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
@@ -423,10 +419,8 @@ internal static class ProviderActions<TClient>
 
     private static Dictionary<string, ProviderAction> Declared()
     {
-        const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        var declared = typeof(TClient).GetMethods(all)
+        var declared = ProviderActionSet.Of(typeof(TClient))
             .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>(), Unrepeatable: m.IsDefined(typeof(UnrepeatableActionAttribute), inherit: false)))
-            .Where(d => d.Action is not null)
             .ToList();
         if (declared.FirstOrDefault(d => string.IsNullOrWhiteSpace(d.Action!.Name)) is { Method: { } unnamed })
         {

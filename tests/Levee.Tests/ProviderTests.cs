@@ -92,6 +92,13 @@ internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("lease", Acts.Reads)]
     public Task<Result<Lease>> LeaseAsync(CancellationToken ct) => vendor.SendAsync<Lease>(ProviderRequest.Get("lease"), ct);
 
+    [ProviderAction("gauge", Acts.Reads)]
+    public Task<Result<Gauge>> GaugeAsync(CancellationToken ct) => vendor.SendAsync<Gauge>(ProviderRequest.Get("gauge"), ct);
+
+    [ProviderAction("price.queried", Acts.Reads)]
+    public Task<Result<Quote>> PriceQueriedAsync(string apiKey, ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithQuery("api_key", apiKey).WithCredential(credential), ct);
+
     [ProviderAction("signed", Acts.Reads)]
     public Task<Result<Quote>> SignedAsync(Signed signed, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Post("signed", signed), ct);
 
@@ -368,6 +375,19 @@ internal sealed record Lease
 
     [Secret]
     public string Token { get; }
+}
+
+/// <summary>An answer read whole whose getter refuses what it holds: written again, it throws; read, it doesn't.</summary>
+internal sealed record Gauge
+{
+    private readonly int _level;
+
+    public Gauge(int level)
+    {
+        _level = level;
+    }
+
+    public int Level => _level >= 0 ? _level : throw new InvalidOperationException("A gauge below zero isn't shown.");
 }
 
 /// <summary>A body carrying a secret that rotates beside a time as its sender wrote it.</summary>

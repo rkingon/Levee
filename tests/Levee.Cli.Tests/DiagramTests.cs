@@ -220,6 +220,7 @@ public sealed class DiagramTests
     [InlineData(0, null, true, false, "StandIn", null, "the [StandIn] its project declares for it")]
     [InlineData(0, null, false, true, "Captured", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
     [InlineData(0, null, true, true, "Captured", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    [InlineData(1, null, false, true, "Captured", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
     [InlineData(5, null, false, true, "Off", null, "[Provider(Dev = DevUses.Off)]")]
     [InlineData(4, "the vendor's test inbox is shared", true, true, "Real", "the vendor's test inbox is shared", "[Provider(Dev = DevUses.Real)]")]
     public void A_providers_dev_choice_is_what_its_declaration_says(int dev, string? because, bool stoodIn, bool delivered, string uses, string? why, string source)
@@ -238,6 +239,56 @@ public sealed class DiagramTests
 
         Assert.False(choice.Known);
         Assert.Null(choice.Value);
+    }
+
+    [Fact]
+    public void A_providers_actions_are_those_its_sends_find_and_a_stand_in_beside_deliveries_alone_is_captured()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-diagram-vendors-").FullName;
+        try
+        {
+            var built = BuiltAssembly.Compile(dir, "App.Adapters", """
+                [assembly: Levee.LeveeRole("Adapter")]
+
+                namespace App.Adapters;
+
+                public abstract class Lookups
+                {
+                    [Levee.Http.ProviderAction("addresses.lookup", Levee.Http.Acts.Reads)]
+                    public void Lookup() { }
+
+                    [Levee.Http.ProviderAction("addresses.flush", Levee.Http.Acts.Reads)]
+                    public static void Flush() { }
+                }
+
+                [Levee.Http.Provider("letters", Dev = Levee.Http.DevUses.StandIn)]
+                public sealed class LettersApi : Lookups
+                {
+                    [Levee.Http.ProviderAction("letters.send", Levee.Http.Acts.ByKey), Levee.Http.Delivers(Levee.Http.DeliveryChannel.Email)]
+                    public void Send() { }
+                }
+
+                [Levee.Http.Provider("mail", Dev = Levee.Http.DevUses.StandIn)]
+                public sealed class MailApi
+                {
+                    [Levee.Http.ProviderAction("mail.send", Levee.Http.Acts.ByKey), Levee.Http.Delivers(Levee.Http.DeliveryChannel.Email)]
+                    public void Send() { }
+                }
+                """);
+            using var context = new System.Reflection.MetadataLoadContext(new System.Reflection.PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. Directory.GetFiles(dir, "*.dll")]));
+
+            var vendors = ArchModelReader.Vendors([.. CatalogCommand.Types(context.LoadFromAssemblyPath(built))]);
+
+            // The inherited read is the provider's action, as a send from it finds; an inherited static isn't, as a send from it doesn't.
+            var letters = vendors.Single(v => v.Provider == "letters");
+            Assert.Equal(["addresses.lookup", "letters.send"], letters.Actions.Select(a => a.Name));
+            Assert.Equal(DevUse.StandIn, letters.DevChoice.Value!.Uses);
+            Assert.Equal(DevUse.Captured, vendors.Single(v => v.Provider == "mail").DevChoice.Value!.Uses);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]
