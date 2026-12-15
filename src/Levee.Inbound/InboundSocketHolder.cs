@@ -52,9 +52,21 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
         return claim is null ? null : new SocketHold(source, connection, held, claim);
     }
 
-    /// <summary>The hold's claim kept live another <paramref name="lease"/>: false once it isn't, when its holder ends.</summary>
-    public async Task<bool> RenewAsync(SocketHold hold, TimeSpan lease, CancellationToken ct) =>
-        !hold.Spent && await OwnAsync((inbox, token) => inbox.SocketRenewAsync(hold.Source.Name, hold.Namespace, hold.Claim, lease, token), ct) is not null;
+    /// <summary>
+    /// The hold's claim kept live another <paramref name="lease"/> while its root is still the connection it was taken as: false
+    /// once it isn't (spent, taken over, lapsed, or its root gone, moved or given to another holder), when its holder ends.
+    /// </summary>
+    public Task<bool> RenewAsync(SocketHold hold, TimeSpan lease, CancellationToken ct) =>
+        dispatcher.InUnitAsync(InboundPoller.Reaching(hold.Connected.Binding), Inbox, "a vendor's socket", async (unit, token) =>
+        {
+            if (hold.Spent || !await InboundPoller.HeldAsync(unit, hold.Source, hold.Connected, token))
+            {
+                return false;
+            }
+            var inbox = unit.GetRequiredService<IInbox>();
+            await inbox.OwnAsync(token);
+            return await inbox.SocketRenewAsync(hold.Source.Name, hold.Namespace, hold.Claim, lease, token) is not null;
+        }, ct);
 
     /// <summary>
     /// An envelope the socket brought, named by the vendor's id for it and read as the source's record, kept with

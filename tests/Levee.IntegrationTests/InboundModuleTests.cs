@@ -158,8 +158,8 @@ public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture
 
         Assert.Equal(declared.Order(StringComparer.Ordinal), recorded.Order(StringComparer.Ordinal));
         Assert.Contains("public.levee_inbound_poll_due(regclass, text, text, text[], text[], text[], text[], interval)", recorded);
-        await ExecuteAsync(owner, $"revoke execute on function {InboundSchema.InboundFunctions("public")[0]} from app;");
-        Assert.Equal(false, await ScalarAsync(owner, $"select has_function_privilege('app', '{InboundSchema.InboundFunctions("public")[0]}', 'execute')"));
+        await ExecuteAsync(owner, $"revoke execute on function {InboundSchema.HolderAccept("public")} from app;");
+        Assert.Equal(false, await ScalarAsync(owner, $"select has_function_privilege('app', '{InboundSchema.HolderAccept("public")}', 'execute')"));
 
         await ExecuteAsync(owner, LeveeSchema.Grants("app"));
 

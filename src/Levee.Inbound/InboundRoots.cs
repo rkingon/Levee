@@ -165,6 +165,11 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         var type = db.Model.FindEntityType(children.Type)
             ?? throw new RepeatedBugException(InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, db.GetType().Name));
         var (_, _, relation) = await WhereAsync(sealing, type, source, children.Type, ct);
+        // Held against a change to its policies before it's proven, as the rows it then holds are read under what's proven.
+        if (locking)
+        {
+            await HoldTableAsync(relation, ct);
+        }
         // Under a held root, or reaching every holder, proven here: a child table held since would otherwise be read across holders.
         if (((IUnitOfWork)sealing.Work).Scope.EveryHolder || roots.Values.Any(b => b.Holder is not null)
             || !isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
@@ -184,13 +189,23 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         string[]? held = null;
         if (locking)
         {
+            // Only the rows that may fit its one root's binding, so a sibling's or another owner's row, however it's held, holds back
+            // no poll.
+            if (roots.Values.Single() is var binding && FitsWhere(binding, isolation) is not { } fits)
+            {
+                return [];
+            }
             // Held before the query judges them, and named by their place alone (a partition's table and the row's place in it): a
             // change racing this is waited for, then read.
             await using var hold = db.Database.GetDbConnection().CreateCommand();
             hold.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
             hold.CommandText = $"select tableoid::text || ':' || ctid::text from {relation} where {rootKey} = any(@levee_roots)"
-                + (child is null ? "" : $" and {nameColumn} = @levee_child") + " order by tableoid, ctid for share";
+                + (child is null ? "" : $" and {nameColumn} = @levee_child") + fits.Sql + " order by tableoid, ctid for share";
             hold.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_roots", [.. roots.Keys]));
+            foreach (var (parameter, value) in fits.Parameters)
+            {
+                hold.Parameters.Add(new NpgsqlParameter<string>(parameter, value));
+            }
             if (child is not null)
             {
                 hold.Parameters.Add(name.GetRelationalTypeMapping().CreateParameter(hold, "levee_child", child));
@@ -257,6 +272,38 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         : root.Parent is { } parent ? child.Level == RootLevel.Parent && owner == parent
         : child.Level == RootLevel.Platform);
 
+    /// <summary>What follows a held connection's row and key in its namespace, before its holder's digest; an unheld one's has none.</summary>
+    internal const string HolderMark = "holder:";
+
+    /// <summary>
+    /// A holder as its connection's namespace names it: a digest, since the namespace keys the inbox's, cursors' and claims'
+    /// unique indexes, which a holder of any length would overflow. The receipt keeps the holder itself, what's compared.
+    /// </summary>
+    internal static string HolderDigest(string holder) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(holder)));
+
+    /// <summary>
+    /// <see cref="Fits"/> as a predicate on a child's row, its columns as the database holds them as text and compared bytewise as
+    /// it compares them; null where none of the table's rows could fit <paramref name="root"/>.
+    /// </summary>
+    internal static (string Sql, List<(string Name, string Value)> Parameters)? FitsWhere(InboundBinding root, RootIsolation child)
+    {
+        var parameters = new List<(string, string)>();
+        string Compared(string column, string name, string value, string? read = null)
+        {
+            parameters.Add((name, value));
+            return $" and {read ?? $"{Identifiers.Quote(column)}::text"} collate pg_catalog.\"C\" = @{name}";
+        }
+        var holder = child.Holder is not { } held ? "" : root.Holder is { } holding ? Compared(held, "levee_holder", holding) : $" and {Identifiers.Quote(held)} is null";
+        var owner = root.Scope is { } scope ? child.Level == RootLevel.Scope ? Compared(child.Column!, "levee_owner", scope) : null
+            : root.Partition is { } partition ? child.Level == RootLevel.Partition ? Compared(child.Column!, "levee_owner", partition)
+                : child.Level == RootLevel.Scope
+                    ? Compared(child.Column!, "levee_owner", partition, $"split_part({Identifiers.Quote(child.Column!)}::text, '{WorkScope.PartitionSeparator}', 1)")
+                    : null
+            : root.Parent is { } parent ? child.Level == RootLevel.Parent ? Compared(child.Column!, "levee_owner", parent) : null
+            : child.Level == RootLevel.Platform ? "" : null;
+        return owner is null ? null : (owner + holder, parameters);
+    }
+
     private static string RowName(string schema, string table) => $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
 
     /// <summary>
@@ -280,9 +327,8 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         var rowName = RowName(schema, table);
         if (holder is not null)
         {
-            // The holder before the owner, escaped: no owner's text, which isn't, can spell a held connection's namespace.
             return (new ConnectionInScope(source, rowName, key, owner!, holder),
-                InboundBinding.InScope($"{rowName}/{key:D}@{InboundBinding.HolderMark}{Uri.EscapeDataString(holder)}@scope:{owner}", owner!) with { Holder = holder });
+                InboundBinding.InScope($"{rowName}/{key:D}@{HolderMark}{HolderDigest(holder)}@scope:{owner}", owner!) with { Holder = holder });
         }
         return isolation.Level switch
         {
@@ -292,6 +338,18 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
             RootLevel.Partition => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InPartition($"{rowName}/{key:D}@scope:{owner}", owner!)),
             _ => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InScope($"{rowName}/{key:D}@scope:{owner}", owner!)),
         };
+    }
+
+    /// <summary>
+    /// The table held against a change to its policies until the transaction ends (as a sealed row's handover holds its own): a
+    /// change committed before this is what's proven next, and one after waits.
+    /// </summary>
+    private async Task HoldTableAsync(string relation, CancellationToken ct)
+    {
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"lock table {relation} in access share mode";
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>The row held for share until the transaction ends; false when there's none.</summary>

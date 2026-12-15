@@ -83,11 +83,12 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
 
     /// <summary>
     /// The connection a kept delivery was accepted for, read as it's processed: from settings, or the row of the root its kept
-    /// namespace begins with, so a Guid two roots' tables hold is never read from the other. A namespace no root here begins
-    /// with (a Host whose configuration hasn't the root yet) is unrooted, so its attempt is left for one that has.
+    /// namespace begins with, so a Guid two roots' tables hold is never read from the other; found reaching every holder where
+    /// <paramref name="kept"/> binds one, as it was accepted. A namespace no root here begins with (a Host whose configuration
+    /// hasn't the root yet) is unrooted, so its attempt is left for one that has.
     /// </summary>
-    public async Task<(Connected? Connected, bool Unrooted)> ConnectKeptAsync(IServiceProvider services, Dispatcher dispatcher, string connection, string kept, bool keyed,
-        CancellationToken ct)
+    public async Task<(Connected? Connected, bool Unrooted)> ConnectKeptAsync(IServiceProvider services, Dispatcher dispatcher, string connection, InboundBinding kept,
+        bool keyed, CancellationToken ct)
     {
         if (Options.Connect is not null)
         {
@@ -97,12 +98,11 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         {
             return (null, false);
         }
-        // A held connection's row is found only reaching every holder; an unheld one's as it always was.
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = InboundBinding.Held(kept) }, Reader, "a vendor's connection", async (unit, token) =>
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = kept.Holder is not null }, Reader, "a vendor's connection", async (unit, token) =>
         {
             foreach (var root in Options.Roots)
             {
-                if (kept.StartsWith($"{await Roots(unit, root).RowAsync(Name, root, token)}/{key:D}@", StringComparison.Ordinal))
+                if (kept.Namespace.StartsWith($"{await Roots(unit, root).RowAsync(Name, root, token)}/{key:D}@", StringComparison.Ordinal))
                 {
                     return (await Roots(unit, root).ReadAsync(Name, root, key, accepting: false, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null,
                         false);

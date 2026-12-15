@@ -17,6 +17,18 @@ public sealed class AgentLine : HookLine
     public void HeldBy(string? agent) => Agent = agent;
 }
 
+/// <summary>A project's own line, in a table no holder holds: polled beside agents' lines.</summary>
+public sealed class TeamLine : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public bool Enabled { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
 /// <summary>A tag on an agent's line, polled on its own: its table isolated by scope alone until a test holds it by holder.</summary>
 public sealed class AgentTag : IAggregateRoot
 {
@@ -84,6 +96,8 @@ internal sealed class AgentLinesDb(DbContextOptions<AgentLinesDb> options) : DbC
         {LeveeSchema.HolderIsolation("agent_numbers", "agent")}
         create table agent_tags (id uuid primary key, line uuid not null, tenant text not null, agent text, name text not null);
         {LeveeSchema.Isolation("agent_tags", "tenant")}
+        create table team_lines (id uuid primary key, tenant text not null, enabled boolean not null);
+        {LeveeSchema.Isolation("team_lines", "tenant")}
         create table agent_hooks (id uuid primary key, tenant text not null, agent text, source text not null, event_id text not null, body text not null);
         {LeveeSchema.Isolation("agent_hooks", "tenant")}
         {LeveeSchema.HolderIsolation("agent_hooks", "agent")}
@@ -128,6 +142,15 @@ internal sealed class AgentLinesDb(DbContextOptions<AgentLinesDb> options) : DbC
             e.Property(t => t.Line).HasColumnName("line");
             e.Property(t => t.Tenant).HasColumnName("tenant");
             e.Property(t => t.Name).HasColumnName("name");
+            e.HasScopeIsolation(t => t.Tenant);
+        });
+        modelBuilder.Entity<TeamLine>(e =>
+        {
+            e.ToTable("team_lines");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(t => t.Tenant).HasColumnName("tenant");
+            e.Property(t => t.Enabled).HasColumnName("enabled");
             e.HasScopeIsolation(t => t.Tenant);
         });
         modelBuilder.Entity<AgentHook>(e =>
@@ -299,7 +322,7 @@ internal sealed class AgentLineAccess : IAccessPolicy
         {
             ("agent.manage", TenantAgent a) when request.Scope.Key == a.Tenant => null,
             ("agent.manage" or "agent.admin", ApiKey k) when request.Scope.Key == k.Tenant => null,
-            ("agent.hook", ConnectionInScope { Source: "agents" or "agent-polls" or "agent-numbers" or "agent-tags" or "agent-sockets" } c) when request.Scope.Key == c.Scope => null,
+            ("agent.hook", ConnectionInScope { Source: "agents" or "agent-polls" or "agent-numbers" or "agent-tags" or "agent-sockets" or "team-polls" } c) when request.Scope.Key == c.Scope => null,
             ("agent.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/agents/", StringComparison.Ordinal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
@@ -333,6 +356,8 @@ internal sealed class AgentTagHooks() : AgentHooks("agent-tags");
 
 internal sealed class AgentSettingsHooks() : AgentHooks("agent-settings");
 
+internal sealed class TeamPollHooks() : AgentHooks("team-polls");
+
 /// <summary>What a vendor posts to an agent's line: the tenant, its text, and, to try, a line it names.</summary>
 public sealed record AgentBody(string Tenant, string Text, Guid? Touch = null);
 
@@ -341,10 +366,20 @@ internal sealed class AgentPoll : IInboundPoll<AgentBody>
 {
     public static string Tenant { get; set; } = "";
 
-    public Task<Result<InboundPage<AgentBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        Task.FromResult<Result<InboundPage<AgentBody>>>(poll.Cursor is null
+    /// <summary>Where a child's read waits, told as it gets there, until the test lets it go on.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource At, TaskCompletionSource Go)> Gates { get; } = new();
+
+    public async Task<Result<InboundPage<AgentBody>>> PollAsync(InboundPoll poll, CancellationToken ct)
+    {
+        if (poll.Child is { } gated && Gates.TryGetValue(gated, out var gate))
+        {
+            gate.At.TrySetResult();
+            await gate.Go.Task.WaitAsync(ct);
+        }
+        return poll.Cursor is null
             ? new InboundPage<AgentBody>([new InboundPolled<AgentBody>(poll.Child is { } child ? $"evt-{child}" : "evt-poll", new AgentBody(Tenant, "polled"))], "page-1")
-            : new InboundPage<AgentBody>([], poll.Cursor));
+            : new InboundPage<AgentBody>([], poll.Cursor);
+    }
 }
 
 /// <summary>An agent's line's socket: the app's own port over Levee's, marked to run long.</summary>
@@ -379,4 +414,42 @@ internal sealed class AgentSocket(ICredentialHandover handover) : IAgentSocket
             return Unit.Value;
         }, ct);
     }
+}
+
+/// <summary>A webhook's root reads, one of them gated: once the read that finds the gated line reaching every holder returns, it waits.</summary>
+internal sealed class RootsGate
+{
+    public Guid? Line { get; set; }
+
+    public TaskCompletionSource At { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Go { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+internal sealed class GatedRoots(IInboundRoots inner, RootsGate gate) : IInboundRoots
+{
+    public Task<bool> HeldAsync(string source, InboundRoot root, bool fresh, CancellationToken ct) => inner.HeldAsync(source, root, fresh, ct);
+
+    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct,
+        InboundBinding? expected = null)
+    {
+        var read = await inner.ReadAsync(source, root, key, accepting, keyed, locking, ct, expected);
+        if (!accepting && keyed && gate.Line == key && read?.Binding.Holder is not null)
+        {
+            gate.Line = null;
+            gate.At.TrySetResult();
+            await gate.Go.Task.WaitAsync(ct);
+        }
+        return read;
+    }
+
+    public Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct) => inner.ListAsync(source, root, ct);
+
+    public Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct) => inner.RowAsync(source, root, ct);
+
+    public Task<IReadOnlyList<PolledChild>> ChildrenAsync(string source, InboundRoot root, IReadOnlyList<(Guid Key, InboundBinding Binding)> roots, CancellationToken ct) =>
+        inner.ChildrenAsync(source, root, roots, ct);
+
+    public Task<PolledChild?> ChildAsync(string source, InboundRoot root, Guid key, InboundBinding binding, string child, bool locking, CancellationToken ct) =>
+        inner.ChildAsync(source, root, key, binding, child, locking, ct);
 }

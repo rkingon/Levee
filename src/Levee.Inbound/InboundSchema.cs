@@ -134,6 +134,12 @@ internal sealed class InboundSchema : ModuleSchema
             alter table {{schema}}.{{InboundTable}} add column if not exists {{InboundHolderColumn}} text;
             do $levee$
             begin
+              -- A nullable text, as every unheld delivery's accept writes null into it: a column changed by hand is put back.
+              if exists (select 1 from pg_attribute a where a.attrelid = '{{schema}}.{{InboundTable}}'::regclass and a.attname = '{{InboundHolderColumn}}'
+                  and not a.attisdropped and (a.atttypid <> 'text'::regtype or a.attnotnull)) then
+                alter table {{schema}}.{{InboundTable}} alter column {{InboundHolderColumn}} type text using {{InboundHolderColumn}}::text,
+                  alter column {{InboundHolderColumn}} drop not null;
+              end if;
               if not exists (select 1 from pg_constraint c where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.conname = '{{InboundHolderCheck}}') then
                 alter table {{schema}}.{{InboundTable}} add constraint {{InboundHolderCheck}} check ({{InboundHolderColumn}} is null or bound_scope is not null);
               end if;
@@ -984,11 +990,13 @@ internal sealed class InboundSchema : ModuleSchema
     internal const string InboundCursorChildColumn = "child";
 
     /// <summary>What the runtime role is granted of a vendor's polls: every one of their functions it calls, and 0.11.0's a Host of it calls through an upgrade.</summary>
-    internal static string[] InboundPollFunctions(string schema) =>
+    internal static string[] InboundPollFunctions(string schema) => [PollHolderAccept(schema), .. InboundPollFunctionsBeforeHolders(schema)];
+
+    /// <summary>What a poll's Host from before 0.17.0 calls, its accept binding no holder.</summary>
+    internal static string[] InboundPollFunctionsBeforeHolders(string schema) =>
     [
         .. InboundPollFanOut(schema),
         $"{schema}.levee_inbound_poll_claim(text, text, text, text, interval)",
-        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, text, uuid)",
@@ -1008,12 +1016,15 @@ internal sealed class InboundSchema : ModuleSchema
     /// </summary>
     internal static string[] InboundPollLegacy(string schema) =>
     [
-        $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], text[], text[], interval)",
+        LegacyPollDue(schema),
         $"{schema}.levee_inbound_poll_claim(text, text, text, interval)",
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, uuid)",
     ];
+
+    /// <summary>0.11.0's fan-out, which no installation from before 0.11.0 has.</summary>
+    internal static string LegacyPollDue(string schema) => $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], text[], text[], interval)";
 
     /// <summary>Each held socket's claim and cursor (0.11.0), by source and namespace.</summary>
     internal const string InboundSocketTable = "levee_inbound_socket";
@@ -1025,11 +1036,13 @@ internal sealed class InboundSchema : ModuleSchema
     internal const string LegacyInboundViaCheck = "CHECK ((via = ANY (ARRAY['webhook'::text, 'poll'::text])))";
 
     /// <summary>What the runtime role is granted of a vendor's held sockets (0.11.0): every one of their functions it calls.</summary>
-    internal static string[] InboundSocketFunctions(string schema) =>
+    internal static string[] InboundSocketFunctions(string schema) => [SocketHolderAccept(schema), .. InboundSocketFunctionsBeforeHolders(schema)];
+
+    /// <summary>What a held socket's Host from before 0.17.0 calls, its accept binding no holder.</summary>
+    internal static string[] InboundSocketFunctionsBeforeHolders(string schema) =>
     [
         $"{schema}.levee_inbound_socket_take(text, text, text, uuid, interval, interval)",
         $"{schema}.levee_inbound_socket_renew(text, text, uuid, interval)",
-        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_socket_release(text, text, uuid)",
         $"{schema}.levee_inbound_socket_holders(text)",
@@ -1043,18 +1056,24 @@ internal sealed class InboundSchema : ModuleSchema
     /// <summary>Oxbow's attempts past a delivery's own, for runs that crash before Levee decides: the delivery's count is what ends it.</summary>
     internal const int InboundAttemptMargin = 3;
 
-    /// <summary>The accepts that bind a delivery to its root's row's holder (0.17.0), beside those a Host from before calls.</summary>
-    internal static string[] InboundHolderFunctions(string schema) =>
-    [
-        $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text)",
-        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text)",
-        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)",
-    ];
+    /// <summary>A webhook's accept binding its delivery to its root's row's holder (0.17.0), beside the one a Host from before calls.</summary>
+    internal static string HolderAccept(string schema) =>
+        $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text)";
+
+    /// <summary>A poll's accept binding its page to its root's row's holder (0.17.0).</summary>
+    internal static string PollHolderAccept(string schema) =>
+        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text)";
+
+    /// <summary>A held socket's accept binding its envelope to its root's row's holder (0.17.0).</summary>
+    internal static string SocketHolderAccept(string schema) =>
+        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer, text)";
 
     /// <summary>What the runtime role is granted of a vendor's deliveries: every one of their functions it calls.</summary>
-    internal static string[] InboundFunctions(string schema) =>
+    internal static string[] InboundFunctions(string schema) => [HolderAccept(schema), .. InboundFunctionsBeforeHolders(schema)];
+
+    /// <summary>What a webhook's Host from before 0.17.0 calls, its accept binding no holder.</summary>
+    internal static string[] InboundFunctionsBeforeHolders(string schema) =>
     [
-        $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text)",
         $"{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_hold(uuid, regclass, bigint, timestamptz)",
         $"{schema}.levee_inbound_load(regclass, bigint, timestamptz)",
