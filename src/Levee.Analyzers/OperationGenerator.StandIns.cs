@@ -7,7 +7,6 @@ namespace Levee.Analyzers;
 public sealed partial class OperationGenerator
 {
     private const string StandInAttribute = "Levee.Http.StandInAttribute";
-    private const string DeliversAttribute = "Levee.Http.DeliversAttribute";
     private const string ProviderClientType = "Levee.Http.ProviderClient`1";
 
     /// <summary>One answer a provider's stand-in gives: its member's name, the action it answers, and the type it's typed by (null: the wire's form).</summary>
@@ -100,19 +99,19 @@ public sealed partial class OperationGenerator
     private static string Xml(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     /// <summary>
-    /// The provider's actions as its stand-in answers them, in declaration order: each typed by what its one send reads a 2xx
-    /// as where that's Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>, or the once overload with its landed read), else
-    /// the wire's form, which the action's own read, its SDK or its stream takes as the vendor's.
+    /// The provider's actions as its stand-in answers them (<see cref="ProviderActionMethods"/>, a delivery's left to its
+    /// capture): each typed by what its one send reads a 2xx as where that's Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>,
+    /// or the once overload with its landed read) and the interface, beside the provider in its namespace, can name it; else the
+    /// wire's form, which the action's own read, its SDK or its stream takes as the vendor's, and Levee's read too.
     /// </summary>
     internal static List<StandInMember> StandInMembers(Compilation compilation, INamedTypeSymbol provider)
     {
         var members = new List<StandInMember>();
         var taken = new HashSet<string>(StringComparer.Ordinal) { "AddStandIn" };
-        foreach (var method in provider.GetMembers().OfType<IMethodSymbol>())
+        foreach (var method in ProviderActionMethods.Of(provider))
         {
-            if (method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ProviderActionAttribute) is not { } declared
-                || declared.ConstructorArguments.FirstOrDefault().Value is not string action
-                || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == DeliversAttribute))
+            if (method.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == ProviderActionMethods.ActionAttribute).ConstructorArguments.FirstOrDefault().Value is not string action
+                || ProviderActionMethods.Has(method, ProviderActionMethods.DeliversAttribute))
             {
                 continue;
             }
@@ -121,10 +120,19 @@ public sealed partial class OperationGenerator
             {
                 member += "_";
             }
-            members.Add(new StandInMember(member, action, TypedAnswer(compilation, method)));
+            members.Add(new StandInMember(member, action, TypedAnswer(compilation, method) is { } typed && Nameable(compilation, typed) ? typed : null));
         }
         return members;
     }
+
+    /// <summary>Whether code at the assembly's namespace level, outside any type, can name <paramref name="type"/>: a private nested record or a type parameter it can't.</summary>
+    private static bool Nameable(Compilation compilation, ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => false,
+        IArrayTypeSymbol array => Nameable(compilation, array.ElementType),
+        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && named.TypeArguments.All(t => Nameable(compilation, t)),
+        _ => false,
+    };
 
     private static ITypeSymbol? TypedAnswer(Compilation compilation, IMethodSymbol action)
     {

@@ -52,7 +52,7 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
                                     $"declares (DevUses){dev}, which isn't one of the six ways"));
                             }
                             // A test's project returned above: what's held here ships.
-                            else if (StandInRule.NeedsStandIn(ships: true, dev, AllDelivered(type)))
+                            else if (StandInRule.NeedsStandIn(ships: true, dev, ProviderActionMethods.AllDelivered(type)))
                             {
                                 standing[type] = (attribute, dev);
                             }
@@ -88,18 +88,14 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    private static bool AllDelivered(INamedTypeSymbol type) =>
-        type.GetMembers().OfType<IMethodSymbol>().Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)).ToList() is { Count: > 0 } actions
-        && actions.All(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.Http.DeliversAttribute"));
-
     /// <summary>Each action of a dropped provider's that answers something.</summary>
     private static void Dropped(SymbolAnalysisContext context, INamedTypeSymbol type, AttributeData declared)
     {
-        foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)))
+        foreach (var method in ProviderActionMethods.Of(type))
         {
             if (Answer(method.ReturnType) is { } answer && answer.ToDisplayString() != "Levee.Unit")
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.DropAnswers, method.Locations.FirstOrDefault() ?? Where(declared, type, context.CancellationToken),
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.DropAnswers, method.Locations.FirstOrDefault(l => l.IsInSource) ?? Where(declared, type, context.CancellationToken),
                     type.Name, method.Name, $"answers {answer.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}"));
             }
         }

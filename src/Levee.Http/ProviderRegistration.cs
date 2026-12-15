@@ -63,14 +63,10 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
         {
             Dev = declared.Dev,
             Ships = typeof(TClient).Assembly.GetCustomAttribute<LeveeRoleAttribute>() is { Role: var role } && !TestRoles.Includes(role),
-            AllDelivered = Delivered(typeof(TClient)),
+            // The actions its sends are found by, as the build's rule reads them (LEVEE205): inherited ones included.
+            AllDelivered = ProviderActions<TClient>.Methods() is { Count: > 0 } actions && actions.All(DeliveredActions.Of<TClient>().ByMethod.ContainsKey),
         };
     }
-
-    private static bool Delivered(Type client) =>
-        client.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-            .Where(m => m.IsDefined(typeof(ProviderActionAttribute), inherit: false)).ToList() is { Count: > 0 } actions
-        && actions.All(m => m.IsDefined(typeof(DeliversAttribute), inherit: false));
 
     /// <summary>
     /// The vendor's wire, as strict as the contract's (<see cref="LeveeJson.Options"/>) where strictness is what makes the record
@@ -405,6 +401,9 @@ internal static class ProviderActions<TClient>
 
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
+
+    /// <summary>The methods that send as its actions: its own and those it inherits, by name.</summary>
+    public static IReadOnlyCollection<string> Methods() => ByMethod.Value.Keys;
 
     /// <summary>The names of the actions done once.</summary>
     public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];

@@ -630,6 +630,20 @@ public static class LeveeJson
         return found is null ? null : written;
     }
 
+    /// <summary>
+    /// <paramref name="value"/> as <paramref name="options"/> write it, each <see cref="SecretAttribute"/> value as its marker and
+    /// every other as those options write it (an offset as given, not made UTC), or null where it carries none.
+    /// </summary>
+    internal static byte[]? WithoutSecrets(object value, Type type, JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        FoundSecret = null;
+        var written = JsonSerializer.SerializeToUtf8Bytes(value, type, RedactingOf(options, secretsOnly: true));
+        var found = FoundSecret;
+        FoundSecret = null;
+        return found is null ? null : written;
+    }
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Redacting = [];
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Unsecreting = [];

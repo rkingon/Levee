@@ -89,6 +89,12 @@ internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("usage", Acts.Reads)]
     public Task<Result<Usage>> UsageAsync(CancellationToken ct) => vendor.SendAsync<Usage>(ProviderRequest.Get("usage"), ct);
 
+    [ProviderAction("lease", Acts.Reads)]
+    public Task<Result<Lease>> LeaseAsync(CancellationToken ct) => vendor.SendAsync<Lease>(ProviderRequest.Get("lease"), ct);
+
+    [ProviderAction("signed", Acts.Reads)]
+    public Task<Result<Quote>> SignedAsync(Signed signed, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Post("signed", signed), ct);
+
     [ProviderAction("fetch", Acts.Reads)]
     public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
 
@@ -351,6 +357,21 @@ internal sealed record Search(string ProductKey, [property: Personal] string Own
 
 /// <summary>An answer whose member only sounds like a credential, and holds a number.</summary>
 internal sealed record Usage(int TokenCount);
+
+/// <summary>An answer holding a secret its constructor reads as a GUID: its marker in the secret's place isn't one.</summary>
+internal sealed record Lease
+{
+    public Lease(string token)
+    {
+        Token = Guid.TryParse(token, out _) ? token : throw new FormatException("The lease's token isn't a GUID.");
+    }
+
+    [Secret]
+    public string Token { get; }
+}
+
+/// <summary>A body carrying a secret that rotates beside a time as its sender wrote it.</summary>
+internal sealed record Signed(string Part, DateTimeOffset At, [property: Secret] string Assertion);
 
 /// <summary>A record whose constructor quotes what it refuses, as an exception's message carries it wherever it goes.</summary>
 internal sealed record Token

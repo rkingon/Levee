@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
+using System.Reflection;
 
 namespace Levee.Cli;
 
@@ -9,11 +9,10 @@ internal static partial class Dev
     internal static readonly IReadOnlyList<string> ProviderFlags = [.. DevProviders.Choosable];
 
     /// <summary>
-    /// The run's choices for its providers (<c>--real</c>, <c>--off</c>, <c>--record</c>, <c>--scenario p=name</c>), each held to a
-    /// provider a Host this run starts in Development declares, in its project or one it references: a name no such Host has
-    /// would change nothing, and a run told <c>--off</c> would reach the vendor anyway.
+    /// The run's choices for its providers (<c>--real</c>, <c>--off</c>, <c>--record</c>, <c>--scenario p=name</c>), as its flags
+    /// say them: each is held to a declared provider once the Hosts are built (<see cref="HoldToDeclaredAsync"/>).
     /// </summary>
-    internal static DevProviders Providers(Args args, IReadOnlyList<Runnable> chosen, Func<string, string?> inherited)
+    internal static DevProviders Providers(Args args)
     {
         var ways = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var way in ProviderFlags)
@@ -44,72 +43,69 @@ internal static partial class Dev
                 throw new CliException($"--scenario names two scenarios for {pair[0]}. Fix: choose one.");
             }
         }
-        if (ways.Count == 0 && scenarios.Count == 0)
+        return ways.Count == 0 && scenarios.Count == 0 ? DevProviders.None : new DevProviders(ways, scenarios);
+    }
+
+    /// <summary>
+    /// Each of the run's choices held to a provider a Host it starts in Development declares, as that Host's build compiled
+    /// it (its assembly and every one of the app's it references): a name no such Host has would change nothing, and a run
+    /// told <c>--off</c> would reach the vendor anyway. Read after the run's build, or from the build there is under
+    /// <c>--no-build</c>.
+    /// </summary>
+    internal static async Task HoldToDeclaredAsync(DevProviders choices, IReadOnlyList<Runnable> chosen, Func<string, string?> inherited, CancellationToken ct)
+    {
+        if (choices.Ways.Count + choices.Scenarios.Count == 0)
         {
-            return DevProviders.None;
+            return;
         }
-        var declared = Declared(chosen.Where(r => !r.Web && EnvironmentOf(r, inherited).Development).Select(r => r.Project));
-        if (ways.Keys.Concat(scenarios.Keys).Distinct(StringComparer.Ordinal).Where(p => !declared.Contains(p)).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var host in Declaring(chosen, inherited))
+        {
+            declared.UnionWith(DeclaredIn(await BuiltAsync(host, ct)));
+        }
+        Undeclared(choices, declared);
+    }
+
+    /// <summary>The Hosts a run's choices reach: those it starts in Development.</summary>
+    internal static IEnumerable<Runnable> Declaring(IReadOnlyList<Runnable> chosen, Func<string, string?> inherited) =>
+        chosen.Where(r => !r.Web && EnvironmentOf(r, inherited).Development);
+
+    /// <summary>Refuses a choice naming a provider none of <paramref name="declared"/> is.</summary>
+    internal static void Undeclared(DevProviders choices, IReadOnlySet<string> declared)
+    {
+        if (choices.Ways.Keys.Concat(choices.Scenarios.Keys).Distinct(StringComparer.Ordinal).Where(p => !declared.Contains(p)).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
         {
             throw new CliException($"{string.Join(", ", unknown)}: no Host this run starts in Development declares {(unknown.Count == 1 ? "it" : "them")}, so the choice would change nothing. "
                 + $"Fix: name one of {(declared.Count == 0 ? "none (the Hosts this run starts declare no provider)" : string.Join(", ", declared.Order(StringComparer.Ordinal)))}, "
                 + "as its [Provider(\"<name>\")] names it, or start the Host that declares it.");
         }
-        return new DevProviders(ways, scenarios);
     }
 
-    /// <summary>The providers declared (<c>[Provider("name")]</c>) in each of <paramref name="hosts"/> and every project it references.</summary>
-    internal static HashSet<string> Declared(IEnumerable<string> hosts)
+    /// <summary>Where <paramref name="host"/>'s build is, evaluated and never built here: the run built it, or was told not to.</summary>
+    private static async Task<CatalogCommand.Build> BuiltAsync(Runnable host, CancellationToken ct)
     {
-        var projects = new HashSet<string>(StringComparer.Ordinal);
-        var pending = new Stack<string>(hosts.Select(Path.GetFullPath));
-        while (pending.TryPop(out var project))
+        try
         {
-            if (!File.Exists(project) || !projects.Add(project))
-            {
-                continue;
-            }
-            foreach (var referenced in Check.ReferencesOf(project))
-            {
-                pending.Push(referenced);
-            }
+            return await CatalogCommand.BuildAsync(host.Project, noBuild: true, ct, directory: Path.GetDirectoryName(host.Project));
         }
-        // Read before the build (a run may skip it), so from the source: its comments out, so a declaration commented away isn't
-        // one, and a name given by a constant (Provider(Names.Billing)) read as the constant's string.
-        var sources = projects.Select(p => Path.GetDirectoryName(p)!)
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
-                .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj")))
-            .Distinct(StringComparer.Ordinal)
-            .Select(f => Uncommented(File.ReadAllText(f)))
-            .ToList();
-        var constants = sources.SelectMany(s => ConstantDeclared().Matches(s)).ToLookup(m => m.Groups["id"].Value, m => m.Groups["value"].Value, StringComparer.Ordinal);
-        var declared = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in sources.SelectMany(s => ProviderDeclared().Matches(s)))
+        catch (CliException)
         {
-            if (match.Groups["name"].Success)
-            {
-                declared.Add(match.Groups["name"].Value);
-            }
-            else
-            {
-                declared.UnionWith(constants[match.Groups["id"].Value]);
-            }
+            throw new CliException($"{host.Name} has no build to read its providers from, which --real, --off, --record and --scenario are held to. "
+                + "Fix: run dotnet levee dev without --no-build, or build it first.");
         }
-        return declared;
     }
 
-    /// <summary><paramref name="source"/> with its comments blanked, its strings kept as written.</summary>
-    private static string Uncommented(string source) =>
-        CommentOrString().Replace(source, m => m.Value.StartsWith('/') ? new string(' ', m.Length) : m.Value);
-
-    [GeneratedRegex("""@"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|//[^\n]*|/\*[\s\S]*?\*/""")]
-    private static partial Regex CommentOrString();
-
-    [GeneratedRegex("""\[\s*(?:Levee\.Http\.)?Provider(?:Attribute)?\s*\(\s*(?:"(?<name>[^"]+)"|(?:@?\w+\s*\.\s*)*(?<id>\w+))\s*[,)]""")]
-    private static partial Regex ProviderDeclared();
-
-    [GeneratedRegex("""\bconst\s+string\s+(?<id>\w+)\s*=\s*"(?<value>[^"\\]+)"\s*;""")]
-    private static partial Regex ConstantDeclared();
+    /// <summary>The providers a build declares (<c>[Provider("name")]</c>), as compiled: in its assembly and every roled one it references.</summary>
+    internal static HashSet<string> DeclaredIn(CatalogCommand.Build build)
+    {
+        var graph = CatalogCommand.Graph(build.Target, build.Packages);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. graph]));
+        return graph.Where(CatalogCommand.Roled).Select(context.LoadFromAssemblyPath).SelectMany(CatalogCommand.Types)
+            .Select(t => t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.Http.ProviderAttribute"))
+            .Select(d => d is { ConstructorArguments: [{ Value: string name }] } ? name : null)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Sets the run's provider choices, and where the checkout keeps recorded answers, on a Host dev runs in Development, and
