@@ -255,20 +255,21 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         using var sink = new TraceSink();
         using var host = Build(sink: sink);
         await host.StartAsync(Ct);
-        var (tenant, ada) = NewTenant();
+        var (_, ada) = NewTenant();
         var id = Guid.CreateVersion7();
 
         var job = await EnqueueAsync(host, ada, id, EndWork.DiscardWaitsOnce);
 
         Assert.Equal("completed", await EndedAsync(job));
-        var attempts = sink.Traces.Where(t => t.Operation == "probe.send_message" && t.Principal.Scope == tenant).OrderBy(t => t.StartedAt).ToList();
+        // The tenant's own, by who ran it: a job another test left queued may run here too.
+        var attempts = sink.Traces.Where(t => t.Operation == "probe.send_message" && t.Principal.Subject == ada.Subject).OrderBy(t => t.StartedAt).ToList();
         Assert.Equal(2, attempts.Count);
         // Refused, then put back as its discard waited: a snooze, not the refusal, as the queue was told.
         Assert.Contains(attempts[0].Steps, s => s.Name == DevStepName.Handler);
         Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), attempts[0].Outcome);
         // Resumed to deliver its pending discard, a call of its own: the attempt is its caller's from where it was restored.
         Assert.DoesNotContain(attempts[1].Steps, s => s.Name == DevStepName.Handler);
-        Assert.Equal(new DevPrincipal(ada.Subject, DevPrincipalKind.Member, tenant), attempts[1].Principal);
+        Assert.Equal((ada.Subject, DevPrincipalKind.Member), (attempts[1].Principal.Subject, attempts[1].Principal.Kind));
         Assert.Contains(sink.Traces, t => t.Operation == "probe.mark_message_failed" && t.ParentCallId == attempts[1].CallId && t.Outcome.Status == DevStatus.Ok);
         await host.StopAsync(Ct);
     }
