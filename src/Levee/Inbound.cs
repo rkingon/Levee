@@ -169,13 +169,6 @@ public sealed record InboundBinding
     /// </summary>
     internal string? Holder { get; init; }
 
-    /// <summary>What follows a held connection's row and key in its namespace, before its holder; an unheld one's has none.</summary>
-    internal const string HolderMark = "holder:";
-
-    /// <summary>Whether a kept namespace is a held connection's: what follows its row's key is its holder.</summary>
-    internal static bool Held(string @namespace) => @namespace.IndexOf('@', StringComparison.Ordinal) is var at and >= 0
-        && @namespace.AsSpan(at + 1).StartsWith(HolderMark, StringComparison.Ordinal);
-
     /// <summary>A binding as the inbox kept it.</summary>
     internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition, string? holder = null) =>
         new(@namespace, scope, parent, partition) { Holder = holder };

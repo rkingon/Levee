@@ -243,9 +243,10 @@ ends, `where`, the key's text, and the access policy granting `ConnectionInScope
 
 ### How Levee reads the root
 
-As a delivery is accepted, and again as it's processed, Levee reads the root in a read-only transaction of its own, as the
-platform, one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
-own isolation" before it's found. In that transaction it:
+As a delivery is accepted, and again as it's processed, Levee reads the root in read-only transactions of its own, as the
+platform, each one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
+own isolation" before it's found. An unheld root is read in one; a held one in three as it's accepted (whether its table is
+held, the read that finds the row, the one that opens its keys), each its own snapshot. In them it:
 
 - **finds the row** by its key, through the model's own query of its entity (its query filters, then the app's `where`,
   if any), as listing the roots does;
@@ -269,8 +270,9 @@ own isolation" before it's found. In that transaction it:
   wire; Levee clears its buffers once `Verify` returns.
 
 The namespace is the row and its owner (`public.tenant_connections/3f6c…@scope:acme`), and its holder where it has one
-(`public.agent_connections/3f6c…@holder:agent%3A7@scope:acme`): the same through a rotation, another once the root's owner or
-holder changes.
+(`public.agent_connections/3f6c…@holder:8f629dcb…@scope:acme`, the holder named by its SHA-256, since the namespace keys the
+inbox's indexes, which a long holder would overflow; the receipt keeps the holder itself): the same through a rotation, another
+once the root's owner or holder changes.
 
 ### What a vendor is answered
 
@@ -663,7 +665,9 @@ migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
 - **Listed and replayed by its agent:** `IInboundDeliveries` shows a held delivery to its holder, or an operation reaching every
   holder, alone.
 - **Moved to another agent,** a row is another connection: what its last agent's connection kept and hadn't processed is refused
-  `inbound.binding_changed`, and its key is sealed again under its new agent as the row is saved.
+  `inbound.binding_changed`, and its key is sealed again under its new agent as the row is saved. **Given back** to an agent it
+  had before, it's that agent's connection again: what it kept then and hadn't processed is processed, and an event id it saw is
+  a duplicate. A different vendor account for that agent is a new row, with a key of its own, never the old row given back.
 
 Holding an existing root's table by holder is a deploy of its own: once every Host runs a release that binds held roots, run
 the migration, then restart every Host, which proves each root's table as it starts. A root's table isolated by partition
@@ -679,7 +683,10 @@ processed under the old owner, posted again after the move, is another delivery 
 
 A key the app's settings hold, not a connection's, stays `o.Connect`'s: read from its `[Settings]` record, made into
 its `InboundConnection` where the app composes. Switching a source from `Connect` to `ConnectFrom` changes its
-deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first.
+deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first. One whose
+connection the settings named by a Guid is read as a root's row whose namespace no root begins with, which Levee can't tell
+from a root a Host from before hasn't configured yet: it's tried again as a rolling deploy's would be, and ends
+`inbound.attempts_spent`.
 
 ## Signed with Ed25519
 

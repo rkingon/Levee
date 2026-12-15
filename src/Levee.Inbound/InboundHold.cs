@@ -109,17 +109,7 @@ internal sealed partial class InboundSocketHolder
             try
             {
                 await Task.Delay(lease / 3, ct);
-                var kept = await dispatcher.InUnitAsync(InboundPoller.Reaching(hold.Connected.Binding), Inbox, "a vendor's socket", async (unit, token) =>
-                {
-                    if (hold.Spent || !await InboundPoller.HeldAsync(unit, source, hold.Connected, token))
-                    {
-                        return false;
-                    }
-                    var inbox = unit.GetRequiredService<IInbox>();
-                    await inbox.OwnAsync(token);
-                    return await inbox.SocketRenewAsync(source.Name, hold.Namespace, hold.Claim, lease, token) is not null;
-                }, ct);
-                if (!kept)
+                if (!await RenewAsync(hold, lease, ct))
                 {
                     LogLost(log, source.Name);
                     socket.End(superseded: true);

@@ -253,12 +253,12 @@ internal static class InboxChecksAtStart
         }
         var schema = db.LeveeSchemaName();
         // Each version's own, apart: 0.17.0's holder accepts are looked for after all of what came before them.
-        var holders = InboundSchema.InboundHolderFunctions(schema);
-        var functions = InboundSchema.InboundFunctions(schema).Except(holders).ToArray();
-        string[] polls = polled ? [.. InboundSchema.InboundPollFunctions(schema).Except(holders)] : [];
-        string[] fanOut = polled ? InboundSchema.InboundPollLegacy(schema)[..1] : [];
-        string[] sockets = held ? [.. InboundSchema.InboundSocketFunctions(schema).Except(holders)] : [];
-        string[] holding = [holders[0], .. polled ? new[] { holders[1] } : [], .. held ? new[] { holders[2] } : []];
+        var functions = InboundSchema.InboundFunctionsBeforeHolders(schema);
+        string[] polls = polled ? InboundSchema.InboundPollFunctionsBeforeHolders(schema) : [];
+        string[] fanOut = polled ? [InboundSchema.LegacyPollDue(schema)] : [];
+        string[] sockets = held ? InboundSchema.InboundSocketFunctionsBeforeHolders(schema) : [];
+        string[] holding = [InboundSchema.HolderAccept(schema), .. polled ? [InboundSchema.PollHolderAccept(schema)] : Array.Empty<string>(),
+            .. held ? [InboundSchema.SocketHolderAccept(schema)] : Array.Empty<string>()];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{schema}}.{{InboundSchema.InboundTable}}') is null then 'missing'
@@ -301,6 +301,10 @@ internal static class InboxChecksAtStart
                   and c.conname = '{{InboundSchema.InboundHolderCheck}}' and c.convalidated and pg_get_constraintdef(c.oid) = '{{InboundSchema.InboundHolderCheckDefinition}}')
                 or exists (select 1 from unnest({4}::text[]) f where to_regprocedure(f) is null)
                 then 'unholding'
+              when exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}')
+                  and a.attname = '{{InboundSchema.InboundHolderColumn}}' and not a.attisdropped and (a.atttypid <> 'text'::regtype or a.attnotnull))
+                then (select 'holder:' || format_type(a.atttypid, a.atttypmod) || case when a.attnotnull then ' not null' else '' end from pg_attribute a
+                  where a.attrelid = to_regclass('{{schema}}.{{InboundSchema.InboundTable}}') and a.attname = '{{InboundSchema.InboundHolderColumn}}' and not a.attisdropped)
               when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[] || {4}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
@@ -317,6 +321,8 @@ internal static class InboxChecksAtStart
             "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),
             "unchilded" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.12.0, which keeps a cursor per child of a connection and polls a source over several roots"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{InboundSchema.InboundTable}'s functions"),
+            var drifted when drifted.StartsWith("holder:", StringComparison.Ordinal) => InboxChecksAtStart.NotInstalled.Format(named,
+                $"{schema}.{InboundSchema.InboundTable}.{InboundSchema.InboundHolderColumn} is {drifted["holder:".Length..]}, where every unheld delivery's accept writes it null (0.17.0 keeps a nullable text)"),
             _ => null,
         };
     }

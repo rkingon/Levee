@@ -20,7 +20,8 @@ bump: minor
 - **A root held by holder** (`EnableScopeHolderIsolation` over `EnableScopeIsolation`) is a connection like any other: each
   delivery, poll cursor and socket claim is its row's holder's, the same event id for two agents two deliveries, its keys
   opened only as that holder, and a row given to another agent another connection. `IInboundDeliveries` lists and replays a
-  held delivery to its holder alone. A held root over a partition's isolation doesn't start.
+  held delivery to its holder, or an operation reaching every holder, alone. A row given back to an agent it had before is that
+  agent's connection again; a different account is a new row. A held root over a partition's isolation doesn't start.
 
 ## Levee.Testing
 - **`InboundCallers.InScope(source, table, connection, scope, holder)`:** a held connection's caller, for a test of the

@@ -22,7 +22,7 @@ namespace Levee.IntegrationTests;
 /// Two agents in one project, each holding its own vendor line (a row held by holder), as the app's role: each line's webhook,
 /// poll and held socket are kept, deduped and processed as its agent, and never reach the sibling's rows or open its key.
 /// </summary>
-public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
+public sealed partial class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -94,7 +94,7 @@ public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixtur
         return value;
     }
 
-    private async Task<Host> StartAsync(Database db, bool works = true)
+    private async Task<Host> StartAsync(Database db, bool works = true, RootsGate? gate = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -146,8 +146,20 @@ public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixtur
         // A connection from settings, its caller an agent: a holder its connection doesn't bind.
         builder.Services.AddLeveeInbound<AgentSettingsHooks, AgentBody>("agent-settings", o => o.Connect = (_, connection, _) =>
             ValueTask.FromResult<InboundConnection?>(new InboundConnection(Seven, InboundBinding.InScope(connection, Tenant), new InboundMaterial(SettingsKey))));
+        // An unheld table's root before a held one's: a listing that stopped proving at the first would miss the held rows.
+        builder.Services.AddLeveeInbound<TeamPollHooks, AgentBody>("team-polls", o =>
+        {
+            o.PollFrom<TeamLine>("team", where: t => t.Enabled);
+            o.PollFrom<AgentLine>("agent", where: l => l.Enabled);
+            o.PolledBy<AgentPoll>(TimeSpan.FromHours(1));
+        });
         // Held by hand: no supervisor starts a holder.
         builder.Services.AddSingleton(new InboundSocketsHeld(() => false));
+        if (gate is not null)
+        {
+            builder.Services.RemoveAll<IInboundRoots>();
+            builder.Services.AddScoped<IInboundRoots>(sp => new GatedRoots(ActivatorUtilities.CreateInstance<PostgresInboundRoots>(sp), gate));
+        }
         var app = builder.Build();
         app.MapLeveeWebhook<AgentHooks>("/webhooks/agents/{connection}");
         app.MapLeveeWebhook<AgentSettingsHooks>("/webhooks/agent-settings/{connection}");
@@ -206,7 +218,10 @@ public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal("agent:7=processed,agent:8=processed", await SettledAsync(db, "e1", count: 2));
         Assert.Equal("agents:e1@agent:7:to seven,agents:e1@agent:8:to eight", await HooksAsync(db));
-        Assert.Equal($"public.agent_lines/{seven:D}@holder:agent%3A7@scope:acme", await OwnerAsync(db.Owner,
+        // Each key opened as its own line's agent; told off the request's path, so all three webhooks' are waited for.
+        Assert.Contains(await _heard.AtLeastAsync(3), o => o.Key == seven && o.Outcome == CredentialOpened.Opened
+            && o.Caller is ConnectionInScope { Holder: "agent:7", Scope: Tenant });
+        Assert.Equal($"public.agent_lines/{seven:D}@holder:{PostgresInboundRoots.HolderDigest("agent:7")}@scope:acme", await OwnerAsync(db.Owner,
             "select namespace from levee_inbound where bound_holder = 'agent:7'"));
         Assert.Equal(2L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound where event_key = 'e1'"));
     }
@@ -295,7 +310,7 @@ public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Equal("agent:7=processed,agent:8=processed", await SettledAsync(db, "evt-poll", count: 2));
         Assert.Equal("agent:7=processed", await SettledAsync(db, "evt-n7"));
         Assert.Equal(3L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_cursor where cursor = 'page-1'"));
-        Assert.Equal(2L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_cursor where namespace like '%@holder:agent%3A7@%'"));
+        Assert.Equal(2L, await OwnerAsync(db.Owner, $"select count(*) from levee_inbound_cursor where namespace like '%@holder:{PostgresInboundRoots.HolderDigest("agent:7")}@%'"));
         Assert.Equal("agent-numbers:evt-n7@agent:7:polled,agent-polls:evt-poll@agent:7:polled,agent-polls:evt-poll@agent:8:polled", await HooksAsync(db));
     }
 
@@ -315,8 +330,8 @@ public sealed class InboundHeldTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Equal("whsec_" + Convert.ToBase64String(eightKey), AgentSockets.Opened[eight]);
         Assert.Equal("agent:7=processed", await SettledAsync(db, $"sock-{seven:N}"));
         Assert.Equal("agent:8=processed", await SettledAsync(db, $"sock-{eight:N}"));
-        Assert.Equal(1L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_socket where namespace like '%@holder:agent%3A7@%'"));
-        Assert.Equal(1L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_socket where namespace like '%@holder:agent%3A8@%'"));
+        Assert.Equal(1L, await OwnerAsync(db.Owner, $"select count(*) from levee_inbound_socket where namespace like '%@holder:{PostgresInboundRoots.HolderDigest("agent:7")}@%'"));
+        Assert.Equal(1L, await OwnerAsync(db.Owner, $"select count(*) from levee_inbound_socket where namespace like '%@holder:{PostgresInboundRoots.HolderDigest("agent:8")}@%'"));
     }
 
     /// <summary>

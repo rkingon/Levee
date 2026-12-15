@@ -39,13 +39,4 @@ public sealed class InboundHolderTests
         held.Hold(caller);
         Assert.Equal("agent:7", Dispatcher.DeliveryBinding(caller)!.Holder);
     }
-
-    [Theory]
-    [InlineData("public.agent_lines/0193f3a2-0000-7000-8000-000000000001@holder:agent%3A7@scope:acme", true)]
-    [InlineData("public.agent_lines/0193f3a2-0000-7000-8000-000000000001@scope:acme", false)]
-    // An owner's own text, which isn't escaped, never spells a held namespace.
-    [InlineData("public.agent_lines/0193f3a2-0000-7000-8000-000000000001@scope:acme@holder:agent:7", false)]
-    [InlineData("public.agent_lines/0193f3a2-0000-7000-8000-000000000001@platform", false)]
-    public void A_kept_namespace_is_a_held_connections_only_where_its_holder_follows_its_rows_key(string @namespace, bool held) =>
-        Assert.Equal(held, InboundBinding.Held(@namespace));
 }

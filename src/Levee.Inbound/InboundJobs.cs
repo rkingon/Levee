@@ -149,7 +149,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         // Read again, as it's processed: one gone, reassigned or moved since it was accepted isn't processed as whoever holds it now.
         // Its keys aren't opened: it was verified as it was accepted.
-        var (connection, unrooted) = await source.ConnectKeptAsync(services.ServiceProvider, dispatcher, receipt.Connection, receipt.Namespace, keyed: receipt.Keyed, ct);
+        var (connection, unrooted) = await source.ConnectKeptAsync(services.ServiceProvider, dispatcher, receipt.Connection, receipt.Binding, keyed: receipt.Keyed, ct);
         if (unrooted)
         {
             throw new OperationUnavailableException(InboundChecks.KeptUnrooted.Format(source.Name, string.Join(", ", source.Options.Roots.Select(r => r.Name))));
