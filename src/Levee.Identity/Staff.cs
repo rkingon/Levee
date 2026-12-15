@@ -70,10 +70,10 @@ internal sealed class PostgresStaff(DbContext db, CurrentOperation current, Staf
         {
             throw new InvalidOperationException(StaffChecks.Undeclared.Format(context.Descriptor.Name, what));
         }
-        if (!context.Scope.Platform || (write && context.Scope.ReadOnly))
+        if (!context.Scope.Platform || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(StaffChecks.OutsidePlatform.Format(context.Descriptor.Name, what,
-                context.Scope.Platform ? "in a read, which commits nothing" : "in a scope",
+                context.Scope.Platform ? "without declaring a write" : "in a scope",
                 write ? "grant and revoke staff in the platform's write (Platform = true, Effects = Effects.Write)" : "list staff from the platform's operation (Platform = true)"));
         }
         return context;

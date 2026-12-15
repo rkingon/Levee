@@ -482,7 +482,7 @@ The inbound source … polls or holds from …, but names no poll and no socket:
 ### Replay from read
 
 ```text wrap
-… replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
+… replays a vendor's delivery, but declares no write: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
 ```
 
 ### Root account not a property
@@ -625,6 +625,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 …, a job's discard, isn't one the contract wire writes, so it can't be recorded to send. Fix: give it the contract language's members only (LEVEE104).
 ```
 
+### Enqueued without write
+
+```text wrap
+… enqueues … and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue it from the handler of an operation that declares Effects.Write.
+```
+
 ### Forged enqueuer
 
 ```text wrap
@@ -653,6 +659,12 @@ A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as �
 
 ```text wrap
 It was … holding … (IHeldPrincipal), and the app's IJobPrincipals restored it as …, holding …, so it isn't run: it would read another holder's rows, or not its own. Fix: in the app's IJobPrincipals, hand back a principal holding exactly job.Holder (the job itself, or <YourAgentPrincipal> with Holder = job.Holder), and one holding none where job.Holder is blank.
+```
+
+### Inserted without write
+
+```text wrap
+… inserts a job through Oxbow's client and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue it through IJobs from the handler of an operation that declares Effects.Write.
 ```
 
 ### Long step handed
@@ -778,7 +790,7 @@ IExternalEffects.… was called from …, …: a marker is settled by the platfo
 ### Started from read
 
 ```text wrap
-… declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.
+… declares no write, and a process is started with the write it follows, committed with it or not at all. Fix: start it from an operation that declares Effects.Write.
 ```
 
 ### Step held null
@@ -1284,7 +1296,7 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 ### From read
 
 ```text wrap
-… revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
+… revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
 ```
 
 ### Holders unserved
@@ -1600,7 +1612,7 @@ A guest's merge 0.14 decided isn't finished (…), and this release finishes non
 ### From read
 
 ```text wrap
-… was raised by …, which declares only reads: raising a signal is an effect. Fix: raise it from the operation that writes the change, which declares Effects.Write.
+… was raised by …, which declares no write: a signal says a write changed what it names. Fix: raise it from the operation that writes the change, which declares Effects.Write.
 ```
 
 ### Into another scope

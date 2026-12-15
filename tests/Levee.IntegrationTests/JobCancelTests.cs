@@ -370,6 +370,33 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     [Fact]
+    public async Task A_job_is_enqueued_started_and_cancelled_by_a_declared_write_alone_never_by_an_operation_declaring_only_a_vendors_effect()
+    {
+        var logs = new Logs();
+        using var node = Build(works: false, logs: logs);
+        await node.StartAsync(Ct);
+        var ada = NewMember();
+        var job = await SendAsync(node, new QueueCancellable(ada.Tenant, Guid.CreateVersion7(), Tomorrow, CancellableWork.UntilReleased), ada);
+        var dispatcher = node.Services.GetRequiredService<Dispatcher>();
+        const string Queued = "select count(*) from oxbow_job where args::text like '%' || $1 || '%'";
+
+        var enqueued = await dispatcher.SendAsync(new QueueOutside(ada.Tenant, job), ada, Ct);
+        var started = await dispatcher.SendAsync(new StartOutside(ada.Tenant), ada, Ct);
+        var cancelled = await dispatcher.SendAsync(new CancelOutside(ada.Tenant, job), ada, Ct);
+        var inRead = await dispatcher.SendAsync(new QueueInRead(ada.Tenant), ada, Ct);
+
+        Assert.Equal((ErrorKind.Internal, ErrorKind.Internal, ErrorKind.Internal), (enqueued.Error?.Kind, started.Error?.Kind, cancelled.Error?.Kind));
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == JobChecks.EnqueuedWithoutWrite.Format("probe.queue_outside", "probe.run_cancellable"));
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == JobChecks.StartedFromRead.Format("probe.start_outside"));
+        // A read's insert is refused by its read-only transaction, as it always was.
+        Assert.Equal((ErrorKind.Forbidden, LeveeErrors.UndeclaredWrite), (inRead.Error?.Kind, inRead.Error?.Code));
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == JobChecks.CancelledWithoutWrite.Format("probe.cancel_outside", job));
+        Assert.Equal(1, await postgres.CountAsync(Queued, ada.Tenant));
+        Assert.Equal("scheduled", await StateAsync(job));
+        await node.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_cancel_is_a_writes_and_its_handlers_alone()
     {
         var logs = new Logs();
@@ -509,6 +536,32 @@ public sealed record CancelThenWait(string Tenant, long Job, Guid Gate, bool Ref
 
 [Operation("probe.cancel_from_read", "member", Internal = true)]
 public sealed record CancelFromRead(string Tenant, long Job) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>An operation declaring only a vendor's effect that enqueues, or cancels: writable, and declaring no write.</summary>
+[Operation("probe.queue_outside", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record QueueOutside(string Tenant, long Job) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.start_outside", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record StartOutside(string Tenant) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>A read that enqueues: its read-only transaction refuses the insert, answered as the undeclared write it is.</summary>
+[Operation("probe.queue_in_read", "member", Internal = true)]
+public sealed record QueueInRead(string Tenant) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.cancel_outside", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record CancelOutside(string Tenant, long Job) : IOperation<string>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -654,6 +707,36 @@ internal sealed class CancelThenWaitHandler(IJobs jobs) : IOperationHandler<Canc
 internal sealed class CancelFromReadHandler(IJobs jobs) : IOperationHandler<CancelFromRead, string>
 {
     public async Task<Result<string>> HandleAsync(CancelFromRead operation, OperationContext context, CancellationToken ct) =>
+        (await jobs.CancelAsync(operation.Job, ct)).ToString();
+}
+
+internal sealed class QueueOutsideHandler(IJobs jobs) : IOperationHandler<QueueOutside, string>
+{
+    public async Task<Result<string>> HandleAsync(QueueOutside operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new RunCancellable(operation.Tenant, Guid.CreateVersion7(), CancellableWork.UntilReleased), new JobOptions(Queue: "cancels"), ct);
+        return queued.IsSuccess ? queued.Value.JobId.ToString(System.Globalization.CultureInfo.InvariantCulture) : queued.Error;
+    }
+}
+
+internal sealed class StartOutsideHandler(IJobs jobs) : IOperationHandler<StartOutside, string>
+{
+    public async Task<Result<string>> HandleAsync(StartOutside operation, OperationContext context, CancellationToken ct) =>
+        (await jobs.StartAsync(new CancellableProcessInput(operation.Tenant, Guid.CreateVersion7()), new JobOptions(Queue: "cancels"), ct)).JobId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
+
+internal sealed class QueueInReadHandler(IJobs jobs) : IOperationHandler<QueueInRead, string>
+{
+    public async Task<Result<string>> HandleAsync(QueueInRead operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new RunCancellable(operation.Tenant, Guid.CreateVersion7(), CancellableWork.UntilReleased), new JobOptions(Queue: "cancels"), ct);
+        return queued.IsSuccess ? queued.Value.JobId.ToString(System.Globalization.CultureInfo.InvariantCulture) : queued.Error;
+    }
+}
+
+internal sealed class CancelOutsideHandler(IJobs jobs) : IOperationHandler<CancelOutside, string>
+{
+    public async Task<Result<string>> HandleAsync(CancelOutside operation, OperationContext context, CancellationToken ct) =>
         (await jobs.CancelAsync(operation.Job, ct)).ToString();
 }
 

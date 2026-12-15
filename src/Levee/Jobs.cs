@@ -1,15 +1,15 @@
 namespace Levee;
 
 /// <summary>
-/// Runs an operation later, as a job. Only from inside an operation: the enqueue is authorized as the current caller, the
-/// job is inserted in the current transaction (it commits or rolls back with it), and it runs through the pipeline as a
-/// <see cref="JobPrincipal"/> for that caller. Jobs run at least once, so an operation whose repeat isn't safe
+/// Runs an operation later, as a job. Only from the handler of an operation that declares <see cref="Effects.Write"/>: the
+/// enqueue is authorized as the current caller, the job is inserted in the current transaction (it commits or rolls back
+/// with it), and it runs through the pipeline as a <see cref="JobPrincipal"/> for that caller. Jobs run at least once, so an operation whose repeat isn't safe
 /// (<see cref="Idempotency.None"/>) is refused, and so is one carrying a <see cref="SecretAttribute"/> input, at any depth,
 /// unless jobs seal their inputs (<c>AddLeveeJobs(sealSecrets: true)</c>).
 /// </summary>
 [Brief("Work after a commit (an email, a vendor call, an integration event)",
-    Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's.",
-    Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
+    Shape = "A job: IJobs.EnqueueAsync an operation from the handler of a write (Effects.Write), in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's.",
+    Index = "`IJobs.EnqueueAsync(operation, ...)` from the write's handler",
     Doc = "docs/jobs.md#Committed together")]
 [Brief("A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
     Shape = "One job per item: var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted. Not `for update skip locked`.",

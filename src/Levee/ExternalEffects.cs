@@ -364,7 +364,7 @@ internal sealed class ExternalEffects(TimeProvider time, IOnceLedger? ledger = n
         var call = AmbientOperation.Current as OperationContext;
         var why = call is null ? "outside any operation's handler"
             : !call.Descriptor.Platform ? "which isn't a platform operation"
-            : write && !call.Descriptor.Effects.HasFlag(Effects.Write) ? "which doesn't declare Effects.Write"
+            : write && !call.DeclaresWrite ? "which doesn't declare Effects.Write"
             : null;
         return why is null ? call! : throw new InvalidOperationException(EffectChecks.SettledOutsidePlatform.Format(member,
             call?.Descriptor.Name ?? "a check or a task of its own", why, write ? "" : ", or any platform operation for PendingAsync"));

@@ -239,14 +239,18 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, within.Status);
 
         var fromRead = await dispatcher.SendAsync(new IssueClientFromRead("acme:live"), ada, Ct);
+        var fromOutside = await dispatcher.SendAsync(new IssueClientOutside("acme:live"), ada, Ct);
         var unscoped = await dispatcher.SendAsync(new IssueClientUnscoped(), ada, Ct);
         var cached = await dispatcher.SendAsync(new ListClientsCached("acme:live"), ada, Ct);
         await using var scope = app.Services.CreateAsyncScope();
         var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scope.ServiceProvider.GetRequiredService<IRegisteredClients>().IssueAsync(Guid.CreateVersion7(), ["keys"], Ct));
 
-        Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_from_read", "register a client", "in a read, which commits nothing",
-            "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), fromRead.Value);
+        foreach (var (name, refused) in new[] { ("identity.clients_issue_from_read", fromRead), ("identity.clients_issue_outside", fromOutside) })
+        {
+            Assert.Equal(RegisteredClientChecks.OutsideScope.Format(name, "register a client", "without declaring a write",
+                "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), refused.Value);
+        }
         Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_unscoped", "register a client", "in no scope",
             "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
         Assert.Equal(RegisteredClientChecks.ListCached.Format("identity.clients_list_cached"), cached.Value);

@@ -10,7 +10,7 @@ internal static class SignalChecks
         + "operation that changed what it names.");
 
     public static readonly RunTimeCheck FromRead = new(Area,
-        "{0} was raised by {1}, which declares only reads: raising a signal is an effect. Fix: raise it from the operation that writes the "
+        "{0} was raised by {1}, which declares no write: a signal says a write changed what it names. Fix: raise it from the operation that writes the "
         + "change, which declares Effects.Write.");
 
     public static readonly RunTimeCheck IntoAnotherScope = new(Area,

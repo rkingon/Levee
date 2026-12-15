@@ -82,6 +82,11 @@ public sealed record PlanRows(string Tenant) : IOperation<long>, IScopedOperatio
 [Operation("plans.set", "staff", Platform = true, Summary = "Puts a tenant on a plan.", Errors = ["plans.failed"], Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record SetPlan(string Partition, string Plan, bool Fail = false) : IOperation<Unit>;
 
+/// <summary>The platform's operation declaring only a vendor's effect that tries to set a plan: writable, and declaring no write.</summary>
+[Operation("plans.set_outside", "staff", Platform = true, Summary = "Tries to put a tenant on a plan, declaring only a vendor's effect.", Effects = Effects.External,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record SetPlanOutside(string Partition, string Plan) : IOperation<string>;
+
 [Operation("flags.set", "staff", Platform = true, Summary = "Sets a tenant's flag.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record SetFlag(string Partition, string Flag, bool? On) : IOperation<Unit>;
 
@@ -147,6 +152,22 @@ internal sealed class SetPlanHandler(IPlans plans) : IOperationHandler<SetPlan, 
     {
         var set = await plans.SetPlanAsync(operation.Partition, operation.Plan, ct);
         return set.IsSuccess && operation.Fail ? Error.Conflict("plans.failed", "Failed after the plan was set.") : set;
+    }
+}
+
+internal sealed class SetPlanOutsideHandler(IPlans plans) : IOperationHandler<SetPlanOutside, string>
+{
+    public async Task<Result<string>> HandleAsync(SetPlanOutside operation, OperationContext context, CancellationToken ct)
+    {
+        try
+        {
+            var set = await plans.SetPlanAsync(operation.Partition, operation.Plan, ct);
+            return set.IsSuccess ? "allowed" : set.Error;
+        }
+        catch (InvalidOperationException refused)
+        {
+            return refused.Message;
+        }
     }
 }
 

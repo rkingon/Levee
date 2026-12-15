@@ -89,6 +89,14 @@ public sealed record UnsubscribeHook(Guid Endpoint, string Tenant) : IOperation<
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+// Internal, so no tenant subscribes to it: External alone, it runs writable for Levee's records and declares no write.
+[Operation("hooks_probe.unsubscribe_outside", "member", Summary = "Unsubscribes an endpoint, declaring only a vendor's effect.", Internal = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record UnsubscribeHookOutside(Guid Endpoint, string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("hooks_probe.replay", "member", Summary = "Replays a delivery.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record ReplayHook(Guid Delivery, string Tenant) : IOperation<bool>, IScopedOperation
 {
@@ -180,6 +188,12 @@ internal sealed class TurnHookOnHandler(IWebhooks webhooks) : IOperationHandler<
 internal sealed class UnsubscribeHookHandler(IWebhooks webhooks) : IOperationHandler<UnsubscribeHook, bool>
 {
     public async Task<Result<bool>> HandleAsync(UnsubscribeHook operation, OperationContext context, CancellationToken ct) =>
+        await webhooks.UnsubscribeAsync(operation.Endpoint, ct);
+}
+
+internal sealed class UnsubscribeHookOutsideHandler(IWebhooks webhooks) : IOperationHandler<UnsubscribeHookOutside, bool>
+{
+    public async Task<Result<bool>> HandleAsync(UnsubscribeHookOutside operation, OperationContext context, CancellationToken ct) =>
         await webhooks.UnsubscribeAsync(operation.Endpoint, ct);
 }
 

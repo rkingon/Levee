@@ -119,7 +119,7 @@ what's still missing as Levee's gap.
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
 - [Who may do what](#who-may-do-what) → a module's `IAccessGrants`, accepted by `request.ModuleGranted`; the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
-- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
+- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the write's handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
 - [Work outside the platform that runs for minutes (a CLI, a build, a model's loop)](#work-outside-the-platform-that-runs-for-minutes-a-cli-a-build-a-models-loop) → `[Port(RunsLong = true)]`, called from `context.LongStepAsync`
 - [Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-a-report-a-search-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`; `new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`
 
@@ -561,7 +561,7 @@ what's still missing as Levee's gap.
 
 ### Work after a commit (an email, a vendor call, an integration event)
 
-- `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's. ([Jobs & processes: Committed together](../jobs.md#committed-together))
+- `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler of a write (Effects.Write), in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's. ([Jobs & processes: Committed together](../jobs.md#committed-together))
 - `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, "jobs")), not the app's; some process works every queue the jobs name. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
 
 ### Work outside the platform that runs for minutes (a CLI, a build, a model's loop)

@@ -889,7 +889,7 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
 `scope.role` where the role doesn't grant the access), and row-level security reads that pin; a change never leaves a
 partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
-change from a read, or `MineAsync` from a cached read, throws ([run-time
+change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
 checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
 (`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
 
@@ -1379,7 +1379,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
   founding of one whose owner has a subject already.
-- **The platform's alone.** Naming an organization from any other operation, or changing one from a read, is refused as a bug,
+- **The platform's alone.** Naming an organization from any other operation, or changing one from an operation declaring no write, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
   its transaction. For the same reason, a write that changed an organization this way sends no other write until it commits.
@@ -1389,7 +1389,8 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   release's grants have since reset, each call is refused with the fix, upgrade then grants. Nothing an app declares tells the
   Host it names an organization, so it's asked on each call, not at start.
 
-**Held:** naming an organization from anything but a platform operation's handler, or changing one from a read, is
+**Held:** naming an organization from anything but a platform operation's handler, or changing one from an operation
+declaring no write, is
 refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a caller limited to access words grants
 and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's

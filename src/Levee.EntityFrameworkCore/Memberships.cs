@@ -74,7 +74,7 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         var context = Running("found a parent");
-        if (!context.Scope.Platform || context.Scope.ReadOnly)
+        if (!context.Scope.Platform || !context.DeclaresWrite)
         {
             throw new InvalidOperationException(MembershipChecks.FoundParentOutsidePlatform.Format(context.Descriptor.Name, parent, subject));
         }
@@ -127,10 +127,10 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
     private OperationContext InPartition(string what, bool write)
     {
         var context = Running(what);
-        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(MembershipChecks.OutsidePartition.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "in a read, which commits nothing",
+                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "without declaring a write",
                 write ? "change memberships in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
                     : "list members from an operation in the partition (IScopedOperation), or an organization's from a member's operation at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"));
         }
@@ -166,7 +166,7 @@ internal static class ParentAdministration
     public static async Task<OperationContext> OpenAsync(DbContext db, OperationContext context, string service, string what, string parent, bool write,
         CancellationToken ct, (IReadOnlyList<string> Functions, Func<string, string> Refused)? module = null)
     {
-        if (!context.Scope.Platform || (write && context.Scope.ReadOnly))
+        if (!context.Scope.Platform || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(MembershipChecks.ParentNamedOutsidePlatform.Format(context.Descriptor.Name, service, what, parent,
                 write ? " that writes" : "",

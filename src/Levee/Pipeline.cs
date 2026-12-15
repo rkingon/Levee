@@ -45,6 +45,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
     internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Role is null && ParentRole is null ? null : roles.GrantsOf(Role, ParentRole);
 
+    /// <summary>
+    /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
+    /// transaction isn't one: an External-only operation's is writable too.
+    /// </summary>
+    internal bool DeclaresWrite => Descriptor.Effects.HasFlag(Effects.Write);
+
     /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
     internal IUnitOfWork? Unit { get; set; }
 

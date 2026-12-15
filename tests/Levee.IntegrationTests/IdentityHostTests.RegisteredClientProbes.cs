@@ -83,6 +83,19 @@ internal sealed class IssueClientFromReadHandler(IRegisteredClients clients) : I
         Misuse.RefusalAsync(() => clients.IssueAsync(Guid.CreateVersion7(), ["keys"], ct));
 }
 
+/// <summary>A scope's operation declaring only a vendor's effect that tries to register a client: writable, and declaring no write.</summary>
+[Operation("identity.clients_issue_outside", "keys", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record IssueClientOutside(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class IssueClientOutsideHandler(IRegisteredClients clients) : IOperationHandler<IssueClientOutside, string>
+{
+    public Task<Result<string>> HandleAsync(IssueClientOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => clients.IssueAsync(Guid.CreateVersion7(), ["keys"], ct));
+}
+
 /// <summary>A write in no scope that tries to register a client, which is a scope's.</summary>
 [Operation("identity.clients_issue_unscoped", "keys", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record IssueClientUnscoped : IOperation<string>;

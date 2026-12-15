@@ -91,6 +91,25 @@ internal sealed class PlatformGrantInReadHandler(IMemberships memberships) : IOp
         memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct);
 }
 
+/// <summary>The platform's operations declaring only a vendor's effect that invite to, or found, a parent: writable, and declaring no write.</summary>
+[Operation("org_admin.invite_outside", "org.platform", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformInviteOutside(string Organization, [property: Personal] string Address) : IOperation<string>;
+
+internal sealed class PlatformInviteOutsideHandler(IInvitations invitations) : IOperationHandler<PlatformInviteOutside, string>
+{
+    public Task<Result<string>> HandleAsync(PlatformInviteOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Organization, operation.Address, "owner", context.Now.AddDays(7), ct));
+}
+
+[Operation("org_admin.found_outside", "org.platform", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformFoundOutside(string Organization, string Owner) : IOperation<string>;
+
+internal sealed class PlatformFoundOutsideHandler(IMemberships memberships) : IOperationHandler<PlatformFoundOutside, string>
+{
+    public Task<Result<string>> HandleAsync(PlatformFoundOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => memberships.FoundParentAsync(operation.Organization, operation.Owner, ct));
+}
+
 /// <summary>A member's write at its organization's level naming a parent, as only the platform may: refused.</summary>
 [Operation("org_admin.member_names_parent", "org.admin", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record MemberNamesParent(string Organization, string Other) : IOperation<Unit>, IParentScopedOperation
