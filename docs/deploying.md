@@ -113,10 +113,11 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 4. **The release's migration, where it gives one** (below): a new migration of the app's, as the owner runs every other.
 5. **The Tool, as the owner, before any Host rolls:** the migrations, then the modules of Levee's own the app composes
    (`LeveeSchema.Modules(LeveeComposition.Modules)`) and the credential leads (with API access), then Levee's grants (and
-   Oxbow's, with jobs, and a drain's, with drains), then sign-in's store (`LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, with Levee.Identity.Host), as it runs
-   on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
-   <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
-   `dotnet levee dev` runs the Tool and the grants.
+   Oxbow's, with jobs, and a drain's, with drains), then sign-in's store (`LeveeIdentitySetup.MigrateAsync`, then
+   `LeveeIdentitySetup.Grants`, with Levee.Identity.Host), as it runs on every deploy
+   ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role <jobs-role>]` only
+   prints the grants' SQL, for a script the owner runs; it runs nothing. In development, `dotnet levee dev` runs the Tool
+   and the grants.
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
@@ -233,8 +234,8 @@ routed pages inside it:
 the feature ([A module of Levee's own](modules.md#a-module-of-levees-own), which lists each with its schema's version),
 and upgrades Levee's schema: a 0.17 Host doesn't start on a database that isn't, or that doesn't hold a module it
 composes at its package's version, naming the fix. Every table, row and queued job is kept; a module's install takes over
-what 0.16's core made. The release's notes (its **Upgrading**, in [the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md))
-say what each feature asks; in order:
+what 0.16's core made. The release's notes (its **Upgrading**, in
+[the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md)) say what each feature asks; in order:
 
 1. **The packages, where the app uses the feature.** Each module from the Adapter project that declares the app's context
    (LEVEE210 names it), its Host side from each Host that serves it (LEVEE196 holds what the Host calls of it, LEVEE198
@@ -272,7 +273,8 @@ say what each feature asks; in order:
 6. **Then the Hosts, the queue's workers first:** a worker from before reads no holder, so every process that works the
    queue runs 0.17 before a producer enqueues a held job. A Host from before runs beside the new ones, with two limits:
    a tenant's webhook endpoints are subscribed only once every process that writes runs 0.17, since an earlier writer
-   names no event to the audit and its writes record no delivery; and `dotnet levee dev` and the Host it runs move together.
+   names no event to the audit and its writes record no delivery; and `dotnet levee dev` and the Host it runs move
+   together.
 7. **An existing inbound root held by holder, a deploy of its own:** once every Host runs 0.17, the migration that holds
    it (`EnableScopeHolderIsolation`), then every Host restarted, each proving its roots as it starts
    ([a vendor's delivery bound to a held root](decisions/a-vendors-delivery-bound-to-a-held-root.md)).
