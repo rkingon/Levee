@@ -6,6 +6,12 @@ from: the maintainer
 
 # A holder below the scope: one agent's rows and credentials kept from its siblings in a project
 
+The first of three steps 0.17 shipped together. Where this one says what waits "until the holder is carried further", it
+describes a state no release shipped: kept reads, keys, records, jobs and credentials carry the holder by
+[a holder carried wherever the scope goes](a-holder-carried-wherever-the-scope-goes.md), and a vendor's delivery binds a
+held root by [a vendor's delivery bound to a held root](a-vendors-delivery-bound-to-a-held-root.md). Only change signals
+stay keyless, by decision.
+
 Inside a scope (a project), an app's agents, a source or destination, a connection, each hold rows and credentials of
 their own, and Postgres keeps them from each other as it keeps projects apart. Levee calls each a holder: an opaque key
 inside the scope (`agent:{id}`), `WorkScope.Holder`, never part of the scope's key. An operation gets it the two ways it

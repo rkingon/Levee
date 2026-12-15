@@ -9,7 +9,8 @@ bump: minor
   none, through a rolling deploy.
 - **Holding an existing root's table by holder is a step of its own:** once every Host runs this release, run the migration
   (`EnableScopeHolderIsolation`), then restart every Host, which proves each root's table as it starts
-  ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md)).
+  ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md);
+  [from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **`ConnectionInScope` is an `IHeldPrincipal`:** its `Holder` is its root's row's (blank for none), so a delivery to an agent's

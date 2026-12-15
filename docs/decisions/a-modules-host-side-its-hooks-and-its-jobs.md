@@ -17,13 +17,14 @@ Built ([A module of Levee's own](../modules.md#a-module-of-levees-own)), on [a m
   through `IPlatformJobs`, or its own kind inserted by an owner function a runtime grant guards, as inbound's are.
 - **Its Host side** (endpoints, an authentication scheme, middleware, a store of its own) is a package of its own
   (`[assembly: LeveeModuleHost("<module>")]`), referenced by a Host, or a Tool for the module's owner verbs, and nothing else
-  (LEVEE002), activated by its `Add…` and mapped by
-  its `Map…` with the caller the Host makes every request's (LEVEE196), its module composed where the Host composes
+  (LEVEE002), activated by its `Add…` and mapped by its `Map…`, each where it declares one, with the caller the Host
+  makes every request's (LEVEE196), its module composed where the Host composes
   (LEVEE198). It is the second reference a module with a Host side takes: the 0.14 Host part's contract, under which each
   process decides what it serves.
 - **`dotnet levee dev`** reads the modules each Host composes from what its build publishes, runs none of the app's code,
-  and refuses an app whose Tool doesn't install those with tables, before the Tool runs and again after, naming each
-  module and its version, on a database it makes and on one it keeps.
+  and refuses an app with no Tool to install those with tables before a Tool or Host starts, and one whose Tool ran and left one
+  uninstalled or older than its package after, naming each module and its version, on a database it makes and on one it
+  keeps.
 
 Not taken:
 - **A module's endpoints mapped by `MapLeveeOperations`:** a Host serving sign-in without `/ops` would miss them, one

@@ -79,11 +79,13 @@ so it reads its own settings.
 ## The release
 
 Old and new run side by side through a rollout, except where a release's upgrade says otherwise: 0.14 to 0.15 stops
-every 0.14 process before its Tool runs ([From 0.14 to 0.15](#from-014-to-015)).
+every 0.14 process before its Tool runs ([From 0.14 to 0.15](#from-014-to-015)), and 0.16 to 0.17 rolls its queue's
+workers first and holds an existing inbound root by holder in a deploy of its own ([From 0.16 to 0.17](#from-016-to-017)).
 
 1. **The Tool, before the Hosts roll.** A one-off task of the release (a job, a pre-deploy hook), run as the owner
    (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
-   Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
+   Oxbow's, the modules of Levee's own the app composes ([A module of Levee's own](modules.md#a-module-of-levees-own)),
+   then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
    again, so a rerun after a failure picks up where the database is.
 2. **Its failure is the rollout's stop.** A non-zero exit fails the release and no Host rolls, but the running Hosts keep
    serving on whatever the Tool committed before it failed: a migration a release ships has to be one the release before
@@ -109,8 +111,9 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
    some a Host's start, and some take a deploy of their own.
 3. **The build.** A rule the version adds refuses what it holds, naming its fix.
 4. **The release's migration, where it gives one** (below): a new migration of the app's, as the owner runs every other.
-5. **The Tool, as the owner, before any Host rolls:** the migrations, then Levee's grants (and Oxbow's, with jobs), then
-   sign-in's store (`LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, with Levee.Identity), as it runs
+5. **The Tool, as the owner, before any Host rolls:** the migrations, then the modules of Levee's own the app composes
+   (`LeveeSchema.Modules(LeveeComposition.Modules)`) and the credential leads (with API access), then Levee's grants (and
+   Oxbow's, with jobs, and a drain's, with drains), then sign-in's store (`LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, with Levee.Identity.Host), as it runs
    on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
    <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
    `dotnet levee dev` runs the Tool and the grants.
@@ -224,6 +227,56 @@ routed pages inside it:
 ```
 <!-- end-snippet -->
 
+### From 0.16 to 0.17
+
+0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses
+the feature ([A module of Levee's own](modules.md#a-module-of-levees-own), which lists each with its schema's version),
+and upgrades Levee's schema: a 0.17 Host doesn't start on a database that isn't, or that doesn't hold a module it
+composes at its package's version, naming the fix. Every table, row and queued job is kept; a module's install takes over
+what 0.16's core made. The release's notes (its **Upgrading**, in [the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md))
+say what each feature asks; in order:
+
+1. **The packages, where the app uses the feature.** Each module from the Adapter project that declares the app's context
+   (LEVEE210 names it), its Host side from each Host that serves it (LEVEE196 holds what the Host calls of it, LEVEE198
+   its module composed):
+   - sign-in: `Levee.Identity` there, and `Levee.Identity.Host` in place of `Levee.Identity` in the Host that signs people
+     in and in the Tool, for `LeveeIdentitySetup` ([its decision](decisions/levee-identity-as-a-module.md));
+   - API keys, registered clients or credential leads: `Levee.ApiAccess`, and `Levee.ApiAccess.Host` in a Host calling
+     `AddLeveeApiKeys()` ([its decision](decisions/api-access-as-a-module.md));
+   - a vendor's deliveries (`AddLeveeInbound`): `Levee.Inbound`, and `Levee.Inbound.Host` in a Host calling
+     `MapLeveeWebhook<TSource>` ([its decision](decisions/a-vendors-deliveries-as-a-module.md));
+   - `IInvitations` or an accepting write (`Joins = Join.Invited`): `Levee.Invitations`, its delivery moved to
+     `o.Invitations(i => i.Deliver(...))` ([its decision](decisions/invitations-a-module-of-levees-own.md));
+   - product events' drains: `Levee.Events`, each drain moved to `o.Events(e => e.Drain(...))`
+     ([its decision](decisions/product-events-drains-as-a-module.md)).
+
+   `Levee.Webhooks` and `Levee.Plans` are new, referenced the same way once the app uses them. A web's sign-in pages
+   (`LeveePage<TState>`, `<PostForm>`) come from `Levee.Pages` through `Levee.Web`, unchanged.
+2. **The build.** Beside the references, it refuses a hand-written consent's authorization request, PKCE verifier or
+   callback (LEVEE250 to LEVEE252: [a user's consent](connections.md#a-users-consent)), and an input naming its holder on
+   an operation a client calls (LEVEE215).
+3. **What the build can't see.** An operation declaring `Effects.External` alone that changes the app's data through a
+   Levee port (an endpoint's subscription, a key, a membership, a job it enqueues) is refused as it calls it: it declares
+   `Effects.Write` ([its decision](decisions/a-change-held-to-a-declared-write.md)). Levee's dev sign-in page is
+   `/dev/sign-in` (`o.Paths.DevSignIn`), and nothing of 0.17's answers under `/_levee/`
+   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)).
+4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee017`):
+   `migrationBuilder.UpgradeLeveeSchema()`, which records the modules and carries the holder.
+5. **The Tool, as the owner, every step of every deploy, in this order:** the app's migrations; Oxbow's schema, with jobs;
+   the roles; the modules the app composes, `LeveeSchema.Modules(LeveeComposition.Modules)`, which a Tool from before
+   0.17 adds (`dotnet levee dev` refuses one that doesn't); the credential leads, with API access
+   (`LeveeSchema.CredentialLeads`); then Levee's grants, Oxbow's after them with jobs (`LeveeJobsSchema.Grants`), and a
+   drain's (`LeveeSchema.DrainGrants`) with drains; then sign-in's store, with Levee.Identity.Host
+   ([the Tool, whole](postgres.md#the-tool-whole)). A pipeline test's database installs the same:
+   `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`, and `CredentialLeads` where the app declares them.
+6. **Then the Hosts, the queue's workers first:** a worker from before reads no holder, so every process that works the
+   queue runs 0.17 before a producer enqueues a held job. A Host from before runs beside the new ones, with two limits:
+   a tenant's webhook endpoints are subscribed only once every process that writes runs 0.17, since an earlier writer
+   names no event to the audit and its writes record no delivery; and `dotnet levee dev` and the Host it runs move together.
+7. **An existing inbound root held by holder, a deploy of its own:** once every Host runs 0.17, the migration that holds
+   it (`EnableScopeHolderIsolation`), then every Host restarted, each proving its roots as it starts
+   ([a vendor's delivery bound to a held root](decisions/a-vendors-delivery-bound-to-a-held-root.md)).
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
@@ -316,7 +369,7 @@ app.MapLeveeHealth().AllowAnonymous();
   replica.
 - **`/health/ready`** runs every check ASP.NET Core's health checks hold, Levee's and the app's own, as each probe comes:
   a replica refused while a role's connection is gone is ready again once it's back, with no restart. Levee.EntityFrameworkCore,
-  Levee.Oxbow and Levee.Identity register their checks themselves:
+  Levee.Oxbow and Levee.Identity.Host register their checks themselves:
   - **Each role the Host connects as** (the app's, sign-in's, the jobs role, a drain's): a statement run as that login,
     its connection judged as an operation's is (verified TLS, its login's ceiling).
   - **The queue, in a process that works it:** each of Oxbow's worker grants, and Levee's worker policy naming the jobs
@@ -324,7 +377,7 @@ app.MapLeveeHealth().AllowAnonymous();
     [Oxbow reports it](https://github.com/rkingon/Oxbow/blob/main/docs/observability.md#status), Unhealthy until it's
     fetching (as the Host starts), once the Host starts stopping, and once it faults, whatever another replica keeps of
     the queue's rows. Then the queue's leader: Degraded while Oxbow finds no node holding its lease past a handoff.
-  - **Sign-in, with Levee.Identity:** its store's tables as the identity role reaches them; and its sweep, whose last turn
+  - **Sign-in, with Levee.Identity.Host:** its store's tables as the identity role reaches them; and its sweep, whose last turn
     here failed, or which has ended no turn in 20 minutes.
 - **Unhealthy (503)** is what this replica serves not working now: a role that doesn't reach the database, a queue its
   producers can't work, a store no one signs in through. **Degraded (200)** is upkeep every replica shares stalling (the

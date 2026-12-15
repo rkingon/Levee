@@ -6,7 +6,7 @@ bump: major
 - **Invitations are a module of Levee's own, `Levee.Invitations`:** an app using `IInvitations` or an accepting write
   (`Joins = Join.Invited`) references the package from the Adapter project that declares its context
   (`<PackageReference Include="Levee.Invitations" />`), and its Tool installs it with `LeveeSchema.Modules(LeveeComposition.Modules)`
-  before the grants, as `dotnet levee new`'s already does. A composition root with an accepting write and without the module
+  before the grants, as `dotnet levee new`'s already does ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A composition root with an accepting write and without the module
   fails the build (LEVEE235). An installation's invitations, pending, accepted, declined and revoked, a partition's and a
   parent's, are kept: the module's install takes over its tables as they are.
 - **An invitation's delivery is configured on the module's options:** `o.Membership(m => m....Invitations(send))` is

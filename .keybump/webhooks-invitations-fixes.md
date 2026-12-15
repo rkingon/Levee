@@ -4,7 +4,7 @@ bump: patch
 
 ## Upgrading
 - **Webhooks' schema is at version 2:** run `LeveeSchema.Modules(LeveeComposition.Modules)` as the owner (the Tool's
-  owner work does every deploy) before the new Hosts start; it adds a column to the deliveries table, keeping every row.
+  owner work does every deploy) before the new Hosts start; it adds a column to the deliveries table, keeping every row ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
 - **`WebhookDeliveryState.Unknown` is new:** a `switch` over a delivery's state needs an arm for it.
 - **A subscription to a write no tenant is ever sent is refused (`webhooks.event_unknown`):** a platform, unscoped,
   parent-level or `Holders = Holders.Any` write's own event. Such a subscription recorded nothing before.
