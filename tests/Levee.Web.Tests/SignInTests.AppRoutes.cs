@@ -71,11 +71,14 @@ public sealed partial class SignInTests
     {
         var any = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.Map("/sign-in", () => "the app's")));
+        var fallback = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapFallback("/SIGN-IN", () => "the app's")));
         var slashed = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.MapGet("/signin-oidc", () => "the app's"),
             services: s => s.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/signin-oidc/")));
 
         Assert.Contains("LeveeWebPaths.SignIn answers /sign-in, which the app's own endpoint '/sign-in' answers too", any.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignIn answers /sign-in, which the app's own endpoint 'Fallback /SIGN-IN' answers too", fallback.Message, StringComparison.Ordinal);
         Assert.Contains("OpenID Connect's CallbackPath is /signin-oidc/", slashed.Message, StringComparison.Ordinal);
     }
 
@@ -102,7 +105,15 @@ public sealed partial class SignInTests
             api.MapLeveeSignIn();
             api.MapGet("/sign-in", () => "the app's");
         }));
+        // A method the group holds its endpoints to is theirs: Levee's sign-in is posted to there.
+        var posted = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
+        {
+            var api = web.MapGroup("/api").WithMetadata(new HttpMethodMetadata(["POST"]));
+            api.MapLeveeSignIn();
+            api.MapPost("/sign-in", () => "the app's");
+        }));
         Assert.Contains("LeveeWebPaths.SignIn answers /api/sign-in", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignIn answers /api/sign-in", posted.Message, StringComparison.Ordinal);
     }
 
     [Fact]

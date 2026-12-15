@@ -4,6 +4,7 @@ using Levee.Client;
 using Levee.Generated;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Hosting;
@@ -17,7 +18,7 @@ public sealed class HostPathsTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null, Action<WebApplication>? apps = null, string? grouped = null,
-        Action<RouteGroupBuilder>? health = null, Action<IEndpointRouteBuilder>? beside = null)
+        Action<RouteGroupBuilder>? health = null, Action<IEndpointRouteBuilder>? beside = null, bool operations = true)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -31,7 +32,10 @@ public sealed class HostPathsTests
             .AddLeveeOperations(builder.Configuration, o => paths?.Invoke(o.Paths));
         builder.Services.AddHealthChecks();
         var app = builder.Build();
-        app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null);
+        if (operations)
+        {
+            app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null);
+        }
         var on = grouped is not null ? app.MapGroup(grouped) : (IEndpointRouteBuilder)app;
         var probes = on.MapLeveeHealth().AllowAnonymous();
         health?.Invoke(probes);
@@ -57,11 +61,13 @@ public sealed class HostPathsTests
     }
 
     [Theory]
-    [InlineData(null, "/health/live")]
-    [InlineData("/api", "/api/health/live")]
-    public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(string? grouped, string at)
+    [InlineData(null, "/health/live", true)]
+    [InlineData("/api", "/api/health/live", true)]
+    [InlineData("/api", "/api/health/live", false)]
+    public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(string? grouped, string at, bool operations)
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, beside: on => on.MapGet("/health/live", () => "the app's")));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, operations: operations,
+            beside: on => on.MapGet("/health/live", () => "the app's")));
 
         Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, and the app's own endpoint 'HTTP: GET {at}' is mapped there too", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
@@ -70,8 +76,16 @@ public sealed class HostPathsTests
     [Fact]
     public async Task An_apps_own_endpoint_whose_route_has_a_parameter_or_a_host_is_left_to_routing_and_starts()
     {
-        await using var grouped = await HostAsync(grouped: "/tenants/{tenant:range(2,10)}", beside: on => on.MapGet("/health/live", (int tenant) => tenant));
-        await using var held = await HostAsync(grouped: "/api", beside: on => ((RouteGroupBuilder)on).RequireHost("api.test").MapGet("/health/live", () => "the app's"));
+        await using var grouped = await HostAsync(grouped: "/tenants/{tenant:range(2,10)}", operations: false, beside: on =>
+        {
+            on.MapGet("/health/live", ([FromRoute] int tenant) => tenant);
+            on.MapGet("/report", ([FromRoute] int tenant) => tenant);
+        });
+        await using var held = await HostAsync(grouped: "/api", operations: false,
+            beside: on => ((RouteGroupBuilder)on).RequireHost("api.test").MapGet("/health/live", () => "the app's"));
+        using var http = grouped.GetTestClient();
+
+        Assert.Equal("5", await http.GetStringAsync(new Uri("/tenants/5/report", UriKind.Relative), Ct));
         await using var hosted = await HostAsync(health: h => h.RequireHost("probes.test:8081"),
             apps: app => app.MapGet("/health/live", () => "the app's").RequireHost("*:8081"));
     }

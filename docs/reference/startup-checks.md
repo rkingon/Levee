@@ -1175,7 +1175,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Document taken
 
 ```text wrap
-… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them. Fix: map the app's at a path of its own; a client finds the provider by this one.
+… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
 ```
 
 ### Not a path

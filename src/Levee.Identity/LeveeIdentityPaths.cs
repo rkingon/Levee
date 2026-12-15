@@ -127,7 +127,7 @@ internal static class IdentityPathChecks
         + "Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.{0} = \"/<your-path>\"), or move the app's.");
 
     public static readonly StartupCheck DocumentTaken = new("Sign-in",
-        "{1} is where {0} puts the provider's document, and {2} is mapped there too, so a request there reaches only one of them. Fix: map the app's at a path "
+        "{1} is where {0} puts the provider's document, and {2} is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path "
         + "of its own; a client finds the provider by this one.");
 
     /// <summary>An endpoint the provider maps at <c>o.Paths.</c><paramref name="name"/>, as its metadata.</summary>

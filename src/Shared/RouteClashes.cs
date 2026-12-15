@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -35,7 +36,7 @@ internal static class RouteClashes
     /// Adds the check of what <paramref name="endpoints"/> holds once the Host has built it, with what <paramref name="mapping"/>
     /// answers before routing; false where nothing composed registered the checks, which nothing registers once the app is
     /// built, so the caller refuses to map. Only the endpoints of the builder it's mapped on are read: a branch's own
-    /// <c>UseEndpoints</c> is a routing table of its own, and a group names no builder it's in.
+    /// <c>UseEndpoints</c> is a routing table of its own; a group's, at their path and with its conventions.
     /// </summary>
     public static bool CheckOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<Answered>> answered)
     {
@@ -43,29 +44,31 @@ internal static class RouteClashes
         {
             return false;
         }
-        checks.Add($"{mapping}:{RuntimeHelpers.GetHashCode(endpoints)}", services =>
-            Problems(services, endpoints.DataSources.SelectMany(d => d.Endpoints), answered(services)));
+        // A group's own table holds its endpoints beneath its prefix, without its conventions: they're read as the Host built them.
+        Func<IServiceProvider, IEnumerable<Endpoint>> mapped = _ => endpoints.DataSources.SelectMany(d => d.Endpoints);
+        if (endpoints is RouteGroupBuilder group)
+        {
+            var mark = new Grouped();
+            group.WithMetadata(mark);
+            mapped = services => services.GetRequiredService<EndpointDataSource>().Endpoints.Where(e => e.Metadata.Contains(mark));
+        }
+        checks.Add($"{mapping}:{RuntimeHelpers.GetHashCode(endpoints)}", services => Problems(services, mapped(services), answered(services)));
         return true;
     }
 
     private static IEnumerable<string> Problems(IServiceProvider services, IEnumerable<Endpoint> all, IEnumerable<Answered> answered)
     {
-        var mapped = all.OfType<RouteEndpoint>().ToList();
-        if (Prefix(services, mapped) is not { } prefix)
-        {
-            yield break;
-        }
-        var endpoints = mapped.Where(e => e.Metadata.GetMetadata<ISuppressMatchingMetadata>()?.SuppressMatching != true && Hosts(e) == 0).ToList();
+        var endpoints = all.OfType<RouteEndpoint>().Where(e => e.Metadata.GetMetadata<ISuppressMatchingMetadata>()?.SuppressMatching != true
+            && e.Metadata.GetMetadata<IHostMetadata>()?.Hosts is not { Count: > 0 } && e.RoutePattern.ParameterPolicies.Count == 0).ToList();
         var apps = endpoints.Where(e => e.Metadata.GetMetadata<LeveeRoute>() is null)
-            .Select(e => (Endpoint: e, Path: e.RoutePattern.ParameterPolicies.Count == 0 ? Literal(prefix, e.RoutePattern, null) : null))
-            .Where(a => a.Path is not null).Select(a => (a.Endpoint, Path: a.Path!)).ToList();
+            .Select(e => (Endpoint: e, Path: Literal(e.RoutePattern, null))).Where(a => a.Path is not null).Select(a => (a.Endpoint, Path: a.Path!)).ToList();
         foreach (var levee in endpoints)
         {
             if (levee.Metadata.GetMetadata<LeveeRoute>() is not { } route)
             {
                 continue;
             }
-            var paths = (route.Values(services) ?? []).Select(v => Literal(prefix, levee.RoutePattern, v)).Append(Literal(prefix, levee.RoutePattern, null)).OfType<string>().ToList();
+            var paths = (route.Values(services) ?? []).Select(v => Literal(levee.RoutePattern, v)).Append(Literal(levee.RoutePattern, null)).OfType<string>().ToList();
             foreach (var (app, path) in apps)
             {
                 if (paths.FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) is { } taken && Share(app, levee))
@@ -84,35 +87,8 @@ internal static class RouteClashes
         }
     }
 
-    /// <summary>
-    /// The literal path routing puts before every route in a builder's own table (<paramref name="mapped"/>), read from the
-    /// Host's built table, which holds one of Levee's endpoints there whole: none for the app's own builder, a group's prefix,
-    /// which its own table leaves out. Null where that's no literal path, the group holds its endpoints to a host, or the
-    /// builder is never routed: nothing in it is then a literal path the Host answers.
-    /// </summary>
-    private static string? Prefix(IServiceProvider services, IReadOnlyList<RouteEndpoint> mapped)
-    {
-        var built = services.GetService<EndpointDataSource>()?.Endpoints.OfType<RouteEndpoint>().ToList() ?? [];
-        foreach (var own in mapped)
-        {
-            if (own.Metadata.GetMetadata<LeveeRoute>() is not { } route || mapped.Count(e => ReferenceEquals(e.Metadata.GetMetadata<LeveeRoute>(), route)) != 1
-                || built.Where(e => ReferenceEquals(e.Metadata.GetMetadata<LeveeRoute>(), route)).ToList() is not [var whole])
-            {
-                continue;
-            }
-            var before = whole.RoutePattern.PathSegments.SkipLast(own.RoutePattern.PathSegments.Count).ToList();
-            return before.All(s => s.Parts is [RoutePatternLiteralPart]) && whole.RoutePattern.ParameterPolicies.Count == own.RoutePattern.ParameterPolicies.Count
-                && Hosts(whole) == Hosts(own)
-                ? string.Concat(before.Select(s => "/" + ((RoutePatternLiteralPart)s.Parts[0]).Content))
-                : null;
-        }
-        return null;
-    }
-
-    private static int Hosts(RouteEndpoint endpoint) => endpoint.Metadata.GetMetadata<IHostMetadata>()?.Hosts.Count ?? 0;
-
-    /// <summary>The one path <paramref name="pattern"/> matches beneath <paramref name="prefix"/>, each parameter one <paramref name="values"/> names; null where it matches others.</summary>
-    private static string? Literal(string prefix, RoutePattern pattern, IReadOnlyDictionary<string, string>? values)
+    /// <summary>The one path <paramref name="pattern"/> matches, each parameter one <paramref name="values"/> names; null where it matches others.</summary>
+    private static string? Literal(RoutePattern pattern, IReadOnlyDictionary<string, string>? values)
     {
         var segments = new List<string>();
         foreach (var segment in pattern.PathSegments)
@@ -129,8 +105,7 @@ internal static class RouteClashes
                     return null;
             }
         }
-        var path = (prefix + "/" + string.Join('/', segments)).TrimEnd('/');
-        return path.Length > 0 ? path : "/";
+        return "/" + string.Join('/', segments);
     }
 
     /// <summary>Whether a request's method reaches both: one held to no method takes every one.</summary>
@@ -138,6 +113,9 @@ internal static class RouteClashes
         Methods(app) is not { Count: > 0 } a || Methods(levee) is not { Count: > 0 } b || a.Intersect(b, StringComparer.OrdinalIgnoreCase).Any();
 
     private static IReadOnlyList<string>? Methods(RouteEndpoint endpoint) => endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+
+    /// <summary>Marks the endpoints of the group a Levee call mapped in, so they're found among those the Host built.</summary>
+    private sealed class Grouped;
 
     private static string Named(RouteEndpoint app) => $"the app's own endpoint '{app.DisplayName ?? app.RoutePattern.RawText}'";
 
