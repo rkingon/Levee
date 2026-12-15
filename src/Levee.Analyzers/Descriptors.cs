@@ -30,6 +30,12 @@ internal static class Descriptors
         "This project uses Levee but {1} Fix: set <LeveeRole> in the project file to the layer it is, one of: {0}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    /// <summary>The one Test role a project declared before tests were split by what they need: Levee.targets says the same before it compiles.</summary>
+    public static readonly DiagnosticDescriptor TestRoleSplit = Rule(
+        "LEVEE001", "Every Levee project declares its role",
+        "This project's role is Test, which is split by what a test needs, each a project of its own. Fix: set <LeveeRole> to UnitTest for pure code run before every commit (no container, database, Host or browser), PipelineTest for operations sent through the Dispatcher on Postgres as the app's role, or BrowserTest for the app's pages in a browser",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RoleReference = Rule(
         "LEVEE002", "A role references only what it may",
         "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); what the application needs from outside is a port in Application an Adapter implements; a Client or a Web sends its operations through the LeveeClient",
@@ -37,7 +43,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor TestingReference = Rule(
         "LEVEE002", "A role references only what it may",
-        "A {0} project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a test project (<LeveeRole>Test</LeveeRole>) or what several share (TestSupport) takes it",
+        "A {0} project may not reference Levee.Testing, which runs code as an operation's handler would without the pipeline that holds one: it's a test's. Fix: remove the reference; a pipeline or browser test project (<LeveeRole>PipelineTest</LeveeRole>, <LeveeRole>BrowserTest</LeveeRole>) or what several share (TestSupport) takes it",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ProviderReference = Rule(
@@ -1011,6 +1017,35 @@ internal static class Descriptors
         "{0} is {1}, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. "
         + "Fix: declare it where the registration reaches it, internal sealed class {2} in the project's namespace, or nested only in internal or public types that aren't generic");
 
+    public static readonly DiagnosticDescriptor IsolationSchemaByPosition = Rule(
+        "LEVEE189", "An isolation's schema is named",
+        "{0} is given {1} third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call "
+        + "written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. "
+        + "Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\"); a schema of Levee's own is named, {0}(\"<your_table>\", \"<YourScopeColumn>\", schema: \"<your_schema>\"). "
+        + "Where the column is of a type no key is (numeric), it moves first: take the call out of this migration, and in a new one drop Levee's policy on the "
+        + "table if one exists, alter the column to bigint where every owner is a whole number in its range, else to text, one spelling per owner, then the "
+        + "call, so a new database replaying this one never installs on the old type");
+
+    public static readonly DiagnosticDescriptor UnitTestReaches = Rule(
+        "LEVEE193", "A unit test reaches no database, container, Host or browser",
+        "A UnitTest project references {0}{1}: a unit test runs before every commit, so it starts no container, opens no database, hosts no app and drives no browser, and a faked database (EF Core's in-memory or SQLite provider) runs no row-level security, so a test on one proves nothing of isolation. "
+        + "Fix: {2}; a fake several unit tests share goes in a TestSupport project that references none of these",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    /// <summary>LEVEE193's fix for what a unit test reached: the project each belongs in.</summary>
+    public static string UnitTestMoves(bool data, bool browser) => (data, browser) switch
+    {
+        (true, true) => "move a test that sends operations or reads the database to the PipelineTest project, which sends them through the Dispatcher on Postgres as the app's role (its PipelineFixture), and one that drives a browser to the BrowserTest project",
+        (false, true) => "move the test to the BrowserTest project (<LeveeRole>BrowserTest</LeveeRole>), which drives the app's pages with Playwright",
+        _ => "move the test to the PipelineTest project, which sends the operation through the Dispatcher on Postgres as the app's role (its PipelineFixture)",
+    };
+
+    public static readonly DiagnosticDescriptor PipelineTestBrowses = Rule(
+        "LEVEE194", "A pipeline test drives no browser",
+        "A PipelineTest project references {0}{1}: a pipeline test sends operations through the Dispatcher, and a browser's run needs its own install and its own CI job. "
+        + "Fix: move the test to the BrowserTest project (<LeveeRole>BrowserTest</LeveeRole>), which drives the app's pages with Playwright",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1033,7 +1068,8 @@ internal static class Descriptors
         "LEVEE179",
         "LEVEE180",
         "LEVEE185", "LEVEE186",
-        "LEVEE188",
+        "LEVEE188", "LEVEE189",
+        "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
     ];
 }

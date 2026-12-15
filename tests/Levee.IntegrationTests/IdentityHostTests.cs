@@ -101,6 +101,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         await LeveeIdentitySetup.WebClientAsync(source, "admin", "admin-secret", new Uri(Web), new Uri("https://admin.test/signout-callback-oidc"), Ct);
         // A rerun leaves one of each, its secret the latest.
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
+        // The leads its Host declares, as the owner writes them: the Host doesn't start where they differ.
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         return new(name, owner);
     }
 
@@ -119,7 +121,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
-        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null)
+        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true,
+        Action<WebApplication>? front = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -153,6 +156,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
         builder.Services.AddLeveeOperations(builder.Configuration, o =>
         {
+            o.CredentialLeads(Sample.Adapters.SampleCredentials.Leads);
             levee?.Invoke(o);
             o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
             if (staff)
@@ -167,13 +171,18 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             s.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         }))(builder.Services);
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        var authentication = builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
         {
             (methods ?? (m => m.Passwords()))(o.SignIn);
             identity?.Invoke(o);
-        }).AddLeveeApiKeys();
+        });
+        if (apiKeys)
+        {
+            authentication.AddLeveeApiKeys();
+        }
         services?.Invoke(builder.Services);
         var app = builder.Build();
+        front?.Invoke(app);
         if (pathBase is not null)
         {
             // Routed after the base is taken off, as a Host mounted under one routes.
@@ -203,13 +212,52 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         return app;
     }
 
-    private static HttpClient Client(WebApplication app) =>
-        new(new Cookies(app.GetTestServer().CreateHandler())) { BaseAddress = new Uri("https://localhost/") };
+    private static HttpClient Client(WebApplication app)
+    {
+        var jar = new Cookies(app.GetTestServer().CreateHandler());
+        var http = new HttpClient(jar) { BaseAddress = new Uri("https://localhost/") };
+        Jars.AddOrUpdate(http, jar);
+        return http;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<HttpClient, Cookies> Jars = new();
+
+    /// <summary><paramref name="send"/>, its answer lost on the way back: the browser keeps none of the cookies it wrote or cleared.</summary>
+    private static async Task<HttpResponseMessage> LostAsync(HttpClient http, Func<Task<HttpResponseMessage>> send)
+    {
+        Assert.True(Jars.TryGetValue(http, out var jar));
+        jar.Losing = true;
+        try
+        {
+            return await send();
+        }
+        finally
+        {
+            jar.Losing = false;
+        }
+    }
 
     /// <summary>A browser's cookie jar, which the test server's handler doesn't keep.</summary>
     private sealed class Cookies(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         private readonly CookieContainer _jar = new();
+
+        /// <summary>Whether the answers coming back now are lost: their cookies never reach the jar.</summary>
+        public bool Losing { get; set; }
+
+        public void Put(Uri site, string cookie) => _jar.SetCookies(site, cookie);
+
+        /// <summary>The cookies the browser sends <paramref name="site"/> now, as a request it's about to send carries them.</summary>
+        public string Header(Uri site) => _jar.GetCookieHeader(site);
+
+        /// <summary>Every cookie the browser holds for <paramref name="site"/> lapsed.</summary>
+        public void Drop(Uri site)
+        {
+            foreach (Cookie cookie in _jar.GetCookies(site))
+            {
+                cookie.Expired = true;
+            }
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -218,7 +266,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
                 request.Headers.Add("Cookie", cookies);
             }
             var response = await base.SendAsync(request, cancellationToken);
-            foreach (var set in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
+            foreach (var set in !Losing && response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
             {
                 _jar.SetCookies(request.RequestUri!, set);
             }

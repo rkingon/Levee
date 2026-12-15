@@ -110,6 +110,11 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             LogUnclaimed(log, e, subject, provider);
             return ProvisionSent.Waiting;
         }
+        // Never burned: a provisioning's claim is sent until it commits.
+        if (sent is OnceSent.Burned)
+        {
+            return ProvisionSent.Waiting;
+        }
         if (sent is OnceSent.Failed failed)
         {
             LogFailed(log, provisioner.Operation.Name, subject, provider, failed.Error.Code, failed.Error.Message);

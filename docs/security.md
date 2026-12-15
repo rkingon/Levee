@@ -72,6 +72,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", OrganizationClient) => null, // an organization's server: the database holds it to the projects under its organization
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
+            ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
@@ -196,7 +197,7 @@ Three limits, each the same trust the rest of this page rests on:
 
 - **A forged enqueue needs the settings.** A job naming another caller passes the insert policy only if the
   transaction's `levee.subject`, `levee.system` and `levee.caller_scope` say so, and SQL that sets them fails the build
-  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds, in every project but a Test project's,
+  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds, in every project but a test project's,
   whose SQL may set them to prove a policy holds as the app's role.
 - **The jobs role's credential is in the process that works the queue.** Hostile code in that process can reach it. The
   stronger boundary is the worker as a process of its own: a Host that works the queues, given `Postgres:Logins:jobs`,
@@ -216,12 +217,103 @@ The audit is the dispatcher's record of each write operation, not a log of the d
 work's saves wrote but not the rows other SQL changed; a write outside the pipeline (hostile code, the role's password,
 the owner) has no record at all. Oxbow's own tables aren't audited; the operations a job runs are.
 
+## A link that carries its own token
+
+A share link, a receipt opened from an email: whoever holds the link is its caller, for what it opens and nothing else.
+The token is a credential, so it's read where the app authenticates, never in an operation: a `Projection` route whose
+caller delegate, which the Host supplies, verifies it and makes a principal scoped to the record it opens, and the
+access policy grants that principal that one record. The route sends the operation any caller would:
+
+<!-- snippet: share-link-route -->
+```csharp
+// A note's share link: its caller is the link the delegate verified from the token in its path, so the access policy
+// decides what it opens, and no input carries the token.
+public static RouteGroupBuilder MapSharedNote(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> caller)
+{
+    var shared = endpoints.MapLeveeApi("/shared", caller, document: "shared");
+    shared.MapGet("/{tenant}/{note:guid}/{token}", (string tenant, Guid note) => new GetNote(note, tenant));
+    return shared;
+}
+```
+<!-- end-snippet -->
+
+The caller it runs as, where the app composes, and the delegate that makes it, in the Host:
+
+<!-- snippet: share-link-principal -->
+```csharp
+// Who a share link is: the link to one note, in its note's tenant, recorded as the link; no member, so its token opens what
+// the policy grants a link and nothing else.
+internal sealed record NoteLink(string Tenant, Guid Note) : Principal($"link/{Note}"), IScopedPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: share-link-caller -->
+```csharp
+// Where the app keeps the links it issued: whether a token opens a note, until the link is revoked or expires.
+internal interface IShareLinks
+{
+    ValueTask<bool> OpensAsync(string tenant, Guid note, string token, CancellationToken ct);
+}
+
+internal static class ShareLinks
+{
+    // Null, for a token that opens nothing, answers 401.
+    public static async ValueTask<Principal?> CallerAsync(HttpContext http) =>
+        http.GetRouteValue("tenant") is string tenant
+        && Guid.TryParse(http.GetRouteValue("note") as string, out var note)
+        && http.GetRouteValue("token") is string token
+        && await http.RequestServices.GetRequiredService<IShareLinks>().OpensAsync(tenant, note, token, http.RequestAborted)
+            ? new NoteLink(tenant, note)
+            : null;
+}
+```
+<!-- end-snippet -->
+
+The Host maps the route with its delegate, `app.MapSharedNote(ShareLinks.CallerAsync)`, once `IShareLinks` has the
+app's adapter over the links it issued. The docs' Examples issue no links, so their Host maps no share route; the code
+above is compiled, not served.
+
+The policy's arm grants the link its own note, in its own tenant ([You write](#you-write)):
+
+<!-- snippet: share-link-grant -->
+```csharp
+("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
+```
+<!-- end-snippet -->
+
+A token that doesn't verify makes no one, and the route answers 401 before anything is sent. What the link reads is
+held by row-level security to its tenant, and by the policy to its one note, which the policy's tests hold.
+
+**Held:** a principal is made only where the app composes, and a Projection's route acts as the caller its delegate
+makes ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); a route of the Host's
+own that sends an operation carrying the token (`[Secret]`) as a principal it made there fails the build
+([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler));
+the policy reads the scope's key ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)). A token in an
+input left unmarked is ordinary text to the build. **You decide:** the
+token (signed, or a row the delegate reads and the app revokes), how long it holds, and what the policy grants a link.
+
 ## Redaction
 
 `[Secret]` is shown once: a password, a token, an issued key. `[Personal]` is data about a person (a name, an email, a
 complaint), answered to its caller as it is but never kept where it can't be forgotten. Both mark a value wherever Levee
 keeps it (an input, a result, a declared event) as it's serialized; the audit keeps the principal's subject and the scope's key as they are, so each is an opaque id (a token's
-`sub`, a tenant's id), never an email or a name.
+`sub`, a tenant's id), never an email or a name. Each is marked on the member, where the contract declares it:
+
+<!-- snippet: security-marks -->
+```csharp
+[Operation("keys.issue", "member", Summary = "Issues an API key for a tenant's integration.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts)]
+public sealed record IssueKey(Guid Id, string Tenant, [property: Personal] string ContactEmail) : IOperation<IssuedKey>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record IssuedKey(Guid Id, [property: Secret] string Key); // answered once, by the write that makes it
+```
+<!-- end-snippet -->
 
 | Where | `[Secret]` | `[Personal]` |
 |---|---|---|
@@ -248,6 +340,14 @@ A denial's log names the operation and the reason, never the caller.
 - **Not a key.** The audit names every row it writes by its key, in the clear, so a marked key, a root's or a child's, is
   refused at start: key it by an id of its own and mark the value's column.
 
+**Held:** a read answering a `[Secret]` fails the build and the start
+([LEVEE116](rules.md#levee116-a-read-answers-no-secret)), and a read found by one isn't cached
+([LEVEE121](rules.md#levee121-only-a-scopes-read-is-cached)); a bare `[Secret]` on a positional record doesn't compile;
+a marked key is refused at start; a job, a process or a step carrying one is refused as it's enqueued or run unless jobs
+seal it ([run-time checks](reference/run-time-checks.md#jobs)), and jobs that seal with nothing to seal them don't start
+([startup checks](reference/startup-checks.md#jobs)). **You decide:** which members are secret, and whether jobs seal
+(`AddLeveeJobs(sealSecrets: true)`, its `UniqueKeySecret` a `[Secret]` setting).
+
 ### An input only the handler reads
 
 A sensitive identifier the handler sends on and nothing else may keep (a tax id for an identity check) is `[property: Secret]`
@@ -273,6 +373,31 @@ and no read answers it (LEVEE116). Its value object is written by its own conver
 member's, so the converter needn't refuse to write it, and one that does can't be sent by `LeveeClient`, enqueued or
 retried. What it prints is the value object's own (`ToString`), for a log line of the app's.
 
+### Data about a person
+
+A name, an email, a phone number, a complaint: `[Personal]` on the member (`[property: Personal]` on a positional record),
+on an input, a result, a declared event or an entity's column. Its caller is answered it as it is, every time; the audit,
+`IOperationOutcome` and product events keep `[personal]` in its place ([above](#redaction)), so forgetting a person never
+means rewriting what's append-only. A write needn't answer it back: one answering what it made by its id keeps it out of
+the answer its key keeps for a retry ([held](decisions/a-keyed-answer-kept-as-answered.md)), and the caller reads the rest.
+
+<!-- snippet: personal-member -->
+```csharp
+[Operation("keys.issue", "member", Summary = "Issues an API key for a tenant's integration.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts)]
+public sealed record IssueKey(Guid Id, string Tenant, [property: Personal] string ContactEmail) : IOperation<IssuedKey>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+**Held:** once it's marked, by Levee: the audit, outcomes and product events never hold the value, and a marked key is
+refused at start ([startup checks](reference/startup-checks.md#marked-key)); a read's personal value marked `[Secret]`
+instead fails the build ([LEVEE116](rules.md#levee116-a-read-answers-no-secret)). Nothing finds a member left unmarked.
+**You decide:** which members are personal, and whether a write answers one, kept as answered under its key for the
+key's lifetime.
+
 ## What a caller is shown
 
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
@@ -280,6 +405,19 @@ input and no scope to judge, so it's asked by the principal and the operation al
 would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
 out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
 every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
+
+<!-- snippet: access-policy-lists -->
+```csharp
+// What a caller's tools/list and GET /ops show: what some scope grants them, by the same words. It only hides; each call
+// is still AuthorizeAsync's.
+public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
+    ValueTask.FromResult((operation.Access, principal) switch
+    {
+        ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+        _ => false,
+    });
+```
+<!-- end-snippet -->
 
 It hides; it never grants. Every call is still `AuthorizeAsync`'s and its admissions': an operation listed and refused
 in the scope the call names answers their refusal, and one hidden and called anyway is judged exactly as it would be
@@ -300,7 +438,26 @@ one as unknown would protect nothing, and would make the listing a second policy
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
   leaves.
 
+**Held:** every call, listed or hidden, is still `AuthorizeAsync`'s and its admissions'; a listing is the caller's own
+(`cacheScope: private`, `Cache-Control: private`), and a lookup, policy or admission that throws fails it rather than
+listing everything. No rule holds `ListsAsync` to `AuthorizeAsync` ([What holds it](#what-holds-it)).
+**You decide:** what each caller is shown, by the same access words, and the policy's tests that hold the two together
+(`AccessRequests.For(...).Operation`).
+
 ### Through the app's admissions
+
+A check that needs the database (a membership row of the app's own, a lease, an operator the platform still keeps) is an
+`IAdmission`: asked after the policy, in the operation's own transaction once its unit of work opens, before its handler,
+each in the order it's registered, its refusals declared with `[Refuses]`. It's internal, in Application where it reads
+through a port, and registered as a scoped `IAdmission` by the composition root, which orders the app's admissions; one
+that reads through no port of the Application's is Composition's own.
+
+<!-- snippet: operator-admission-registration -->
+```csharp
+/// <summary>The operators' admission, Application's own, registered where the app composes, as an app's admissions are.</summary>
+public static IServiceCollection AddOperatorAdmission(this IServiceCollection services) => services.AddScoped<IAdmission, OperatorAdmission>();
+```
+<!-- end-snippet -->
 
 A caller an admission refuses every call (a suspended tenant's key, an operator the platform no longer keeps) isn't shown
 them either: the admission answers `ListsAsync` too, handed every operation the policy listed and answering the ones it
@@ -341,6 +498,14 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
   `ListsAsync` unimplemented, and its operations stay listed: their calls are refused as before.
 - **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
   still runs when called.
+
+**Held:** it decides and doesn't act: nothing it holds sends, enqueues or resolves services, and a vendor it reaches
+through a port's adapter answers it a read alone (`Acts.Reads`)
+([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)), and what it sends as it runs is held to a read's; it
+refuses with no literal or constant code it doesn't declare
+([LEVEE111](rules.md#levee111-access-policies-and-admissions-refuse-only-with-the-codes-they-declare));
+a call it refuses never reaches its handler. **You decide:** what it checks, the order the
+composition root registers the app's admissions in, and whether it answers `ListsAsync`.
 
 ## A module's grants
 
@@ -397,6 +562,13 @@ internal sealed class SingleSignOnGrants : IAccessGrants
 ```
 <!-- end-snippet -->
 
+**Held:** a grant reads the scope's key ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), acts on
+nothing ([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)) and is one its registration can name
+([LEVEE197](rules.md#levee197-a-grant-or-start-check-its-registration-can-name)); a grant answering a word its module's
+handlers don't alone handle, a word two grants answer, or a word no operation declares is refused as the dispatcher is
+first resolved ([startup checks](reference/startup-checks.md#security)). **You decide:** the module's words and whom its
+grant grants them, and where the app's policy accepts `request.ModuleGranted`, below what it refuses everyone.
+
 ## Work handed from a parent to one of its partitions
 
 An organization's webhook is authenticated for the organization (its texting line, whose key its delivery verifies), and
@@ -439,6 +611,33 @@ internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes k
 }
 ```
 <!-- end-snippet -->
+
+- **Held to the parent as the unit of work opens.** A partition's transaction sent by an `IParentScopedPrincipal` pins its
+  parent by comparing the partition's current parent with the principal's `ParentKey`, before anything is read: another
+  parent's partition, one with no parent, or one moved since the call was authorized is refused `scope.parent`. A write
+  holds the partition's row of the parent mapping for share from that pin to its commit, so a move waits for it, claims
+  or not, and never lands between its pin and its claims. A read takes no lock, so it runs at repeatable read: every
+  statement sees the snapshot its pin checked, none of what a move and a write under the new parent commit after. The
+  policy may grant such a caller by its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)),
+  and Levee never runs it across every scope.
+- **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
+  the parent), and a stream (it opens no transaction). Each is refused as it's asked.
+- **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
+  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
+  ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), run by a caller held to a parent (or a
+  member of the parent its input names, [below](#membership-at-a-parents-level)). Its transaction is
+  read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
+  scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
+
+**Held:** the database compares the partition's parent with the principal's `ParentKey` as each unit of work opens
+(`scope.parent`), a move waiting for a write's commit; a parent's level reads, and writes only its memberships
+([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), and the operation declares it as
+its one scope ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the principal is made only where the
+app composes ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); a job, a
+process and a stream are refused as they're asked. **You decide:** the principal and where its `ParentKey` comes from
+(a connection's row, a client's registration), the routing that picks a partition, and what the policy grants it.
+
+### Written once across the parent, kept where it began
 
 Then the write, in the project the read chose. Its claims are made in its own transaction, so they commit or roll back
 with what they guard: a delivery's (`ClaimKind.Dedup`), so a redelivery is a duplicate whichever project it's routed to,
@@ -553,22 +752,6 @@ public sealed class TextsInbound : IInboundSource<VendorText>
 ```
 <!-- end-snippet -->
 
-- **Held to the parent as the unit of work opens.** A partition's transaction sent by an `IParentScopedPrincipal` pins its
-  parent by comparing the partition's current parent with the principal's `ParentKey`, before anything is read: another
-  parent's partition, one with no parent, or one moved since the call was authorized is refused `scope.parent`. A write
-  holds the partition's row of the parent mapping for share from that pin to its commit, so a move waits for it, claims
-  or not, and never lands between its pin and its claims. A read takes no lock, so it runs at repeatable read: every
-  statement sees the snapshot its pin checked, none of what a move and a write under the new parent commit after. The
-  policy may grant such a caller by its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)),
-  and Levee never runs it across every scope.
-- **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
-  the parent), and a stream (it opens no transaction). Each is refused as it's asked.
-- **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
-  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
-  ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), run by a caller held to a parent (or a
-  member of the parent its input names, [below](#membership-at-a-parents-level)). Its transaction is
-  read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
-  scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
 - **Two claims, two lifetimes.** An event's claim is the parent's: kept when the partition that made it moves, so a
   redelivery after a move is still a duplicate. A route's is the partition's: dropped as the partition moves to another
   parent, whose routes it no longer gives. A claim is made only by such a caller's write, in a partition under its parent;
@@ -576,6 +759,11 @@ public sealed class TextsInbound : IInboundSource<VendorText>
 - **Rerouted once.** A route read before another write claimed the conversation sends the write to the wrong project: the
   write fails `routing.elsewhere`, rolling back its claims, and the route sends it to the project that holds the
   conversation. A retry after a lost answer is a duplicate there, or wherever it's routed.
+
+**Held:** a claim is made in the write's own transaction, so it commits or rolls back with what it guards, and only by a
+caller held to the parent, in a partition under it; a route is found only from a parent-level read; the runtime role
+reaches the claims through Levee's functions alone. **You decide:** the claims' keys (a delivery's id, a conversation's
+line and number), what a duplicate answers, and where a write a route sent elsewhere goes.
 
 ### Switching routing to claims
 
@@ -697,6 +885,13 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
   dispatcher whatever the policy grants (`scope.guest`), its jobs too. Verifying makes it one: the app's operation grants
   the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
+**Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
+`scope.role` where the role doesn't grant the access), and row-level security reads that pin; a change never leaves a
+partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
+change from a read, or `MineAsync` from a cached read, throws ([run-time
+checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
+(`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
+
 ### A tenant founded by a person
 
 A person signed in creates their own tenant (a workspace, an account) and becomes its owner, in the transaction the app's
@@ -746,6 +941,11 @@ internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<Found
 - **A person's alone.** Only an `IMemberPrincipal` joins: a guest verifies first, and a credential or the platform is
   `scope.member`. The access policy decides who may found, as for any operation; the role check doesn't apply, since the
   role is the one it joins as.
+
+**Held:** a partition is joined in its own write
+([LEVEE129](rules.md#levee129-a-partition-is-joined-in-its-own-write)), as its unit of work opens; a key already taken is
+`scope.taken`, the founder's own included; only a person (`IMemberPrincipal`) joins. **You decide:** the key (a fresh id,
+a slug), who may found by the policy, and what the founding write writes.
 
 ### An invitation by address
 
@@ -866,6 +1066,12 @@ A new person's first sign-in through an invitation is its email's link: they sig
 which makes their account with it confirmed, or a guest verifies with one, and the invitations page lists theirs and
 accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 
+**Held:** an invitation grants no more than its inviter holds (`access.beyond_issuer`), and is accepted only for one of
+the caller's verified addresses (`scope.uninvited` otherwise), as the accepting write opens; its email is a job enqueued
+with the invitation, so it's sent only if it commits, and an email operation whose address isn't `[Personal]` refuses the
+start ([startup checks](reference/startup-checks.md#delivery-unmarked)). **You decide:** the role and expiry each
+invitation carries, the email operation and its send id, and the policy's arm for its sender.
+
 ### Verified addresses
 
 What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
@@ -899,6 +1105,10 @@ A provider answers each address as a `VerifiedAddress` saying how it's held: `Co
 to it, or the Tool's [persona](sign-in.md#a-persona-the-tool-makes)), which one account alone holds, or `Vouched` for by
 a provider the app trusts, which two people may share. Levee.Identity answers both; another provider's, read from the
 caller, is its word, vouched.
+
+**Held:** the addresses are read from the caller as Levee holds it, never the request, and a caller of any other record
+has none; an invitation is matched to them alone. **You decide:** the provider, and what its record carries: only what
+the provider verified.
 
 ### A caller's own addresses
 
@@ -937,6 +1147,11 @@ partition, so a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-ca
 and so, as it runs, is one sent from inside a cached read: by its handler or admissions, by the admissions of a stream it
 opens, or by the handler of a stream it reads.
 
+**Held:** a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)), and
+it's read only by the person sending the operation, from its handler, or it throws
+([run-time checks](reference/run-time-checks.md#security)). **You decide:** what the operation answers, and whom the
+policy grants it.
+
 ### Who holds an address
 
 Suppressing an address, or support finding a person by the number they give, is the platform's own work: it asks who
@@ -971,10 +1186,15 @@ sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client 
 other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
 on another provider asks that provider's directory instead.
 
+**Held:** a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)); it
+answers only from an internal platform operation sent by the system, staff or the platform's client, or it throws
+([run-time checks](reference/run-time-checks.md#security)). **You decide:** the operation, which of those callers the
+policy grants it, and, on another provider, its directory instead.
+
 ### Who the caller is
 
 No operation is needed to learn who's signed in. A web reads its cookie's user: `sub`, the subject, and
-`User.LeveeCaller()`, `Caller.Guest` or `Caller.Person` ([Webs](web.md#signing-in)). A client with no web (a CLI on the device grant) asks the app's own unscoped
+`User.LeveeCaller()`, `Caller.Guest` or `Caller.Person` ([Webs](web.md#in-production)). A client with no web (a CLI on the device grant) asks the app's own unscoped
 read, answering from `context.Principal` (`context.Principal.Subject`, `context.Principal is IGuestPrincipal`), granted to
 the kinds that may ask. Nobody needs their subject to be added to a tenant: an invitation is by address.
 
@@ -1093,6 +1313,13 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Upgrading.** Every Host and worker runs this release before an organization's first member is granted: an earlier one
   pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
 
+**Held:** an operation that names its parent runs at its level
+([LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)), and changes only its memberships
+there ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)); the database pins its
+caller to their membership of the organization (`scope.member`, `scope.role`), and no change leaves it without its top
+role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
+level, and the organization's invitation email (`ParentInvitations`).
+
 ### The platform administers an organization
 
 The platform's staff, a back-office client or the platform's own work manage an organization they're no member of by naming
@@ -1156,6 +1383,12 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   release's grants have since reset, each call is refused with the fix, upgrade then grants. Nothing an app declares tells the
   Host it names an organization, so it's asked on each call, not at start.
 
+**Held:** naming an organization from anything but a platform operation's handler, or changing one from a read, is
+refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a caller limited to access words grants
+and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
+(`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
+client is registered for, and the email `ParentInvitations` delivers.
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
@@ -1164,7 +1397,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   LEVEE013, LEVEE018, LEVEE021), or, in a Host, sending a secret's operation other than a sign-in as a principal made there
   (LEVEE045). An access policy, and a module's grant, reads the scope's key (LEVEE113); a policy refuses only with the
   codes it declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
-  secret isn't cached (LEVEE121), nor one that reads a verified address (LEVEE162); a parent's level only reads (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
+  secret isn't cached (LEVEE121), nor one that reads a verified address (LEVEE162); a parent's level reads, and writes only its memberships (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
 - **The dispatcher, as it's first resolved,** refuses a module's grant answering a word an operation it doesn't handle

@@ -18,7 +18,7 @@ namespace Levee.Identity;
 /// token itself is revoked: a revocation that stops between them is asked again with a token still live, never answered
 /// as done with the sign-in going on.
 /// </summary>
-internal sealed class EndSignInWithRefreshToken(SessionEnds sessions) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+internal sealed class EndSignInWithRefreshToken(Accounts accounts) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
 {
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
         .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
@@ -32,7 +32,7 @@ internal sealed class EndSignInWithRefreshToken(SessionEnds sessions) : IOpenIdd
         if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
             && principal.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject)
         {
-            await sessions.EndAsync(subject, session, context.CancellationToken);
+            await accounts.EndSessionAsync(subject, session, context.CancellationToken);
         }
     }
 }

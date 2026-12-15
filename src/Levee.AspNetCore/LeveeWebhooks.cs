@@ -9,7 +9,7 @@ namespace Levee.AspNetCore;
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
     Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
     Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
-    Doc = "docs/inbound.md")]
+    Doc = "docs/inbound.md#You write")]
 [Brief("One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)",
     Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); app.MapLeveeWebhook<TSource>(pattern, \"<your-root>\") per root; InboundDelivery.Root says which. Never a source per table.",
     Index = "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)` per root, `MapLeveeWebhook<TSource>(pattern, \"<root>\")`",

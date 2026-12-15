@@ -15,9 +15,10 @@ answered as signed out. `MapLeveeSignIn()` maps `POST /_levee/sign-out`, antifor
 (Levee.Identity revokes the whole session with it), the cookie cleared, the provider's session ended without asking
 again, since the ID token the web sends names who's signing out, for that web, even once its session is revoked. The
 Host validates an access token locally ([what's immediate](revoking-and-whats-immediate.md)), so one already sent lives
-out its lifetime; the session's refresh is refused at once. The web keeps no state of its own for it: a renewed cookie
-that arrives after a sign-out carries a refresh token already refused, and is ended at its next refresh, within
-`Recheck`. `SessionLifetime` is the session's end from its sign-in, however often it's refreshed.
+out its lifetime; the session's refresh is refused at once. Since 0.15 the session's tokens are kept in the web's session
+store, the browser's cookie a credential for them, so a response that arrives after a sign-out changes nothing
+([a web's session kept behind a credential](a-webs-session-kept-behind-a-credential.md)). `SessionLifetime` is the
+session's end from its sign-in, however often it's refreshed.
 
 **Why:** every web wrote the same cookie and OpenID Connect snippet, and none refreshed, so a session died with its first
 fifteen-minute token; none revoked, so signing out of the web left the provider's tokens live. A web still decides no one

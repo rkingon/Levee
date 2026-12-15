@@ -20,7 +20,9 @@ internal enum Role
     Web,
     Projection,
     Tool,
-    Test,
+    UnitTest,
+    PipelineTest,
+    BrowserTest,
     TestSupport,
 }
 
@@ -28,7 +30,10 @@ internal static class Roles
 {
     public const string Property = "build_property.LeveeRole";
 
-    /// <summary>What each role may reference among roled assemblies. Test may reference anything; nothing else references Test.</summary>
+    /// <summary>
+    /// What each role may reference among roled assemblies. A pipeline or browser test may reference anything, a unit test
+    /// nothing that composes the app; nothing references a test.
+    /// </summary>
     private static readonly ImmutableDictionary<Role, ImmutableHashSet<Role>> Allowed = new Dictionary<Role, ImmutableHashSet<Role>>
     {
         // The shared kernel: what every layer may share (typed ids, value types), depending on nothing of the app's.
@@ -54,8 +59,13 @@ internal static class Roles
         [Role.Projection] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Projection),
         // A process run as the database's owner (migrations, role bootstrap): it sees what a Host does, nothing sees it.
         [Role.Tool] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition),
-        [Role.Test] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition,
-            Role.Host, Role.HostPart, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.Test, Role.TestSupport),
+        // Pure code, run before every commit: what composes the app (and reaches its database) is the pipeline test's.
+        [Role.UnitTest] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.HostPart,
+            Role.Client, Role.Web, Role.Projection, Role.TestSupport),
+        [Role.PipelineTest] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure,
+            Role.Composition, Role.Host, Role.HostPart, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.TestSupport),
+        [Role.BrowserTest] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure,
+            Role.Composition, Role.Host, Role.HostPart, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.TestSupport),
         // What several test projects share (fixtures, fakes, a harness): held to no code rule, as a test isn't, and
         // referenced by tests alone, so nothing that ships can carry it.
         [Role.TestSupport] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure,
@@ -69,7 +79,7 @@ internal static class Roles
         [Role.Contracts] = "Operations and their views. What clients see.",
         [Role.Domain] = "Aggregates and invariants.",
         [Role.Application] = "Handlers and the ports they need.",
-        [Role.Adapter] = "Ports' implementations: the DbContext, repositories, vendors, static data. Never each other, but a module's, for the model its context maps (LEVEE186).",
+        [Role.Adapter] = "Ports' implementations: the DbContext, repositories, vendors, static data. Never each other, but for a module's: the project that declares the app's context references a module's Adapters for its model (`[ModuleModel]`), mapped by `modelBuilder.MapModules()`, and names nothing of it (LEVEE002, LEVEE186).",
         [Role.Infrastructure] = "Plumbing several adapters share: a vendor transport, `DelegatingHandler`s. May do I/O; sees nothing of the application's; declares no ports or operations.",
         [Role.Composition] = "The composition root hosts share: hosted services, the settings records of what it composes, the generated catalog. Optional: without one, the Host is the root.",
         [Role.Host] = "A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing.",
@@ -78,7 +88,9 @@ internal static class Roles
         [Role.Web] = "A process serving pages, or the plumbing several webs share. Reaches the platform only through `Levee.Client`: no `Levee.Http`, `Levee.AspNetCore` or `Levee.Mcp` (LEVEE002); packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries allowed by name (LEVEE008); no I/O of its own but data protection's key ring (LEVEE012). Composes its own process; sees no Application, so drives none.",
         [Role.Projection] = "The app's own public API: routes it designs (resources, versions), grouped by `MapLeveeApi`, each returning the operation it sends for the `Dispatcher` to answer, documented by `AddLeveeOpenApi`; a route that sends more than one sends through the `Dispatcher` and fails through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it, supplying the caller as a delegate (`MapSharedNote(http => ...)`, as `MapLeveeOperations` takes one): a Projection makes no principal (LEVEE021), even for a link's token, which the delegate turns into a principal scoped to what it opens.",
         [Role.Tool] = "A process run as the database's owner: migrations, the role bootstrap. Owns its transaction (LEVEE004 doesn't apply); otherwise held like a Host, but binds only the ports it references, as a test does, and needs the setting only of a port it resolves. One that sends the app's operations references the Composition and calls its registration (`AddX`) alone, never its mapping (`MapX`): a Composition that maps a Projection is still the Tool's to reference, so long as the Tool names nothing of the Projection's (LEVEE002, which holds what the Tool's own code names: a Composition method that maps on its behalf isn't seen). Nothing references it (LEVEE017).",
-        [Role.Test] = "Also a composition root.",
+        [Role.UnitTest] = "Pure code's tests, run before every commit: the domain's rules, a handler's logic, a contract's shape. No container, database, app Host or browser, by what it references (LEVEE193): no Levee.Testing, Testcontainers, Npgsql, EF Core (in-memory and SQLite included), `WebApplicationFactory` or Playwright, nor through a TestSupport. Composes nothing.",
+        [Role.PipelineTest] = "Operations sent through the `Dispatcher` of the Host's own composition, on Postgres as the app's role (`PipelineFixture`, one container and one Host for the run, each test on a tenant of its own); held to what the catalog declares (LEVEE127). A composition root. No browser (LEVEE194).",
+        [Role.BrowserTest] = "A web's pages: through `WebApplicationFactory` against the platform stubbed on the wire, and in a browser with Playwright. A composition root.",
         [Role.TestSupport] = "What several test projects share: fixtures, fakes, a harness. Held to no code rule, like a test, and referenced by tests alone, so nothing that ships carries it.",
     }.ToImmutableDictionary();
 
@@ -87,7 +99,13 @@ internal static class Roles
         Allowed.Keys.OrderBy(r => r).Select(r => (r, (IEnumerable<Role>)Allowed.Keys.Where(Allowed[r].Contains).OrderBy(x => x)));
 
     /// <summary>Tests and what they share: the code rules don't hold them, and nothing that ships references them.</summary>
-    public static bool IsTest(Role role) => role is Role.Test or Role.TestSupport;
+    public static bool IsTest(Role role) => RunsTests(role) || role == Role.TestSupport;
+
+    /// <summary>A test project: what runs tests, each of the three a test is split into by what it needs.</summary>
+    public static bool RunsTests(Role role) => role is Role.UnitTest or Role.PipelineTest or Role.BrowserTest;
+
+    /// <summary>The tests that compose the app, as a Host does: a unit test composes nothing.</summary>
+    public static bool ComposesTests(Role role) => role is Role.PipelineTest or Role.BrowserTest;
 
     /// <summary>The roles that are the app's core: pure, no I/O, nothing past the BCL and abstractions.</summary>
     public static bool IsInner(Role role) => role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application;

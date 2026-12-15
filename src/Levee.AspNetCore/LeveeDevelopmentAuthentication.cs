@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 [Brief("Signing in while developing (a web, curl, an MCP client, a test over HTTP)",
-    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, where a command line signs in as a device (LeveeDeviceSignIn).",
+    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn() at /sign-in and /sign-out (o.Paths moves them), its page o.Pages.DevelopmentSignIn<<YourDevelopmentSignInPage>>() (@inherits LeveePage<DevelopmentSignInState>); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn).",
     Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication

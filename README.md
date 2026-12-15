@@ -1,31 +1,119 @@
 # Levee
 
-Levee is opinionated on purpose. It makes the architecture decisions for you, enforces them in the build and the
-database, and leaves you the product.
+**Built for agents. Governed by architecture.**
+
+Levee is a .NET framework for reliable agent-driven development within a constrained application architecture. It makes
+the architecture decisions and holds them: wrong code fails the build with the fix in the error, and what the build
+can't see, Postgres refuses. What's legitimately the app's to decide is one hook each, and the rest is your product.
 
 > **Pre-release.** Out for feedback from the apps migrating onto it. Everything may change.
 
-The decisions it makes, each held by a build error with its fix or refused by Postgres:
+<!-- front -->
+| A framework… | Levee… |
+|---|---|
+| provides capabilities | restricts which implementations compile |
+| suggests an architecture, a convention | makes its architecture a build contract |
+| has docs that guide a developer | has diagnostics that prescribe the fix |
 
-- **One pipeline:** every call, from every client and every job a handler enqueues, is a declared operation: authorize,
-  scope, run, audit, commit.
-- **Roles:** each project declares its DDD role, and the build holds its references and its code to it.
-- **Aggregates with child rows,** changed only through their root and versioned as one.
-- **Postgres and row-level security:** a transaction per operation, read-only unless declared, held to its scope.
-- **An audit on every write,** in the operation's own transaction, redacted, append-only.
-- **Jobs as operations,** enqueued in their caller's transaction and run through the same pipeline.
-- **Vendors behind ports,** through a typed client whose every action is safe to send again.
-- **Failures as values,** declared per operation; a throw is a bug, answered `internal`.
+## What it holds
 
-Where the choice is yours, there's one hook for it: who may do what (`IAccessPolicy`, `IAdmission`), who the caller is,
-which adapter serves a port, your public API, and your domain. [Why Levee](docs/why.md) has the whole stance.
+Each guarantee, how it's held (a rule that refuses the wrong shape, a check that stops the Host as it starts, or Postgres
+refusing the wrong write), and the tests that prove it:
+
+- **One pipeline that authorizes, scopes, audits and commits.** Every call, from HTTP, MCP, a typed client or a job, is a
+  declared operation through one dispatcher. An operation declares its scope and, when it writes, what a repeat does;
+  a handler never saves or commits. The build refuses a failure code a handler's class returns that none of the
+  operations it handles declares; the dispatcher holds each answer to its own operation's contract, logging a code it
+  doesn't declare and answering it as returned, or as `internal` where `RefuseUndeclaredErrors` is on, as tests set it.
+  Held by [LEVEE004](docs/rules.md#levee004-only-the-dispatcher-saves-and-commits), [LEVEE104](docs/rules.md#levee104-operations-are-declared-whole),
+  [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency), [LEVEE106](docs/rules.md#levee106-every-operation-declares-its-scope),
+  [LEVEE110](docs/rules.md#levee110-handlers-fail-only-with-the-errors-their-operation-declares);
+  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs),
+  [FailureTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/FailureTests.cs).
+  ([What holds it](docs/operations.md#what-holds-it))
+- **A tenant's rows isolated by the database, tested as the app's own role.** The app connects as a role that owns
+  nothing and doesn't bypass row-level security; a table its mapping declares isolated is held by Postgres to the
+  operation's scope, and the Host doesn't start while that table is held to any other policy. A read that writes, or a
+  write outside its scope, fails in Postgres whatever code asked.
+  Held by [LEVEE018](docs/rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work),
+  [LEVEE040](docs/rules.md#levee040-the-database-is-reached-through-leveedatasource), [the start's Postgres checks](docs/reference/startup-checks.md#postgres);
+  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs),
+  [PartitionIsolationTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PartitionIsolationTests.cs),
+  [DeclaredIsolationTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/DeclaredIsolationTests.cs), each as the runtime role, never the
+  owner. ([What holds it](docs/postgres.md#what-holds-it))
+- **An audit written in the write's own transaction.** Every write's record commits or rolls back with it, through
+  Levee's writer alone, stamped by the database, append-only even to its owner, `[Secret]` and `[Personal]` values
+  redacted; a read is observed, never audited.
+  Held by Postgres's grants and [the unit of work](docs/postgres.md#per-operation);
+  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs), [DispatcherTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/DispatcherTests.cs),
+  [RedactionTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/RedactionTests.cs).
+- **A job enqueued in its caller's transaction and run through the pipeline.** A handler enqueues an operation with
+  `IJobs`: its row is inserted in the operation's transaction, so it commits or rolls back with the data, and it runs
+  later through the same dispatcher, authorized as whoever enqueued it, in the scope they carried.
+  Held by [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency),
+  [LEVEE115](docs/rules.md#levee115-what-a-job-keeps-is-in-the-contract-language),
+  [LEVEE123](docs/rules.md#levee123-a-jobs-discard-is-an-internal-write-of-its-jobs-scope), [the start's jobs checks](docs/reference/startup-checks.md#jobs);
+  [PipelineTests.Jobs](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.Jobs.cs).
+  ([What holds it](docs/jobs.md#what-holds-it))
+- **A vendor send safe to repeat.** An adapter reaches a vendor over HTTP only through a typed client whose every action
+  says what a repeat does there: idempotent by nature, keyed by the vendor's idempotency key from a send id made where
+  the send is decided, or, where the vendor holds it to no key (and for an effect off HTTP: an email, a printer), held
+  by a marker of Levee's committed before it acts. A marker still pending is never sent again blind: the rerun acts
+  again only where the action's read, one the vendor documents as complete, says the earlier attempt never landed;
+  with no read, or one that can't tell, the effect stays unresolved until the job's discard or an operator reconciles it.
+  Held by [LEVEE023](docs/rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client),
+  [LEVEE130](docs/rules.md#levee130-a-send-id-is-made-where-the-send-is-decided),
+  [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency), [the send's run-time checks](docs/reference/run-time-checks.md#vendor-calls);
+  [ProviderTests.KeyPlaces](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/ProviderTests.KeyPlaces.cs),
+  [OnceTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/OnceTests.cs).
+  ([What holds it](docs/providers.md#what-holds-it))
+- **Sign-in, guests and a tenant's own single sign-on.** ASP.NET Core Identity and OpenIddict composed into the Host the
+  same way every time, their tables a role of their own; a token's claims made the app's principal by generated code;
+  a guest held to its own partition; a tenant's own provider read, and its secret opened, in its partition alone.
+  Held by [LEVEE043](docs/rules.md#levee043-sign-in-is-the-hosts),
+  [LEVEE044](docs/rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes),
+  [LEVEE178](docs/rules.md#levee178-guests-sign-in-as-a-record-the-app-marks), [the start's security checks](docs/reference/startup-checks.md#security);
+  [IdentityHostTests.Guests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/IdentityHostTests.Guests.cs),
+  [IdentityHostTests.TenantSchemes](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/IdentityHostTests.TenantSchemes.cs).
+  ([What holds it](docs/sign-in.md#what-holds-it))
+- **A module of the app's own, composed by one reference.** A part built apart (billing, onboarding, a tenant's single
+  sign-on) is projects in the app's roles, held to the same rules: its model declared in its Adapters and mapped by the
+  app's context, its Host part mapped where it's referenced and its module composed where the Host composes.
+  Held by [LEVEE185](docs/rules.md#levee185-a-modules-model-is-its-adapters-to-declare),
+  [LEVEE186](docs/rules.md#levee186-a-modules-model-is-mapped-by-the-apps-context),
+  [LEVEE196](docs/rules.md#levee196-a-host-maps-each-host-part-it-references),
+  [LEVEE197](docs/rules.md#levee197-a-grant-or-start-check-its-registration-can-name),
+  [LEVEE198](docs/rules.md#levee198-a-host-parts-module-is-composed);
+  [ModuleModelTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Analyzers.Tests/ModuleModelTests.cs),
+  [HostPartTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Analyzers.Tests/HostPartTests.cs).
+  ([What holds it](docs/modules.md#what-holds-it))
+- **A Host's health and its measures.** Readiness asks again at every probe and answers 503, so a rollout waits, while
+  what this replica serves isn't working: a role it connects as that doesn't reach the database, a queue it works that
+  its producers can't, sign-in's store out of reach. Upkeep every replica shares stalling (the queue's leader,
+  sign-in's sweep) is Degraded, for an operator to alert on. Every operation is a span and a metric tagged only with
+  what the dispatcher decided, never a value the request carried.
+  Held by [HostHealthTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/HostHealthTests.cs),
+  [TelemetryTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/TelemetryTests.cs), [MeasureTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/MeasureTests.cs).
+  ([A Host's health](docs/deploying.md#a-hosts-health), [what holds telemetry](docs/telemetry.md#what-holds-it))
+
+## Your way in
+
+- **An agent** reads `dotnet levee brief` inside the app before designing anything: an index of every need, a line each,
+  under the command that prints a need's entry. `dotnet levee brief --need <name>` prints that need's every shape, the app's and its
+  modules' among them, and `dotnet levee docs <page>#<heading>` any section, as markdown, from the version the app pins.
+  Outside an app, [llms.txt](https://rkingon.github.io/Levee/llms.txt) indexes every page.
+- **A person** reads what Levee holds, above, each with what proves it, and decides the rest, one hook each: who may do
+  what (`IAccessPolicy`, `IAdmission`), who the caller is, which adapter serves a port, the public API, and the domain.
+  [Why Levee](docs/why.md) has the whole stance, and [the rules](docs/rules.md) each one's why, the shape it refuses and
+  the one to write.
+<!-- end-front -->
 
 ## Install
 
 ```sh
 dnx levee.cli --prerelease new Acme.Billing   # a project per role, one operation end to end, restored and built
 cd Acme.Billing
-dotnet levee brief                            # what an agent reads before designing anything
+dotnet levee brief                            # an agent's index of every need, read before designing anything
 dotnet levee docs                             # every page and section, as markdown, from the version the app pins
 ```
 
@@ -92,8 +180,8 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 ## Read more
 
 The docs are at <https://rkingon.github.io/Levee/>, and each release's at `https://rkingon.github.io/Levee/v/<version>/`.
-An agent reads them from the tool, as markdown, at the version the app pins: `dotnet levee brief` first, then
-`dotnet levee docs <page>#<heading>` for the section a need names.
+An agent reads them from the tool, as markdown, at the version the app pins: `dotnet levee brief`'s index first, then
+`dotnet levee brief --need <name>` for a need's shapes and `dotnet levee docs <page>#<heading>` for the section it names.
 
 - [Quickstart](docs/quickstart.md) and [the shape of an app](docs/shape.md)
 - [The rules](docs/rules.md), each with why, the shape it refuses and the one to write

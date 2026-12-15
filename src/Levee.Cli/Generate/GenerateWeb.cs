@@ -42,7 +42,7 @@ internal static partial class GenerateWeb
         var name = args.Positional(1, "the web's name, as Site or Admin");
         var app = WebApp.Find(workingDirectory, name);
         var written = Write(app, name, args.Flag("public"), output);
-        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {app.Name}.Tests.{name}   # its pages, rendered against a platform stubbed on the wire";
+        var tests = $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{name}   # its pages, rendered against a platform stubbed on the wire";
         var webs = app.Webs().Count;
         output.WriteLine($"""
 
@@ -120,18 +120,17 @@ internal static partial class GenerateWeb
         {
             plan.Edit(central, text => GenerateAdapter.AddPackageVersion(GenerateAdapter.AddPackageVersion(text, "Levee.Web"), "Levee.Client"));
         }
-        if (app.Tests is not null)
+        var browser = BrowserTests(plan, app, signsIn);
+        plan.Edit(browser, text => GenerateAdapter.AddItem(text, "ProjectReference",
+            $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(browser)!, Path.Combine(app.Root, "src", $"{app.Name}.{name}", $"{app.Name}.{name}.csproj"))}" />"""));
+        var tests = Path.GetDirectoryName(browser)!;
+        // Shared by every web's tests, and the app's own once written: never refused, never rewritten.
+        if (Path.Combine(tests, "Webs", "StubPlatform.cs") is var stub && !File.Exists(stub))
         {
-            plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "ProjectReference",
-                $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(app.Tests)!, Path.Combine(app.Root, "src", $"{app.Name}.{name}", $"{app.Name}.{name}.csproj"))}" />"""));
-            var tests = Path.GetDirectoryName(app.Tests)!;
-            // Shared by every web's tests, and the app's own once written: never refused, never rewritten.
-            if (Path.Combine(tests, "Webs", "StubPlatform.cs") is var stub && !File.Exists(stub))
-            {
-                plan.Create(stub, Web.Stub(Files.RootNamespace(app.Tests)));
-            }
-            plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(app.Tests)));
+            plan.Create(stub, Web.Stub(Files.RootNamespace(browser)));
         }
+        plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(browser)));
+        plan.Create(Path.Combine(tests, name, $"{name}BrowserTests.cs"), web.BrowserTests(Files.RootNamespace(browser)));
         var uis = new[] { Path.Combine(Path.GetDirectoryName(shared)!, "ui") }.Where(ui => File.Exists(Path.Combine(ui, "package.json")))
             .Select(ui => Relative(app.Root, ui)).Append($"src/{app.Name}.{name}/ui").ToList();
         var workspace = Path.Combine(app.Root, "pnpm-workspace.yaml");
@@ -167,6 +166,62 @@ internal static partial class GenerateWeb
     {
         var first = new string([.. app.Split('.')[0].ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
         return first.Length > 0 && char.IsAsciiLetterLower(first[0]) ? first : "x";
+    }
+
+    /// <summary>
+    /// The app's BrowserTest project, where a web's tests are written: planned with the first web's (or the first a generator
+    /// writes into an app made before tests were split), beside the app's unit and pipeline projects, in its solution.
+    /// </summary>
+    internal static string BrowserTests(GenerateAdapter.Plan plan, WebApp app, bool signsIn)
+    {
+        if (app.TestsUnclear is { } unclear)
+        {
+            throw new CliException(unclear);
+        }
+        if (!File.Exists(app.Tests) && !app.Solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliException($"{Path.GetFileName(app.Solution)} is a .sln, and the webs' tests' project is added to the app's .slnx; nothing was written. "
+                + $"Fix: dotnet sln {Path.GetFileName(app.Solution)} migrate, which writes its .slnx, then remove the .sln.");
+        }
+        var central = GenerateAdapter.Central(app.Solution, app.Root);
+        var levee = GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts));
+        // Without central package management, each reference names its version, as the app's other projects' do.
+        string Reference(string package) => central is not null ? $"""<PackageReference Include="{package}" />"""
+            : $"""<PackageReference Include="{package}" Version="{(package == "Levee.Testing" ? levee : NewApp.TestPackages.Single(p => p.Package == package).Version)}" />""";
+        List<string> packages = [.. signsIn ? ["Levee.Testing"] : Array.Empty<string>(), .. NewApp.TestPackages.Select(p => p.Package)];
+        if (!File.Exists(app.Tests))
+        {
+            plan.Create(app.Tests, NewApp.Project("BrowserTest", test: true));
+            plan.Edit(app.Solution, text => AddToTests(text, Relative(app.Root, app.Tests)));
+        }
+        var there = File.Exists(app.Tests) ? File.ReadAllText(app.Tests) : "";
+        foreach (var package in packages.Where(p => !there.Contains($"\"{p}\"", StringComparison.Ordinal)))
+        {
+            plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "PackageReference", Reference(package)));
+            // A reference central package management can't version fails the restore, so each one added has its version.
+            if (central is not null)
+            {
+                plan.Edit(central, text => package == "Levee.Testing" ? GenerateAdapter.AddPackageVersion(text, package)
+                    : text.Contains($"""<PackageVersion Include="{package}" """, StringComparison.Ordinal) ? text
+                    : GenerateAdapter.AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{NewApp.TestPackages.Single(p => p.Package == package).Version}" />"""));
+            }
+        }
+        return app.Tests;
+    }
+
+    /// <summary>The project listed after the solution's last test project, or in a /tests/ folder of its own.</summary>
+    private static string AddToTests(string text, string project)
+    {
+        if (text.Contains($"\"{project}\"", StringComparison.Ordinal))
+        {
+            return text;
+        }
+        if (TestProject().Matches(text) is { Count: > 0 } lines)
+        {
+            return text.Insert(lines[^1].Index + lines[^1].Length, $"{lines[^1].Groups["indent"].Value}<Project Path=\"{project}\" />\n");
+        }
+        var end = text.LastIndexOf("</Solution>", StringComparison.Ordinal);
+        return end < 0 ? text : text.Insert(end, $"  <Folder Name=\"/tests/\">\n    <Project Path=\"{project}\" />\n  </Folder>\n");
     }
 
     private static string AddToSolution(string text, IReadOnlyList<string> projects)
@@ -451,13 +506,20 @@ internal static partial class GenerateWeb
                     @using {shared}.Components
 
                     """,
-                [$"{Dir}/Components/App.razor"] = $"""
+                [$"{Dir}/Components/App.razor"] = """
+                    <Shell><Routes /></Shell>
+
+                    """,
+                [$"{Dir}/Components/Shell.razor"] = $$"""
+                    @* The web's document, every page's: the routed ones (App) and each page Levee's sign-in answers with. *@
                     <!DOCTYPE html>
                     <html lang="en">
                     <head>
                         <meta charset="utf-8" />
                         <meta name="viewport" content="width=device-width, initial-scale=1" />
-                        <title>{App.Name}: {Name}</title>
+                        <title>{{App.Name}}: {{Name}}</title>
+                        @* The web's own address, its mount included: a relative link (./, settings) is beneath it wherever the web is deployed. *@
+                        <base href="@($"{Http?.Request.PathBase}/")" />
                         @* No icon until the brand has one: the browser asks for no /favicon.ico, which nothing serves. *@
                         <link rel="icon" href="data:," />
                         <ThemeVariables Theme="Brand.Theme" />
@@ -465,19 +527,25 @@ internal static partial class GenerateWeb
                     </head>
                     <body class="bg-background font-sans text-foreground">
                         <header class="flex items-center justify-between gap-4 border-b border-border p-4">
-                            <a href="/" class="font-semibold">{App.Name}: {Name}</a>
+                            <a href="./" class="font-semibold">{{App.Name}}: {{Name}}</a>
                             @* A menu with no script: the browser opens it from its button and closes it on Escape or a click elsewhere; anchored places it against the button. *@
                             <button type="button" popovertarget="menu" style="anchor-name: --menu" class="rounded-control border border-input px-3 py-1">Menu</button>
                             <nav id="menu" popover style="position-anchor: --menu" class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
                                 <ul class="flex flex-col gap-1">
-                                    <li><a href="/" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>
+                                    <li><a href="./" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>
                                 </ul>
                             </nav>
                         </header>
-                        <Routes />
+                        @ChildContent
                         <PageWide />
                     </body>
                     </html>
+
+                    @code {
+                        [Parameter] public RenderFragment? ChildContent { get; set; }
+
+                        [CascadingParameter] private HttpContext? Http { get; set; }
+                    }
 
                     """,
                 [$"{Dir}/Components/Routes.razor"] = """
@@ -629,7 +697,119 @@ internal static partial class GenerateWeb
 
                     """,
             };
+            if (!Public)
+            {
+                foreach (var (path, page) in SignInPages())
+                {
+                    files[$"{Dir}/Components/{path}.razor"] = page;
+                }
+            }
             return files;
+        }
+
+        /// <summary>
+        /// The pages Levee's sign-in answers with, the web's own in its own layout: what each says is the state Levee gives it,
+        /// and each link that starts a sign-in or a sign-out is followed, never fetched ahead.
+        /// </summary>
+        private IEnumerable<(string Path, string Page)> SignInPages()
+        {
+            const string Main = "mx-auto flex max-w-md flex-col gap-4 p-4";
+            const string Link = "underline";
+            yield return ("SignOut", $$"""
+                @inherits LeveePage<SignOutState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Sign out</h1>
+                        @if (State.SignOut is { } signOut)
+                        {
+                            <p>Sign out of this browser: whoever is signed in here, and any sign-in still to finish, ends.</p>
+                            <PostForm To="signOut"><button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign out</button></PostForm>
+                        }
+                        else
+                        {
+                            <p><a href="@State.Continue" data-no-prefetch class="{{Link}}">Continue to sign out</a></p>
+                        }
+                    </main>
+                </Shell>
+
+                """);
+            yield return ("SignInFailed", $$"""
+                @inherits LeveePage<SignInFailedState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Sign-in didn't finish</h1>
+                        @if (State.FinishSignIn is { } finish)
+                        {
+                            <p>What was made on this browser before signing in went to the person who signed in on it before you. Sign in as them to finish, or sign out of this browser to sign in as someone else.</p>
+                            <p><a href="@finish" data-no-prefetch class="{{Link}}">Finish signing in</a></p>
+                            <p><a href="@State.SignOut" data-no-prefetch class="{{Link}}">Sign out</a></p>
+                        }
+                        else
+                        {
+                            <p>@(State.Refused ? "The sign-in was refused or interrupted before it came back here." : "The sign-in couldn't be finished just now.")</p>
+                            <p><a href="@State.TryAgain" data-no-prefetch class="{{Link}}">Try again</a></p>
+                        }
+                        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+                    </main>
+                </Shell>
+
+                """);
+            yield return ("SessionUnavailable", $$"""
+                @inherits LeveePage<SessionUnavailableState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Not available just now</h1>
+                        @if (State.FinishSignIn is { } finish)
+                        {
+                            <p>The sign-in you started hasn't finished, and nothing of what you made is lost. Finish it, or sign out of this browser to start again.</p>
+                            <p><a href="@finish" data-no-prefetch class="{{Link}}">Finish signing in</a></p>
+                            <p><a href="@State.SignOut" data-no-prefetch class="{{Link}}">Sign out</a></p>
+                        }
+                        else
+                        {
+                            <p>Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.</p>
+                            @if (State.TryAgain is { } again)
+                            {
+                                <p><a href="@again" data-no-prefetch class="{{Link}}">Try again</a></p>
+                            }
+                        }
+                        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+                    </main>
+                </Shell>
+
+                """);
+            if (!SignsIn)
+            {
+                yield return ("DevelopmentSignIn", $$"""
+                    @inherits LeveePage<DevelopmentSignInState>
+                    <Shell>
+                        <main class="{{Main}}">
+                            <h1 class="text-2xl font-semibold">Sign in</h1>
+                            <p>Development only: whoever you say you are, with no password. The app's own sign-in takes this place everywhere else.</p>
+                            @if (State.SignOut is { } signOut)
+                            {
+                                <PostForm To="signOut" class="flex items-center gap-2">
+                                    <span>Signed in as @string.Join(", ", State.SignedInAs.Select(v => $"{v.Key} {v.Value}")).</span>
+                                    <button type="submit" class="rounded-control border border-input px-3 py-1">Sign out</button>
+                                </PostForm>
+                            }
+                            @if (State.Error is { } error)
+                            {
+                                <p role="alert" class="text-destructive">@error</p>
+                            }
+                            <PostForm To="State.SignIn" class="flex flex-col gap-2">
+                                @foreach (var field in State.Fields)
+                                {
+                                    <label for="field-@field.Name">@field.Label</label>
+                                    <input id="field-@field.Name" name="@field.Name" value="@field.Value" autofocus="@(field == State.Fields[0])" class="rounded-control border border-input px-3 py-1" />
+                                }
+                                <button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign in</button>
+                            </PostForm>
+                        </main>
+                    </Shell>
+
+                    """);
+            }
         }
 
         private string Program()
@@ -665,7 +845,7 @@ internal static partial class GenerateWeb
                     // the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
-                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password), which refuses to start outside
+                    // Who the page's caller is: Development's sign-in (no password), which refuses to start outside
                     // Development, its fields the claims the Host's Authentication.Principal reads, as the identity provider's token
                     // carries them: change both together. Everywhere else, the app's identity provider (Identity:Authority, ClientId,
                     // ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
@@ -698,10 +878,22 @@ internal static partial class GenerateWeb
                     app.MapLeveeSignIn();
                 }
                 """;
+            var web = Public
+                ? "builder.Services.AddLeveeWeb();"
+                : $$"""
+                    // The pages its sign-in answers with, each the web's own component in its own layout. It answers at /sign-in,
+                    // /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one (o.Paths.SignIn = "/login").
+                    builder.Services.AddLeveeWeb(o =>
+                    {
+                        o.Pages.SignOut<SignOut>();
+                        o.Pages.SignInFailed<SignInFailed>();
+                        o.Pages.SessionUnavailable<SessionUnavailable>();{{(SignsIn ? "" : "\n    o.Pages.DevelopmentSignIn<DevelopmentSignIn>();")}}
+                    });
+                    """;
             return $$"""
                 {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
                 var builder = WebApplication.CreateBuilder(args);
-                builder.Services.AddLeveeWeb();
+                {{web}}
                 var platform = new Uri(builder.Configuration["{{Dev.PlatformSetting}}"]
                     ?? throw new InvalidOperationException("{{Dev.PlatformSetting}} isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
                         + "dotnet levee dev, which starts its Host and gives each web its URL, or set {{Dev.PlatformSetting}} to the Host's URL "
@@ -882,6 +1074,71 @@ internal static partial class GenerateWeb
 
             """";
 
+        /// <summary>The web in a browser: served on a port, against the platform stubbed on the wire, Chromium loading its home page.</summary>
+        public string BrowserTests(string tests) => $$""""
+            using System.Net;
+            using Levee.Client;
+            using Microsoft.AspNetCore.Hosting;
+            using Microsoft.AspNetCore.Hosting.Server;
+            using Microsoft.AspNetCore.Hosting.Server.Features;
+            using Microsoft.AspNetCore.Mvc.Testing;
+            using Microsoft.AspNetCore.TestHost;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Playwright;
+            using {{tests}}.Webs;
+
+            namespace {{tests}}.{{Name}};
+
+            /// <summary>
+            /// The {{Name}} in a browser: served on a port of its own, against a platform stubbed on the wire, in Development,
+            /// where a page links Vite's dev server and none is started. Skipped where Chromium isn't installed, unless
+            /// LEVEE_BROWSERS=required, as the app's CI sets it beside installing Chromium.
+            /// </summary>
+            public sealed class {{Name}}BrowserTests : IAsyncDisposable
+            {
+                private readonly StubPlatform _platform = new();
+                private readonly WebApplicationFactory<{{Project}}.Entry> _web;
+
+                public {{Name}}BrowserTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
+                {
+                    web.UseEnvironment("Development");
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
+                    web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
+                });
+
+                public ValueTask DisposeAsync() => _web.DisposeAsync();
+
+                [Fact]
+                public async Task The_home_page_opens_in_a_browser()
+                {
+                    _web.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
+                    _web.StartServer();
+                    using var playwright = await Playwright.CreateAsync();
+                    await using var browser = await LaunchAsync(playwright);
+                    var page = await browser.NewPageAsync();
+
+                    await page.GotoAsync(_web.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+
+                    Assert.Equal("{{App.Name}}: {{Name}}", await page.TitleAsync());
+                }
+
+                private static async Task<IBrowser> LaunchAsync(IPlaywright playwright)
+                {
+                    try
+                    {
+                        return await playwright.Chromium.LaunchAsync();
+                    }
+                    catch (PlaywrightException e) when (Environment.GetEnvironmentVariable("LEVEE_BROWSERS") != "required"
+                        && e.Message.Contains("Executable doesn't exist", StringComparison.Ordinal))
+                    {
+                        Assert.Skip($"Chromium isn't installed here: pwsh {Path.Combine(AppContext.BaseDirectory, "playwright.ps1")} install chromium (--with-deps on Linux).");
+                        throw;
+                    }
+                }
+            }
+
+            """";
+
         // The provider the web signs in against, never asked: a test's session is the web's own cookie.
         private const string IdentitySettings = """
 
@@ -915,9 +1172,9 @@ internal static partial class GenerateWeb
                 {
                     _platform.Answer("health.ping", Pong);
                     var client = _web.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-                    var form = await client.GetStringAsync("/_levee/sign-in", Ct);
+                    var form = await client.GetStringAsync("/sign-in", Ct);
 
-                    using var signedIn = await client.PostAsync("/_levee/sign-in", new FormUrlEncodedContent(
+                    using var signedIn = await client.PostAsync("/sign-in", new FormUrlEncodedContent(
                         [new("sub", "ada"),{{(ReadsTenant ? " new(\"tenant\", \"acme\")," : "")}} new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
                     using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
                     ping.Headers.Add("HX-Request", "true");
@@ -963,11 +1220,20 @@ internal static partial class GenerateWeb
     [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
     private static partial Regex SourceProject();
 
+    [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="tests/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
+    private static partial Regex TestProject();
+
 }
 
-/// <summary>The app a web is written into: its solution, its Contracts project, and its tests', from the directory it's run in.</summary>
-internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string? Tests)
+/// <summary>
+/// The app a web is written into: its solution, its Contracts project, and its webs' tests' project (its BrowserTest project,
+/// or where one is made), from the directory it's run in.
+/// </summary>
+internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string Tests)
 {
+    /// <summary>Why the webs' tests can't be written into <see cref="Tests"/>: several BrowserTest projects, or another role at its path.</summary>
+    public string? TestsUnclear { get; init; }
+
     /// <summary>The app a new web <paramref name="web"/> joins: refused for a name that isn't one or is taken.</summary>
     public static WebApp Find(string workingDirectory, string web)
     {
@@ -1013,9 +1279,19 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         var name = Path.GetFileNameWithoutExtension(solution);
         var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
             ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
-        var tests = Files.ProjectsOf(root, "Test");
-        return new(root, name, solution, contract,
-            tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
+        var tests = Files.ProjectsOf(root, "BrowserTest");
+        var conventional = Path.Combine(root, "tests", $"{name}.BrowserTests", $"{name}.BrowserTests.csproj");
+        var browser = tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.BrowserTests") ?? (tests.Count == 1 ? tests[0] : null);
+        // Refused only where a web's tests are written (BrowserTests), so a command that reads the app for a hint isn't.
+        var unclear = browser is not null ? null
+            : tests.Count > 1
+                ? $"The app has {tests.Count} BrowserTest projects ({string.Join(", ", tests.Select(t => Path.GetRelativePath(root, t)))}) and none is {name}.BrowserTests, "
+                    + $"so which holds the webs' tests isn't clear; nothing was written. Fix: name the one that does {name}.BrowserTests."
+            : File.Exists(conventional)
+                ? $"{Path.GetRelativePath(root, conventional)} is there but isn't a BrowserTest project (<LeveeRole>BrowserTest</LeveeRole> in its own file), "
+                    + "so the webs' tests aren't written into it; nothing was written. Fix: set its role there, or move it aside."
+            : null;
+        return new(root, name, solution, contract, browser ?? conventional) { TestsUnclear = unclear };
     }
 
     /// <summary>The app's webs: each project of the Web role whose ui/ has a Vite config, so never the shared Web project.</summary>

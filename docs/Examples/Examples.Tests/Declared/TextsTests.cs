@@ -10,7 +10,6 @@ namespace Examples.Tests.Declared;
 /// Inbound texts: routed and written only as the organization's connection a delivery verified, and the deliveries an operator
 /// reads and replays.
 /// </summary>
-[Collection(PipelineFixture.Name)]
 public sealed class TextsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

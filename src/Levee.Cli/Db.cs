@@ -8,11 +8,34 @@ internal static partial class Db
 {
     public const string Command = "db";
 
-    public static void Run(Args args, TextWriter output)
+    public static void Run(Args args, string directory, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
+        switch (args.Positional(0, "schema, leads, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
         {
+            case "leads":
+                var app = DevDatabase.Read(directory);
+                if (app.LeadsConditional)
+                {
+                    throw new CliException("The app's composition declares its credential leads on a condition (#if, a branch, a loop, ?, &&, a catch, an earlier "
+                        + "return), so they depend on how the Host runs, while the database holds one set and a Host with others doesn't start; db leads prints "
+                        + "none rather than one environment's. Fix: declare them unconditionally, the same in every environment, in the lambda AddLeveeOperations "
+                        + "is passed: o.CredentialLeads(<YourApp>Credentials.Leads).");
+                }
+                var leads = app.Leads
+                    ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "
+                        + "o.CredentialLeads(<YourApp>Credentials.Leads) in AddLeveeOperations where it composes, its property in a project the composition references, or the leads "
+                        + "in the call, each a plain literal (a migration's LeveeSchema.CredentialLeads is never read as the app's). Fix: declare them so, or write "
+                        + "them in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).");
+                try
+                {
+                    output.WriteLine(LeveeSchema.CredentialLeads(leads, schema));
+                }
+                catch (ArgumentException refused)
+                {
+                    throw new CliException(refused.Message);
+                }
+                return;
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
                 output.WriteLine(LeveeSchema.Create(schema));
@@ -35,13 +58,17 @@ internal static partial class Db
                     throw new CliException("--read-only is a partition's: dotnet levee db isolate <table> <column> --partition --read-only, read by every scope of "
                         + "the partition and written by the platform alone. A parent's rows (--parent) are written by the platform already.");
                 }
+                if (args.Option("type") is not null)
+                {
+                    throw new CliException("--type is gone: every isolation compares the column's own text with the key, whatever its type, so two spellings of one key "
+                        + "('01' and '1', a uuid's case) never reach the same rows. Drop it: dotnet levee db isolate <table> <column>.");
+                }
                 var isolate = args.Flag("parent") ? LeveeSchema.ParentIsolation
                     : args.Flag("read-only") ? LeveeSchema.PartitionReadOnly
-                    : args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
+                    : args.Flag("partition") ? (Func<string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
                 output.WriteLine(isolate(
                     Table(args.Positional(1, "the table"), schema),
                     Name(args.Positional(2, "the scope column"), "column"),
-                    Identifier(args.Option("type") ?? "text", "type"),
                     schema));
                 return;
             case "parents":

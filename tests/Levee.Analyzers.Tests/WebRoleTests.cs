@@ -46,7 +46,7 @@ public sealed class WebRoleTests
     [InlineData("Web", "Projection", true)]
     [InlineData("Web", "Host", true)]
     [InlineData("Web", "Tool", true)]
-    [InlineData("Test", "Web", false)]
+    [InlineData("PipelineTest", "Web", false)]
     [InlineData("TestSupport", "Web", false)]
     [InlineData("Host", "Web", true)]
     [InlineData("Composition", "Web", true)]

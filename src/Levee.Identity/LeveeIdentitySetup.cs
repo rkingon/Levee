@@ -14,11 +14,36 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true where a web starts guests), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.CheckUpgradeAsync(owner, ct) before any migration (the app's first); LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup
 {
+    /// <summary>
+    /// Refuses, before anything is migrated, an upgrade this release can't finish: run first in the Tool, ahead of the app's own
+    /// migrations, so a refusal leaves every schema as the running release has it. A fresh install passes. Throws
+    /// <see cref="InvalidOperationException"/>, its message the fix.
+    /// </summary>
+    public static async Task CheckUpgradeAsync(NpgsqlDataSource owner, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        await using (var installed = owner.CreateCommand("select to_regclass('identity.levee_guests') is not null"))
+        {
+            if (await installed.ExecuteScalarAsync(ct) is not true)
+            {
+                return;
+            }
+        }
+        await using var command = owner.CreateCommand("""
+            select string_agg(subject, ', ' order by decided_at) from identity.levee_guests
+            where member is not null and promoted_at is null and deleted_at is null
+            """);
+        if (await command.ExecuteScalarAsync(ct) is string unfinished)
+        {
+            throw new InvalidOperationException(IdentityChecks.UnfinishedMerges.Format(unfinished));
+        }
+    }
+
     /// <summary>The tables Identity and OpenIddict keep, made or brought up to this release's, in the <c>identity</c> schema.</summary>
     public static async Task MigrateAsync(NpgsqlDataSource owner, CancellationToken ct)
     {
@@ -172,7 +197,7 @@ public static class LeveeIdentitySetup
     /// (<c>EmailCodes</c> for an email, <c>SmsCodes</c> for a phone number). The address's form is its method: an <c>@</c> makes it
     /// an email, otherwise it's a phone number of <c>+</c>, digits and the punctuation people write one with. Kept as sign-in keeps
     /// it, so the same person answers however it's written, and safe to run again, beside live sign-in and other Tools: it's
-    /// claimed as sign-in claims an address, and an address a guest's sign-in is confirming for itself is refused until it has.
+    /// claimed as sign-in claims an address.
     /// </summary>
     public static async Task<string> PersonAsync(NpgsqlDataSource owner, string address, CancellationToken ct)
     {
@@ -200,19 +225,24 @@ public static class LeveeIdentitySetup
             await scope.ServiceProvider.GetRequiredService<LeveeUsersDb>().Database.UseTransactionAsync(transaction, ct);
             var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
             var claim = await AddressClaim.TakeAsync(connection, transaction, users.KeyNormalizer, channel, held, ct);
-            var (holder, reserved) = await claim.StateAsync(except: null, ct);
-            if (holder is not null)
+            if (await claim.HolderAsync(except: null, ct) is { } holder)
             {
                 if (await users.FindByIdAsync(holder) is not { } found || !Accounts.HeldAs(found, channel, held))
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
                 }
+                // A guest 0.14 confirmed the address on and stopped before it was the person's: no one signs into it.
+                await using (var guest = new NpgsqlCommand(
+                    "select exists (select from identity.levee_guests where subject = $1 and (promoted_at is null or deleted_at is not null))", connection, transaction))
+                {
+                    guest.Parameters.Add(new() { Value = holder });
+                    if ((bool)(await guest.ExecuteScalarAsync(ct))!)
+                    {
+                        throw new InvalidOperationException(IdentitySetupChecks.AddressHeldByGuest.Format(holder));
+                    }
+                }
                 await transaction.CommitAsync(ct);
                 return holder;
-            }
-            if (reserved)
-            {
-                throw new InvalidOperationException(IdentitySetupChecks.AddressReserved.Format());
             }
             var person = new IdentityUser();
             person.UserName = person.Id;
@@ -339,9 +369,9 @@ internal static class IdentitySetupChecks
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. "
         + "Fix: seed the persona as the address that account holds, or a mailbox of its own, \"<your-persona>@example.test\".");
 
-    public static readonly RunTimeCheck AddressReserved = new("Security",
-        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. "
-        + "Fix: run the Tool again in a minute; the address is the guest's then, and PersonAsync answers its subject.");
+    public static readonly RunTimeCheck AddressHeldByGuest = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest {0} holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. "
+        + "Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, \"<your-persona>@example.test\".");
 
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "

@@ -1,0 +1,21 @@
+@* begin-snippet: web-sign-in-failed-page *@
+@* A sign-in that didn't finish: links alone, so the layout is Plain, its forms left out. *@
+@inherits LeveePage<SignInFailedState>
+<Shell Plain="true">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Sign-in didn't finish</h1>
+        @if (State.FinishSignIn is { } finish)
+        {
+            <p>What you made on this browser went to the person who signed in on it before you. Sign in as them to finish, or sign out to sign in as someone else.</p>
+            <p><a href="@finish" data-no-prefetch class="underline">Finish signing in</a></p>
+            <p><a href="@State.SignOut" data-no-prefetch class="underline">Sign out</a></p>
+        }
+        else
+        {
+            <p>@(State.Refused ? "The sign-in was refused or interrupted before it came back here." : "The sign-in couldn't be finished just now.")</p>
+            <p><a href="@State.TryAgain" data-no-prefetch class="underline">Try again</a></p>
+        }
+        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+    </main>
+</Shell>
+@* end-snippet *@

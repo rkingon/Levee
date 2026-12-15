@@ -7,9 +7,9 @@ namespace Levee.EntityFrameworkCore;
 /// database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
 /// </summary>
 [Brief("A tenant the platform seeds, and its first member",
-    Shape = "A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, \"<top role>\", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Later members through an operation.",
+    Shape = "A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, \"<top role>\", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Every later member through an operation.",
     Index = "`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's",
-    Doc = "docs/postgres.md#Setup, as the owner")]
+    Doc = "docs/postgres.md#A tenant the platform seeds")]
 public static class LeveeOwner
 {
     // A count, not a flag: runs may nest and end in any order, and owner work lasts until the last has ended.
@@ -250,9 +250,9 @@ public static class LeveeOwner
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(schema);
         LeveeSchema.Identifier(schema, nameof(schema));
-        if (ClientText.Unadoptable(clientId) is { } why)
+        if (ClientText.Unadoptable(clientId, []) is { } shape)
         {
-            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
+            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, shape), nameof(clientId));
         }
         if (secretSha256.Length != 32)
         {
@@ -270,8 +270,43 @@ public static class LeveeOwner
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedIsolated.Format(clientId));
         }
+        // Before any schema's leads are looked for: one whose first leads are written in a transaction still open has a table this
+        // couldn't see, let alone lock. Before the id's reservation too, so two adopting several ids each never wait on the other's.
+        await ScalarAsync(connection, transaction, $"select {LeveeSchema.CredentialLeadsLock}::text", ct);
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
+        // Every schema's leads, since their clients share one identity provider, hold still until this commits, as the owner's change
+        // of them waits: an adopted id never starts with one, so it's never read as a client Levee made.
+        var tables = new List<string>();
+        await using (var found = connection.CreateCommand())
+        {
+            found.Transaction = transaction;
+            found.CommandText = $"""
+                select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relname = '{LeveeSchema.CredentialLeadTable}' and c.relkind = 'r' order by 1
+                """;
+            await using var reader = await found.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                tables.Add(reader.GetString(0));
+            }
+        }
+        var leads = new List<string>();
+        foreach (var table in tables)
+        {
+            await using var listed = connection.CreateCommand();
+            listed.Transaction = transaction;
+            listed.CommandText = $"lock table {table} in share mode; select lead from {table}";
+            await using var reader = await listed.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                leads.Add(reader.GetString(0));
+            }
+        }
+        if (ClientText.Unadoptable(clientId, leads) is { } why)
+        {
+            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
+        }
         var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
         var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
         // The provider's application at the id is only ever this row's own copy, made at its first token.
@@ -283,7 +318,7 @@ public static class LeveeOwner
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
         }
         // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
-        var subject = StoredClient.Subject(clientId);
+        var subject = ClientText.AdoptedLead + clientId;
         if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
             || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
         {
@@ -295,8 +330,8 @@ public static class LeveeOwner
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
         }
         if (await ScalarAsync(connection, transaction, $"""
-                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by)
-                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}')
+                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by, adopted)
+                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}', true)
                 on conflict do nothing returning 'made'
                 """, ct, id, clientId, secretSha256, scopeKey, words) is not null)
         {

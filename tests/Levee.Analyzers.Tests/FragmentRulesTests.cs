@@ -191,7 +191,7 @@ public sealed class FragmentRulesTests
         var markup = Files(("Components/Pages/Home.razor", "@page \"/\"\n<div hx-get=\"/notes\" hx-swap=\"outerHTML\"></div>"));
 
         Assert.Empty(Messages(await Web(markup, levee: false)));
-        Assert.Empty(Messages(await Web(markup, role: "Test")));
+        Assert.Empty(Messages(await Web(markup, role: "PipelineTest")));
     }
 
     // --- fragments ---

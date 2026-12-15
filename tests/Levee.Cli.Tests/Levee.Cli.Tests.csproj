@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Levee's own suite over the Sample, whose outcomes are its own tests' to assert. -->
+    <LeveeRole>PipelineTest</LeveeRole>
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
     <!-- Built beside the tests, so the catalog has an app to read. -->
@@ -9,6 +14,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- The cases docs/aggregates.md tabulates, as the integration tests assert them, so the page is checked against the same data. -->
     <Compile Include="../Levee.IntegrationTests/AggregateCases.cs" Link="AggregateCases.cs" />
+    <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" ReferenceOutputAssembly="false" />
     <None Include="../../src/Levee.Analyzers/bin/$(Configuration)/netstandard2.0/Levee.Analyzers.dll" Link="generator/Levee.Analyzers.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

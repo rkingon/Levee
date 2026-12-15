@@ -45,7 +45,53 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();", program, StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\", \"ada\"), new DevelopmentSignInField(\"tenant\", \"Tenant\", \"acme\"));",
             program, StringComparison.Ordinal);
-        Assert.Contains("[new(\"sub\", \"ada\"), new(\"tenant\", \"acme\"), new(\"returnUrl\", \"/\")", Read("tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("[new(\"sub\", \"ada\"), new(\"tenant\", \"acme\"), new(\"returnUrl\", \"/\")", Read("tests", "Acme.Billing.BrowserTests", "Admin", "AdminPagesTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_added_beside_a_browser_project_missing_a_package_adds_it_with_its_central_version()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        // A browser project from before it drove a browser: no Playwright, nor its version.
+        var project = Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj");
+        await File.WriteAllTextAsync(project, Read("tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj")
+            .Replace("    <PackageReference Include=\"Microsoft.Playwright\" />\n", "", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        var central = Path.Combine(App, "Directory.Packages.props");
+        await File.WriteAllTextAsync(central, string.Join('\n', Read("Directory.Packages.props").Split('\n').Where(l => !l.Contains("\"Microsoft.Playwright\"", StringComparison.Ordinal))),
+            TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await Run(App, "generate", "web", "Admin");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(1, Count(Read("tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj"), "<PackageReference Include=\"Microsoft.Playwright\" />"));
+        Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Microsoft.Playwright\" "));
+    }
+
+    [Fact]
+    public async Task Two_browser_projects_neither_the_apps_refuse_a_webs_tests_and_nothing_else()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        var browser = Path.Combine(App, "tests", "Acme.Billing.BrowserTests");
+        foreach (var other in new[] { "Acme.Billing.Pages", "Acme.Billing.Clicks" })
+        {
+            Directory.CreateDirectory(Path.Combine(App, "tests", other));
+            File.Copy(Path.Combine(browser, "Acme.Billing.BrowserTests.csproj"), Path.Combine(App, "tests", other, $"{other}.csproj"));
+            await File.WriteAllTextAsync(Path.Combine(App, "Acme.Billing.slnx"), Read("Acme.Billing.slnx")
+                .Replace("</Solution>", $"  <Project Path=\"tests/{other}/{other}.csproj\" />\n</Solution>", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        }
+        await File.WriteAllTextAsync(Path.Combine(App, "Acme.Billing.slnx"), Read("Acme.Billing.slnx")
+            .Replace("    <Project Path=\"tests/Acme.Billing.BrowserTests/Acme.Billing.BrowserTests.csproj\" />\n", "", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        Directory.Delete(browser, recursive: true);
+
+        var refused = await Run(App, "generate", "web", "Admin");
+        // A subscription's operation names a live page as its next step, reading the app's webs: written, not refused.
+        var subscription = await Run(App, "generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "Watches notes.",
+            "--scoped-by", "Tenant", "--subscription", "--result", "NoteView");
+
+        Assert.Equal(1, refused.Code);
+        Assert.Contains("The app has 2 BrowserTest projects", refused.Error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(App, "src", "Acme.Billing.Admin")));
+        Assert.Equal((0, ""), (subscription.Code, subscription.Error));
     }
 
     [Fact]
@@ -61,11 +107,11 @@ public sealed class GenerateWebTests : IDisposable
         }
         Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Levee.Web\" "));
         Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Levee.Client\" "));
-        var tests = Read("tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj");
+        var tests = Read("tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj");
         Assert.Contains("<ProjectReference Include=\"../../src/Acme.Billing.Site/Acme.Billing.Site.csproj\" />", tests, StringComparison.Ordinal);
         Assert.Contains("<ProjectReference Include=\"../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj\" />", tests, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs")));
-        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs")));
+        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs")));
+        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Admin", "AdminPagesTests.cs")));
         // No port of its own: run alone it takes a free one, and dev gives each its own and gives each web the Host's URL.
         foreach (var project in new[] { "Acme.Billing.Host", "Acme.Billing.Site", "Acme.Billing.Admin" })
         {
@@ -77,7 +123,7 @@ public sealed class GenerateWebTests : IDisposable
         // In Levee's own section, which no MSBuild property shares, since dev sets it as an environment variable.
         Assert.Contains("builder.Configuration[\"Levee:Platform\"]", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("the Levee__Platform environment variable", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("web.UseSetting(\"Levee:Platform\", ", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("web.UseSetting(\"Levee:Platform\", ", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         // Signed in for development, with the Host authenticating what the web forwards.
         // The sign-in's fields are the app's, the claims its Host's Authentication.Principal reads: nothing of Levee's names them.
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\", \"ada\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
@@ -90,20 +136,39 @@ public sealed class GenerateWebTests : IDisposable
         // Only a caller who signed in has a token to send: asking with no sign-in registered (published, before the identity
         // provider is wired) throws.
         Assert.Contains("accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
-        Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(http => Authentication.Principal(http.User));", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("(\"member\", Member) => null,", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
-        Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
+        Assert.Equal("<Shell><Routes /></Shell>\n", Read("src", "Acme.Billing.Site", "Components", "App.razor"));
+        // Every page a person reads is the web's own, named where it composes; its paths are Levee's plain defaults.
+        Assert.Contains("""
+            builder.Services.AddLeveeWeb(o =>
+            {
+                o.Pages.SignOut<SignOut>();
+                o.Pages.SignInFailed<SignInFailed>();
+                o.Pages.SessionUnavailable<SessionUnavailable>();
+                o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+            });
+            """, Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        foreach (var page in new[] { "SignOut", "SignInFailed", "SessionUnavailable", "DevelopmentSignIn" })
+        {
+            var component = Read("src", "Acme.Billing.Site", "Components", $"{page}.razor");
+            Assert.StartsWith($"@inherits LeveePage<{page}State>\n<Shell>", component, StringComparison.Ordinal);
+        }
+        Assert.Contains("<a href=\"@State.TryAgain\" data-no-prefetch", Read("src", "Acme.Billing.Site", "Components", "SignInFailed.razor"), StringComparison.Ordinal);
+        Assert.DoesNotContain(Directory.EnumerateFiles(App, "*", SearchOption.AllDirectories), f => !f.Contains("node_modules", StringComparison.Ordinal)
+            && File.ReadAllText(f).Contains("_levee", StringComparison.Ordinal));
         // A menu is the platform's popover, placed by CSS anchor positioning, with no script.
-        Assert.Contains("""<button type="button" popovertarget="menu" style="anchor-name: --menu" """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
-        Assert.Contains("""<nav id="menu" popover style="position-anchor: --menu" class="anchored """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("""<button type="button" popovertarget="menu" style="anchor-name: --menu" """, Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
+        Assert.Contains("""<nav id="menu" popover style="position-anchor: --menu" class="anchored """, Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
         Assert.Contains("static override readonly owns = 'children';", Read("src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts"), StringComparison.Ordinal);
         // A fresh web's console has no 404: the browser asks for no /favicon.ico.
-        Assert.Contains("<link rel=\"icon\" href=\"data:,\" />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"icon\" href=\"data:,\" />", Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
@@ -226,7 +291,9 @@ public sealed class GenerateWebTests : IDisposable
         Assert.DoesNotContain("AddLeveeDevelopmentSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
-        Assert.DoesNotContain("/_levee/sign-in", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeWeb();", program, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "SignOut.razor")));
+        Assert.DoesNotContain("/sign-in", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -302,7 +369,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("dotnet levee generate live Notes --from WatchNotes   # a page following WatchNotes", output, StringComparison.Ordinal);
         Assert.Equal(["Home.razor"], Directory.GetFiles(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages")).Select(Path.GetFileName));
-        Assert.DoesNotContain("Live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"app\.Map\w*Live\(\);", Read("src", "Acme.Billing.Site", "Program.cs"));
     }
 
     [Fact]
@@ -313,7 +380,7 @@ public sealed class GenerateWebTests : IDisposable
         var web = await Run(App, "generate", "web", "Site");
 
         Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages", "Live.razor")));
-        Assert.DoesNotContain("live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(@"app\.Map\w*Live\(\);", Read("src", "Acme.Billing.Site", "Program.cs"));
         Assert.Contains("dotnet levee generate live <Page> --from <Subscription>   # once Contracts has a subscription", web.Output, StringComparison.Ordinal);
     }
 
@@ -361,11 +428,14 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);", program, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeSignIn();", program, StringComparison.Ordinal);
         Assert.DoesNotContain("DevelopmentSignIn", program, StringComparison.Ordinal);
-        var tests = Read("tests", "Acme.Billing.Tests", "Portal", "PortalPagesTests.cs");
+        Assert.Contains("    o.Pages.SessionUnavailable<SessionUnavailable>();\n});", program, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Portal", "Components", "SignInFailed.razor")));
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Portal", "Components", "DevelopmentSignIn.razor")));
+        var tests = Read("tests", "Acme.Billing.BrowserTests", "Portal", "PortalPagesTests.cs");
         Assert.Contains("using Levee.Testing;", tests, StringComparison.Ordinal);
         Assert.Contains("        web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n", tests, StringComparison.Ordinal);
         Assert.Contains("await LeveeWebSession.CookieAsync(_web.Services, \"the-callers-token\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))", tests, StringComparison.Ordinal);
-        Assert.DoesNotContain("/_levee/sign-in", tests, StringComparison.Ordinal);
+        Assert.DoesNotContain("/sign-in", tests, StringComparison.Ordinal);
         // The web written before the Host took Levee.Identity keeps Development's stand-in; a public one signs no one in.
         Assert.Contains("AddLeveeDevelopmentSignIn", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", Read("src", "Acme.Billing.Docs", "Program.cs"), StringComparison.Ordinal);

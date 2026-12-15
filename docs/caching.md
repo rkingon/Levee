@@ -40,6 +40,13 @@ Where the app runs more than one process, it registers the store every process s
 (`builder.Services.AddStackExchangeRedisCache(...)`): kept results are written there and in each process's memory. With
 none, each process keeps its own.
 
+**Held:** no cache of a handler's or an adapter's own ([LEVEE038](rules.md#levee038-a-read-is-cached-by-the-dispatcher)),
+nothing of its caller read by a shared read ([LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller)),
+only a scope's read kept ([LEVEE121](rules.md#levee121-only-a-scopes-read-is-cached)); the key holds the caller, the scope
+and the database, and a write's commit in the partition drops it, counted by Postgres in that write's transaction.
+**You decide:** how many seconds a result stays true, whether one result answers the whole tenant (`Shared`), and the
+store every process shares.
+
 ## What a result is kept under
 
 - **Its input**, written canonically, so a dictionary in any order or a member added since with its default is the same

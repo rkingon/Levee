@@ -89,23 +89,8 @@ public static partial class LeveeSchema
                 end if;
                 return v_key;
               end $$;
-            -- p_partition as the declared partition column spells it, or as it's given where none is declared or it's no value of it.
-            create or replace function {{schema}}.levee_partition_key(p_partition text) returns text language plpgsql stable security definer
-              set search_path = {{schema}}, pg_temp
-              as $$
-              declare v_type regtype;
-              declare v_deterministic boolean;
-              begin
-                select a.atttypid::regtype, coalesce(c.collisdeterministic, true) into v_type, v_deterministic
-                  from {{schema}}.{{ScopeParentsSourceTable}} s
-                  join pg_catalog.pg_attribute a on a.attrelid = s.relation and a.attname = s.partition_column
-                  left join pg_catalog.pg_collation c on c.oid = a.attcollation;
-                if v_type is null or not v_deterministic or v_type not in ('text'::regtype, 'character varying'::regtype, 'uuid'::regtype, 'smallint'::regtype, 'integer'::regtype,
-                    'bigint'::regtype) then
-                  return p_partition;
-                end if;
-                return coalesce({{schema}}.levee_key_spelled(p_partition, v_type, true), p_partition);
-              end $$;
+            -- A partition is the transaction's key as it's spelled, as every policy compares it (0.15.0): none is respelled.
+            drop function if exists {{schema}}.levee_partition_key(text);
             -- One change to a parent's memberships at a time, until its transaction ends.
             create or replace function {{schema}}.levee_parent_membership_turn(p_parent text) returns void language sql volatile
               set search_path = {{schema}}, pg_temp
@@ -115,7 +100,7 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p_partition and m.role = p_top)
                 or exists (select 1 from {{schema}}.{{ScopeParentTable}} p join {{schema}}.{{ParentMembershipTable}} g on g.parent = p.parent
-                           where p.partition = {{schema}}.levee_partition_key(p_partition) and g.role = p_top) $$;
+                           where p.partition = p_partition and g.role = p_top) $$;
             -- A member's role in the transaction's partition, its own and the one its parent's membership gives, pinning the
             -- transaction to the partition where either is found, and its parent (none included), in
             -- one look at the mapping: a write holds its own row, the mapping's and the parent's membership row for share, so a
@@ -142,7 +127,7 @@ public static partial class LeveeSchema
                 end if;
                 -- A founding takes the mapping's lock before it reads the mapping, as levee_membership_found does again.
                 if coalesce(current_setting('levee.joining', true), '') = 'found' then
-                  perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || {{schema}}.levee_partition_key(v_partition), 0));
+                  perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || v_partition, 0));
                 end if;
                 if v_write then
                   select p.parent into v_parent from {{schema}}.{{ScopeParentTable}} p where p.partition = v_partition for share;
@@ -502,7 +487,6 @@ public static partial class LeveeSchema
               end $$;
             revoke all on function {{schema}}.levee_key_spelled(text, regtype, boolean) from public;
             revoke all on function {{schema}}.levee_parent_key(text) from public;
-            revoke all on function {{schema}}.levee_partition_key(text) from public;
             revoke all on function {{schema}}.levee_parent_membership_turn(text) from public;
             revoke all on function {{schema}}.levee_membership_top_held(text, text) from public;
             {{string.Join("\n", ParentMembershipFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}

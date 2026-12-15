@@ -37,70 +37,12 @@ public sealed class AgentToolsTests : IAsyncLifetime
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public async ValueTask InitializeAsync() =>
-        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        _postgres = await LeveePostgres.StartAsync(PipelineFixture.Migrated with
         {
-            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
-            Sql = $"""
-                create table notes ("Id" uuid primary key, "Tenant" text not null, "Text" text not null, "CreatedAt" timestamptz not null,
-                  levee_txid xid8 not null default pg_current_xact_id());
-                {LeveeSchema.Isolation("notes", "Tenant")}
-                {LeveeSchema.Feed("notes", "Id")}
-                create table subscriptions ("Id" uuid primary key, "Tenant" text not null, "Monthly" numeric not null, "PaidThrough" date not null);
-                {LeveeSchema.Isolation("subscriptions", "Tenant")}
-                create table reminders ("Id" uuid primary key, "Tenant" text not null, "Job" bigint not null, "CalledOff" boolean not null);
-                {LeveeSchema.Isolation("reminders", "Tenant")}
-                create table bills ("Id" uuid primary key, "Tenant" text not null, "DueAt" timestamptz not null, "IssuedAt" timestamptz);
-                {LeveeSchema.Isolation("bills", "Tenant")}
-                create table teams (id uuid primary key, tenant text not null, name text not null);
-                {LeveeSchema.Isolation("teams", "tenant")}
-                create table team_members (id uuid primary key, team_id uuid not null references teams (id) on delete cascade, tenant text not null,
-                  email text not null, lead boolean not null, rank text not null, unique (team_id, email));
-                {LeveeSchema.Isolation("team_members", "tenant")}
-                {LeveeSchema.ChildOf("team_members", "team_id", "teams", "id", "tenant")}
-                create table tenant_connections ("Id" uuid primary key, "Tenant" text not null, "Account" bytea not null, "LedgerClient" bytea, "Enabled" boolean not null,
-                  "WebhookKeyA" bytea, "WebhookKeyB" bytea, "NewestWebhookKeyIsB" boolean not null);
-                {LeveeSchema.Isolation("tenant_connections", "Tenant")}
-                create table text_lines ("Id" uuid primary key, "Organization" text not null, "Profile" text not null, "WebhookKeyA" bytea, "WebhookKeyB" bytea,
-                  "NewestWebhookKeyIsB" boolean not null, "Enabled" boolean not null);
-                {LeveeSchema.ParentIsolation("text_lines", "Organization")}
-                create table platform_accounts ("Id" uuid primary key, "Vendor" text not null unique, "WebhookKeyA" bytea, "WebhookKeyB" bytea,
-                  "NewestWebhookKeyIsB" boolean not null, "Enabled" boolean not null);
-                {LeveeSchema.Shared("platform_accounts")}
-                create table restore_attempts ("Id" uuid primary key, "Tenant" text not null, "Export" text not null, "Lines" integer not null, "TriedBy" text not null, "At" timestamptz not null);
-                {LeveeSchema.Isolation("restore_attempts", "Tenant")}
-                create table sent_messages ("Id" uuid primary key, "Connection" uuid not null, "Tenant" text not null, "AcmeId" text not null,
-                  "SentAt" timestamptz not null, "Status" text not null, "Settled" boolean not null);
-                {LeveeSchema.Isolation("sent_messages", "Tenant")}
-                create table operators ("Id" uuid primary key, "Subject" text not null unique, "AddedAt" timestamptz not null);
-                {LeveeSchema.Shared("operators")}
-                create table campaigns ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Rate" numeric not null,
-                  "Allowance" numeric not null);
-                {LeveeSchema.Isolation("campaigns", "Tenant")}
-                create table tenant_webhooks ("Id" uuid primary key, "Tenant" text not null, "Endpoint" text not null, "SecretA" bytea, "SecretB" bytea,
-                  "NewestSecretIsB" boolean not null);
-                {LeveeSchema.Isolation("tenant_webhooks", "Tenant")}
-                create table drive_connections ("Id" uuid primary key, "Tenant" text not null, "Member" text not null, "Attempt" uuid, "Grant" uuid not null);
-                {LeveeSchema.Isolation("drive_connections", "Tenant")}
-                create table onboarding_checklists ("Id" uuid primary key, "Tenant" text not null, "Title" text not null, "Done" boolean not null);
-                {LeveeSchema.Isolation("onboarding_checklists", "Tenant")}
-                create table sign_on_providers ("Id" uuid primary key, "Tenant" text not null, "Issuer" text not null, "ClientId" text not null, "Client" bytea);
-                {LeveeSchema.Isolation("sign_on_providers", "Tenant")}
-                create table sign_on_domains ("Id" uuid primary key, "Tenant" text not null, "Provider" uuid not null, "Name" text not null, "Verified" boolean not null,
-                  unique ("Tenant", "Name"));
-                create unique index sign_on_domains_one_verified on sign_on_domains ("Name") where "Verified";
-                {LeveeSchema.Isolation("sign_on_domains", "Tenant")}
-                {LeveeSchema.HoldAggregates(AppModel())}
-                """,
-        });
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? PipelineFixture.Migrated.Image,
+        }, Ct);
 
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
-
-    /// <summary>The app's model, as its migration's <c>HoldAggregates</c> reads it.</summary>
-    private static Microsoft.EntityFrameworkCore.Metadata.IModel AppModel()
-    {
-        using var db = (AppDbContext)Activator.CreateInstance(typeof(AppDbContext), new DbContextOptionsBuilder<AppDbContext>().UseNpgsql().Options)!;
-        return db.Model;
-    }
 
     [Fact]
     public async Task A_read_is_answered_as_the_sessions_agent()

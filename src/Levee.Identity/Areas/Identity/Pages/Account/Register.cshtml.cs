@@ -7,10 +7,10 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>
 /// A new account, by the declared methods: a passkey (its address confirmed by a code first, where a code is declared) or a
-/// password (its address confirmed by a code before it's kept, where one is declared). A guest on this browser becomes it.
+/// password (its address confirmed by a code before it's kept, where one is declared).
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, GuestStore guests, LeveeUsersDb db) : PageModel
 {
     public SignInMethods Methods => methods;
 
@@ -37,7 +37,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
     [BindProperty]
     public string? Credential { get; set; }
 
-    public void OnGet() => ReturnUrl = Addresses.Local(ReturnUrl);
+    public void OnGet() => ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {
@@ -45,9 +45,8 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         CodeChannel? channel = methods.Email is not null ? CodeChannel.Email : methods.Sms is not null ? CodeChannel.Sms : null;
         var address = channel is { } via ? Addresses.Normalize(via, Name) : null;
         if (channel is not null && address is null || channel is null && string.IsNullOrWhiteSpace(Name) || Password is not { Length: > 0 } password)
@@ -66,23 +65,11 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 return Page();
         }
         // Where a code is declared, the address is kept only once its code proves it: until then the account is the password alone.
-        var user = guest ?? new IdentityUser();
-        if (guest is null)
-        {
-            user.UserName = channel is null ? Name!.Trim() : user.Id;
-        }
-        else if (channel is null)
-        {
-            user.UserName = Name!.Trim();
-        }
+        // Never made on a guest the browser holds: that's its web's to merge.
+        var user = new IdentityUser();
+        user.UserName = channel is null ? Name!.Trim() : user.Id;
         // Waiting on its code, it's a registration until the code comes, and removed if it never does.
-        var made = guest is not null ? await users.UpdateAsync(user)
-            : channel is not null ? await registrations.CreateAsync(user, password, ct)
-            : await users.CreateAsync(user, password);
-        if (guest is not null && made.Succeeded)
-        {
-            made = await users.AddPasswordAsync(user, password);
-        }
+        var made = channel is not null ? await registrations.CreateAsync(user, password, ct) : await users.CreateAsync(user, password);
         if (!made.Succeeded)
         {
             Error = string.Join(" ", made.Errors.Select(e => e.Description));
@@ -92,21 +79,15 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(send, issued.Code, ct);
             }
-            new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
-        var outcome = guest is not null
-            ? await accounts.PromoteAsync(HttpContext, guest, "pwd", "password:" + guest.Id, ct)
-            : await accounts.SignInAsync(HttpContext, user, guest: null, "pwd", "password:" + user.Id, ct);
-        if (guest is not null && outcome == SignedIn.Lost)
-        {
-            await accounts.UndoAsync(guest.Id, "password:" + guest.Id);
-        }
-        return Done(outcome);
+        return Done(await accounts.SignInAsync(HttpContext, user, "pwd", ct));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync()
@@ -115,14 +96,12 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        var guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted);
         if (Name?.Trim() is not { Length: > 0 } name || await users.FindByNameAsync(name) is not null)
         {
             return BadRequest("That username is taken, or empty.");
         }
-        // The passkey's user is the guest itself, where there's one, so the passkey made is the guest's.
-        var id = guest?.Id ?? Guid.NewGuid().ToString();
-        return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = id, Name = name, DisplayName = name }), "application/json", Encoding.UTF8);
+        return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = Guid.NewGuid().ToString(), Name = name, DisplayName = name }),
+            "application/json", Encoding.UTF8);
     }
 
     public async Task<IActionResult> OnPostPasskeyAsync()
@@ -131,48 +110,52 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity: { } entity } || Name?.Trim() is not { Length: > 0 } name)
         {
             Error = "The passkey wasn't made. Try again.";
             return Page();
         }
-        var user = guest?.Id == entity.Id ? guest : new IdentityUser { Id = entity.Id };
-        if (user is null)
+        // Options 0.14 issued named the browser's guest: never an account that is, or was, anyone.
+        if (await users.FindByIdAsync(entity.Id) is not null || await guests.FindAsync(entity.Id, ct) is not null)
         {
             Error = "The passkey wasn't made. Try again.";
             return Page();
         }
-        user.UserName = name;
-        var made = guest is null ? await users.CreateAsync(user) : await users.UpdateAsync(user);
-        if (!made.Succeeded || !(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
+        var user = new IdentityUser { Id = entity.Id, UserName = name };
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
-            Error = string.Join(" ", made.Errors.Select(e => e.Description));
-            return Page();
+            var made = await users.CreateAsync(user);
+            if (made.Succeeded)
+            {
+                made = await users.AddOrUpdatePasskeyAsync(user, passkey);
+            }
+            if (!made.Succeeded)
+            {
+                Error = string.Join(" ", made.Errors.Select(e => e.Description));
+                return Page();
+            }
+            await transaction.CommitAsync(ct);
         }
-        var proof = "passkey:" + Convert.ToBase64String(passkey.CredentialId);
-        var outcome = guest is not null
-            ? await accounts.PromoteAsync(HttpContext, guest, "passkey", proof, ct)
-            : await accounts.SignInAsync(HttpContext, user, guest: null, "passkey", proof, ct);
-        if (guest is not null && outcome == SignedIn.Lost)
-        {
-            await accounts.UndoAsync(guest.Id, proof);
-        }
-        return Done(outcome);
+        return Done(await accounts.SignInAsync(HttpContext, user, "passkey", ct));
     }
 
     private IActionResult Done(SignedIn outcome)
     {
-        if (outcome == SignedIn.Yes)
+        switch (outcome)
         {
-            return LocalRedirect(Addresses.Local(ReturnUrl));
+            case SignedIn.Yes:
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, ReturnUrl)));
+            case SignedIn.LockedOut:
+                return RedirectToPage("Lockout");
+            case SignedIn.Unadmitted:
+                Error = LoginModel.Unadmitted;
+                return Page();
+            default:
+                Error = "This account can't sign in yet.";
+                return Page();
         }
-        Error = outcome is SignedIn.Unpromoted or SignedIn.Lost
-            ? "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment."
-            : "This account can't sign in yet.";
-        return Page();
     }
 }

@@ -19,10 +19,10 @@ they run until it's stopped; so is the Tool `dev tool` runs, until it exits.
 ## brief
 
 ```sh
-dotnet levee brief [HOST] [--no-build]
+dotnet levee brief [HOST] [--no-build] [--need NAME]...
 ```
 
-What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself. Inside an app, the app's own shapes beside Levee's: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.
+What an agent reads before it designs anything, this version's, from the tool itself: where to read what every need sits in, the command printing a need's entry, then an index of every need an app meets, a line each, its name and what to write for it. --need prints a need's entry, by the name its row begins with (or the need as written; once per need), every shape for it with the section to read before writing it. Inside an app, the app's own shapes beside Levee's, under the same needs: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.
 
 ## docs
 
@@ -47,7 +47,7 @@ An app with a project per role, wired to Levee, its tool pinned at the version t
 dotnet levee generate web <Name> [--public]
 ```
 
-A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, when they signed in, Development's sign-in at /_levee/sign-in until the app's own, its fields (sub and tenant) the claims the Host's Authentication reads; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, and a test of its pages against a stubbed platform; a live page is generate live's. The first web also writes src/&lt;App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.
+A web of the app, src/&lt;App>.&lt;Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, when they signed in, Development's sign-in at the web's /sign-in until the app's own, its fields (sub and tenant) the claims the Host's Authentication reads; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, and a test of its pages against a stubbed platform; a live page is generate live's. The first web also writes src/&lt;App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.
 
 ## generate live
 
@@ -80,7 +80,7 @@ dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-b
                                 [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
+The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 
@@ -179,6 +179,14 @@ dotnet levee db schema [--jobs] [--schema S]
 
 The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).
 
+## db leads
+
+```sh
+dotnet levee db leads [--schema S]
+```
+
+The app's credential leads, as the one new CredentialLeads { ... } its sources declare, each lead a literal: written by the owner after the DDL and on every change of them, since a Host whose leads aren't the database's doesn't start. Refused where the app declares none, several, or one it can't read whole.
+
 ## db jobs-guard
 
 ```sh
@@ -198,7 +206,7 @@ The app's login roles, made or held to what Levee's grants accept, and PUBLIC's 
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--type TYPE] [--partition [--read-only] | --parent] [--schema S]
+dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]
 ```
 
 A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.

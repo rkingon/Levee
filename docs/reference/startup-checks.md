@@ -585,6 +585,30 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 The quota … is declared differently by the operations that share it (…), so whose limit a call is held to would depend on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.
 ```
 
+### Not a path
+
+```text wrap
+AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, or one beneath the operations', so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: compose them before it builds, builder.Services.AddLeveeOperations(builder.Configuration), and map after.
+```
+
 ### Unfit
 
 ```text wrap
@@ -611,6 +635,18 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child scope compared
+
+```text wrap
+…, where …'s … are kept, is keyed to … by an equality of the app's own on the scope (…), which can take two spellings as one where the policies see two: a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. The equality is the operator class of the index the key rests on (…), which a column's collation changed since leaves as it is. Fix: in a migration, drop the key … (…) and every other key resting on that index, drop the index, make it again over the same columns with their own operator classes, then add each key back as it was.
+```
+
+### Child scope loose
+
+```text wrap
+…, where …'s … are kept, is keyed to … over a scope column its key compares as one value where the policies see two (…): a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column of both tables text or varchar under a deterministic collation (alter table "…" alter column "<YourScopeColumn>" type text collate "default", and …'s alike), or a uuid or an integer.
+```
+
 ### Child unkeyed
 
 ```text wrap
@@ -621,6 +657,24 @@ The quota … is declared differently by the operations that share it (…), so 
 
 ```text wrap
 … is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
+```
+
+### Credential leads differ
+
+```text wrap
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
+```
+
+### Credential leads not installed
+
+```text wrap
+…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Credential leads unlisted
+
+```text wrap
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with (o.CredentialLeads(<YourApp>Credentials.Leads)), public static CredentialLeads Leads { get; } = …, and as the schema's owner write the same after migrating: the Tool, from that declaration, or, where the app's migrations write the leads, a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
 ```
 
 ### Declared isolation missing
@@ -645,6 +699,24 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### Key column not a key
+
+```text wrap
+Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made it before, so a new database replaying that one doesn't refuse the column before this moves it.
+```
+
+### Keys inexact
+
+```text wrap
+Levee's isolation on what the app's role reaches doesn't compare its key exactly: …. One installed before 0.15.0 casts the key to its column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that migration, which takes its place: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>") (or EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).
+```
+
+### Keys not installed
+
+```text wrap
+…'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### No connection
@@ -800,13 +872,19 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients it needs … at least: one its sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one the two take in turn; what holds one while it takes another is admitted one fewer at once than the pool, so under that a consent's turn waits out the sweep's whole run. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent or web refresh to run at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld
 
 ```text wrap
 The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
+```
+
+### Pool under two
+
+```text wrap
+The … login's data source pools … connection for sign-in, and a web's refresh holds one in its session's turn while its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its connection string); where Postgres:Logins:…:MaxConnections holds it, 3 or more, one kept beside an operation's.
 ```
 
 ## Product events
@@ -942,7 +1020,7 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/<your-mount>/"); o.ThirdPartyClients(); }).
 ```
 
 ### Lifetime too short
@@ -999,6 +1077,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Overlapping
+
+```text wrap
+The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
+```
+
 ### Provisions unsupplied
 
 ```text wrap
@@ -1017,6 +1101,12 @@ AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and t
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
+### Undeclared at start
+
+```text wrap
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+```
+
 ### Undescribed word
 
 ```text wrap
@@ -1033,6 +1123,12 @@ The resource … is marked for '…', which no operation declares, so a client c
 
 ```text wrap
 AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+```
+
+### Unshaped
+
+```text wrap
+The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_', a letter first and '_' last, so it's written into a URL, a header and a secret scanner's pattern as it is. Fix: new("<your-lead>_"), as acme_ is.
 ```
 
 ### Untaken
@@ -1072,6 +1168,44 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 ```text wrap
 The app's settings aren't what their records declare:…
 Each is read by its key, or by the environment variable after it (… for …). Fix: set each, in appsettings.json if it isn't a secret; a [Secret] one in the environment or the secret store the configuration reads (Key Vault, Secrets Manager), in Development with dotnet user-secrets set … <YourValue>, never in a committed appsettings file. One the app can do without is nullable in its record, or has a default.
+```
+
+## Sign-in
+
+### Document taken
+
+```text wrap
+… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
+### Not a path
+
+```text wrap
+AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
+### Shared
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Shared moved
+
+```text wrap
+AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ## Vendor calls
@@ -1276,6 +1410,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
 ```
 
+### Callback taken
+
+```text wrap
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+```
+
 ### Entry missing
 
 ```text wrap
@@ -1330,16 +1470,52 @@ This web runs its Vite with Node.js, which isn't on the PATH the host runs with 
 This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
 ```
 
+### Page missing
+
+```text wrap
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+```
+
+### Path not local
+
+```text wrap
+LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Routing, the browser and Levee each read the address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
+### Path taken
+
+```text wrap
+LeveeWebPaths.… answers …, which … answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
 ### Pnpm missing
 
 ```text wrap
 This web's packages are pnpm's (…), and neither pnpm nor corepack, which provides it, is on the PATH the host runs with, so its Vite can't be installed. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), then start dotnet watch again.
 ```
 
+### Rotation undeclared
+
+```text wrap
+This web keeps its sessions in a store of its own (…), over a provider other than Levee.Identity, and hasn't said that the provider, asked to revoke a refresh token, ends every refresh token rotated from it: a rotated token a replica received and lost before the store kept it would live on, with nothing left to end it. Fix: once the provider's revocation endpoint is confirmed to end a token's family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.
+```
+
+### Sign in unmapped
+
+```text wrap
+This web registers its sign-in (…) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.…();
+```
+
 ### Ui missing
 
 ```text wrap
 This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the web's paths in a host that registers none of what it maps, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: register it before the app builds, …, and map after.
 ```
 
 ### Vite exited

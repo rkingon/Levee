@@ -60,52 +60,6 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
 }
 
 /// <summary>
-/// A guest's promotion: the app's operation sent once in the guest's partition, as the system, under one idempotency key per
-/// guest, so a second send inside the dispatcher's replay window answers the first. Past that window it's never sent again:
-/// whether the first committed can't be known, and sending it again could undo what the member has changed since.
-/// </summary>
-internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher dispatcher, LeveeOptions levee, TimeProvider time, ILogger<GuestPromotions> log)
-{
-    public static string Key(string guest) => "levee.guest:" + guest;
-
-    /// <summary>Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay.</summary>
-    public async Task<bool> SendAsync(GuestRow decided, CancellationToken ct)
-    {
-        if (methods.Guest is not { } promoter || decided.Member is not { } member || decided.DecidedAt is not { } at)
-        {
-            return false;
-        }
-        if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
-        {
-            LogStranded(log, decided.Subject, member);
-            return false;
-        }
-        var operation = promoter.Make(new GuestPromotion(decided.Subject, member));
-        if (operation.GetType() != promoter.Operation || ((IScopedOperation)operation).ScopeKey != decided.Subject)
-        {
-            LogMisplaced(log, promoter.Operation.Name, decided.Subject);
-            return false;
-        }
-        var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, Key(decided.Subject), ct);
-        if (!sent.IsSuccess)
-        {
-            LogFailed(log, promoter.Operation.Name, decided.Subject, sent.Error.Code, sent.Error.Message);
-        }
-        return sent.IsSuccess;
-    }
-
-    [LoggerMessage(LogLevel.Error, "Guest {Guest}'s promotion to {Member} was decided longer ago than the dispatcher keeps its answer, so it isn't sent again: "
-        + "whether it committed is for an operator to see (the guest's partition's members).")]
-    private static partial void LogStranded(ILogger logger, string guest, string member);
-
-    [LoggerMessage(LogLevel.Error, "{Operation}, made for guest {Guest}'s promotion, isn't the declared operation in the guest's own partition, so it isn't sent.")]
-    private static partial void LogMisplaced(ILogger logger, string operation, string guest);
-
-    [LoggerMessage(LogLevel.Warning, "{Operation} for guest {Guest} answered {Code}: {Message}")]
-    private static partial void LogFailed(ILogger logger, string operation, string guest, string code, string message);
-}
-
-/// <summary>
 /// The operations sign-in sends, held as the Host starts: each in the catalog, the platform's own, handled, of the scope it's
 /// sent in; a code's send never carrying the code where the audit keeps it whole.
 /// </summary>
@@ -121,7 +75,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.GuestsUnverifiable.Format());
         }
-        if ((methods.SignOut is not null ? "o.SignIn.SignsOut" : methods.Guest is not null ? "o.SignIn.Guests" : null) is { } keyed
+        if ((methods.SignOut is not null ? "o.SignIn.SignsOut" : null) is { } keyed
             && services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime is var lifetime && lifetime < SignInCaller.ShortestLifetime)
         {
             throw new InvalidOperationException(SignInChecks.LifetimeTooShort.Format(lifetime, keyed, SignInCaller.ShortestLifetime));
@@ -199,8 +153,12 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         }
         if (methods.Guest is { } promoter)
         {
-            Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
-                d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+            // A move is one transaction, so a refusal of it is known to have left nothing: no effect outside it (a job enqueued
+            // from it is enlisted in it).
+            Held(catalog, known, promoter.Operation, "o.SignIn.Guests",
+                "an internal, idempotent write in the guest's partition and nowhere else, an IScopedOperation with Effects = Effects.Write (never Effects.External: enqueue a job from it), Idempotency = Idempotency.Idempotent",
+                d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && !d.Effects.HasFlag(Effects.External)
+                    && d.Idempotency == Idempotency.Idempotent);
         }
         if (methods.Provisioning is { } provisioner)
         {

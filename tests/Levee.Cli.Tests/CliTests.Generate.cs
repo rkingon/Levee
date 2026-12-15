@@ -19,12 +19,14 @@ public sealed partial class CliTests
         Assert.Contains("public sealed record AddOrderLine(string Tenant) : IOperation<OrderLineView>, IScopedOperation", contract, StringComparison.Ordinal);
         Assert.Contains("string IScopedOperation.ScopeKey => Tenant;", contract, StringComparison.Ordinal);
         Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Acme", "src", "Acme.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
-        var test = Read("Acme", "tests", "Acme.Tests", "OrderLines", "AddOrderLineTests.cs");
+        var test = Read("Acme", "tests", "Acme.PipelineTests", "OrderLines", "AddOrderLineTests.cs");
         Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", test, StringComparison.Ordinal);
         // Sent, and each code asserted on its send, so the build holds both (LEVEE127): red until what's sent, as whom, is written.
         Assert.Contains("""var result = await Dispatcher.SendAsync(new AddOrderLine(Unwritten<string>("the Tenant it's sent in")), Unwritten<Principal>("a caller its access policy admits"), Ct);""", test, StringComparison.Ordinal);
         Assert.Contains("""Outcomes.Failed(result, Unwritten<ErrorKind>("the kind order_lines.too_many is failed with"), "order_lines.too_many");""", test, StringComparison.Ordinal);
         Assert.Contains("public async Task Fails_OrderLinesClosed()", test, StringComparison.Ordinal);
+        // The fixture is the run's, so the class joins no collection and runs beside the others.
+        Assert.DoesNotContain("[Collection(", test, StringComparison.Ordinal);
 
         // A second operation answering with the same view reuses it.
         var (again, _, _) = await Run(app, "generate", "operation", "order_lines.get", "GetOrderLine", "--access", "member", "--summary", "One line.",
@@ -38,6 +40,23 @@ public sealed partial class CliTests
         Assert.Contains("using Acme.Contracts.OrderLines;", Read("Acme", "src", "Acme.Application", "Orders", "LastLineHandler.cs"), StringComparison.Ordinal);
         await Run(app, "generate", "operation", "orders.notes", "OrderNotes", "--access", "member", "--summary", "Two\nlines.", "--scoped-by", "Tenant");
         Assert.Contains("Summary = \"Two\\nlines.\"", Read("Acme", "src", "Acme.Contracts", "Orders", "OrderNotes.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Generate_in_an_app_whose_fixture_is_a_collections_writes_its_test_into_that_collection()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        // The fixture as an app made before its fixture was the run's still declares it.
+        var fixture = Path.Combine(_dir, "Acme", "tests", "Acme.PipelineTests", "PipelineFixture.cs");
+        File.WriteAllText(fixture, File.ReadAllText(fixture).Replace("[assembly: AssemblyFixture(typeof(PipelineFixture))]\n", "", StringComparison.Ordinal)
+            + "\n[CollectionDefinition(PipelineFixture.Name)]\npublic sealed class Pipeline : ICollectionFixture<PipelineFixture>;\n");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme", "src"), "generate", "operation", "orders.count", "CountOrders", "--access", "member",
+            "--summary", "Counts orders.", "--scoped-by", "Tenant", "--result", "int");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("[Collection(PipelineFixture.Name)]\npublic sealed class CountOrdersTests(PipelineFixture pipeline)",
+            Read("Acme", "tests", "Acme.PipelineTests", "Orders", "CountOrdersTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -262,7 +281,7 @@ public sealed partial class CliTests
         Assert.True(handler.IndexOf("signals.WatchAsync(\"notes.changed\", ct)", StringComparison.Ordinal) < handler.IndexOf("ReadAsync(subscription, null", StringComparison.Ordinal), handler);
         Assert.Contains("await foreach (var change in changes.WithCancellation(ct))", handler, StringComparison.Ordinal);
         Assert.Contains("ReadAsync(subscription, change.Key, context, ct)", handler, StringComparison.Ordinal);
-        var test = Read("Acme", "tests", "Acme.Tests", "Notes", "WatchNotesTests.cs");
+        var test = Read("Acme", "tests", "Acme.PipelineTests", "Notes", "WatchNotesTests.cs");
         Assert.Contains("Effects.Read", test, StringComparison.Ordinal);
         // Opened and read once under a deadline: an open that succeeds before its handler runs proves nothing alone.
         Assert.Contains("await Dispatcher.SubscribeAsync(new WatchNotes(", test, StringComparison.Ordinal);
@@ -312,7 +331,7 @@ public sealed partial class CliTests
         Assert.Contains("""[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Level = ScopeLevel.Parent)]""", contract, StringComparison.Ordinal);
         Assert.Contains("public sealed record GrantOrganizationMember(string Organization) : IOperation<Unit>, IParentScopedOperation", contract, StringComparison.Ordinal);
         Assert.Contains("string IParentScopedOperation.ParentKey => Organization;", contract, StringComparison.Ordinal);
-        var test = Read("Acme", "tests", "Acme.Tests", "Organizations", "GrantOrganizationMemberTests.cs");
+        var test = Read("Acme", "tests", "Acme.PipelineTests", "Organizations", "GrantOrganizationMemberTests.cs");
         Assert.Contains("Assert.Equal(ScopeLevel.Parent, operation.Level);", test, StringComparison.Ordinal);
         Assert.Contains("""new GrantOrganizationMember(Unwritten<string>("the Organization it's sent in"))""", test, StringComparison.Ordinal);
     }

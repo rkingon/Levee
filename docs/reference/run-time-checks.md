@@ -868,7 +868,7 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transact
 ### Client unadoptable
 
 ```text wrap
-LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
 ```
 
 ### Cursor of another feed
@@ -910,7 +910,7 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 ### Isolation untargeted
 
 ```text wrap
-EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a string: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…"); a Guid's is compared as its text, which only the Designer's model installs.
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping declares: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…").
 ```
 
 ### Membership not installed
@@ -1031,10 +1031,10 @@ The drain … filters by type, and … is neither an operation in the catalog no
 The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. Fix: seed the persona as the address that account holds, or a mailbox of its own, "<your-persona>@example.test".
 ```
 
-### Address reserved
+### Address held by guest
 
 ```text wrap
-The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. Fix: run the Tool again in a minute; the address is the guest's then, and PersonAsync answers its subject.
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address the guest … holds confirmed, its promotion in place left unfinished by 0.14, so no one signs into it. Fix: settle that guest's promotion (its row in identity.levee_guests, an operator's), or seed the persona as another address, "<your-persona>@example.test".
 ```
 
 ### At parent write
@@ -1364,6 +1364,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Undeclared
 
 ```text wrap
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+```
+
+### Undeclared
+
+```text wrap
 … ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
 ```
 
@@ -1383,6 +1389,20 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 …, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and …, which a parent's write can't send: it could wait on a membership row the write holds until it commits. Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.
+```
+
+## Sign-in
+
+### Alone sends write
+
+```text wrap
+… moves a guest's work, and sent …, a write that would commit on its own: a move is one transaction, so a refusal of it is known to have left nothing. Fix: make …'s change in …'s handler, through its ports, or enqueue a job for it there.
+```
+
+### Unfinished merges
+
+```text wrap
+A guest's merge 0.14 decided isn't finished (…), and this release finishes none, so the upgrade stops before anything is migrated. Fix: run 0.14 until its sweep has finished them (select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null and deleted_at is null returns none), then deploy again; one 0.14 logged at Error as too old to send is an operator's to settle under 0.14 first.
 ```
 
 ## Subscriptions

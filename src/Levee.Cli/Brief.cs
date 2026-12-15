@@ -2,16 +2,14 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using Levee.Analyzers;
-using Microsoft.CodeAnalysis;
 
 namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee brief</c>: what an agent reads before it designs anything, read from the code it describes, never
-/// written beside it. Each shape from the <c>[Brief]</c> on its type, in the package assemblies the tool ships, and each
-/// rule from its descriptor, so the brief is the pinned version's own; in an app, beside them, each <c>[Brief]</c> in the
-/// app's own assemblies (its projects, a module's), so an agent reads the app's shapes where it reads Levee's.
+/// written beside it. Each shape from the <c>[Brief]</c> on its type, in the package assemblies the tool ships, so the
+/// brief is the pinned version's own; in an app, beside them, each <c>[Brief]</c> in the app's own assemblies (its
+/// projects, a module's), so an agent reads the app's shapes where it reads Levee's.
 /// </summary>
 internal static partial class Brief
 {
@@ -53,8 +51,18 @@ internal static partial class Brief
     public static async Task RunAsync(Args args, string directory, TextWriter output, CancellationToken ct)
     {
         var (own, unread) = await AppAsync(args, directory, ct);
-        await output.WriteAsync(Render([.. Shapes(Types()), .. own], Rules(), Model(), unread));
+        IReadOnlyList<Shape> shapes = [.. Shapes(Types()), .. own];
+        var asked = args.Options("need");
+        var fetch = Fetch(args);
+        await output.WriteAsync(asked.Count == 0 ? Render(shapes, unread, fetch) : Entries(shapes, asked, unread, fetch));
     }
+
+    /// <summary>
+    /// The command printing a need's entry, as this one was run (its Host, <c>--no-build</c>), so it runs as written where this
+    /// did.
+    /// </summary>
+    internal static string Fetch(Args args) =>
+        "dotnet levee brief" + (args.Count > 0 ? " " + Shell.Quote(args.Positional(0, "the host")) : "") + (args.Flag("no-build") ? " --no-build" : "");
 
     /// <summary>
     /// The app's own shapes: each <c>[Brief]</c> on a type, public or not, in the roled assemblies a Host builds with (the
@@ -145,29 +153,17 @@ internal static partial class Brief
     }
 
     /// <summary>
-    /// What every need sits in, inlined from the docs rather than linked: an agent that reads only the brief still knows
-    /// the roles, an operation's path, and what each failure does. Each need's own depth stays a <c>docs</c> section away.
+    /// What every need sits in, which the brief points to once, above its index: the roles, an operation's path, what each
+    /// failure does, and the error codes.
     /// </summary>
     public static IReadOnlyList<string> Held { get; } =
         ["docs/shape.md", "docs/postgres.md#Per operation", "docs/failures.md#Every kind of failure", "docs/reference/errors.md"];
-
-    /// <summary>Each of <see cref="Held"/> as the docs have it, its headings moved under the brief's.</summary>
-    public static string Model() => string.Join("\n", Held.Select(doc =>
-    {
-        var (page, heading) = Page(doc);
-        var found = Docs.Read(Docs.Slug(page) + (heading is null ? "" : "#" + Anchor(heading)));
-        var title = Docs.Pages.Single(p => p.Slug == Docs.Slug(page)).Title;
-        var text = heading is null ? found : found.Replace($"## {heading}", $"# {title}: {heading}", StringComparison.Ordinal);
-        return Docs.Demote(text, 2);
-    }));
 
     /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
     internal sealed record PublicType(string Name, string Display, bool IsInterface, bool IsAttribute, IReadOnlyList<Shape> Briefs);
 
     /// <param name="From">The app's assembly it's declared in; null for Levee's own.</param>
     internal sealed record Shape(string Need, string Type, string Text, string Doc, string Index, string? From = null);
-
-    internal sealed record Rule(string Id, string Title);
 
     public static IReadOnlyList<PublicType> Types()
     {
@@ -197,28 +193,58 @@ internal static partial class Brief
             return new Shape(b.Need, command, b.Shape, b.Doc, b.Index ?? $"`{command}`");
         }));
 
-    public static IReadOnlyList<Rule> Rules() =>
-    [
-        // By name: seeing the analyzers' internals would also see the sources they share with the tool, twice.
-        .. typeof(OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors", throwOnError: true)!.GetFields(BindingFlags.Public | BindingFlags.Static)
-            .Select(f => f.GetValue(null)).OfType<DiagnosticDescriptor>()
-            .GroupBy(d => d.Id, StringComparer.Ordinal)
-            .OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new Rule(g.Key, g.First().Title.ToString(CultureInfo.InvariantCulture))),
-    ];
+    /// <summary>Every need, Levee's and the app's together, in the order the index lists them.</summary>
+    public static IReadOnlyList<IGrouping<string, Shape>> Needs(IEnumerable<Shape> shapes) =>
+        [.. shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)];
 
+    /// <summary>
+    /// Each need's name for <c>--need</c>: its anchor, as its heading has on the needs page, so an app's <c>[Brief]</c> naming
+    /// a need as Levee's does shares its name. Levee's are named first, so one an app's need would take keeps it; a name
+    /// taken is followed by <c>-1</c>, <c>-2</c>, as the site's slugger does.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Names(IReadOnlyList<IGrouping<string, Shape>> needs)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var need in needs.OrderBy(n => n.All(s => s.From is not null)).ThenBy(n => n.Key, StringComparer.Ordinal))
+        {
+            var name = Anchor(need.Key) is { Length: > 0 } anchor ? anchor : "need";
+            var unique = name;
+            for (var n = 1; !taken.Add(unique); n++)
+            {
+                unique = $"{name}-{n}";
+            }
+            names[need.Key] = unique;
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// The brief's first read: where what every need sits in is read, the command printing a need's entry, then every need
+    /// on a line, its name and what to write. An entry is fetched, never printed here, so a need added costs the first read
+    /// one line.
+    /// </summary>
     /// <param name="unread">Each Host whose own shapes couldn't be read, and its fix.</param>
-    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model, IReadOnlyList<string>? unread = null)
+    /// <param name="fetch">The command <c>--need</c> follows.</param>
+    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<string>? unread = null, string fetch = "dotnet levee brief")
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: an agent's brief\n\n");
+        var held = string.Join(", ", Held.Select(doc =>
+        {
+            var (page, heading) = Page(doc);
+            var title = Docs.Pages.Single(p => p.Slug == Docs.Slug(page)).Title;
+            return $"{title}{(heading is null ? "" : ": " + heading)} ({Where(doc)})";
+        }));
         text.Append(OneLine($"""
-            Read this before designing anything: every need with Levee's shape for it, and the app's own (each marked with the
-            project it's in), how an app holds together, each need's entry and its section, then every rule the build holds, as
-            of this version. Before writing a need, read what each of its shapes points to: Levee's section, `<page>#<heading>`,
-            with `dotnet levee docs <page>#<heading>`, and a page's link (`jobs.md#steps`) the same way; the app's, a file in the
-            app from its root, read there; a rule, `LEVEEnnn`, with `dotnet levee explain LEVEEnnn`. `dotnet levee docs` lists
-            every page and section.
+            Read this before designing anything, as of this version: its index names every need an app meets and what to write
+            for it, and the command printing a need's entry, each shape for it, Levee's and the app's own (each marked with the
+            project it's in). Before writing a need, print its entry and read what each of its shapes points to: Levee's section with the
+            command it names (a page's link, `jobs.md#steps`, the same way: `dotnet levee docs jobs.md#steps`); the app's, a file
+            in the app from its root, read there. `dotnet levee docs` lists every page and section.
+
+            Before the first need, read once what every need sits in: {held}. Each rule fails the build saying what's wrong, then
+            `Fix:` and the shape to write; `dotnet levee explain LEVEEnnn` has why, the shape it refuses and the one to write.
 
             {Unlisted} {Idiomatic("`dotnet levee docs api`")}
             """));
@@ -226,40 +252,65 @@ internal static partial class Brief
         {
             text.Append("\n\n").AppendJoin('\n', unread);
         }
-        text.Append("\n\n## Index\n");
-        var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
-        // One line each, so an agent reading only the brief's head (`head -100`) still sees every need.
-        text.Append('\n');
-        foreach (var need in needs)
+        // Said once, above the rows, so a row is a name and what to write however long the Host's path.
+        text.Append(CultureInfo.InvariantCulture, $"\n\n## Index\n\nA need's entry: `{fetch} --need <name>`, its name as its row begins.\n\n");
+        var needs = Needs(shapes);
+        var names = Names(needs);
+        foreach (var need in needs.OrderBy(n => names[n.Key], StringComparer.Ordinal))
         {
-            text.Append(CultureInfo.InvariantCulture, $"- {need.Key} → {string.Join("; ", Index(need))}\n");
+            text.Append(CultureInfo.InvariantCulture, $"- {names[need.Key]} → {Flat(string.Join("; ", Index(need)))}\n");
         }
-        text.Append(CultureInfo.InvariantCulture, $"\n## How an app holds together\n\n{model}");
-        text.Append("\n## Needs\n");
-        foreach (var need in needs)
+        return Files.Lf(text.ToString());
+    }
+
+    /// <summary>
+    /// What <c>--need</c> prints: each need asked for, by its name or its text, whole, every shape for it, Levee's and the
+    /// app's, each with the command or file it points to.
+    /// </summary>
+    /// <param name="unread">Each Host whose own shapes couldn't be read: said beside a need not found, which may be why.</param>
+    /// <param name="fetch">The command that lists every need, for a need not found.</param>
+    public static string Entries(IReadOnlyList<Shape> shapes, IReadOnlyList<string> asked, IReadOnlyList<string>? unread = null,
+        string fetch = "dotnet levee brief")
+    {
+        var needs = Needs(shapes);
+        var names = Names(needs);
+        var found = asked.Select(a => needs.FirstOrDefault(n => names[n.Key] == a) ?? needs.FirstOrDefault(n => n.Key == a) ?? throw new CliException(Unknown(a, names, unread, fetch)))
+            .Distinct().ToList();
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: {(found.Count == 1 ? "a need's entry" : "the needs' entries")}\n\n");
+        text.Append(OneLine("""
+            Each shape for the need, Levee's and the app's own (each marked with the project it's in). Before writing it, read
+            what each points to: Levee's section with the command it names, the pinned version's; the app's, a file in the app
+            from its root, read there.
+            """));
+        if (unread is { Count: > 0 })
         {
-            text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
+            text.Append("\n\n").AppendJoin('\n', unread);
+        }
+        text.Append('\n');
+        foreach (var need in found)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n## {Flat(need.Key)}\n\n");
             foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))
             {
                 var from = shape.From is null ? "" : $" ({shape.From})";
                 text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`{from}: {shape.Text} ({Pointer(shape)})\n");
             }
         }
-        // One line a rule: its fix is read where the build refuses the code, in its message and `explain`.
-        text.Append("""
-
-            ## Rules
-
-            Each fails the build saying what's wrong, then `Fix:` and the shape to write; `dotnet levee explain LEVEEnnn` has
-            why, the shape it refuses and the one to write.
-
-
-            """);
-        foreach (var rule in rules)
-        {
-            text.Append(CultureInfo.InvariantCulture, $"- {rule.Id}: {rule.Title}\n");
-        }
         return Files.Lf(text.ToString());
+    }
+
+    /// <summary>An app's need or label written over lines, on one: a row split would part what to write from its need.</summary>
+    private static string Flat(string text) => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    private static string Unknown(string asked, IReadOnlyDictionary<string, string> names, IReadOnlyList<string>? unread, string fetch)
+    {
+        var anchor = Anchor(asked);
+        var near = names.Values.Where(n => anchor.Length > 0 && n.Contains(anchor, StringComparison.Ordinal)).Order(StringComparer.Ordinal).Take(5).ToList();
+        return $"No need is named {asked}."
+            + (near.Count > 0 ? $" Those whose name holds it: {string.Join(", ", near)}." : "")
+            + $" Fix: {fetch} lists every need by its name."
+            + (unread is { Count: > 0 } ? "\n" + string.Join('\n', unread) : "");
     }
 
     /// <summary>
@@ -271,12 +322,8 @@ internal static partial class Brief
     /// <summary>A need's index row's labels, in the order its entry lists its shapes.</summary>
     public static IEnumerable<string> Index(IEnumerable<Shape> need) => need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index);
 
-    /// <summary>
-    /// A shape's <c>Doc</c> as its entry names it: the command to read it is said once, in the brief's opening, not on
-    /// every entry.
-    /// </summary>
-    private static string Pointer(Shape shape) =>
-        IsRule(shape.Doc) || shape.From is not null ? $"`{shape.Doc}`" : Where(shape.Doc).Replace("`dotnet levee docs ", "`", StringComparison.Ordinal);
+    /// <summary>A shape's <c>Doc</c> as its entry names it: the app's file as written, else the command that prints it.</summary>
+    private static string Pointer(Shape shape) => shape.From is not null && !IsRule(shape.Doc) ? $"`{shape.Doc}`" : Where(shape.Doc);
 
     /// <summary>
     /// Where a brief's <c>Doc</c> is read: a rule by <c>explain</c>, which is the pinned version's; a page and heading on the

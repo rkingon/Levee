@@ -61,9 +61,9 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         if (hierarchy)
         {
             await OwnerAsync(owner, $"""
-                {LeveeSchema.ParentIsolation("projects", "organization_id", "uuid")}
+                {LeveeSchema.ParentIsolation("projects", "organization_id")}
                 {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
-                {LeveeSchema.ParentIsolation("org_connections", "organization_id", "uuid")}
+                {LeveeSchema.ParentIsolation("org_connections", "organization_id")}
                 {LeveeSchema.Grants("app")}
                 """);
         }
@@ -260,17 +260,17 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
             create table texts (id uuid primary key, organization_id text not null);
             """);
         Assert.Contains("not held by forced row-level security", await Refused(LeveeSchema.ScopeParents("loose", "id", "org")), StringComparison.Ordinal);
-        await OwnerAsync(db.Owner, LeveeSchema.Shared("nullable") + LeveeSchema.Shared("repeated") + LeveeSchema.ParentIsolation("loose", "org", "uuid"));
+        await OwnerAsync(db.Owner, LeveeSchema.Shared("nullable") + LeveeSchema.Shared("repeated") + LeveeSchema.ParentIsolation("loose", "org"));
         Assert.Contains("must both be not null", await Refused(LeveeSchema.ScopeParents("nullable", "id", "org")), StringComparison.Ordinal);
         Assert.Contains("isn't unique by itself", await Refused(LeveeSchema.ScopeParents("repeated", "id", "org")), StringComparison.Ordinal);
 
-        await OwnerAsync(db.Owner, LeveeSchema.ParentIsolation("projects", "organization_id", "uuid") + LeveeSchema.ScopeParents("projects", "id", "organization_id"));
+        await OwnerAsync(db.Owner, LeveeSchema.ParentIsolation("projects", "organization_id") + LeveeSchema.ScopeParents("projects", "id", "organization_id"));
         Assert.Contains("already names each partition's parent", await Refused(LeveeSchema.ScopeParents("loose", "id", "org")), StringComparison.Ordinal);
         // A parent's table whose column could spell one parent otherwise.
         Assert.Contains("isn't the type of", await Refused(LeveeSchema.ParentIsolation("texts", "organization_id")), StringComparison.Ordinal);
         // A policy of the app's own beside Levee's would admit what Levee's refuses.
         await OwnerAsync(db.Owner, "create policy everyone on org_connections for select using (true);");
-        Assert.Contains("has policies of its own (everyone)", await Refused(LeveeSchema.ParentIsolation("org_connections", "organization_id", "uuid")), StringComparison.Ordinal);
+        Assert.Contains("has policies of its own (everyone)", await Refused(LeveeSchema.ParentIsolation("org_connections", "organization_id")), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -304,14 +304,14 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         var (acme, globex, rocket, zephyr) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var db = await DatabaseAsync(acme, globex, rocket, zephyr, hierarchy: false);
         await OwnerAsync(db.Owner, $"""
-            {LeveeSchema.ParentIsolation("projects", "organization_id", "uuid")}
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
             {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
             {LeveeSchema.Grants("app")}
             """);
         var live = WorkScope.Partitioned(rocket.ToString(), "live");
         var before = (string)(await AppScalarAsync(db.App, live, "select public.levee_read_generations()"))!;
 
-        await OwnerAsync(db.Owner, LeveeSchema.ParentIsolation("org_connections", "organization_id", "uuid") + LeveeSchema.Grants("app"));
+        await OwnerAsync(db.Owner, LeveeSchema.ParentIsolation("org_connections", "organization_id") + LeveeSchema.Grants("app"));
 
         Assert.NotEqual(before, (string)(await AppScalarAsync(db.App, live, "select public.levee_read_generations()"))!);
         Assert.Equal(2L, await AppScalarAsync(db.App, live, Count()));
@@ -385,7 +385,7 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         await OwnerAsync(db.Owner, "create table numbered (id uuid primary key, organization_id text not null);" + LeveeSchema.ParentIsolation("numbered", "organization_id"));
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner,
-            LeveeSchema.ParentIsolation("projects", "organization_id", "uuid") + LeveeSchema.ScopeParents("projects", "id", "organization_id")));
+            LeveeSchema.ParentIsolation("projects", "organization_id") + LeveeSchema.ScopeParents("projects", "id", "organization_id")));
         Assert.Contains("numbered.organization_id is text, not uuid", refused.MessageText, StringComparison.Ordinal);
     }
 

@@ -1,3 +1,4 @@
+using System.Net;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Levee.Oxbow;
@@ -23,8 +24,20 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, settings: IdentityCeiling(3)));
 
-        Assert.Contains("The identity login's data source pools 2 connections for sign-in, and with third-party clients it needs 3 at least", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("The identity login's data source pools 2 connections for sign-in, and with third-party clients or guests it needs 3 at least", refused.Message,
+            StringComparison.Ordinal);
         Assert.Contains("Fix: Postgres:Logins:identity:MaxConnections=4 or more", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_identity_login_held_under_four_connections_with_guests_is_refused_at_start_and_without_them_starts()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Guests, settings: IdentityCeiling(3)));
+        await using var app = await HostAsync(db, settings: IdentityCeiling(3));
+
+        Assert.Contains("with third-party clients or guests it needs 3 at least", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -65,6 +78,22 @@ public sealed partial class IdentityHostTests
         Assert.Contains("The auth login's data source pools 2 connections for sign-in", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: Postgres:Logins:auth:MaxConnections=4 or more", refused.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>A web's refresh holds one connection in its turn while its checks take another: a pool of one never finishes one.</summary>
+    [Fact]
+    public async Task An_identity_data_source_registered_in_the_defaults_place_with_a_pool_of_one_and_no_ceiling_is_refused_at_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, services: PoolOfOne));
+
+        Assert.Contains("The identity login's data source pools 1 connection for sign-in", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: a Maximum Pool Size of 2 or more", refused.Message, StringComparison.Ordinal);
+    }
+
+    private static void PoolOfOne(IServiceCollection services) =>
+        services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<IHostEnvironment>(), IdentitySchema.Login, o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 1));
 
     private static void PoolOfTwo(IServiceCollection services) =>
         services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(),
@@ -141,5 +170,66 @@ public sealed partial class IdentityHostTests
             finished = await swept;
         }
         Assert.True(finished);
+    }
+
+    /// <summary>
+    /// At its least, webs' merges made at once while the sweep holds its connection and settles moves left under way: no move
+    /// holds a connection across its send, so the merges and the sweep never all wait on the pool.
+    /// </summary>
+    [Fact]
+    public async Task Guests_moves_at_once_settle_at_the_identity_logins_least_while_the_sweep_settles_others()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()), settings: IdentityCeiling(4),
+            services: s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep))));
+        using var api = Client(app);
+        var merging = new List<(string Guest, string GuestToken, string Person, string Since)>();
+        for (var i = 0; i < 4; i++)
+        {
+            var (guest, guestToken) = await WebGuestTokenAsync(api, app);
+            var since = Now();
+            merging.Add((guest, guestToken, Access(await CodeSignInAsync(Client(app), Address(), client: "funnel")), since));
+        }
+        var resumed = new List<(string Guest, string Account)>();
+        for (var i = 0; i < 2; i++)
+        {
+            using var http = Client(app);
+            var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+            var account = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+            await BegunMoveAsync(app, guest, account);
+            await OwnerAsync(db, $"update identity.levee_guest_moves set created_at = now() - interval '10 minutes' where guest = '{guest}'");
+            resumed.Add((guest, account));
+        }
+        var identity = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString;
+
+        // The sweep's first statement waits, holding its connection, while every web's merge makes its move.
+        await using var locker = new NpgsqlConnection(identity);
+        await locker.OpenAsync(Ct);
+        var held = await locker.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand("lock table identity.levee_sign_in_codes in access exclusive mode", locker, held))
+        {
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+        var swept = ActivatorUtilities.CreateInstance<IdentitySweep>(app.Services).SweepAsync(Ct);
+        (HttpStatusCode, string)[] answered;
+        bool finished;
+        try
+        {
+            answered = await Task.WhenAll(merging.Select(m => MergeAsync(api, m.Person, m.GuestToken, m.Guest, NewTransfer(), m.Since)))
+                .WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        }
+        finally
+        {
+            await held.RollbackAsync(CancellationToken.None);
+        }
+        finished = await swept.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+        Assert.All(answered, a => Assert.Equal((HttpStatusCode.OK, "True"), a));
+        Assert.True(finished);
+        foreach (var m in merging)
+        {
+            Assert.Equal(1, Outbox.Promotions[$"{m.Guest}->{await SubjectAsync(app, m.Person)}"]);
+        }
+        Assert.All(resumed, r => Assert.Equal(1, Outbox.Promotions[$"{r.Guest}->{r.Account}"]));
     }
 }

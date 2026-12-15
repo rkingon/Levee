@@ -16,7 +16,7 @@ internal static class ClientRegistration
 {
     private const int Largest = 8 * 1024;
 
-    public static async Task<IResult> RegisterAsync(HttpContext http, LeveeIdentityOptions options, ThirdPartyStore store,
+    public static async Task<IResult> RegisterAsync(HttpContext http, LeveeIdentityOptions options, LeveeOptions levee, ThirdPartyStore store,
         ClientMetadataDocuments documents, IOpenIddictApplicationManager applications, TimeProvider time)
     {
         var ct = http.RequestAborted;
@@ -24,6 +24,9 @@ internal static class ClientRegistration
         {
             return Results.NotFound();
         }
+        // The start refuses a Host that registers clients with no lead for them, so this is a Host that skipped its checks.
+        var lead = levee.Leads.ThirdPartyClients?.Current
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format(options.Paths.Register, CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients)));
         if (http.Request.ContentLength is > Largest || !(http.Request.ContentType ?? "").StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
         {
             return Refused("invalid_client_metadata", $"Send the client's metadata as JSON of {Largest} bytes or fewer.");
@@ -65,7 +68,7 @@ internal static class ClientRegistration
         {
             return Refused("invalid_client_metadata", "Name the client (client_name), in 100 characters or fewer.");
         }
-        var clientId = "lvc_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var clientId = lead + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         if (!await store.StartAsync(clientId, ThirdParty.Registered, http.Connection.RemoteIpAddress?.ToString() ?? "", thirdParty.RegistrationsPerAddressPerHour, null, ct))
         {
             return Results.Json(new { error = "temporarily_unavailable", error_description = "Too many clients registered from this address; try again later." },

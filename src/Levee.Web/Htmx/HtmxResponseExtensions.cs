@@ -45,7 +45,8 @@ public static class HtmxResponseExtensions
             throw new ArgumentException($"RefreshRegion is given {url}, a fragment marked Method = FragmentMethod.{region.Method}, which no region fetches: "
                 + "give it the Get fragment its region shows, the URL its <HxRegion Get> is given.", nameof(region));
         }
-        Triggers(response).Refreshed.Add(url);
+        // As the region wrote it, under the web's mount, which the browser compares it with.
+        Triggers(response).Refreshed.Add(response.HttpContext.Request.PathBase + url);
         return response;
     }
 

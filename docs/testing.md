@@ -9,7 +9,8 @@ proves none of it.
 
 ## You write
 
-`dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.Tests/PipelineFixture.cs`: the Host's
+`dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.PipelineTests/PipelineFixture.cs`, in the
+pipeline project ([three test projects](#three-test-projects)): the Host's
 own composition (`WebApplicationFactory<Entry>`) on `LeveePostgres`, migrated as the owner, connected as the app's role.
 This is the scaffold's, with the owner's connection kept for assertions and, for a Host on Levee.Identity, sign-in's store
 set up (`LeveeIdentitySetup`, from `using Levee.Identity;`):
@@ -18,7 +19,11 @@ set up (`LeveeIdentitySetup`, from `using Levee.Identity;`):
 ```csharp
 public sealed class PipelineFixture : IAsyncLifetime
 {
-    public const string Name = "Pipeline";
+    /// <summary>
+    /// The classes whose work reaches past their own tenant, run one at a time: one that queues answers on a wire this
+    /// fixture shares (its jobs' sends take them in turn), or that runs over every tenant. The rest run in parallel.
+    /// </summary>
+    public const string Shared = "Shared";
 
     private readonly WebApplicationFactory<Entry> _app = new();
     private LeveePostgres? _postgres;
@@ -53,19 +58,26 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
+    /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
+    internal static LeveePostgresOptions Migrated { get; } = new()
+    {
+        // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
+        LeveeSchema = false,
+        Migrate = async (owner, ct) =>
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+            await db.Database.MigrateAsync(ct);
+        },
+    };
+
     public async ValueTask InitializeAsync()
     {
-        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables. LEVEE_POSTGRES_IMAGE is Levee's CI
+        // naming each Postgres it supports; an app's fixture leaves the image to <LeveeDevPostgresImage>.
+        _postgres = await LeveePostgres.StartAsync(Migrated with
         {
-            // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
-            LeveeSchema = false,
-            Migrate = async (owner, ct) =>
-            {
-                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
-                await db.Database.MigrateAsync(ct);
-            },
-            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? Migrated.Image,
         }, TestContext.Current.CancellationToken);
         // Sign-in's store, as the Tool sets it up every deploy: its role, its tables, its grants.
         await using (var owner = NpgsqlDataSource.Create(_postgres.Owner))
@@ -126,12 +138,10 @@ public sealed class PipelineFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(PipelineFixture.Name)]
-public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
 ```
 <!-- end-snippet -->
 
-A test joins its collection, makes a principal in a tenant of its own, and sends operations as it. The docs' app holds
+A test class takes the fixture by its constructor, makes a principal in a tenant of its own, and sends operations as it. The docs' app holds
 its `Member` to one tenant by its token (`new Member("ada", tenant)`), and its policy refuses another tenant's
 `access.denied`; the scaffold's member is a person alone (`new Member("ada")`), made a member of a tenant by the fixture
 (`await pipeline.MemberAsync(tenant, "ada")`), and refused a tenant it isn't one of `scope.member` before any policy is
@@ -139,7 +149,6 @@ asked ([the access policy's own tests](#the-access-policys-own-tests)):
 
 <!-- snippet: pipeline-test -->
 ```csharp
-[Collection(PipelineFixture.Name)]
 public sealed class CreateNoteTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -192,15 +201,15 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 ```
 <!-- end-snippet -->
 
-A test's own operation (a write the app never makes, declared to prove what refuses it) is declared in the Test project,
+A test's own operation (a write the app never makes, declared to prove what refuses it) is declared in the pipeline project,
 its `[Operation]` and handler as the app's are. The fixture adds it on top of the Host's catalog with the generated
 `services.AddLeveeTestOperations()` (`using Levee.Generated;`) in `ConfigureTestServices`, as above: it's generated for a
-Test project over an app with a Composition project, once the Test project declares operations of its own. The Host's
+pipeline project over an app with a Composition project, once it declares operations of its own. The Host's
 catalog (`dotnet levee catalog`) is the Host's alone and never lists one:
 
 <!-- snippet: test-operation -->
 ```csharp
-// A write the app never makes, declared by this Test project alone so the database's refusal of it is proved through the
+// A write the app never makes, declared by this test project alone so the database's refusal of it is proved through the
 // pipeline.
 [Operation("test.notes.write_elsewhere", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
 public sealed record WriteNoteElsewhere(string Tenant, string Elsewhere) : IOperation<int>, IScopedOperation
@@ -215,7 +224,6 @@ internal sealed class WriteNoteElsewhereHandler(AppDbContext db) : IOperationHan
             $"insert into notes (\"Id\", \"Tenant\", \"Text\", \"CreatedAt\") values ({Guid.CreateVersion7()}, {operation.Elsewhere}, 'x', now())", ct);
 }
 
-[Collection(PipelineFixture.Name)]
 public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 {
     [Fact]
@@ -232,15 +240,89 @@ public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 ```
 <!-- end-snippet -->
 
+**Held:** the app's role owns nothing and doesn't bypass row-level security, and a Host given the owner's connection
+doesn't start ([the runtime role](postgres.md#the-runtime-role)); `LeveePostgres.StartAsync` refuses options that can't
+make the database production has ([run-time checks](reference/run-time-checks.md#testing)); each declared outcome no
+test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). **You decide:**
+the vendors' wires the fixture fakes, the tenants and principals each test sends as, and what it asserts beyond the
+codes.
+
+## Three test projects
+
+A test goes in the project for what it needs, and each project's role holds it there in the build:
+
+| Project | Role | Holds | Runs |
+| --- | --- | --- | --- |
+| `tests/<Name>.UnitTests` | `UnitTest` | Pure code: the domain's rules, a handler's logic, a contract's shape. No container, database, Host or browser ([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)). | Before every commit. |
+| `tests/<Name>.PipelineTests` | `PipelineTest` | Operations sent through the `Dispatcher` of the Host's own composition, on Postgres as the app's role, on the `PipelineFixture`; held to what the catalog declares ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). No browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)). | In CI. |
+| `tests/<Name>.BrowserTests` | `BrowserTest` | A web's pages: through `WebApplicationFactory` against the platform stubbed on the wire, and in Chromium with Playwright. | In CI, a job of its own. |
+
+`dotnet levee new` scaffolds the unit and pipeline projects, and the browser project with the app's first web
+(`--web`, or `dotnet levee generate web` later, which writes each web's tests there):
+
+```sh
+dotnet levee new Acme.Billing --web Portal   # tests/Acme.Billing.UnitTests, .PipelineTests and .BrowserTests
+```
+ A fake several unit tests share
+(a clock, a port's in-memory stand-in) goes in a TestSupport project, which a unit test may reference while it carries
+none of what LEVEE193 refuses. Faking the database (EF Core's in-memory provider, SQLite) is refused on purpose: neither
+runs row-level security, so a test that passes on one proves nothing about isolation; anything touching persistence is
+the pipeline project's.
+
+A pre-commit hook runs the unit tests alone, in seconds, `.githooks/pre-commit` (once a clone runs
+`git config core.hooksPath .githooks`):
+
+```sh
+#!/bin/sh
+exec dotnet test tests/<Name>.UnitTests
+```
+
+and CI runs the pipeline and browser tests as jobs of their own, the browser's with Chromium installed and required:
+
+```yaml
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet tool restore
+      - run: dotnet test tests/<Name>.PipelineTests
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/<Name>.BrowserTests
+      - run: pwsh tests/<Name>.BrowserTests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+      - run: dotnet test tests/<Name>.BrowserTests --no-build
+        env:
+          LEVEE_BROWSERS: required
+```
+
+A browser test skips where Chromium isn't installed, saying how to install it, and fails instead under
+`LEVEE_BROWSERS=required`, so CI never passes one it didn't run.
+
+**Held:** a unit test reaching a database, a container, a Host or a browser fails the build
+([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)), and so does a pipeline test
+driving a browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)) or a declared code no pipeline test
+asserts ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)); a browser test under
+`LEVEE_BROWSERS=required` fails where it would skip. **You decide:** which project a test is in, by what it needs, and
+when each runs: the hook and CI's jobs are the scaffold's, and the app's to change.
+
 ## One Host, a tenant per test
 
-The fixture is a collection fixture: a run starts one container and one Host, not one per class. Tests don't clean up
-after each other; each keeps to a tenant no other test names (`acme-{Guid}`), and row-level security keeps every other
+The fixture is the run's (an assembly fixture, `[assembly: AssemblyFixture(typeof(PipelineFixture))]`): a run starts one
+container and one Host, not one per class, and the classes run in parallel. Tests don't clean up after each other; each keeps to a tenant no other test names (`acme-{Guid}`), and row-level security keeps every other
 test's rows out of what it reads, as it keeps one customer's out of another's. A test that needs an empty platform (a
 platform operation over every tenant) asserts on its own tenants' rows, never on a count of all of them.
 
 `Entry` is a type of the Host's own (`public sealed class Entry;`), not `Program`: every web Host's top-level `Program`
-is public and unnamespaced, so a Test project that references two Hosts can't name either's.
+is public and unnamespaced, so a test project that references two Hosts can't name either's.
 
 ## Through the dispatcher, as a principal
 
@@ -280,7 +362,7 @@ refusal as it opens is asserted the same way, on what its `SubscribeAsync` answe
 
 ## What the catalog declares, a test asserts
 
-What must be tested follows from what's declared, so the build holds a Test project that references Levee.Testing to it
+What must be tested follows from what's declared, so the build holds the pipeline project to it
 ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)): each operation the app declares and handles,
 internal ones too, sent through the dispatcher; each code an operation declares asserted with `Outcomes.Failed` on its
 send; each status a vendor action reads its answer by answered on that vendor's wire (`AddLeveeVendorWire`). Each one no
@@ -292,8 +374,8 @@ that caller with Levee.Testing's `InboundCallers.InScope(...)` or `InboundCaller
 policy grants the connection is what admits it: `InboundCallers.InScope("<your-source>", "public.<your_table>", connection,
 scope)`, its table as the database names it, schema first, and its connection the key a handler reads back from its caller.
 
-A Test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
-Host builds the app's Test projects and writes what they assert under `tested`, and `dotnet levee diff` (and `check`)
+A test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
+Host builds the app's test projects and writes what they assert under `tested`, and `dotnet levee diff` (and `check`)
 fails when an outcome a test asserted, still declared, is asserted by none
 ([What strands whom](clients.md#what-strands-whom)).
 
@@ -416,7 +498,8 @@ public async Task A_charge_is_sent_once_under_its_send_id()
 ```
 <!-- end-snippet -->
 
-Nothing that ships runs code this way: only a test project (`Test`, or `TestSupport`) may reference `Levee.Testing`
+Nothing that ships runs code this way: only a pipeline or browser test project (`PipelineTest`, `BrowserTest`) or
+`TestSupport` may reference `Levee.Testing`
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
 
 ## Jobs and processes
@@ -430,9 +513,11 @@ A vendor a job or a process calls is faked in the fixture's own Host, the one th
 (`ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"))`): a Host a test makes for itself
 works the same queue beside it, so the fixture's would take the job and send it to the real vendor.
 
-That wire is every test's of the collection, its answers taken in turn: an answer a test queued and never had taken (it
-failed before its send) would answer the next test's send, and one failure would fail every test after it. So a test that
-queues on it starts with `pipeline.Mail.Reset()` (in its class's constructor), which drops what's left queued, an
+That wire is every test's, its answers taken in turn, so the classes that queue on it run one at a time: each joins the
+fixture's own collection, `[Collection(PipelineFixture.Shared)]`, as does a class whose work runs over every tenant (a
+backfill another class's rows would meet); the rest run in parallel beside them. An answer a test queued and never had
+taken (it failed before its send) would answer the next test's send, and one failure would fail every test after it. So a
+test that queues on it starts with `pipeline.Mail.Reset()` (in its class's constructor), which drops what's left queued, an
 `EveryTime()` included, and what the wire was sent. A test waits for what its jobs send before it ends, so none of its jobs
 is left to take the next test's answer.
 
@@ -484,7 +569,7 @@ private static async Task Until(Func<Task<bool>> done)
 ## Polls and a faked wire
 
 A source polled on a schedule ([Polled](inbound.md#polled)) would read its vendor in the background, in a Host every test of
-a collection shares, and take the next answer on the wire it reads through: one another test queued for its own send. So a
+the run shares, and take the next answer on the wire it reads through: one another test queued for its own send. So a
 Host with any vendor's wire faked (`AddLeveeVendorWire`) schedules no poll and runs none already queued. A test polls a
 connection when it means to, through the wire: it queues the poll's page as the vendor's answer, then
 `await pipeline.Acme.PollAsync("<source>", connection, ct)`, which takes the connection's lease, reads the vendor as the
@@ -536,9 +621,12 @@ public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before
 
 ## What holds it
 
-- **The build:** `Levee.Testing` in any project but a Test or TestSupport one fails the build (LEVEE002), so what ships
-  never starts a container. Test projects are held to no code rule, and nothing that ships references them
-  ([roles](reference/roles.md)).
+- **The build:** `Levee.Testing` in any project but a pipeline or browser test or a TestSupport one fails the build
+  (LEVEE002), so what ships never starts a container. A unit test that reaches a container, a database, the app's Host or
+  a browser, by its own references or a project's it references, fails it too
+  ([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)), and so does a pipeline test
+  that drives a browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)). Test projects are held to no
+  code rule, and nothing that ships references them ([roles](reference/roles.md)).
 - **The database:** the app's role is no superuser, doesn't bypass row-level security and owns nothing, so a test's
   queries are held as production's are. A Host's start refuses a role that row-level security doesn't bind, or a table
   it reaches that it doesn't hold ([the runtime role](postgres.md#the-runtime-role)), so the fixture migrates before
@@ -548,7 +636,7 @@ public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before
 - **The build, again:** each declared outcome no test asserts
   ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and a code asserted on a result no send
   answered ([LEVEE128](rules.md#levee128-a-code-is-asserted-on-the-send-that-answered-it)).
-- **The catalog:** what the tests assert, every Test project's together, recorded beside the Host, and `diff` failing
+- **The catalog:** what the tests assert, every test project's together, recorded beside the Host, and `diff` failing
   when it drops.
 
 ## Your choice
@@ -558,13 +646,14 @@ where the schema comes from, a container of the fixture's own or a server the ru
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
 
 The image is the app's `<LeveeDevPostgresImage>` (an extension's, `pgvector/pgvector:pg17`), named once in its
-`Directory.Build.props`: each Test project carries it into its run, so a fixture that names no `Image` runs on the
+`Directory.Build.props`: each pipeline and browser project carries it into its run, so a fixture that names no `Image` runs on the
 Postgres development does, and `postgres:17-alpine` where the app names none. A property one Host's project names alone
 reaches dev, not the tests. A fixture's own `Image` is used over it (production's, where that differs). An image on
 Postgres before 16, which Levee's schema doesn't run on, is refused as the container starts, naming where it was named.
 
-A Test project beside the app's own (its domain's unit tests) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
-held to no declared outcome, since the app's pipeline tests hold them, and read for the catalog all the same.
+A pipeline project beside the app's own (a suite over a fixture app, as Levee's own are) sets
+`<LeveeSecondaryTests>true</LeveeSecondaryTests>`: held to no declared outcome, since the app's pipeline tests hold them,
+and read for the catalog all the same. A unit or browser project is never held to one.
 
 ## Not here
 

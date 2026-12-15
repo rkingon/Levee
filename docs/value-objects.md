@@ -123,11 +123,20 @@ internal sealed class FindDeviceHandler(IDevices devices) : IOperationHandler<Fi
 ```
 <!-- end-snippet -->
 
+**Held:** a contract's type written by a converter of its own declares `[ValueObject]`, one JSON scalar, with its
+converter on the type ([LEVEE104](rules.md#levee104-operations-are-declared-whole)); Kernel references only the BCL, the
+abstractions, Levee and a pure library it allows by name
+([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)); the wire hands the converter
+only the scalar it declares, and what it refuses is `input.invalid` before any handler runs. Nothing holds the parse to
+its `Format` or `Pattern`: one constant and a test of the converter do. **You decide:** the value's rules: what it
+accepts, how it's normalized, its pattern.
+
 ## Where it lives
 
 In Kernel, the one role Contracts, Domain and Application all reference ([roles](reference/roles.md)): Contracts can't see
 Domain, so a value that both a contract and an aggregate carry is declared below both. Kernel references nothing but the
-BCL, `Microsoft.Extensions.*.Abstractions` and Levee (LEVEE008), so a value's rules are its own and nothing else's. A
+BCL, `Microsoft.Extensions.*.Abstractions`, Levee and a pure library it names in `<LeveeAllowedReferences>` (LEVEE008),
+so a value's rules are its own and nothing else's. A
 value only the domain uses, which no contract carries (an aggregate's typed id that never crosses the wire, as
 [Aggregates](aggregates.md#you-write)' `TeamId`), can stay in Domain; it moves to Kernel the day a contract carries it.
 

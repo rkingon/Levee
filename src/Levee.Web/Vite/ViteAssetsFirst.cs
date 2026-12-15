@@ -5,16 +5,18 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee.Web.Vite;
 
 /// <summary>
-/// What a web's pages link, served ahead of the app's whole pipeline: WebApplication routes first, so served from
-/// MapLeveeWeb's place a page's route (/{org}/{project}/{mode}) would match an asset, its [Authorize] challenge it and
-/// the app's middleware read it as the page. Each prefix is Levee's whole: nothing under it reaches the app.
+/// Vite in Development, served ahead of the app's whole pipeline: WebApplication routes first, so served from MapLeveeWeb's
+/// place a page's route (/{org}/{project}/{mode}) would match a module, its [Authorize] challenge it and the app's middleware
+/// read it as the page, and its HMR websocket needs UseWebSockets ahead of them. The build, everywhere else, is answered by
+/// MapLeveeWeb as routing finds it (<see cref="Build"/>), beneath whatever mount the app takes off itself.
 /// </summary>
-internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartupFilter
+internal sealed class ViteAssetsFirst(IWebHostEnvironment environment, IOptions<LeveeWebOptions> options) : IStartupFilter
 {
     private const string Immutable = "public, max-age=31536000, immutable";
 
@@ -35,36 +37,39 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
         if (environment.IsDevelopment())
         {
             var proxy = app.ApplicationServices.GetRequiredService<ViteProxy>();
-            app.Map(ViteLayout.DevBase.TrimEnd('/'), vite =>
+            app.Map(options.Value.Paths.DevelopmentAssets, vite =>
             {
                 vite.UseWebSockets();
                 vite.Run(proxy.ForwardAsync);
             });
-            return;
         }
-        var built = ViteLayout.BuildDirectory(environment);
-        app.Map(ViteLayout.BuildBase.TrimEnd('/'), build =>
+    }
+
+    private static WithoutManifest? Files(IWebHostEnvironment environment) =>
+        ViteLayout.BuildDirectory(environment) is var built && Directory.Exists(built) ? new WithoutManifest(new PhysicalFileProvider(built)) : null;
+
+    /// <summary>The build, served to a request whose path is beneath <see cref="LeveeWebPaths.Assets"/>, as the rest of its path; anything else under it is 404.</summary>
+    public static void Build(IApplicationBuilder build, IWebHostEnvironment environment)
+    {
+        if (Files(environment) is { } files)
         {
-            if (Directory.Exists(built))
+            // Vite builds outside MSBuild, so static web assets don't know these. What it copies from public/ is
+            // served too, whatever its type, but only assets/ is named for its content.
+            build.UseStaticFiles(new StaticFileOptions
             {
-                // Vite builds outside MSBuild, so static web assets don't know these. What it copies from public/ is
-                // served too, whatever its type, but only assets/ is named for its content.
-                build.UseStaticFiles(new StaticFileOptions
+                FileProvider = files,
+                ContentTypeProvider = new FileExtensionContentTypeProvider(),
+                ServeUnknownFileTypes = true,
+                OnPrepareResponse = context =>
                 {
-                    FileProvider = new WithoutManifest(new PhysicalFileProvider(built)),
-                    ContentTypeProvider = new FileExtensionContentTypeProvider(),
-                    ServeUnknownFileTypes = true,
-                    OnPrepareResponse = context =>
+                    if (context.Context.Request.Path.StartsWithSegments("/" + ViteLayout.Assets))
                     {
-                        if (context.Context.Request.Path.StartsWithSegments("/" + ViteLayout.Assets))
-                        {
-                            context.Context.Response.Headers.CacheControl = Immutable;
-                        }
-                    },
-                });
-            }
-            build.Run(NotFound);
-        });
+                        context.Context.Response.Headers.CacheControl = Immutable;
+                    }
+                },
+            });
+        }
+        build.Run(NotFound);
     }
 
     private static Task NotFound(HttpContext http)

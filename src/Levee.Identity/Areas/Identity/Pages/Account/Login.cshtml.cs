@@ -16,8 +16,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
 
     public IReadOnlyList<OfferedScheme> External { get; private set; } = [];
 
-    public bool Guest { get; private set; }
-
     /// <summary>The provider of a login this browser chose to add to the account it signs into, if one waits.</summary>
     public string? Linking { get; private set; }
 
@@ -53,13 +51,14 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             return NotFound();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         var user = Name is { Length: > 0 } name
             ? (Addresses.Normalize(CodeChannel.Email, name) is { } mailbox ? await accounts.HolderAsync(CodeChannel.Email, mailbox, ct) : null)
                 ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
                 ?? await users.FindByNameAsync(name.Trim())
             : null;
-        if (user is null || Password is not { Length: > 0 } password)
+        // A guest is no one's account to sign into: its user name (its id) can name it, and a password is checked against nothing,
+        // so no failure is counted on the guest.
+        if (user is null || Password is not { Length: > 0 } password || await accounts.GuestAccountAsync(user.Id, ct))
         {
             await ShowAsync("That username or password isn't right.");
             return Page();
@@ -105,17 +104,18 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                     : "This account has no confirmed address to send its second code to. Sign in with a code instead.");
                 return Page();
             }
+            var stamp = await users.GetSecurityStampAsync(user);
             var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(channel, issued.Code, ct);
             }
-            new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id,
-                await users.GetSecurityStampAsync(user)).Keep(HttpContext);
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ct, existing: true));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -128,28 +128,34 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             return NotFound();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         var asserted = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAssertionAsync(credential) : null;
-        if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey })
+        if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey } || await accounts.GuestAccountAsync(user.Id, ct))
         {
             await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
             return Page();
         }
         // Its signature count and state, kept as Identity's own sign-in keeps them.
-        await users.AddOrUpdatePasskeyAsync(user, passkey);
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), ct, existing: true));
+        if (!(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
+        {
+            await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
+            return Page();
+        }
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "passkey", ct, existing: true));
     }
+
+    /// <summary>A sign-in the app refused.</summary>
+    public const string Unadmitted = "That sign-in isn't admitted here, so you weren't signed in.";
 
     private async Task<IActionResult> DoneAsync(SignedIn outcome)
     {
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Lost:
-                await ShowAsync("What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.");
+            case SignedIn.Unadmitted:
+                await ShowAsync(Unadmitted);
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.");
@@ -162,7 +168,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     private (CodeChannel, string)? Hinted(string returnUrl)
     {
         var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
-        if (query < 0 || returnUrl[..query] != $"{Request.PathBase}/{IdentityEndpoints.Authorize}")
+        if (query < 0 || !SignInPages.Is(returnUrl[..query], Request.PathBase.Add(IdentityEndpoints.Paths(HttpContext).Authorize)))
         {
             return null;
         }
@@ -173,14 +179,13 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     private async Task ShowAsync(string? error)
     {
         Error = error;
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         (EmailHint, PhoneHint) = Hinted(ReturnUrl) switch
         {
             (CodeChannel.Email, var email) when methods.Email is not null => (email, null),
             (CodeChannel.Sms, var phone) when methods.Sms is not null => ((string?)null, phone),
             _ => (null, null),
         };
-        Guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is not null;
         Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
         External = methods.ExternalDeclared ? await schemes.ListedAsync(HttpContext.RequestAborted) : [];
     }

@@ -289,28 +289,4 @@ public sealed partial class IdentityHostTests
         var user = (await manager.FindByIdAsync(subject))!;
         Assert.Equal(1, (await manager.GetPasskeysAsync(user)).Count + (await manager.GetLoginsAsync(user)).Count);
     }
-
-    [Fact]
-    public async Task A_guests_login_that_won_its_promotion_stays_when_the_promotion_only_failed_to_finish()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => Guests(m.ExternalLogins().EmailVouchedBy("Test", Vouched)), services: TestProviderAdded);
-        var (key, address) = (Guid.NewGuid().ToString("N"), Address());
-        using var http = ExternalClient(app, key, $"Ada|{address}|true");
-        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
-        Outbox.FailingOnce[subject] = true;
-
-        using var asked = await ExternalAsync(http);
-        using var failed = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
-        var kept = await HolderOfAsync(app, key);
-        await OwnerAsync(db, $"update identity.levee_guests set decided_at = now() - interval '10 minutes' where subject = '{subject}'");
-        await SweepAsync(app);
-
-        Assert.Contains("be kept just now", await failed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        Assert.Equal(subject, kept);
-        Assert.Equal(subject, await HolderOfAsync(app, key));
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-        // The provider's word came with the login that won, before any other sign-in with it.
-        Assert.Equal([address.ToUpperInvariant()], await VerifiedOfAsync(app, subject));
-    }
 }

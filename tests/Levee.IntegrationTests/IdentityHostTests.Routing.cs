@@ -70,7 +70,7 @@ public sealed partial class IdentityHostTests
         }
         Assert.Equal(1L, await CodesToAsync(db, held));
         Assert.Equal(0L, await CodesToAsync(db, unknown));
-        Assert.Equal("/Identity/Account/Code", openSent.Headers.Location?.ToString());
+        Assert.Equal("/Identity/Account/Code", openSent.Headers.Location?.ToString().Split('?')[0]);
         Assert.Equal(1L, await CodesToAsync(db, open));
         Assert.Equal("/", made.Headers.Location?.ToString());
         Assert.Equal("/somewhere", madeThere.Headers.Location?.ToString());
@@ -198,7 +198,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
         Assert.Contains("ExternalLogin", callback.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Null(holder);
-        Assert.Equal("/Identity/Account/Code", texted.Headers.Location?.ToString());
+        Assert.Equal("/Identity/Account/Code", texted.Headers.Location?.ToString().Split('?')[0]);
         Assert.Equal(codes, await CodesToAsync(db, address));
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
     }
@@ -285,6 +285,9 @@ public static class RoutedAddresses
 
     public static readonly ConcurrentDictionary<string, bool> Failing = new();
 
+    /// <summary>Addresses whose route is read once its gate is let go.</summary>
+    internal static readonly ConcurrentDictionary<string, Outbox.Gate> Gated = new();
+
     public static Result<string?> Answer(string address) => Failing.ContainsKey(address)
         ? Error.Unavailable("probe.unrouted", "The route's table didn't answer.")
         : Schemes.GetValueOrDefault(address);
@@ -295,8 +298,15 @@ public sealed record RouteSignInAddress([property: Personal] string Address) : I
 
 internal sealed class RouteSignInAddressHandler : IOperationHandler<RouteSignInAddress, string?>
 {
-    public Task<Result<string?>> HandleAsync(RouteSignInAddress operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult(RoutedAddresses.Answer(operation.Address));
+    public async Task<Result<string?>> HandleAsync(RouteSignInAddress operation, OperationContext context, CancellationToken ct)
+    {
+        if (RoutedAddresses.Gated.TryRemove(operation.Address, out var gate))
+        {
+            gate.Entered.SetResult();
+            await gate.Released.Task;
+        }
+        return RoutedAddresses.Answer(operation.Address);
+    }
 }
 
 /// <summary>A route read across every tenant's verified domains, as a platform read.</summary>

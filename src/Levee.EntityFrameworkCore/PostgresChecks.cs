@@ -29,9 +29,8 @@ internal static class PostgresChecks
 
     public static readonly RunTimeCheck IsolationUntargeted = new(Area,
         "EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was "
-        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a "
-        + "string: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", schema: \"{0}\"); a Guid's is compared as its text, which "
-        + "only the Designer's model installs.");
+        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping "
+        + "declares: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", schema: \"{0}\").");
 
     public static readonly RunTimeCheck ScopeColumnType = new(Area,
         "{0} declares its scope in {1}, stored as {2}: a scope is text, so its column holds a string, or a Guid as a uuid. "
@@ -171,9 +170,30 @@ internal static class PostgresChecks
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
 
+    public static readonly StartupCheck CredentialLeadsNotInstalled = new(Area,
+        "{0}'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from "
+        + "before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in "
+        + "a migration), then the runtime role's grants (LeveeSchema.Grants).");
+
+    public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
+        "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
+        + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where "
+        + "the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what "
+        + "it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), "
+        + "each lead written there as it is; or, where the database's are the app's, make them its one declaration: "
+        + "public static CredentialLeads Leads {{ get; }} = {2}, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).");
+
+    public static readonly StartupCheck CredentialLeadsUnlisted = new(Area,
+        "{0}'s database holds credentials made under leads it doesn't list ({1}), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: "
+        + "a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, "
+        + "retired behind the app's own, in the one declaration the app composes with (o.CredentialLeads(<YourApp>Credentials.Leads)), "
+        + "public static CredentialLeads Leads {{ get; }} = {2}, and as the schema's owner write the same after migrating: the Tool, from that declaration, "
+        + "or, where the app's migrations write the leads, a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({2}, \"{0}\")), "
+        + "each lead written there as it is.");
+
     public static readonly RunTimeCheck ClientUnadoptable = new(Area,
         "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
-        + "never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
+        + "never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
         + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
 
     public static readonly RunTimeCheck ClientAdoptedIsolated = new(Area,
@@ -219,6 +239,39 @@ internal static class PostgresChecks
     public static readonly StartupCheck ChildNotShared = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "
         + "Fix: share it as {3} is (ShareAcrossScopes(\"{0}\")).");
+
+    public static readonly StartupCheck ChildScopeLoose = new(Area,
+        "{0}, where {1}'s {2} are kept, is keyed to {3} over a scope column its key compares as one value where the policies see two ({4}): a "
+        + "{1} of acme could hold a {5} spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column "
+        + "of both tables text or varchar under a deterministic collation (alter table \"{0}\" alter column \"<YourScopeColumn>\" type text collate \"default\", "
+        + "and {3}'s alike), or a uuid or an integer.");
+
+    public static readonly StartupCheck ChildScopeCompared = new(Area,
+        "{0}, where {1}'s {2} are kept, is keyed to {3} by an equality of the app's own on the scope ({4}), which can take two spellings as one "
+        + "where the policies see two: a {1} of acme could hold a {5} spelled ACME, which acme's operations never load and ACME's can write. The "
+        + "equality is the operator class of the index the key rests on ({7}), which a column's collation changed since leaves as it is. Fix: in a "
+        + "migration, drop the key {6} ({8}) and every other key resting on that index, drop the index, make it again over the same columns with "
+        + "their own operator classes, then add each key back as it was.");
+
+    public static readonly StartupCheck KeysInexact = new(Area,
+        "Levee's isolation on what the app's role reaches doesn't compare its key exactly: {0}. One installed before 0.15.0 casts the key to its "
+        + "column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a "
+        + "case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the "
+        + "owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that "
+        + "migration, which takes its place: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\") (or "
+        + "EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).");
+
+    public static readonly StartupCheck KeyColumnNotAKey = new(Area,
+        "Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before "
+        + "0.15.0 took it: {0}. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, "
+        + "for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one "
+        + "value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made "
+        + "it before, so a new database replaying that one doesn't refuse the column before this moves it.");
+
+    public static readonly StartupCheck KeysNotInstalled = new(Area,
+        "{0}'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy "
+        + "still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade "
+        + "(migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
     public static readonly RunTimeCheck OutsideAnOperation = new(Area,
         "The app's DbContext ran a command outside an operation's unit of work ({0}), so it's not authorized, scoped or audited. "

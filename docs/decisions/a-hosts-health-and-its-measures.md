@@ -30,7 +30,8 @@ the start's checks answer only once, as it starts. Readiness is ASP.NET Core's o
 answer, and the orchestrator reads the one convention it already knows. Liveness asks nothing, since a database that's
 down would otherwise restart every replica. A leader's lapse or a failed sweep is upkeep every replica shares, so
 taking one out of rotation would turn upkeep into an outage. Oxbow says nothing of its producers per process: a queue
-nothing has refreshed says this replica's have stopped, but a fresh one doesn't prove they run. A measure is a count
+nothing has refreshed says this replica's have stopped, but a fresh one doesn't prove they run. (Since 0.15.0 it does, and
+readiness asks it: [a queue's readiness from its own status](a-queues-readiness-from-its-own-status.md).) A measure is a count
 an exporter aggregates across every replica and keeps under its own retention, so it carries what the app declared and
 nothing a caller sent; a queue's backlog is already Oxbow's, by queue, and a second count of it by operation would read
 the queue's rows to say what its leader says.

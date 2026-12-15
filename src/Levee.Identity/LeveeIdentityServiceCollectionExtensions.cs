@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -24,9 +25,9 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider's first sign-in: .ProvisionedIn(partition), o.SignIn.Provisions(...).",
-    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; `o.SignIn.Provisions(...)`",
-    Doc = "docs/sign-in.md")]
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
+    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`",
+    Doc = "docs/sign-in.md#You write")]
 public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>
@@ -53,10 +54,17 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(environment);
         var options = new LeveeIdentityOptions();
         configure?.Invoke(options);
+        var paths = options.Paths;
+        IdentityPathChecks.Check(options);
         var (signing, encryption) = Certificates(configuration, environment);
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
+        RouteClashes.Register(services);
+        if (options.ThirdParty is { Registers: true })
+        {
+            CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), $"registers clients at {paths.Register} (DynamicRegistration())"));
+        }
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 
@@ -89,12 +97,16 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInCodeStore>();
         services.AddScoped<GuestStore>();
         services.AddScoped<Registrations>();
-        services.AddScoped<GuestReturns>();
+        services.AddScoped<WebSessions>();
+        services.TryAddSingleton<WebClients>();
+        services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
-        services.AddScoped<GuestPromotions>();
+        services.AddScoped<GuestMoveStore>();
+        services.AddScoped<GuestMoves>();
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
+        services.AddScoped<IGuestWrites, GuestWrites>();
         services.AddScoped<SessionEnds>();
         services.AddScoped<Provisionings>();
         services.AddScoped<ClientAdmissions>();
@@ -108,10 +120,11 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
         services.AddHostedService<IdentitySweep>();
         services.TryAddSingleton<SweepTurns>();
+        services.TryAddSingleton<HeldConnections>();
         LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
-        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
+        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null, paths)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
@@ -136,12 +149,14 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             })
             .AddServer(o =>
             {
-                o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)
-                    .SetTokenEndpointUris(IdentityEndpoints.Token)
-                    .SetEndSessionEndpointUris(IdentityEndpoints.EndSession)
-                    .SetRevocationEndpointUris(IdentityEndpoints.Revoke)
-                    .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
-                    .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
+                // Relative, so each is under the issuer, or the mount the request came through.
+                o.SetAuthorizationEndpointUris(paths.Authorize[1..])
+                    .SetTokenEndpointUris(paths.Token[1..])
+                    .SetEndSessionEndpointUris(paths.EndSession[1..])
+                    .SetRevocationEndpointUris(paths.Revoke[1..])
+                    .SetDeviceAuthorizationEndpointUris(paths.Device[1..])
+                    .SetEndUserVerificationEndpointUris(new SignInPages(paths).Device[1..])
+                    .SetJsonWebKeySetEndpointUris(paths.Keys[1..]);
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
                 if (methods.Guest is not null)
                 {
@@ -149,15 +164,19 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     o.AllowCustomFlow(IdentityEndpoints.GuestGrant);
                     o.AddEventHandler(GuestsTooMany.Descriptor);
                 }
-                LeveeIntrospection.Compose(o);
+                LeveeIntrospection.Compose(o, paths.Introspect[1..]);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(WebRefreshes.Answered.Descriptor);
+                o.AddEventHandler(WebRefreshes.Record.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(HeldTokens.Introspected);
                 o.AddEventHandler(ClientScopesUnlisted.Descriptor);
+                o.AddEventHandler(IdentityDiscovery.Descriptor);
+                o.AddEventHandler(IssuersDiscovery.Descriptor);
                 o.AddEventHandler(LeveesOwnRefusal.Descriptor);
                 o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyAuthorizationResponseContext>.Descriptor);
                 o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyEndSessionResponseContext>.Descriptor);
@@ -169,6 +188,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 if (options.Issuer is { } issuer)
                 {
                     o.SetIssuer(issuer);
+                    if (issuer.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount)
+                    {
+                        // RFC 8414's form for an issuer with a path, asked at the origin's root, which a proxy forwards here as it is.
+                        o.SetConfigurationEndpointUris(".well-known/openid-configuration", ".well-known/oauth-authorization-server",
+                            ".well-known/oauth-authorization-server" + mount);
+                    }
                 }
                 // Every one validates (and decrypts); OpenIddict signs (and encrypts) with the valid one that expires last.
                 foreach (var certificate in signing)
@@ -231,40 +256,94 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         {
             cookies.ApplicationCookie?.Configure(o =>
             {
-                o.LoginPath = SignInPages.Login;
-                o.LogoutPath = SignInPages.Logout;
-                o.AccessDeniedPath = SignInPages.AccessDenied;
-                // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
-                // renewal would otherwise carry the cookie past it.
-                var stamp = o.Events.OnValidatePrincipal;
+                var pages = new SignInPages(paths);
+                o.LoginPath = pages.Login;
+                o.LogoutPath = pages.Logout;
+                o.AccessDeniedPath = pages.AccessDenied;
+                // Never renewed: a renewal is written whatever the browser holds when its answer arrives, so one answered after another
+                // tab's sign-in (a person's, or someone else's) would write this cookie back over it. A sign-in lasts its own lifetime.
+                o.SlidingExpiration = false;
                 o.Events.OnValidatePrincipal = async context =>
                 {
-                    if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
+                    // A native app's guest carried into a 0.14 sign-in, a shape no sign-in writes now: no one's, its cookie left as
+                    // it is, since this request may have been sent before a person's sign-in wrote over it.
+                    if (context.Properties.Items.ContainsKey("levee.until"))
                     {
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
-                    // A sign-in ended for every client (its web revoked it, or it signed out elsewhere) signs no one in here
-                    // either; who it was is kept for this request alone, so the sign-out it's ending in still names it.
+                    var guest = Accounts.IsGuest(context.Properties);
+                    // A guest moved or swept is no one's, from the moment its move is recorded done, ahead of its account's removal; its
+                    // cookie left as it is, as above.
+                    if (guest && (context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is not { Length: > 0 } subject
+                        || await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is not { Live: true }))
+                    {
+                        context.RejectPrincipal();
+                        return;
+                    }
+                    // A sign-in ended for every client (its web revoked it, it signed out elsewhere) signs no one in here either;
+                    // who it was is kept for this request alone, so the sign-out it's ending in still names it. Its cookie is left,
+                    // not deleted: this request may have been sent before the cookie that replaced it was written, and answered after.
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
                         EndedCookie.Keep(context.HttpContext, context.Principal, session);
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
-                    await stamp(context);
+                    // A guest's cookie isn't checked against a stamp: a guest holds no credential to change, and its web holds it, not
+                    // this cookie.
+                    if (guest)
+                    {
+                        return;
+                    }
+                    await StampAsync(context);
                 };
             });
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
-            IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
+            IdentityEndpoints.Pages(http.Request.Path, options) ? IdentityConstants.ApplicationScheme
             // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
-            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeyText.Scheme
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, http.RequestServices.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _) ? ApiKeyText.Scheme
             : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
+    }
+
+    /// <summary>
+    /// Identity's security stamp check, writing no cookie: a stale one is rejected and left, a good one isn't renewed. Either
+    /// write is blind to what the browser holds when the answer arrives, so a request sent before another tab's sign-in and
+    /// answered after it would delete that sign-in's cookie, or write this one back over it.
+    /// </summary>
+    private static async Task StampAsync(CookieValidatePrincipalContext context)
+    {
+        PresentedCookie.Keep(context.HttpContext, context.Principal);
+        var services = context.HttpContext.RequestServices;
+        var options = services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
+        var now = (options.TimeProvider ?? services.GetRequiredService<TimeProvider>()).GetUtcNow();
+        if (context.Properties.IssuedUtc is { } issued && now - issued <= options.ValidationInterval)
+        {
+            return;
+        }
+        var signIn = services.GetRequiredService<SignInManager<IdentityUser>>();
+        if (await signIn.ValidateSecurityStampAsync(context.Principal) is not { } user)
+        {
+            context.RejectPrincipal();
+            return;
+        }
+        var refreshed = new SecurityStampRefreshingPrincipalContext { CurrentPrincipal = context.Principal, NewPrincipal = await signIn.CreateUserPrincipalAsync(user) };
+        if (options.OnRefreshingPrincipal is { } refreshing)
+        {
+            await refreshing(refreshed);
+        }
+        // The app's hook has the last word, as under Identity's own check: a principal of its own, or none.
+        if (refreshed.NewPrincipal is { } principal)
+        {
+            context.ReplacePrincipal(principal);
+        }
+        else
+        {
+            context.RejectPrincipal();
+        }
     }
 
     private static (IReadOnlyList<X509Certificate2> Signing, IReadOnlyList<X509Certificate2> Encryption) Certificates(IConfiguration configuration,
@@ -388,6 +467,12 @@ internal static class IdentityChecks
         + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
         + "the ways it declares (a passkey, a code).");
 
+    public static readonly RunTimeCheck UnfinishedMerges = new("Sign-in",
+        "A guest's merge 0.14 decided isn't finished ({0}), and this release finishes none, so the upgrade stops before anything is migrated. "
+        + "Fix: run 0.14 until its sweep has finished them (select subject, member, decided_at from identity.levee_guests where member is not null "
+        + "and promoted_at is null and deleted_at is null returns none), then deploy again; one 0.14 logged at Error as too old to send is an "
+        + "operator's to settle under 0.14 first.");
+
     public static readonly StartupCheck CertificateOutlived = new("Security",
         "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
         + "Fix: replace {2} with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
@@ -407,11 +492,17 @@ internal static class IdentityChecks
         + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 
+    public static readonly StartupCheck PoolUnderTwo = new("Postgres connections",
+        "The {0} login's data source pools {1} connection for sign-in, and a web's refresh holds one in its session's turn while "
+        + "its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more "
+        + "on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its "
+        + "connection string); where Postgres:Logins:{0}:MaxConnections holds it, 3 or more, one kept beside an operation's.");
+
     public static readonly StartupCheck CeilingUnderLeast = new("Postgres connections",
-        "The {0} login's data source pools {1} connections for sign-in, and with third-party clients it needs {3} at least: one its "
-        + "sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one "
-        + "the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. "
-        + "Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept beside an "
-        + "operation's and {3} for sign-in, and one more for each consent that runs at once beyond the first; a data source "
+        "The {0} login's data source pools {1} connections for sign-in, and with third-party clients or guests it needs {3} at least: "
+        + "one its sweep holds for its whole run while it takes another, one a consent holds for its "
+        + "turn while it takes another, and one the two take in turn; what holds one while it takes another is admitted one fewer at once "
+        + "than the pool, so under that a consent's turn waits out the sweep's whole run. Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept "
+        + "beside an operation's and {3} for sign-in, and one more for each consent or web refresh to run at once beyond the first; a data source "
         + "registered in the default's place leaves its Maximum Pool Size at {3} or more.");
 }

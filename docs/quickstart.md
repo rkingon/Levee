@@ -47,7 +47,7 @@ dotnet levee dev
 
 It builds the app, starts a Postgres for it in Docker (the checkout's own, `levee-acme-billing-dev-<checkout>`, kept between runs), sets that database up
 as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
-web it lists, sign in at `/_levee/sign-in` with any subject (Development's stand-in for the app's identity provider,
+web it lists, sign in at its `/sign-in` (a path of the web's own, named in its `Program.cs`) with any subject (Development's stand-in for the app's identity provider,
 asking for the claim the scaffold's Host reads, the app's to change), and its pages send operations as that person: a
 member of the tenants their memberships name, which the app grants ([A subject in many scopes](security.md#a-subject-in-many-scopes)),
 its first from the Tool as the owner or by a person founding their own. Nothing needs configuring first: a Host with no
@@ -65,9 +65,10 @@ Inside the app, in order, each line as written:
 
 <!-- runs: quickstart -->
 ```sh
-dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule
+dotnet levee brief                                # what an agent reads before designing: every need by name, and what to write for it
+dotnet levee brief --need a-live-screen           # a need's entry: each shape for it, and the section to read before writing it
 dotnet levee docs jobs#steps                      # a page, or one section, as markdown: the depth a need's entry names
-dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
+dotnet test                                       # the scaffold's tests: its unit project's, and its pipeline project's on Postgres in Docker
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
@@ -78,14 +79,14 @@ dotnet levee explain LEVEE004                     # a rule's why, the shape it r
 ```
 
 What `generate operation` writes is a start: its test sends the contract as it was generated, so a member added to the
-record is added to its test too, since `dotnet levee dev` and `dotnet test` build the Test project with the rest.
+record is added to its test too, since `dotnet levee dev` and `dotnet test` build the test projects with the rest.
 
 The database's SQL, printed for its owner to run; none of these connects to a database:
 
 <!-- runs: quickstart -->
 ```sh
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
-dotnet levee db isolate notes tenant_id --type uuid
+dotnet levee db isolate notes tenant_id
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's grants, enqueuing alone; the jobs role's
@@ -118,8 +119,13 @@ list (a vendored sample, a copy of these docs' examples, a submodule) is no part
 ### The brief
 
 `brief` is read from the tool's own packages, not written beside them: each shape from the `[Brief]` on the type an app
-writes against, each rule from its descriptor. So the pinned tool prints the brief of the version the app is on, and the
-scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
+writes against. So the pinned tool prints the brief of the version the app is on, and the scaffold's `AGENTS.md` points at
+it rather than copying it. A need it doesn't list has no shape in Levee yet.
+
+It prints an index: every need on a line, its name and what to write for it, under the command printing a need's entry,
+`dotnet levee brief --need <name>`, the name of a need Levee ships being its anchor on [the needs
+page](reference/needs.md). An entry is every shape for the need, each with the section to read before writing it, so a
+need added costs the index one line and the brief has no ceiling.
 
 Inside an app it lists the app's own shapes beside Levee's, under the same needs: each `[Brief]` in the projects and
 packages its Hosts build with (a module's operations, its Host part), marked with the project it's in, its `Doc` a file
@@ -140,9 +146,10 @@ public sealed record IssueDueBills(string Tenant) : IOperation<int>, IScopedOper
 }
 ```
 <!-- end-snippet -->
-After its index it holds what every need sits in (the shape of an app, an operation's path, every kind of failure), and
-each need's entry names the section to read before writing it: `dotnet levee docs <page>#<heading>` prints that section
-from the same tool, so an agent reads the brief once and the rest a section at a time.
+Above its index it names where what every need sits in is read (the shape of an app, an operation's path, every kind of
+failure, the error codes), and each entry names the section to read before writing a shape: `dotnet levee docs
+<page>#<heading>` prints that section from the same tool, so an agent reads the index once and the rest a need and a
+section at a time.
 
 ### Checking an app
 

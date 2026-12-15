@@ -8,7 +8,10 @@ namespace Levee.Client;
 
 public sealed class LeveeClientOptions
 {
-    /// <summary>Where the platform maps its operations: <c>MapLeveeOperations</c>'s prefix.</summary>
+    /// <summary>
+    /// Where the platform maps its operations (its <c>o.Paths.Operations</c>), beneath the client's <c>BaseAddress</c>, which
+    /// names where the platform is mounted (<c>https://example.com/api/</c>).
+    /// </summary>
     public string Prefix { get; set; } = "/ops";
 
     /// <summary>
@@ -61,8 +64,9 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// Sends <paramref name="operation"/> and answers its result, or its failure. A write carries an idempotency key of its
     /// own, kept across its retries, so what it commits in its own transaction is written once however many times it's sent
     /// within <see cref="LeveeClientOptions.RetryWindow"/>; an operation it sends that commits on its own isn't held by that key.
-    /// Sent from a web's post fragment for a signed-in visitor, a write's key is its form's instead (<c>Levee.Web</c>'s
-    /// <c>HxForm</c>), so the form sent again after its answer was lost gets the first answer.
+    /// Sent from a web's post fragment by whoever is signed in as it's sent (a guest the post itself started too), a write's
+    /// key is its form's instead (<c>Levee.Web</c>'s <c>HxForm</c>), so the form sent again after its answer was lost gets the
+    /// first answer.
     /// </summary>
     public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) =>
         SendAsync(operation, idempotencyKey: null, ct);
@@ -87,7 +91,9 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             return found.Error;
         }
         var (descriptor, input) = found.Value;
-        if (idempotencyKey is null && !descriptor.ReadOnly && _options.IdempotencyKeys)
+        // Asked once, before a form's key is taken: a send as no one takes none, so it neither numbers nor refuses one.
+        var noOne = SentAsNoOne.Now;
+        if (idempotencyKey is null && !descriptor.ReadOnly && _options.IdempotencyKeys && !noOne)
         {
             idempotencyKey = FormKey.Take(descriptor.Name);
         }
@@ -106,7 +112,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             }
         }
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
-        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || SentAsNoOne.Now ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
+        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || noOne ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
         var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
@@ -167,7 +173,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         {
             // The open is held to the client's timeout, not the stream it opens.
             using var deadline = Deadline(ct);
-            var request = new HttpRequestMessage(HttpMethod.Get, $"{Path(descriptor.Name)}/events?input={Uri.EscapeDataString(input.GetRawText())}");
+            var request = new HttpRequestMessage(HttpMethod.Get, Path(descriptor.Name, $"/events?input={Uri.EscapeDataString(input.GetRawText())}"));
             UiOrigin.Stamp(request, ui);
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.IsSuccessStatusCode && Is(response, "text/event-stream"))
@@ -198,7 +204,21 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         return input.IsSuccess ? (descriptor, input.Value.Wire) : input.Error;
     }
 
-    private string Path(string name) => $"{_options.Prefix.TrimEnd('/')}/{name}";
+    private Uri Path(string name, string? query = null) =>
+        AppPaths.Problem(Rooted(_options.Prefix)) is { } problem
+            ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
+                + "a path beneath the client's BaseAddress. Fix: AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>, o => o.Prefix = \"/<your-path>\").")
+            : Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
+
+    // 0.14 sent "ops" relative to a base address ending in /, which is where "/ops" goes beneath it now: read from the base
+    // address either way, and held to the same checks.
+    private static string? Rooted(string? prefix) => prefix switch
+    {
+        null or "" => prefix,
+        _ when prefix.Length > 1 && prefix.EndsWith('/') => Rooted(prefix.TrimEnd('/')),
+        ['/', ..] => prefix,
+        _ => "/" + prefix,
+    };
 
     /// <summary>Sends, and sends again after a transient failure, never past <see cref="LeveeClientOptions.RetryWindow"/> from the first send.</summary>
     private async Task<Result<T>> WithRetriesAsync<T>(int retries, Func<Task<Result<T>>> send, CancellationToken ct)
@@ -470,7 +490,7 @@ internal static class UiOrigin
 /// lost repeats its writes' keys with no app code. The platform holds a claim per caller, operation and key, so each
 /// operation's first send takes the key itself and its next ones the key numbered (<c>key/2</c>), in the order the post
 /// calls <c>SendAsync</c>, which takes it before its first await: the same order again when the post runs again, for sends
-/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
+/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A send as no one takes none, so it numbers nothing. A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
 /// </summary>
 internal static class FormKey
 {

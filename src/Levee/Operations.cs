@@ -12,7 +12,7 @@ public interface IOperation<TResult> : IOperation;
 [Brief("A live screen",
     Shape = "An ISubscription<TItem> declared like an operation, its ISubscriptionHandler streaming items as server-sent events as they change; holding no transaction, it reads through operations.",
     Index = "an `ISubscription<TItem>` and its `ISubscriptionHandler`",
-    Doc = "docs/subscriptions.md")]
+    Doc = "docs/subscriptions.md#The subscription")]
 public interface ISubscription<TItem> : IOperation;
 
 /// <summary>
@@ -20,9 +20,9 @@ public interface ISubscription<TItem> : IOperation;
 /// only that scope's rows. Every operation is scoped or declares <see cref="OperationAttribute.Platform"/> (LEVEE106).
 /// </summary>
 [Brief("Data that belongs to one tenant (a team, an account)",
-    Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to it by row-level security (LeveeSchema.Isolation). Over every tenant: Platform = true; over none, Unscoped = true.",
-    Index = "`IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`",
-    Doc = "LEVEE106")]
+    Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to it by row-level security (migrationBuilder.EnableScopeIsolation). Over every tenant: Platform = true; over none, Unscoped = true.",
+    Index = "`IScopedOperation.ScopeKey`, each table under `EnableScopeIsolation`",
+    Doc = "docs/operations.md#Its scope")]
 public interface IScopedOperation
 {
     /// <summary>Never null or blank: the dispatcher refuses an operation without its scope.</summary>
@@ -85,7 +85,7 @@ public interface IVersionedOperation<TId> : IVersionedOperation
 /// an operation that writes (LEVEE114).
 /// </summary>
 [Brief("An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite",
-    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and its version (ReadVersion): moved since, refused store.stale. Derived from some members: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, \"<name>\", ct) as ReadInputs. Never a counter of the app's.",
+    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, \"<name>\", ct) as ReadInputs. Never a counter of the app's.",
     Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`)",
     Doc = "docs/aggregates.md#A write held to a root it only read")]
 public interface IReadVersionedOperation<TId>
@@ -144,7 +144,7 @@ public enum Effects
 [Brief("A write a client may send again (a lost answer, a retry)",
     Shape = "Its Idempotency on [Operation] (an edit Idempotent; a create whose caller picks the id, Conflicts) and an Idempotency-Key header on the send (or Levee.Client's): sent again, it answers the first result. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.",
     Index = "its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send",
-    Doc = "LEVEE105")]
+    Doc = "docs/operations.md#A write sent again")]
 public enum Idempotency
 {
     /// <summary>No effects: retry freely.</summary>
@@ -165,7 +165,7 @@ public enum Idempotency
 [Brief("A capability: anything a caller, an agent or a job does",
     Shape = "A record in Contracts marked [Operation(name, access)], implementing IOperation<TResult>, handled by one internal IOperationHandler in Application; `dotnet levee generate operation` writes both, with a test.",
     Index = "an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`",
-    Doc = "docs/operations.md#An operation")]
+    Doc = "docs/operations.md#You write")]
 public sealed class OperationAttribute(string name, string access) : Attribute
 {
     public string Name { get; } = name;
@@ -241,7 +241,7 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 [Brief("The app's own facts about an operation (which agent may call it, its feature)",
     Shape = "An app attribute marked [OperationMetadata], on the operation: captured into the catalog (descriptor.Get<T>()), where the access policy and every projection read it.",
     Index = "an app attribute marked `[OperationMetadata]`",
-    Doc = "docs/operations.md#An operation")]
+    Doc = "docs/operations.md#The app's own facts about an operation")]
 public sealed class OperationMetadataAttribute : Attribute;
 
 /// <summary>
@@ -286,7 +286,7 @@ public sealed class CachedAttribute : Attribute
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A rate limit (lookups per hour, invitations per day)",
-    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert.",
+    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert, nor a reservation in an admission.",
     Index = "`[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization",
     Doc = "docs/operations.md#A quota")]
 public sealed class QuotaAttribute(string name) : Attribute
@@ -436,7 +436,7 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 [Brief("What an access word lets an app do, said to the person consenting",
     Shape = "[assembly: AccessWord(\"<your.access>\", \"<YourLine>\")] in Contracts, once per word, one line written to the person consenting; every word a .LeveeResource(...) offers needs one.",
     Index = "`[assembly: AccessWord(word, description)]` in Contracts",
-    Doc = "docs/sign-in.md#Third-party clients")]
+    Doc = "docs/sign-in.md#An access word's line")]
 public sealed class AccessWordAttribute(string word, string description) : Attribute
 {
     public string Word { get; } = word;
@@ -453,7 +453,7 @@ public sealed class AccessWordAttribute(string word, string description) : Attri
 [Brief("Data about a person (a name, a phone number, an email)",
     Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events; a write needn't answer a personal value, only its id.",
     Index = "`[Personal]` on the property",
-    Doc = "LEVEE116")]
+    Doc = "docs/security.md#Data about a person")]
 public sealed class PersonalAttribute : Attribute;
 
 /// <summary>

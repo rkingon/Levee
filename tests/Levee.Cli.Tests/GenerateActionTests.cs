@@ -87,7 +87,7 @@ public sealed class GenerateActionTests : IDisposable
                             <HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")" Confirm="Archive this note?" class="self-start text-sm text-muted-foreground">Archive</HxButton>
                         </li>
             """, list, StringComparison.Ordinal);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "ArchiveActionTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "ArchiveActionTests.cs");
         Assert.Contains(""""
             private const string Before = """[{"id":"00000000-0000-0000-0000-000000000001","text":"Text 1","version":1,"state":"open"}]""";
             """", test, StringComparison.Ordinal);
@@ -97,8 +97,8 @@ public sealed class GenerateActionTests : IDisposable
         Assert.Contains("_platform.Refuse(\"notes.archive\", Error.Conflict(LeveeErrors.Stale,", test, StringComparison.Ordinal);
         // The button keeps its row's id and its own across the push, so the morph keeps the reader's focus on it.
         Assert.Contains("Assert.Contains(\"id=\\\"notes-00000000-0000-0000-0000-000000000001-archive\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
-        Assert.Contains("public void Refuse(string operation, Error error)", Read("tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
-        Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.ArchiveActionTests", output, StringComparison.Ordinal);
+        Assert.Contains("public void Refuse(string operation, Error error)", Read("tests", "Acme.Billing.BrowserTests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
+        Assert.Contains("dotnet test --filter Acme.Billing.BrowserTests.Site.ArchiveActionTests", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class GenerateActionTests : IDisposable
         Assert.DoesNotContain("Stale", action, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@MarkDone.For(Tenant, item.Id)\" id=\"@($\"notes-{item.Id}-mark-done\")\" class=\"self-start text-sm text-muted-foreground\">Mark done</HxButton>",
             Read("src", "Acme.Billing.Site", "Components", "NotesList.razor"), StringComparison.Ordinal);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "MarkDoneActionTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "MarkDoneActionTests.cs");
         Assert.DoesNotContain("A_version_that_moved_on", test, StringComparison.Ordinal);
         // With no version to move on, what the change brings is the row the list gains.
         Assert.Contains("hx-post=\\\"/notes/acme/00000000-0000-0000-0000-000000000002/mark-done\\\"", test, StringComparison.Ordinal);
@@ -261,7 +261,7 @@ public sealed class GenerateActionTests : IDisposable
         Assert.Contains($"var sent = await Platform.SendAsync(new ArchiveNote(Tenant, Id, {member}), ct);", action, StringComparison.Ordinal);
         Assert.Contains($"Refuse(\"{argument}\", \"This note changed since you saw it", action, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"", Read("src", "Acme.Billing.Site", "Components", "NotesList.razor"), StringComparison.Ordinal);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "ArchiveActionTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "ArchiveActionTests.cs");
         Assert.Contains("hx-post=\\\"/notes/acme/00000000-0000-0000-0000-000000000001/2/archive\\\"", test, StringComparison.Ordinal);
         Assert.Contains("A_version_that_moved_on_answers_the_row_as_it_is_now_and_why_nothing_was_done", test, StringComparison.Ordinal);
     }
@@ -406,14 +406,14 @@ public sealed class GenerateActionTests : IDisposable
     public async Task A_stub_that_refuses_nothing_is_refused_with_its_fix()
     {
         await Live();
-        var stub = Path.Combine(App, "tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs");
+        var stub = Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Webs", "StubPlatform.cs");
         await File.WriteAllTextAsync(stub, (await File.ReadAllTextAsync(stub, Ct)).Replace("public void Refuse(", "public void Fail(", StringComparison.Ordinal), Ct);
         var before = Tree();
 
         var (code, _, error) = await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote");
 
         Assert.Equal(1, code);
-        Assert.Contains("tests/Acme.Billing.Tests/Webs/StubPlatform.cs refuses nothing and keeps no input, which the action's test needs; nothing was written. Fix: move it aside", error, StringComparison.Ordinal);
+        Assert.Contains("tests/Acme.Billing.BrowserTests/Webs/StubPlatform.cs refuses nothing and keeps no input, which the action's test needs; nothing was written. Fix: move it aside", error, StringComparison.Ordinal);
         Assert.Equal(before, Tree());
     }
 

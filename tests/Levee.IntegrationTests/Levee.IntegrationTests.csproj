@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeRole>PipelineTest</LeveeRole>
     <!-- Levee's own suite, using the Sample as its fixture: the Sample's outcomes are its own tests' to assert. -->
     <LeveeSecondaryTests>true</LeveeSecondaryTests>
     <!-- As an app on pgvector names it for dotnet levee dev: a fixture that names no image runs this one. -->
@@ -33,5 +34,10 @@
     <Compile Include="../../src/Shared/PostgresTls.cs" Link="PostgresTls.cs" />
     <!-- The grant ledgers' conformance kit and in-memory ledger, run here against each ledger Levee ships. -->
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- A test web's sign-in paths and pages, as an app names them. -->
+    <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
+    <Using Include="Levee.Fixtures" />
   </ItemGroup>
 </Project>

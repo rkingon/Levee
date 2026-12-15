@@ -1,32 +1,28 @@
-using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Levee.Identity;
 
 /// <summary>
-/// A guest as <c>identity.levee_guests</c> keeps it: who it is, the promotion decided for it, if one was, and the web that
-/// started it server-to-server (<see cref="Web"/>), if one did.
+/// A guest as <c>identity.levee_guests</c> keeps it: who it is, what 0.14 decided for it, if it did, the web that started it
+/// server-to-server (<see cref="Web"/>), if one did, and whether a move of it is under way.
 /// </summary>
 internal sealed record GuestRow(string Subject, string? Member, string? Proof, DateTimeOffset? DecidedAt, DateTimeOffset? PromotedAt, DateTimeOffset? DeletedAt,
-    string? Keeps = null, string? Web = null)
+    string? Web = null, bool Moving = false)
 {
-    /// <summary>Still a guest: not promoted, not removed.</summary>
+    /// <summary>Still a guest: not moved, not removed.</summary>
     public bool Live => PromotedAt is null && DeletedAt is null;
 }
 
 /// <summary>
 /// Guests, in <c>identity.levee_guests</c> on the identity role: started a few an hour per client address, or per attested
-/// device, on every replica, and a promotion decided once, before the app's operation is sent, so a stop between the two
-/// resumes rather than loses what the guest made or grants it twice.
+/// device, on every replica.
 /// </summary>
-internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time,
-    ILookupNormalizer normalizer)
+internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time)
 {
     private const string DevicePurpose = "guest_device";
 
@@ -99,165 +95,57 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         }
     }
 
-    /// <summary>How long a guest's proof is honored: long enough to open the system browser, never long enough to keep.</summary>
-    public static readonly TimeSpan HandoffLifetime = TimeSpan.FromMinutes(5);
-
-    /// <summary>
-    /// A new proof that carries <paramref name="subject"/> into <paramref name="client"/>'s sign-in, until <paramref name="until"/>,
-    /// bound to the session (<paramref name="authorization"/>) the token that asked was issued under; a new one ends the last.
-    /// Null when it's no live, undecided guest.
-    /// </summary>
-    public async Task<string?> HandoffAsync(string subject, string client, string? authorization, DateTimeOffset until, CancellationToken ct)
-    {
-        var secret = RandomNumberGenerator.GetBytes(32);
-        await using var command = identity.CreateCommand("""
-            update identity.levee_guests set handoff_hash = $2, handoff_client = $3, handoff_authorization = $4, handoff_until = $5
-            where subject = $1 and member is null and promoted_at is null and deleted_at is null and web_client is null
-            """);
-        command.Parameters.Add(new() { Value = subject });
-        command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
-        command.Parameters.Add(new() { Value = client });
-        command.Parameters.Add(new() { Value = (object?)authorization ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        command.Parameters.Add(new() { Value = until });
-        return await command.ExecuteNonQueryAsync(ct) == 1 ? $"{subject}.{Base64Url.EncodeToString(secret)}" : null;
-    }
-
-    /// <summary>
-    /// Spends <paramref name="proof"/> for <paramref name="client"/>: once, before it expires, while its guest is live and
-    /// undecided. Answers whether it was spent, and the session it's bound to.
-    /// </summary>
-    public async Task<(bool Spent, string? Authorization)> SpendAsync(string proof, string client, CancellationToken ct)
-    {
-        if (Handoff(proof) is not var (subject, secret))
-        {
-            return (false, null);
-        }
-        await using var command = identity.CreateCommand("""
-            update identity.levee_guests g set handoff_hash = null, handoff_client = null, handoff_authorization = null, handoff_until = null
-            from (select subject, handoff_authorization from identity.levee_guests where subject = $1) kept
-            where g.subject = kept.subject and g.handoff_hash = $2 and g.handoff_client = $3 and g.handoff_until > $4
-              and g.member is null and g.promoted_at is null and g.deleted_at is null and g.web_client is null
-            returning kept.handoff_authorization
-            """);
-        command.Parameters.Add(new() { Value = subject });
-        command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
-        command.Parameters.Add(new() { Value = client });
-        command.Parameters.Add(new() { Value = time.GetUtcNow() });
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? (true, reader.IsDBNull(0) ? null : reader.GetString(0)) : (false, null);
-    }
-
-    /// <summary>The guest a proof names, and its secret; null for anything that isn't one.</summary>
-    public static (string Subject, byte[] Secret)? Handoff(string? proof)
-    {
-        if (proof?.Split('.') is not [{ Length: > 0 } subject, var encoded])
-        {
-            return null;
-        }
-        try
-        {
-            return Base64Url.DecodeFromChars(encoded) is { Length: 32 } secret ? (subject, secret) : null;
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
-
     public async Task<GuestRow?> FindAsync(string subject, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand(
-            "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests where subject = $1");
+        await using var command = identity.CreateCommand(Select);
         command.Parameters.Add(new() { Value = subject });
+        return await FoundAsync(command, ct);
+    }
+
+    public const string Select = """
+        select g.subject, g.member, g.proof, g.decided_at, g.promoted_at, g.deleted_at, g.web_client,
+               exists (select from identity.levee_guest_moves m where m.guest = g.subject and m.state = 'moving')
+        from identity.levee_guests g where g.subject = $1
+        """;
+
+    public static async Task<GuestRow?> FoundAsync(NpgsqlCommand command, CancellationToken ct)
+    {
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? Read(reader) : null;
     }
 
     /// <summary>
-    /// Decides the guest's promotion: to <paramref name="member"/>, on <paramref name="proof"/> (the address or credential that
-    /// verified it), keeping <paramref name="keeps"/> beside it (<c>password</c>: one its registration set before its code). The
-    /// first decision stands: answers the decision as it now is, which may be an earlier one's; null when the guest is gone, or
-    /// the proof is another pending guest's.
+    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached, under its guest's row, so a
+    /// move the session carries begins before it or never. An end always holds, the session's end being all it asks, however it
+    /// ended. In <paramref name="within"/>'s transaction where given, else one of its own.
     /// </summary>
-    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct, string? keeps = null)
+    public async Task EndSessionAsync(string subject, string session, CancellationToken ct, GuestWrite? within = null)
     {
-        try
+        if (within is not null)
         {
-            await using var connection = await identity.OpenConnectionAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
-            // A guest becoming the account its address names claims the address first: decided only while no other account
-            // holds it confirmed, so nothing confirms it apart from this promotion until it's finished.
-            var claimed = true;
-            if (member == subject && Accounts.Address(proof) is var (channel, address))
-            {
-                var claim = await AddressClaim.TakeAsync(connection, transaction, normalizer, channel, address, ct);
-                claimed = await claim.StateAsync(subject, ct) is { Holder: null, Reserved: false };
-            }
-            if (claimed)
-            {
-                await using var command = new NpgsqlCommand("""
-                    update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
-                    where subject = $1 and member is null and promoted_at is null and deleted_at is null
-                    """, connection, transaction);
-                command.Parameters.Add(new() { Value = subject });
-                command.Parameters.Add(new() { Value = member });
-                command.Parameters.Add(new() { Value = proof });
-                command.Parameters.Add(new() { Value = time.GetUtcNow() });
-                command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-                await command.ExecuteNonQueryAsync(ct);
-            }
-            await transaction.CommitAsync(ct);
+            await EndInAsync(within, subject, session, ct);
+            return;
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            return null;
-        }
-        return await FindAsync(subject, ct) is { DeletedAt: null, Member: not null } decided ? decided : null;
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await EndInAsync(new GuestWrite(connection, transaction), subject, session, ct);
+        await transaction.CommitAsync(ct);
     }
 
-    /// <summary>Whether another guest's pending promotion holds <paramref name="proof"/> (an address it will confirm).</summary>
-    public async Task<bool> ReservedAsync(string proof, string? except, CancellationToken ct)
+    private async Task EndInAsync(GuestWrite within, string subject, string session, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand("""
-            select exists (select 1 from identity.levee_guests
-                           where proof = $1 and promoted_at is null and deleted_at is null and subject is distinct from $2)
-            """);
-        command.Parameters.Add(new() { Value = proof });
-        command.Parameters.Add(new() { Value = (object?)except ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        return (bool)(await command.ExecuteScalarAsync(ct))!;
-    }
-
-    /// <summary>The promotion done: promoted in place, or <paramref name="removed"/> (its account merged into another's).</summary>
-    public async Task FinishAsync(string subject, bool removed, CancellationToken ct)
-    {
-        await using var command = identity.CreateCommand(removed
-            ? "update identity.levee_guests set promoted_at = coalesce(promoted_at, $2), deleted_at = coalesce(deleted_at, $2) where subject = $1"
-            : "update identity.levee_guests set promoted_at = coalesce(promoted_at, $2) where subject = $1");
+        await using (var guest = new NpgsqlCommand("select from identity.levee_guests where subject = $1 for update", within.Connection, within.Transaction))
+        {
+            guest.Parameters.Add(new() { Value = subject });
+            await guest.ExecuteNonQueryAsync(ct);
+        }
+        await using var command = new NpgsqlCommand("""
+            insert into identity.levee_ended_sessions (session, subject, ended_at) values ($1, $2, $3) on conflict (session) do nothing
+            """, within.Connection, within.Transaction);
+        command.Parameters.Add(new() { Value = session });
         command.Parameters.Add(new() { Value = subject });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         await command.ExecuteNonQueryAsync(ct);
-    }
-
-    /// <summary>Decisions made but not finished, decided before <paramref name="before"/>: the sweep's to resume, a page after <paramref name="after"/>.</summary>
-    public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, GuestRow? after, int page, CancellationToken ct)
-    {
-        await using var command = identity.CreateCommand("""
-            select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests
-            where member is not null and promoted_at is null and deleted_at is null and decided_at < $1
-              and (decided_at, subject) > ($2, $3)
-            order by decided_at, subject limit $4
-            """);
-        command.Parameters.Add(new() { Value = before });
-        command.Parameters.Add(new() { Value = after?.DecidedAt ?? DateTimeOffset.UnixEpoch });
-        command.Parameters.Add(new() { Value = after?.Subject ?? "" });
-        command.Parameters.Add(new() { Value = page });
-        var rows = new List<GuestRow>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            rows.Add(Read(reader));
-        }
-        return rows;
     }
 
     private static GuestRow Read(NpgsqlDataReader reader) => new(
@@ -268,5 +156,17 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
         reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
         reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.IsDBNull(7) ? null : reader.GetString(7));
+        !reader.IsDBNull(7) && reader.GetBoolean(7));
+}
+
+/// <summary>A transaction on the identity login, and its connection, for what's written for a guest together.</summary>
+internal sealed record GuestWrite(NpgsqlConnection Connection, NpgsqlTransaction Transaction) : IAsyncDisposable
+{
+    public Task CommitAsync(CancellationToken ct) => Transaction.CommitAsync(ct);
+
+    public async ValueTask DisposeAsync()
+    {
+        await Transaction.DisposeAsync();
+        await Connection.DisposeAsync();
+    }
 }

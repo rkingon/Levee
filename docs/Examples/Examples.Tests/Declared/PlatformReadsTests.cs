@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>The rest of the catalog: what anyone may read, a member's keys, identity checks and devices, and the platform's own record.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class PlatformReadsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -57,7 +56,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var again = await Dispatcher.SendAsync(new RevokeKey(id, ada.Tenant), ada, Ct);
 
         Assert.Equal(id, issued.Value.Id);
-        Assert.StartsWith("lvk_", issued.Value.Key, StringComparison.Ordinal);
+        Assert.StartsWith("examplesk_", issued.Value.Key, StringComparison.Ordinal);
         var key = Assert.Single(listed.Value);
         Assert.Equal(id, key.Id);
         Assert.Equal(["member"], key.Access);
@@ -76,7 +75,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var revoked = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
         var again = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
 
-        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("examples_", registered.Value.ClientId, StringComparison.Ordinal);
         var client = Assert.Single(listed.Value);
         Assert.Equal((id, registered.Value.ClientId, true), (client.Id, client.ClientId, client.Pending));
         Assert.True(revoked.Value);
@@ -94,7 +93,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var again = await Dispatcher.SendAsync(new HandOverClient(id, ada.Tenant), ada, Ct);
         var listed = await Dispatcher.SendAsync(new ListClients(ada.Tenant), ada, Ct);
 
-        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("examples_", registered.Value.ClientId, StringComparison.Ordinal);
         Assert.True(handed.Value);
         Assert.False(again.Value);
         Assert.True(Assert.Single(listed.Value).Pending);

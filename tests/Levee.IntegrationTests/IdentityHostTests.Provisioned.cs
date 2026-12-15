@@ -430,7 +430,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_signing_in_with_a_scheme_that_doesnt_ask_becomes_the_account_and_is_provisioned_after_its_promotion()
+    public async Task A_login_0_14_attached_to_a_guest_signs_no_one_in_and_provisions_nothing()
     {
         var db = await DatabaseAsync();
         var (provider, name, partition) = Provisioned();
@@ -440,45 +440,24 @@ public sealed partial class IdentityHostTests
         using var http = Client(app);
         var guest = await GuestAsync(http);
         var who = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
-
-        var signedIn = await SignInWithAsync(http, provider, name, subject);
-
-        Assert.Equal("/", signedIn.Location);
-        Assert.Equal(who, await HolderOfAsync(app, name, subject));
-        Assert.Equal(1, Outbox.Promotions.GetValueOrDefault($"{who}->{who}"));
-        Assert.Equal(1, Effects(partition, who));
-    }
-
-    [Fact]
-    public async Task A_guests_login_attached_and_its_promotion_never_begun_signs_no_one_else_in_and_its_own_browser_finishes_it()
-    {
-        var db = await DatabaseAsync();
-        var (provider, name, partition) = Provisioned();
-        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
-        await using var app = await HostAsync(db, m => Provisioning(m.Guests(p => new KeepGuestWork(p.Partition, p.Member))), services: Reaching(keys, provider));
-        await FoundedAsync(app, partition);
-        using var http = Client(app);
-        var guest = await GuestAsync(http);
-        var who = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
-        // The login attached to the guest, and the Host stopped before its promotion was decided.
+        // As 0.14 left a sign-in under way: the login attached to the guest, its promotion never decided.
         using (var scope = app.Services.CreateScope())
         {
             var schemes = scope.ServiceProvider.GetRequiredService<ExternalSchemes>();
             var offered = (await schemes.FindAsync(name, Ct))!;
             var user = (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(who))!;
             Assert.True(await scope.ServiceProvider.GetRequiredService<Accounts>().AttachAsync(user, offered, new UserLoginInfo(name, subject, offered.DisplayName), null, Ct,
-                SignInEvidence.Of(name, [new System.Security.Claims.Claim("name", "Kim")]), At(name, subject)));
+                SignInEvidence.Of(name, [new System.Security.Claims.Claim("name", "Kim, attached")]), At(name, subject)));
         }
 
         var elsewhere = await SignInWithAsync(app, provider, name, subject);
-        var own = await SignInWithAsync(http, provider, name, subject);
+        var still = await SendAsync(http, "identity.whoami", new { }, Access(guest));
 
         Assert.Null(elsewhere.Location);
-        Assert.Contains("Your sign-in couldn't be finished just now", elsewhere.Page, StringComparison.Ordinal);
-        Assert.Equal("/", own.Location);
-        Assert.Equal(1, Outbox.Promotions.GetValueOrDefault($"{who}->{who}"));
-        Assert.Equal(1, Effects(partition, who));
-        Assert.Equal((true, false), await RecordAsync(db, who, name));
+        Assert.Equal(who, await HolderOfAsync(app, name, subject));
+        Assert.Equal((HttpStatusCode.OK, who), (still.Status, still.Body.GetProperty("subject").GetString()));
+        Assert.False(ProvisionedSchemes.Sent.ContainsKey(who));
+        Assert.Equal(0, Effects(partition, who));
     }
 
     [Fact]

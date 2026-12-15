@@ -22,7 +22,9 @@ cookie alone, so its sign-out ends nothing at the provider. A sign-in begun with
 made meanwhile (another tab), or to a lapsed guest's merge still to finish, writes nothing: its failure page's try is a
 sign-in that carries the guest, and the provider's session the person already had isn't ended. Every replica of the web
 that answers the callback runs 0.13.0 before the web makes guests, as the Host does: an earlier one's callback has no
-merge and writes the person's cookie over the guest. The browser-started guest and its link stay as they were.
+merge and writes the person's cookie over the guest. Since 0.15.0 the web's merge is the only way any guest's work moves,
+the browser-started guest (`SignInAsGuest`) included, and no guest has a link ([a guest moved only by its web's
+sign-in](a-guest-moved-only-by-its-webs-sign-in.md)).
 
 **Why:** a visitor clicking "Start" was bounced across the provider's paths and its self-posting page to get a guest they
 should never know exists. The web's server already holds the session, so it can ask for the guest itself. Logging in stays

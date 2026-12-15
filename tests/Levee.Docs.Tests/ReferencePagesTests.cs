@@ -154,6 +154,10 @@ public sealed partial class ReferencePagesTests
             Assert.Contains("dotnet tool exec levee.cli@0.0.1-alpha.5 new Acme.Billing", readme, StringComparison.Ordinal);
             Assert.DoesNotContain("<version>", readme.Replace("Levee/v/<version>/", "", StringComparison.Ordinal), StringComparison.Ordinal);
             Assert.Contains("](https://rkingon.github.io/Levee/v/0.0.1-alpha.5/quickstart/)", readme, StringComparison.Ordinal);
+            Assert.Contains("](https://rkingon.github.io/Levee/v/0.0.1-alpha.5/rules/levee004/)", readme, StringComparison.Ordinal);
+            Assert.Contains("](https://rkingon.github.io/Levee/v/0.0.1-alpha.5/llms.txt)", readme, StringComparison.Ordinal);
+            Assert.Contains("](https://github.com/rkingon/Levee/blob/v0.0.1-alpha.5/tests/", readme, StringComparison.Ordinal);
+            Assert.DoesNotContain("/blob/main/", readme, StringComparison.Ordinal);
         }
         finally
         {

@@ -63,6 +63,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>A job's discard: it sends no write and no billed or vendor-changing action, so its record covers what it did.</summary>
     internal bool Discarding { get; init; }
 
+    /// <summary>The turn against its guest's move this call's transaction holds: a write sent from here, or below, goes beside it.</summary>
+    internal GuestTurn? GuestTurn { get; init; }
+
     private readonly Lock _ids = new();
     private long _idSequence = -1;
 
@@ -554,7 +557,7 @@ public interface IAccessGrants
 [Brief("A check that needs the database (a membership row, a lease)",
     Shape = "An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition), else in Composition. It decides; it sends, enqueues or calls nothing.",
     Index = "an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition",
-    Doc = "LEVEE117")]
+    Doc = "docs/security.md#Through the app's admissions")]
 public interface IAdmission
 {
     /// <returns>Null to admit; the refusal otherwise.</returns>
@@ -616,7 +619,7 @@ public interface IOperationOutcome
 [Brief("A later query seeing pending writes, or answering what a save writes (a root's new Version)",
     Shape = "IFlush, taken by the handler or the adapter, sends pending writes in the open transaction the dispatcher still commits; a handler answering what the save writes (a versioned edit's new Version) flushes before reading it. Never SaveChanges.",
     Index = "`IFlush.FlushAsync`, never `SaveChanges`",
-    Doc = "LEVEE004")]
+    Doc = "docs/aggregates.md#A flush")]
 public interface IFlush
 {
     Task FlushAsync(CancellationToken ct);
@@ -837,6 +840,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// after its last write and its audit: the key's lifetime runs from there.
     /// </summary>
     void Keep(IdempotencyKey key, string? result);
+
+    /// <summary>
+    /// Takes this transaction's turn against <paramref name="guest"/>'s move, held until it ends: shared for the guest's write,
+    /// exclusive for the move, so a write either commits before the move reads the guest's work or waits for it.
+    /// </summary>
+    Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>
     /// A connection of its own, not yet open, to the store and schema this unit's transaction is on, from a pool of its own:

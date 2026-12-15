@@ -25,6 +25,7 @@ public sealed class ServerSpanTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb();
         await using var web = builder.Build();
         var trace = ActivityTraceId.CreateRandom();

@@ -22,28 +22,31 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token or credential-checking operation.",
-    Index = "an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host",
+    Shape = "No Levee.Identity: each web builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration), Identity:Authority the provider's; the Host AddJwtBearer with MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token, credential-checking operation or web-written cookie.",
+    Index = "an external provider: `AddLeveeSignIn` in a web, `AddJwtBearer` in the Host",
     Doc = "docs/sign-in.md#An external provider")]
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// <c>GET {prefix}</c> lists the catalog, as the access policy and the admissions list it to the caller
+    /// <c>GET {Operations}</c> lists the catalog, as the access policy and the admissions list it to the caller
     /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>);
-    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write sent again with the same
+    /// <c>POST {Operations}/{name}</c> runs an operation with the body as its input. A write sent again with the same
     /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
     /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
     /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
-    /// Internal operations are neither listed nor run.
+    /// Internal operations are neither listed nor run. <c>{Operations}</c> is where the app composes it,
+    /// <c>AddLeveeOperations(configuration, o => o.Paths.Operations = "/ops")</c> (<see cref="LeveePaths.Operations"/>).
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
-    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> principal,
-        string prefix = "/ops")
+    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> principal)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
-        var group = endpoints.MapGroup(prefix);
+        var group = endpoints.MapGroup(HostPaths.Checked(endpoints).Operations);
+        HostPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeOperations));
+        var route = HostPaths.Route(nameof(LeveePaths.Operations));
+        var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
+        var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
@@ -60,7 +63,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             // What the policy lists is this caller's: a shared cache mustn't answer it to another.
             CallersOwn(http);
             return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
-        });
+        }).WithMetadata(route);
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -86,7 +89,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
-        });
+        }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -138,7 +141,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
             return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, http.RequestAborted));
-        });
+        }).WithMetadata(subscriptions);
         return group;
     }
 
@@ -201,12 +204,16 @@ public static class LeveeEndpointRouteBuilderExtensions
             Ui = http.Request.Headers[UiFacts.Header] is { Count: 1 } sent ? UiFacts.Read(sent[0]) : null,
         };
 
+    /// <summary>The names an operation's route is asked at: the catalog's operations, or its subscriptions, that a client reaches.</summary>
+    private static Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>> Named(bool streams) => services =>
+        services.GetService<OperationCatalog>()?.All.Where(d => !d.Internal && d.Streams == streams)
+            .Select(d => (IReadOnlyDictionary<string, string>)new Dictionary<string, string> { ["name"] = d.Name }) ?? [];
+
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
-    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> principal, string prefix = "/ops")
+    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> principal)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        return endpoints.MapLeveeOperations(http => ValueTask.FromResult(principal(http)), prefix);
+        return endpoints.MapLeveeOperations(http => ValueTask.FromResult(principal(http)));
     }
 
     /// <summary>
@@ -373,13 +380,13 @@ public static class LeveeEndpointRouteBuilderExtensions
 }
 
 /// <summary>
-/// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}}, string)"/>
+/// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}})"/>
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page reached by a link carrying its own token (a share link, an emailed receipt)",
     Shape = "A Projection route whose caller delegate (MapSharedNote(http => ...)) verifies the token, making an IScopedPrincipal naming that record, which the policy grants. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, or the token in its input (LEVEE045).",
     Index = "a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input",
-    Doc = "LEVEE021")]
+    Doc = "docs/security.md#A link that carries its own token")]
 public static class LeveeProblems
 {
     public static int Status(ErrorKind kind) => ProblemView.StatusOf(kind);

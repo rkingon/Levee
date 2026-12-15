@@ -206,6 +206,7 @@
     },
     "reference/run-time-checks": {
       "fragments": {
+        "address-reserved": "sign-in/#a-persona-the-tool-makes",
         "sealed-key-unreachable": "connections/#where-its-opened",
         "sealed-part-missing": "connections/#where-its-opened",
         "sealed-unreadable": "connections/#where-its-opened"
@@ -257,7 +258,8 @@
         "what-0110s-audit-left": "decisions/#built",
         "0130": "decisions/#built",
         "if-theres-room": "decisions/#built",
-        "0140": "decisions/#built"
+        "0140": "decisions/#built",
+        "0150": "decisions/#built"
       }
     },
     "sign-in": {
@@ -272,7 +274,8 @@
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
         "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
         "a-quota-counted-by-an-inputs-member-sign-ups-per-address": "decisions/#a-quota-counted-by-an-inputs-member-sign-ups-per-address",
-        "a-child-its-converter-cant-read-holding-back-its-siblings-poll": "decisions/#a-child-its-converter-cant-read-holding-back-its-siblings-poll"
+        "a-child-its-converter-cant-read-holding-back-its-siblings-poll": "decisions/#a-child-its-converter-cant-read-holding-back-its-siblings-poll",
+        "a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit": "decisions/#a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit"
       }
     }
   }

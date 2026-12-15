@@ -36,7 +36,6 @@ internal static class ThirdPartyComposition
         // Once the Host has mapped its endpoints, which OpenIddict's options are first read after: the marks are the resources.
         services.AddSingleton<IPostConfigureOptions<OpenIddictServerOptions>, RegisteredResources>();
         server.AddEventHandler(ResolveClientMetadata.Descriptor);
-        server.AddEventHandler(IssuersDiscovery.Descriptor);
         validation.AddEventHandler(ResourceAudience.Descriptor);
         validation.AddEventHandler(DelegateConsents.Descriptor);
         validation.AddEventHandler(ResourceChallenge.Descriptor);
@@ -64,8 +63,9 @@ internal static class ThirdPartyComposition
 }
 
 /// <summary>
-/// Discovery, every URL in it the issuer's (never the request's host, which a client can forge), and what a third-party client
-/// reads there: its metadata documents taken, where it registers, and that it authenticates with nothing but PKCE.
+/// Discovery, where the Host names its issuer: every URL in it the issuer's, under the issuer's path (never the request's host,
+/// which a client can forge, nor the address a proxy forwarded the document from); and where it takes third-party clients,
+/// what one reads there: its metadata documents taken, where it registers, and that it authenticates with nothing but PKCE.
 /// </summary>
 internal sealed class IssuersDiscovery(LeveeIdentityOptions options) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleConfigurationRequestContext>
 {
@@ -78,11 +78,15 @@ internal sealed class IssuersDiscovery(LeveeIdentityOptions options) : IOpenIddi
 
     public ValueTask HandleAsync(OpenIddictServerEvents.HandleConfigurationRequestContext context)
     {
-        if (options.Issuer is not { } issuer || options.ThirdParty is not { } thirdParty)
+        if (options.Issuer is not { } issuer)
         {
             return ValueTask.CompletedTask;
         }
-        Uri? Own(Uri? endpoint) => endpoint is null ? null : new Uri(issuer, endpoint.PathAndQuery);
+        var directory = IssuerUri.Directory(issuer);
+        var requested = context.BaseUri is { } reached ? IssuerUri.Directory(reached) : null;
+        // OpenIddict made each from the address the request came to; it's the same endpoint beneath the issuer.
+        Uri? Own(Uri? endpoint) => endpoint is null ? null
+            : new Uri(directory, requested is not null && requested.IsBaseOf(endpoint) ? requested.MakeRelativeUri(endpoint).OriginalString : endpoint.PathAndQuery.TrimStart('/'));
         context.Issuer = issuer;
         context.AuthorizationEndpoint = Own(context.AuthorizationEndpoint);
         context.TokenEndpoint = Own(context.TokenEndpoint);
@@ -93,12 +97,16 @@ internal sealed class IssuersDiscovery(LeveeIdentityOptions options) : IOpenIddi
         context.RevocationEndpoint = Own(context.RevocationEndpoint);
         context.UserInfoEndpoint = Own(context.UserInfoEndpoint);
         context.PushedAuthorizationEndpoint = Own(context.PushedAuthorizationEndpoint);
+        if (options.ThirdParty is not { } thirdParty)
+        {
+            return ValueTask.CompletedTask;
+        }
         context.TokenEndpointAuthenticationMethods.Add(ClientAuthenticationMethods.None);
         context.RevocationEndpointAuthenticationMethods.Add(ClientAuthenticationMethods.None);
         context.Metadata["client_id_metadata_document_supported"] = thirdParty.MetadataDocuments;
         if (thirdParty.Registers)
         {
-            context.Metadata["registration_endpoint"] = new Uri(issuer, ThirdParty.Register).AbsoluteUri;
+            context.Metadata["registration_endpoint"] = new Uri(directory, options.Paths.Register[1..]).AbsoluteUri;
         }
         return ValueTask.CompletedTask;
     }
@@ -145,7 +153,7 @@ internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenId
     {
         if (context.Transaction.GetHttpRequest()?.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ResourceMark>() is { } mark && resources.Of(mark) is { } resource)
         {
-            context.Parameters["resource_metadata"] = resource.Metadata(resources.Issuer);
+            context.Parameters["resource_metadata"] = resource.Metadata;
             context.Parameters[Parameters.Scope] = string.Join(' ', mark.Access);
         }
         return ValueTask.CompletedTask;
@@ -189,7 +197,7 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, IServicePr
     // Once the Host has started, its endpoints in its routes: the marks are found among them.
     public Task StartedAsync(CancellationToken cancellationToken)
     {
-        if (options.Issuer is not { } issuer || issuer.Scheme != Uri.UriSchemeHttps || issuer.PathAndQuery != "/" || issuer.Fragment.Length > 0)
+        if (options.Issuer is not { } issuer || issuer.Scheme != Uri.UriSchemeHttps || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
         {
             throw new InvalidOperationException(ThirdPartyChecks.IssuerUnset.Format());
         }
@@ -255,9 +263,9 @@ internal sealed class ResourcesUntaken(EndpointDataSource endpoints) : IHostedLi
 internal static class ThirdPartyChecks
 {
     public static readonly StartupCheck IssuerUnset = new("Security",
-        "AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the "
-        + "resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, "
-        + "AddLeveeIdentity(configuration, environment, o => {{ o.Issuer = new Uri(\"https://<your-host>/\"); o.ThirdPartyClients(); }}).");
+        "AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
+        + "resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, "
+        + "AddLeveeIdentity(configuration, environment, o => {{ o.Issuer = new Uri(\"https://<your-host>/<your-mount>/\"); o.ThirdPartyClients(); }}).");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new("Security",
         "AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "

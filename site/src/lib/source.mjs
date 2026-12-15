@@ -15,11 +15,18 @@ export const ownTree = (line, to) => line.replace(/https:\/\/rkingon\.github\.io
 // A page's link to main's files on GitHub reads the tree it's built from, which main moves on from.
 export const ownRef = (line, ref) => line.replace(/https:\/\/github\.com\/rkingon\/Levee\/(blob|tree)\/main\//g, `${repo}/$1/${ref}/`);
 export const description =
-	"The .NET framework that keeps your AI in check: it makes an app's architecture decisions, holds them in the build and the database, and leaves each choice that's the app's own (who may do what, who the caller is, which adapter serves a port, its public API) to one hook.";
+	"Built for agents. Governed by architecture. Levee is the .NET framework that makes an app's architecture decisions, holds them in the build and the database, and leaves each choice that's the app's own (who may do what, who the caller is, which adapter serves a port, its public API) to one hook.";
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 // A checkout may have CRLF line ends (core.autocrlf); every parser here reads LF.
 export const lf = (text) => text.replace(/\r\n/g, '\n');
 export const read = (relative) => lf(fs.readFileSync(path.join(root, relative), 'utf8'));
+
+// What the README and the landing page both say, written once in the README.
+export function front(tree = checkout) {
+	const block = /^<!-- front -->\n([\s\S]*?)\n<!-- end-front -->$/m.exec(tree.read('README.md'));
+	if (!block) throw new Error('README.md has no <!-- front --> … <!-- end-front --> block, which the landing page shows.');
+	return block[1].trim();
+}
 
 // The site's pages, sections and old URLs, in the order the sidebar and llms.txt list them: docs/sidebar.json, which
 // the C# tests read too, so a page a brief or a link names is one the site serves.

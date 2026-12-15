@@ -250,8 +250,9 @@ every measurement, one a listener throws on is logged and the call goes on as it
 ## A Host's readiness
 
 What a Host's readiness probe found is logged, never a span or the metric: ASP.NET Core's health checks log each check
-that isn't healthy, by name, with its reason (a role that doesn't reach the database, the queue's leader lapsed), at
-Warning for Degraded and Error for Unhealthy. What each check asks is in [a Host's health](deploying.md#a-hosts-health).
+that isn't healthy, by name, with its reason (a role that doesn't reach the database, a producer stopped, the queue's
+leader absent), at Warning for Degraded and Error for Unhealthy. What each check asks is in
+[a Host's health](deploying.md#a-hosts-health).
 
 ## What holds it
 

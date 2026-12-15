@@ -34,7 +34,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>ddd;hexagonal;operations;postgres;rls;oxbow;analyzers;mcp;ai;agents</PackageTags>
     <!-- Every package's description leads with it, from here, so no two say it differently. -->
-    <LeveeTagline>The .NET framework that keeps your AI in check: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses.</LeveeTagline>
+    <LeveeTagline>Built for agents. Governed by architecture: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses.</LeveeTagline>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <IncludeSymbols>true</IncludeSymbols>
@@ -51,7 +51,11 @@
   <Target Name="_LeveePackedReadme" BeforeTargets="_GetPackageFiles" Condition="'$(IsPackable)' == 'true'">
     <PropertyGroup>
       <_LeveeReadme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)README.md'))</_LeveeReadme>
+      <!-- A rule is a page of its own on the site, not a section of its index. -->
+      <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(docs/rules\.md#(levee\d{3})[a-z0-9-]*\)', ']($(LeveeDocs)rules/$1/)'))</_LeveeReadme>
       <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(docs/([a-z0-9/-]+)\.md', ']($(LeveeDocs)$1/'))</_LeveeReadme>
+      <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(https://rkingon\.github\.io/Levee/(?!v/)', ']($(LeveeDocs)'))</_LeveeReadme>
+      <_LeveeReadme>$([System.Text.RegularExpressions.Regex]::Replace($(_LeveeReadme), '\]\(https://github\.com/rkingon/Levee/(blob|tree)/main/', '](https://github.com/rkingon/Levee/$1/$(LeveeTree)/'))</_LeveeReadme>
       <_LeveeReadme>$(_LeveeReadme.Replace('](docs/decisions/)', ']($(LeveeDocs)decisions/)'))</_LeveeReadme>
       <!-- The repository's README says it's a pre-release; the package's names the release it is. -->
       <_LeveeReadme>$(_LeveeReadme.Replace('> **Pre-release.**', '> **$(_LeveeRelease).**'))</_LeveeReadme>

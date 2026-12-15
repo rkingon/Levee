@@ -35,27 +35,32 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     [BindProperty]
     public Guid Nonce { get; set; }
 
-    public IActionResult OnGet() => RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+    public IActionResult OnGet() => RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
 
     public async Task<IActionResult> OnPostAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         if (await schemes.FindAsync(Provider, HttpContext.RequestAborted) is not { } scheme)
         {
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
         }
-        var back = Url.Page("ExternalLogin", "Callback", new { returnUrl = ReturnUrl });
-        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
+        return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
     }
 
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
 
     public async Task<IActionResult> OnGetCallbackAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
         if (await signIn.GetExternalLoginInfoAsync() is not { } info)
+        {
+            Error = "The sign-in with that provider didn't finish. Try again.";
+            return Page();
+        }
+        // Another tab's external sign-in, its answer arrived since this one's: not this challenge's to sign in with.
+        if (info.AuthenticationProperties?.Items.TryGetValue(AddressRoutes.ChallengeItem, out var challenge) != true || challenge is null
+            || Request.Query["challenge"] != challenge)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();
@@ -84,12 +89,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         var login = new UserLoginInfo(info.LoginProvider, info.ProviderKey, scheme.DisplayName);
         if (holder is not null)
         {
-            await answers.AnsweredAsync(holder.Id, info, ct);
-            return await HeldAsync(holder, scheme, login, evidence, address, guest, ct);
+            return await HeldAsync(holder, scheme, login, evidence, address, ct, info);
         }
         if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme))
         {
-            return await NewAsync(scheme, login, evidence, address, answers.Answer(info), guest, direct: true, ct);
+            return await NewAsync(scheme, login, evidence, address, answers.Answer(info), direct: true, ct);
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
@@ -112,28 +116,27 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     }
 
     /// <summary>
-    /// Signs into the account that holds the login, provisioned first. The guest on this browser holding it (its promotion
-    /// stopped after the login was attached) is promoted now, as it would have been.
+    /// Signs into the account that holds the login, provisioned first. A login a guest holds signs no one in.
+    /// <paramref name="info"/> is the provider's answer, kept as the login's latest; none where the login was attached just now
+    /// with it.
     /// </summary>
-    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, IdentityUser? guest,
-        CancellationToken ct)
+    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address,
+        CancellationToken ct, ExternalLoginInfo? info = null)
     {
+        if (await accounts.GuestAccountAsync(holder.Id, ct))
+        {
+            return Done(SignedIn.NotAllowed);
+        }
+        if (info is not null)
+        {
+            await answers.AnsweredAsync(holder.Id, info, ct);
+        }
         if (evidence is not null && provisionings.Provisioned(scheme))
         {
             // Attached before its scheme was provisioned, or by an attachment that saw it unprovisioned: provisioned from this sign-in.
             await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, address, ct);
         }
-        var proof = Accounts.Login(login.LoginProvider, login.ProviderKey);
-        if (guest is not null && guest.Id == holder.Id)
-        {
-            var promoted = await accounts.PromoteAsync(HttpContext, guest, "external", proof, ct, login: Decided(evidence), provisions: login);
-            if (promoted == SignedIn.Lost)
-            {
-                await accounts.UndoAsync(guest.Id, proof);
-            }
-            return Done(promoted);
-        }
-        return Done(await accounts.SignInAsync(HttpContext, holder, guest, "external", proof, ct, existing: true, login: Decided(evidence), provisions: login));
+        return Done(await accounts.SignInAsync(HttpContext, holder, "external", ct, existing: true, login: Decided(evidence), provisions: login));
     }
 
     /// <summary>The evidence a sign-in's cookie carries: only where the app decides.</summary>
@@ -147,15 +150,15 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         + "Fix: keep fewer of the provider's claims, on its options' ClaimActions, or a shorter return address.")]
     private static partial void LogUnheld(ILogger logger, string provider);
 
-    /// <summary>A new account of the login's own, or the guest on this browser becoming one with it.</summary>
+    /// <summary>A new account of the login's own.</summary>
     public async Task<IActionResult> OnPostNewAsync()
     {
         var ct = HttpContext.RequestAborted;
         if (PendingLogin.Read(HttpContext) is not { Subject: null } pending || pending.Nonce != Nonce)
         {
-            return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            return RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
         }
-        ReturnUrl = pending.ReturnUrl;
+        ReturnUrl = Addresses.Local(HttpContext, pending.ReturnUrl);
         PendingLogin.End(HttpContext);
         if (await schemes.ProvedAsync(pending.Provider, pending.Authority, ct) is not { } scheme)
         {
@@ -163,15 +166,17 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Address, pending.Answer,
-            await accounts.GuestAsync(HttpContext, ct), direct: false, ct);
+            direct: false, ct);
     }
 
     /// <summary>
-    /// The login's own new account, or the guest on this browser becoming one with it: what "new here" does, and a provisioned
-    /// scheme that doesn't ask does straight from its callback (<paramref name="direct"/>), where a concurrent callback that
-    /// attached the same login first signs this one in as that account, the login proved just now.
+    /// The login's own new account: what "new here" does, and a provisioned scheme that doesn't ask does straight from its
+    /// callback (<paramref name="direct"/>), where a concurrent callback that attached the same login first signs this one in
+    /// as that account, the login proved just now. Never a guest the browser holds becoming the account: nothing is attached to
+    /// a guest, so the guest, its sessions and its work are its web's, and a sign-in refused (its provisioning, the app's
+    /// decision) leaves the account the login made for its next sign-in.
     /// </summary>
-    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer, IdentityUser? guest,
+    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer,
         bool direct, CancellationToken ct)
     {
         var provisioned = provisionings.Provisioned(scheme);
@@ -182,20 +187,6 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         var (said, vouched) = provisioned ? (evidence, address) : (null, null);
-        var proof = Accounts.Login(login.LoginProvider, login.ProviderKey);
-        if (guest is not null)
-        {
-            if (!await accounts.AttachAsync(guest, scheme, login, answer, ct, said, vouched))
-            {
-                return Done(SignedIn.NotAllowed);
-            }
-            var promoted = await accounts.PromoteAsync(HttpContext, guest, "external", proof, ct, login: Decided(evidence), provisions: login);
-            if (promoted == SignedIn.Lost)
-            {
-                await accounts.UndoAsync(guest.Id, proof);
-            }
-            return Done(promoted);
-        }
         if (await accounts.CreateAsync() is not { } made)
         {
             return Done(SignedIn.NotAllowed);
@@ -206,23 +197,23 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             await users.DeleteAsync(made);
             if (direct && await schemes.HolderAsync(scheme, login.ProviderKey, ct) is { } held && await users.FindByIdAsync(held) is { } holder)
             {
-                return await HeldAsync(holder, scheme, login, evidence, address, guest: null, ct);
+                return await HeldAsync(holder, scheme, login, evidence, address, ct);
             }
             Error = "That login was just added to another account. Sign in with it.";
             return Page();
         }
-        return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "external", proof, ct, login: Decided(evidence), provisions: login));
+        return Done(await accounts.SignInAsync(HttpContext, made, "external", ct, login: Decided(evidence), provisions: login));
     }
 
     /// <summary>Added to an account the person has: they sign into it first, and confirm it there.</summary>
     public IActionResult OnPostLink() =>
         PendingLogin.Read(HttpContext) is { Subject: null } pending && pending.Nonce == Nonce
             ? RedirectToPage("Login", new { returnUrl = pending.ReturnUrl })
-            : RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            : RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
 
     public async Task<IActionResult> OnGetConfirmAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         if (await BoundAsync() is not ({ } pending, _))
         {
             PendingLogin.End(HttpContext);
@@ -234,14 +225,14 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public async Task<IActionResult> OnPostConfirmAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        // The confirming request's own return, as its page posts it; a post that names none goes back where the login was started for.
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         var bound = await BoundAsync();
         PendingLogin.End(HttpContext);
         if (bound is not ({ } pending, { } user) || pending.Nonce != Nonce)
         {
             return LocalRedirect(ReturnUrl);
         }
-        ReturnUrl = pending.ReturnUrl;
         if (await schemes.ProvedAsync(pending.Provider, pending.Authority, HttpContext.RequestAborted) is not { } scheme)
         {
             Error = $"{pending.Display} isn't offered here now, so it wasn't added to this account.";
@@ -270,14 +261,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return LocalRedirect(ReturnUrl);
         }
-        // Rendered as a link, so held to what the browser reads as this site's, control characters and all.
-        Continue = Url.IsLocalUrl(ReturnUrl) ? ReturnUrl : "/";
+        Continue = ReturnUrl;
         return Page();
     }
 
     public IActionResult OnPostDecline()
     {
-        var back = PendingLogin.Read(HttpContext)?.ReturnUrl ?? Addresses.Local(ReturnUrl);
+        var back = Addresses.Local(HttpContext, ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         PendingLogin.End(HttpContext);
         return LocalRedirect(back);
     }
@@ -295,7 +285,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     private IActionResult Done(SignedIn outcome)
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         switch (outcome)
         {
             case SignedIn.Yes:
@@ -305,9 +295,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             default:
                 Error = outcome switch
                 {
-                    SignedIn.Unpromoted or SignedIn.Lost => "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unprovisioned => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
-                    SignedIn.Unadmitted => "That sign-in isn't admitted here, so you weren't signed in.",
+                    SignedIn.Unadmitted => LoginModel.Unadmitted,
                     _ => "That account can't sign in yet.",
                 };
                 return Page();

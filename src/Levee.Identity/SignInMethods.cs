@@ -230,11 +230,12 @@ public sealed class SignInMethods
     }
 
     /// <summary>
-    /// Guests: a visitor a web makes on its server (<c>SignInAsGuestAsync</c>, its client registered for guests) or by a link
-    /// (<c>levee_guest</c> on its sign-in), or a native app at the token endpoint, its token the app's
-    /// <c>[SignedIn(Caller.Guest)]</c> record, held to a partition of its own. Verifying (a declared code or a passkey) makes
-    /// it a person, and <paramref name="promote"/> makes the app's internal operation, sent once in the guest's partition as
-    /// the system, that moves what it made to the member (<c>IMemberships.GrantAsync(promotion.Member, ...)</c>).
+    /// Guests: a visitor a web makes on its server (<c>SignInAsGuestAsync</c>, its client registered for guests) or through the
+    /// provider (<c>levee_guest</c> on its sign-in), or a native app at the token endpoint, its token the app's
+    /// <c>[SignedIn(Caller.Guest)]</c> record, held to a partition of its own. A web's guest moves to the person its web's
+    /// sign-in admits, by its merge, and nowhere else: <paramref name="promote"/> makes the app's internal operation, sent once
+    /// in the guest's partition as the system, that moves what it made to the member
+    /// (<c>IMemberships.GrantAsync(promotion.Member, ...)</c>).
     /// </summary>
     public SignInMethods Guests<TOperation>(Func<GuestPromotion, TOperation> promote) where TOperation : IOperation<Unit>, IScopedOperation
     {
@@ -369,8 +370,7 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 
 /// <summary>
 /// A guest becoming a member: <see cref="Partition"/> is the guest's own (its subject), where the operation runs;
-/// <see cref="Member"/> the subject who now keeps what it made (the guest itself, promoted in place, or the account the
-/// verified address or credential already belonged to).
+/// <see cref="Member"/> the subject who now keeps what it made: the account the sign-in proved, made by it or there before.
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
 
@@ -444,5 +444,5 @@ public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<
 [Brief("An organization's own server calling any of its projects (a client registered at its level)",
     Shape = "IRegisteredClients in a Level = ScopeLevel.Parent write; its token a [SignedIn(Caller.ParentClient)] record (Subject, ParentKey, Access), each call naming its project; o.SignIn.AdmitsParentClients(...) asks whether it's issued one.",
     Index = "`IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`",
-    Doc = "docs/sign-in.md#Registered clients")]
+    Doc = "docs/sign-in.md#An organization's own server")]
 public sealed record ParentClientAttempt(string Client, string Parent, IReadOnlySet<string> Access);

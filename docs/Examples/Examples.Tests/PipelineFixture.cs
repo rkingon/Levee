@@ -15,12 +15,18 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 
+[assembly: AssemblyFixture(typeof(Examples.Tests.PipelineFixture))]
+
 namespace Examples.Tests;
 
 // begin-snippet: pipeline-fixture
 public sealed class PipelineFixture : IAsyncLifetime
 {
-    public const string Name = "Pipeline";
+    /// <summary>
+    /// The classes whose work reaches past their own tenant, run one at a time: one that queues answers on a wire this
+    /// fixture shares (its jobs' sends take them in turn), or that runs over every tenant. The rest run in parallel.
+    /// </summary>
+    public const string Shared = "Shared";
 
     private readonly WebApplicationFactory<Entry> _app = new();
     private LeveePostgres? _postgres;
@@ -55,19 +61,26 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
+    /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
+    internal static LeveePostgresOptions Migrated { get; } = new()
+    {
+        // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
+        LeveeSchema = false,
+        Migrate = async (owner, ct) =>
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+            await db.Database.MigrateAsync(ct);
+        },
+    };
+
     public async ValueTask InitializeAsync()
     {
-        _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables. LEVEE_POSTGRES_IMAGE is Levee's CI
+        // naming each Postgres it supports; an app's fixture leaves the image to <LeveeDevPostgresImage>.
+        _postgres = await LeveePostgres.StartAsync(Migrated with
         {
-            // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
-            LeveeSchema = false,
-            Migrate = async (owner, ct) =>
-            {
-                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
-                await db.Database.MigrateAsync(ct);
-            },
-            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? Migrated.Image,
         }, TestContext.Current.CancellationToken);
         // Sign-in's store, as the Tool sets it up every deploy: its role, its tables, its grants.
         await using (var owner = NpgsqlDataSource.Create(_postgres.Owner))
@@ -128,6 +141,4 @@ public sealed class PipelineFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(PipelineFixture.Name)]
-public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
 // end-snippet

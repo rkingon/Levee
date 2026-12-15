@@ -12,6 +12,8 @@ internal static class SignOnModel
 
     public const string DomainsTable = "sign_on_domains";
 
+    public const string ProviderKey = "PK_sign_on_providers";
+
     public const string OneVerified = "sign_on_domains_one_verified";
 
     // begin-snippet: tenant-sign-on-mapping
@@ -40,12 +42,34 @@ internal static class SignOnModel
     // end-snippet
 }
 
-internal sealed class EfTenantSignOns(AppDbContext db) : ITenantSignOns
+// begin-snippet: tenant-sign-on-kept
+internal sealed class EfTenantSignOns(AppDbContext db, IFlush flush) : ITenantSignOns
 {
-    public void Add(TenantSignOn provider) => db.Set<TenantSignOn>().Add(provider);
-
     public Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct) => db.Set<TenantSignOn>().SingleOrDefaultAsync(p => p.Id == id, ct);
+
+    // Read committed, so the read after the lock sees a provider committed while it waited.
+    public async Task<TenantSignOn?> FindConfiguringAsync(string tenant, Guid id, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_providers:' || {tenant} || ':' || {id}, 0))", ct);
+        return await FindAsync(id, ct);
+    }
+
+    // Written now, so the key judges it here: refused, the operation fails, and nothing it wrote commits.
+    public async Task<bool> TryAddAsync(TenantSignOn provider, CancellationToken ct)
+    {
+        db.Set<TenantSignOn>().Add(provider);
+        try
+        {
+            await flush.FlushAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SignOnModel.ProviderKey })
+        {
+            return false;
+        }
+    }
 }
+// end-snippet
 
 // begin-snippet: sign-on-domain-verified
 internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDomains
