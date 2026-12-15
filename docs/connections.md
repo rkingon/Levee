@@ -508,8 +508,11 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 
 The page with the form requires the session (`RequireAuthorization` naming the scheme), so the token it renders is the one
 the begin checks, and no one signed in is sent to the sign-in page, under the mount. A token holds for the person it was
-rendered for, not for one sign-in of theirs, and only under this scheme: one from a page of the provider's, or rendered
-before signing in, is refused as expired. No one signed in there is answered 401 by the begin and the callback, with nothing
+rendered for, as this scheme names them (`sub`), not for one sign-in of theirs: one from a page of the provider's (which
+names them otherwise), or rendered before signing in, is refused as expired. The begin takes its inputs from its route, as
+above: a begin that binds the form (`[FromForm]`) is also checked by ASP.NET's antiforgery middleware (`UseAntiforgery`)
+before the begin reads the session, against the bearer scheme's no one, so it's marked `.DisableAntiforgery()`, the begin
+checking the token itself. No one signed in there is answered 401 by the begin and the callback, with nothing
 begun or finished. The app's sign-in decision (`o.SignIn.Decides`) isn't asked: it decides who signs into a client, and the
 Host's own route is none. The cookie proves the account; the connect operation's access policy decides whether it may connect.
 A Host whose browsers sign in some other way passes a delegate of its own instead

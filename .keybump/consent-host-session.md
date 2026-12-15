@@ -10,9 +10,13 @@ bump: minor
   ([decision](docs/decisions/a-hosts-consent-reads-the-sign-in-session.md)).
 - **A consent's begin whose form token doesn't hold says so:** logged (`Levee.Consent`, `ConsentFormRefused`, with the
   reason and the Fix) and answered 400 "This form expired. Go back to the page it was on, reload it, and connect again.",
-  never a bare 400; in a web too.
+  never a bare 400.
 
-## Levee.Identity
+## Levee.Web
+- **A consent's begin whose form token doesn't hold says so,** as a Host's does: logged (`ConsentFormRefused`) and answered
+  400 with the same text, never a bare 400.
+
+## Levee.Identity.Host
 - **`LeveeIdentitySession.Scheme`:** Identity's cookie, held as a sign-in is (its stamp now, not locked out, not a guest's
   account), in a person's token's claims (`sub`, `levee_caller`, the sign-in's `sid`), for a route of the Host's own: a
   consent's begin and callback, and the page with its form (`RequireAuthorization` naming the scheme).

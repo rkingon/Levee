@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -97,6 +98,13 @@ public sealed partial class IdentityHostTests
                 app.MapPost("/{tenant}/links/{id:guid}/connect", (string tenant, Guid id, HttpContext http) =>
                     LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller));
                 app.MapLeveeConsent("/drive/callback", callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller);
+                // A begin that binds the form: ASP.NET's own check runs first, for the default scheme's no one, unless it's left to the begin.
+                app.UseAntiforgery();
+                app.MapPost("/form-bound/connect", ([FromForm] string tenant, [FromForm] Guid id, HttpContext http) =>
+                    LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller));
+                app.MapPost("/form-bound/left/connect", ([FromForm] string tenant, [FromForm] Guid id, HttpContext http) =>
+                    LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller))
+                    .DisableAntiforgery();
             });
         return new(app, db, tokens, logs, callers, tenant, ring);
     }
@@ -227,6 +235,39 @@ public sealed partial class IdentityHostTests
         var (_, fresh) = await ConsentFormAsync(browser, host, link);
         using var begun = await PostConsentAsync(browser, action, fresh);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_form_bound_begin_is_left_to_the_begins_own_check_for_the_session()
+    {
+        await using var host = await ConsentHostAsync();
+        var (browser, _) = await ConsentSignedInAsync(host);
+        var link = Guid.CreateVersion7();
+        var (_, token) = await ConsentFormAsync(browser, host, link);
+        FormUrlEncodedContent Form() => new([KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("tenant", host.Tenant), KeyValuePair.Create("id", link.ToString())]);
+
+        using var checkedTwice = await browser.PostAsync($"{Mount}/form-bound/connect", Form(), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, checkedTwice.StatusCode);
+        Assert.Equal(0, await host.AttemptsAsync());
+
+        using var begun = await browser.PostAsync($"{Mount}/form-bound/left/connect", Form(), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(1, await host.AttemptsAsync());
+    }
+
+    [Fact]
+    public async Task A_consent_begun_by_one_person_is_finished_by_no_one_else_signed_in_in_the_same_browser()
+    {
+        await using var host = await ConsentHostAsync();
+        var (browser, _) = await ConsentSignedInAsync(host);
+        var (action, token) = await ConsentFormAsync(browser, host, Guid.CreateVersion7());
+        using var begun = await PostConsentAsync(browser, action, token);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+
+        await ConsentSignedInAsync(host, browser);
+        using var back = await browser.GetAsync($"{Mount.TrimStart('/')}/drive/callback?code=code-{Guid.CreateVersion7():N}&state={Uri.EscapeDataString(Begun(begun))}", Ct);
+        Assert.NotEqual(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.Equal(0, host.Exchanges);
     }
 
     [Fact]
