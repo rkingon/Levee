@@ -150,6 +150,7 @@ public sealed class GenerateFormTests : IDisposable
     [InlineData("[Operation(")]
     [InlineData("[Levee.OperationAttribute (")]
     [InlineData("[System.Obsolete, global::Levee.Operation(")]
+    [InlineData("[Operation(/* as the catalog spells it */ @")]
     public async Task The_operation_is_named_by_its_type_or_as_the_catalog_spells_it(string opening)
     {
         await Web();
@@ -188,7 +189,7 @@ public sealed class GenerateFormTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains("CreateNote's [Operation] names it otherwise than by a literal, so what the platform serves it as can't be read here; nothing was written. "
-            + "Fix: name it with a literal, [Operation(\"<your-area>.<your-verb>\", ...)] on CreateNote.", error, StringComparison.Ordinal);
+            + "Fix: name it with a literal on CreateNote, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].", error, StringComparison.Ordinal);
         Assert.Equal(before, Tree());
     }
 

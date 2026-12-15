@@ -47,17 +47,19 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         }
 
         /// <summary>The operation's name, its [Operation]'s first argument where it's a literal; null where it's anything else (a constant).</summary>
-        public string? Operation => Arguments().Match(Attribute) is { Success: true } m && m.Groups["first"].Success ? m.Groups["first"].Value : null;
+        public string? Operation => Arguments().Match(Uncommented) is { Success: true } m && m.Groups["first"].Success ? m.Groups["first"].Value : null;
 
         /// <summary>
         /// The operation's name as the platform serves it, which a generated test stubs it by; refused, writing nothing, where
         /// its [Operation] names it otherwise than by a literal.
         /// </summary>
         public string Served => Operation ?? throw new CliException($"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
-            + $"can't be read here; nothing was written. Fix: name it with a literal, [Operation(\"<your-area>.<your-verb>\", ...)] on {Name}.");
+            + $"can't be read here; nothing was written. Fix: name it with a literal on {Name}, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].");
 
         /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal.</summary>
-        public string? Access => Arguments().Match(Attribute) is { Success: true } m && m.Groups["second"].Success ? m.Groups["second"].Value : null;
+        public string? Access => Arguments().Match(Uncommented) is { Success: true } m && m.Groups["second"].Success ? m.Groups["second"].Value : null;
+
+        private string Uncommented => Comment().Replace(Attribute, " ");
 
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
@@ -243,8 +245,12 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
     private static partial Regex OperationOpening();
 
+    // A comment in an attribute's text, which says nothing of its arguments.
+    [GeneratedRegex(@"/\*.*?\*/|//[^\n]*", RegexOptions.Singleline)]
+    private static partial Regex Comment();
+
     // An attribute's first two positional arguments, each a literal or not: a named argument (Summary = "...") is neither.
-    [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]
+    [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:@?""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:@?""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]
     private static partial Regex Arguments();
 
     [GeneratedRegex(@"\bExpectedVersion\s*(?:=>|\{\s*get\s*(?:=>|\{\s*return\b))\s*(?:this\s*\.\s*)?(\w+)")]
