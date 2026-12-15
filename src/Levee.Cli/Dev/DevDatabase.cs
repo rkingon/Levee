@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 
 namespace Levee.Cli;
@@ -426,82 +427,141 @@ internal static partial class DevDatabase
     /// Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's in an
     /// app that registers none): for the developer to set.
     /// </summary>
-    internal static IReadOnlyList<string> Others(Dev.Runnable host, Func<string, string?> environment, bool drains = false) =>
-        [.. Json(Path.Combine(Path.GetDirectoryName(host.Project)!, "appsettings.json")) is { } settings
-            && Section(settings.RootElement, "Postgres:Logins") is { ValueKind: JsonValueKind.Object } logins
-            ? logins.EnumerateObject().Select(s => s.Name)
+    internal static IReadOnlyList<string> Others(Dev.Runnable host, Func<string, string?> environment, bool drains = false)
+    {
+        var settings = HostSettings.Of(host.Project, environment);
+        return [.. HostSettings.Read(Path.Combine(Path.GetDirectoryName(host.Project)!, "appsettings.json")) is { } file
+            ? file.GetSection("Postgres:Logins").GetChildren().Select(s => s.Key)
                 .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && host.SignsIn) && !(n == DrainLogin && drains)
-                    && Configured(host.Project, $"Postgres:Logins:{n}:Username", environment) is null)
+                    && settings[$"Postgres:Logins:{n}:Username"] is null)
             : []];
+    }
 
     /// <summary>
-    /// Where a Host names a server of its own, as <c>LeveeDataSource</c> reads it, or null: <c>Postgres:Host</c>, or a login's
-    /// own Host or Port, which the server's dev gives the Host doesn't override.
+    /// Where a Host names a server of its own, as <c>LeveeDataSource</c> reads it, or null: <c>Postgres:Host</c>, or any
+    /// login's own Host or Port (<c>LeveeDataSource.Endpoint</c>), which the server's that dev gives the Host doesn't override.
+    /// Every login its settings name is read, and the ones dev gives.
     /// </summary>
-    internal static string? Own(Dev.Runnable host, Func<string, string?> environment, IReadOnlyList<string>? environments = null) =>
-        Endpoints.Select(k => Configured(host.Project, k, environment, environments) is { } where ? $"{k} in {where}" : null)
+    internal static string? Own(Dev.Runnable host, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
+    {
+        var settings = HostSettings.Of(host.Project, environment, environments);
+        var logins = settings.Children("Postgres:Logins").Concat(Given).Distinct(StringComparer.OrdinalIgnoreCase);
+        return Enumerable.Repeat("Postgres:Host", 1)
+            .Concat(logins.SelectMany(l => Levee.EntityFrameworkCore.LeveeDataSource.Endpoint.Select(n => Levee.EntityFrameworkCore.LeveeDataSource.LoginKey(l, n))))
+            .Select(k => settings[k] is { } set ? $"{k} in {set.Where}" : null)
             .FirstOrDefault(w => w is not null);
+    }
 
-    private static readonly string[] Endpoints = ["Postgres:Host",
-        .. new[] { AppLogin, JobsLogin, IdentityLogin, DrainLogin }.SelectMany(l => Levee.EntityFrameworkCore.LeveeDataSource.Endpoint.Select(n => $"Postgres:Logins:{l}:{n}"))];
+    private static readonly string[] Given = [AppLogin, JobsLogin, IdentityLogin, DrainLogin];
 
     /// <summary>
     /// Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in any of <paramref name="environments"/>
     /// (Development, unless named) reads it from its project directory; null where it isn't.
     /// </summary>
     internal static string? Configured(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null) =>
-        Setting(project, key, environment, environments)?.Where;
+        HostSettings.Of(project, environment, environments)[key]?.Where;
 
     /// <summary>A Host's <paramref name="key"/>, as <see cref="Configured"/> reads it: its value, and where that's set.</summary>
-    internal static (string Value, string Where)? Setting(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
+    internal static (string Value, string Where)? Setting(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null) =>
+        HostSettings.Of(project, environment, environments)[key];
+
+    /// <summary>
+    /// A Host's settings as its run in some environments reads them from its project directory, each source apart so a value
+    /// says where it's set, highest first as the Host layers them: its launch profile's variables (dotnet watch sets them over
+    /// what it inherits), the inherited environment, its user secrets (in Development alone), <c>appsettings.&lt;environment&gt;.json</c>,
+    /// then <c>appsettings.json</c>. Each file is read by the configuration's own JSON provider, as the Host reads it: any
+    /// scalar, nested or flat keys, any case.
+    /// </summary>
+    internal sealed class HostSettings
     {
-        environments ??= [Dev.Development];
-        var variable = key.Replace(":", "__", StringComparison.Ordinal);
-        // The launch profile's first: dotnet watch sets its variables over those the Host inherits.
-        if (LaunchVariables(project).GetValueOrDefault(variable) is { } launched && !string.IsNullOrWhiteSpace(launched))
+        private const string Separator = "__";
+
+        private readonly Dictionary<string, string> _launched;
+
+        private readonly Func<string, string?> _inherited;
+
+        private readonly IReadOnlyList<(IConfiguration Settings, string Where)> _files;
+
+        private HostSettings(Dictionary<string, string> launched, Func<string, string?> inherited, IReadOnlyList<(IConfiguration, string)> files) =>
+            (_launched, _inherited, _files) = (launched, inherited, files);
+
+        public static HostSettings Of(string project, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
         {
-            return (launched.Trim(), $"launchSettings.json's {variable}");
-        }
-        if (environment(variable) is { } inherited && !string.IsNullOrWhiteSpace(inherited))
-        {
-            return (inherited.Trim(), $"the environment's {variable}");
-        }
-        var dir = Path.GetDirectoryName(project)!;
-        // A host reads its user secrets in Development alone.
-        if (environments.Contains(Dev.Development, StringComparer.OrdinalIgnoreCase) && Secrets(project) is { } secrets && Setting(secrets, key) is { } secret && !string.IsNullOrWhiteSpace(secret))
-        {
-            return (secret.Trim(), "its user secrets");
-        }
-        foreach (var file in environments.Select(e => $"appsettings.{e}.json").Append("appsettings.json"))
-        {
-            if (Json(Path.Combine(dir, file)) is { } json && Setting(json, key) is { } value && !string.IsNullOrWhiteSpace(value))
+            environments ??= [Dev.Development];
+            var dir = Path.GetDirectoryName(project)!;
+            var files = new List<(IConfiguration, string)>();
+            // A host reads its user secrets in Development alone.
+            if (environments.Contains(Dev.Development, StringComparer.OrdinalIgnoreCase) && SecretsFile(project) is { } secrets && Read(secrets) is { } secret)
             {
-                return (value.Trim(), file);
+                files.Add((secret, "its user secrets"));
+            }
+            foreach (var file in environments.Select(e => $"appsettings.{e}.json").Append("appsettings.json"))
+            {
+                if (Read(Path.Combine(dir, file)) is { } read)
+                {
+                    files.Add((read, file));
+                }
+            }
+            return new(new Dictionary<string, string>(LaunchVariables(project), StringComparer.OrdinalIgnoreCase), environment, files);
+        }
+
+        /// <summary>A key's value, set and not blank, and where: the highest source that sets it.</summary>
+        public (string Value, string Where)? this[string key]
+        {
+            get
+            {
+                var variable = key.Replace(":", Separator, StringComparison.Ordinal);
+                if (_launched.GetValueOrDefault(variable) is { } launched && !string.IsNullOrWhiteSpace(launched))
+                {
+                    return (launched.Trim(), $"launchSettings.json's {variable}");
+                }
+                if (_inherited(variable) is { } inherited && !string.IsNullOrWhiteSpace(inherited))
+                {
+                    return (inherited.Trim(), $"the environment's {variable}");
+                }
+                foreach (var (settings, where) in _files)
+                {
+                    if (settings[key] is { } value && !string.IsNullOrWhiteSpace(value))
+                    {
+                        return (value.Trim(), where);
+                    }
+                }
+                return null;
             }
         }
-        return null;
-    }
 
-    private static string? Setting(JsonDocument json, string key) =>
-        Section(json.RootElement, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
-
-    /// <summary>A key's element, as configuration reads a file: nested (<c>{ "Postgres": { "Host": ... } }</c>) or flat (<c>"Postgres:Host"</c>), any case.</summary>
-    private static JsonElement? Section(JsonElement element, string key)
-    {
-        if (element.ValueKind != JsonValueKind.Object)
+        /// <summary>
+        /// The names under <paramref name="section"/> any source gives: each file's, and the variables the launch profile and
+        /// the process's environment set.
+        /// </summary>
+        public IEnumerable<string> Children(string section)
         {
-            return null;
+            var prefix = section.Replace(":", Separator, StringComparison.Ordinal) + Separator;
+            IEnumerable<string> Named(IEnumerable<string> variables) => variables
+                .Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && v.Length > prefix.Length)
+                .Select(v => v[prefix.Length..].Split(Separator)[0]);
+            return _files.SelectMany(f => f.Settings.GetSection(section).GetChildren().Select(c => c.Key))
+                .Concat(Named(_launched.Keys))
+                .Concat(Named(Environment.GetEnvironmentVariables().Keys.Cast<string>()))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
         }
-        var parts = key.Split(':');
-        for (var taken = parts.Length; taken > 0; taken--)
+
+        /// <summary>A settings file as the Host's configuration reads it; null where it's missing or isn't JSON.</summary>
+        public static IConfiguration? Read(string file)
         {
-            var head = string.Join(':', parts[..taken]);
-            if (element.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, head, StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: not JsonValueKind.Undefined } found)
+            if (!File.Exists(file))
             {
-                return taken == parts.Length ? found.Value : Section(found.Value, string.Join(':', parts[taken..]));
+                return null;
+            }
+            try
+            {
+                return new ConfigurationBuilder().AddJsonFile(file, optional: true, reloadOnChange: false).Build();
+            }
+            catch (Exception e) when (e is FormatException or InvalidDataException)
+            {
+                return null;
             }
         }
-        return null;
     }
 
     /// <summary>The first launch profile's environment, which dotnet watch runs the Host with.</summary>
@@ -521,17 +581,11 @@ internal static partial class DevDatabase
         return variables;
     }
 
-    private static JsonDocument? Secrets(string project)
-    {
-        if (UserSecretsId().Match(File.ReadAllText(project)) is not { Success: true } id)
-        {
-            return null;
-        }
-        var file = OperatingSystem.IsWindows()
+    private static string? SecretsFile(string project) =>
+        UserSecretsId().Match(File.ReadAllText(project)) is not { Success: true } id ? null
+        : OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "UserSecrets", id.Groups[1].Value, "secrets.json")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".microsoft", "usersecrets", id.Groups[1].Value, "secrets.json");
-        return Json(file);
-    }
 
     [GeneratedRegex(@"<UserSecretsId>\s*([^<\s]+)\s*</UserSecretsId>")]
     private static partial Regex UserSecretsId();
