@@ -1317,8 +1317,28 @@ public sealed class MessageTests
     public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()
     {
         Assert.Contains("reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Invitations\" />)",
-            Fix("LEVEE235"), StringComparison.Ordinal);
-        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", Fix("LEVEE235"), StringComparison.Ordinal);
+            Fix("LEVEE235", "Joins = Join.Invited"), StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", Fix("LEVEE235", "Joins = Join.Invited"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("composes what takes")]
+    [InlineData("configures LeveeOptions")]
+    public void A_port_or_options_without_its_module_is_told_the_package_that_composes_it(string saying)
+    {
+        var fix = Fix("LEVEE235", saying);
+
+        Assert.Contains("from the Adapter project that declares the app's context (<PackageReference Include=", fix, StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_credential_handed_on_by_what_reaches_every_holder_is_sent_by_its_holders_call()
+    {
+        var fix = Fix("LEVEE216");
+
+        Assert.Contains("send it from an operation its holder calls (its caller an IHeldPrincipal)", fix, StringComparison.Ordinal);
+        Assert.Contains("Internal = true operation whose input names the holder (IHeldOperation.HolderKey)", fix, StringComparison.Ordinal);
     }
 
     [Fact]

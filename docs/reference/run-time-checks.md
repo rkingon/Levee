@@ -1548,6 +1548,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Uncomposed
 
 ```text wrap
+… asked … to …, and the app doesn't compose Levee's API access, which keeps its keys and clients. Fix: reference the Levee.ApiAccess package from the project that declares the app's context, <PackageReference Include="Levee.ApiAccess" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
+### Uncomposed
+
+```text wrap
 … …, and the app doesn't compose Levee's invitations, so there are none to reach. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 

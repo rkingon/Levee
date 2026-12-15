@@ -12,6 +12,7 @@ namespace Levee;
     Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder.",
     Index = "`IApiKeys` in the scope's write",
     Doc = "docs/sign-in.md#API keys")]
+[ProvidedByModule("Levee.ApiAccess")]
 public interface IApiKeys
 {
     /// <summary>
@@ -39,6 +40,26 @@ public interface IApiKeys
 
     /// <summary>The scope's keys within the call's reach, as revoking holds it, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct);
+}
+
+/// <summary>Levee.ApiAccess' keys where the app doesn't compose it: every call refused with the reference that composes it.</summary>
+internal sealed class UncomposedApiKeys(CurrentOperation current) : IApiKeys
+{
+    public static readonly RunTimeCheck Uncomposed = new("Security",
+        "{0} asked {1} to {2}, and the app doesn't compose Levee's API access, which keeps its keys and clients. "
+        + "Fix: reference the Levee.ApiAccess package from the project that declares the app's context, <PackageReference Include=\"Levee.ApiAccess\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
+
+    private InvalidOperationException Refused(string what) => new(Uncomposed.Format(current.Context?.Descriptor.Name ?? "An operation", nameof(IApiKeys), what));
+
+    public Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct) => throw Refused("issue a key");
+
+    public Task<Result<IssuedApiKey>> IssueForAsync(Guid id, string holder, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct) =>
+        throw Refused("issue a key for a holder");
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a key");
+
+    public Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct) => throw Refused("list keys");
 }
 
 /// <summary>A key as it's issued: <see cref="Key"/> is answered this once, and kept nowhere but its hash.</summary>

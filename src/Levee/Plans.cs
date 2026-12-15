@@ -94,6 +94,7 @@ public sealed class TenantSettingsAttribute(string name) : Attribute
 /// composes by referencing it: read by the partition's operations in their own transaction, written by a platform write
 /// alone, Postgres refusing any other. Each call holds to its place, throwing otherwise.
 /// </summary>
+[ProvidedByModule("Levee.Plans")]
 public interface IPlans
 {
     /// <summary>

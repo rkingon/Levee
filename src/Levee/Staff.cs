@@ -11,6 +11,7 @@ namespace Levee;
     Shape = "o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(); the first grant sent by the platform's client (LeveeIdentitySetup.PlatformClientAsync). The decision admits attempt.Staff as SignInAs.Staff.",
     Index = "`IStaff` in a platform write",
     Doc = "docs/sign-in.md#Staff granted by the platform")]
+[ProvidedByModule("Levee.Identity")]
 public interface IStaff
 {
     /// <summary>

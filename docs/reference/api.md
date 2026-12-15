@@ -1104,6 +1104,10 @@ there to write it with.
 - `Secrets { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
 - `Section { get; } -> string!`
 
+**`Levee.LeveeTakesAttribute`**: Generated: one per type of the assembly taking a port a module of Levee's own provides (`port`), by its name, for the composition root to refuse where it composes no module providing it (LEVEE235).
+
+- `LeveeTakesAttribute(System.Type! port, string! type) -> void`
+
 **`Levee.LeveeTelemetry`**: What an app's exporter subscribes to: Levee's spans and metrics, through .NET's own `ActivitySource` and `Meter`, so no OpenTelemetry package is Levee's to depend on. With OpenTelemetry's SDK: `tracing.AddSource(LeveeTelemetry.ActivitySourceName)` and `metrics.AddMeter(LeveeTelemetry.MeterName)`.
 
 - `const ActivitySourceName = "Levee" -> string!`: The name of `Dispatcher.Source`: a span for every operation sent, subscription opened and stream rechecked.

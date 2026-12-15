@@ -43,6 +43,7 @@ public sealed class BriefTests
         ["Levee.LeveeHandlesAttribute"] = Generated,
         ["Levee.LeveeAdaptsAttribute"] = Generated,
         ["Levee.LeveeRefusesAttribute"] = Generated,
+        ["Levee.LeveeTakesAttribute"] = Generated,
         ["Levee.LeveeMapsAttribute"] = Generated,
         ["Levee.LeveeSentAttribute"] = Generated,
         ["Levee.LeveeAssertedAttribute"] = Generated,

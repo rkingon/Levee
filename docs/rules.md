@@ -4338,23 +4338,82 @@ internal sealed record AgentCaller(string Project, Guid Agent) : Principal($"age
 What manages every holder's rows (an admin listing or rotating each agent's connections) declares it,
 `[Operation(..., Holders = Holders.Any)]`, and is refused to a caller holding one
 ([a holder inside a scope](postgres.md#a-holder-inside-a-scope)).
-## LEVEE235: An invitation's acceptance is composed with Levee's invitations
 
-A person joins a partition, or a parent, by accepting an invitation in their own write (`Joins = Join.Invited`): Levee's
-core decides the join as the write's unit of work opens, and Levee's invitations, a module of Levee's own, hold the
-invitations it's decided against, their tables and the functions that accept one. An app composing such an operation
-without the module would refuse every call to it, at run time, so a composition root whose catalog holds one and that
-doesn't compose Levee.Invitations fails the build. The module is referenced where every module of Levee's own with tables
-is, from the Adapter project that declares the app's context, and the Tool installs it with
-`LeveeSchema.Modules(LeveeComposition.Modules)` before the grants
+## LEVEE216: A held credential is opened by its holder's call
+
+A credential on a held row (an agent's connection inside a project) is its holder's: Levee opens it for a call holding
+that holder, or for the platform's own `Internal = true` operation whose input names it (`IHeldOperation`), and refuses
+it to a call reaching every holder's rows (`Holders = Holders.Any`), whatever row it's on. What reaches every holder
+manages credentials (lists, rotates, disconnects) and opens none. A handler of such an operation handing a credential it
+read from a row (`connection.Key`, a local it initialized, a pattern's variable) to a port (`[Port]`, whose adapter
+opens what it's handed), to `ProviderCredential` or to `ICredentialHandover` is sending with it: refused as it runs, a 500
+to the client. So the build refuses it where it's handed. A helper of the handler's own or an interface that isn't a port,
+which only look at it, and a credential newly sealed (`Sealed.Of(...)`, a rotation), pass.
+
+Wrong: the operation reaching every holder sends with one holder's credential.
+
+<!-- snippet: levee216-wrong -->
+```csharp
+// It reaches every holder's rows, and sends with one holder's credential: Levee refuses the send as it runs.
+internal sealed class EveryBalanceHandler(IAgentConnections connections, ILedger ledger) : IOperationHandler<EveryBalance, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(EveryBalance operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { LedgerClient: { } client }
+            ? await ledger.BalanceAsync(operation.Account, client, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no Acme ledger client connected.");
+}
+```
+<!-- end-snippet -->
+
+Right: the connection loaded in an operation its holder calls (its caller an `IHeldPrincipal`), its credential down the
+port as it is.
+
+<!-- snippet: connection-read -->
+```csharp
+// The connection loaded in the operation that sends: its credential goes down the port as it is, opened by the adapter.
+internal sealed class FindAccountRateHandler(ITenantConnections connections, IAccountRates rates) : IOperationHandler<FindAccountRate, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(FindAccountRate operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { Enabled: true } connection
+            ? await rates.RateAsync(new Zip3(operation.Zip3), connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+}
+```
+<!-- end-snippet -->
+
+The platform's own send for one holder is an `Internal = true` operation whose input names it,
+`IHeldOperation.HolderKey` ([LEVEE215](#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)).
+
+## LEVEE235: What a module of Levee's own provides is composed with it
+
+Levee's core declares the ports a module of Levee's own provides (`IWebhooks`, `IApiKeys`, `IRegisteredClients`,
+`IInboundDeliveries`, `IPlans`, `IInvitations`, `IStaff`), and each module's options on `LeveeOptions`
+(`o.Webhooks(...)`, `o.Events(...)`, `o.Invitations(...)`, `o.Staff()`); the module, one package reference, provides
+them. An app using one without composing its module compiles against core alone: the port resolves to a stand-in that
+refuses every call as it runs (a 500 to the client, its Fix only in the log), and an options call doesn't bind, a bare
+CS1061 that names no package. So the build asks the same of each, by what the module provides, never its name:
+
+- a composition root composing a handler, a process, a helper, a check, a grant or an adapter that takes a port no module
+  it composes provides fails the build, naming the port, what takes it, and the package that provides it (each project's
+  build publishes what it takes, so the root sees its internal types too). An adapter a setting chooses isn't registered
+  where it isn't chosen, so it's left to the stand-in, whose message names the package;
+- an operation joining its caller by an invitation (`Joins = Join.Invited`) is composed with a module providing
+  `IInvitations`: Levee's core decides the join as the write opens, and the module holds the invitations it's decided
+  against;
+- a module's options configured where its package isn't referenced say which package declares them, beside the
+  compiler's CS1061.
+
+The module is referenced where every module of Levee's own with tables is, from the Adapter project that declares the
+app's context, and the Tool installs it with `LeveeSchema.Modules(LeveeComposition.Modules)` before the grants
 ([LEVEE210](#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)).
 
 ```xml
-<!-- Wrong: an operation declares Joins = Join.Invited, and nothing composes Levee's invitations (LEVEE235) -->
+<!-- Wrong: a handler takes IWebhooks, the Composition configures o.Webhooks(...), and nothing references Levee.Webhooks (LEVEE235) -->
 
 <!-- Right: in the Adapter project that declares the app's context -->
-<PackageReference Include="Levee.Invitations" />
+<PackageReference Include="Levee.Webhooks" />
 ```
+
 ## LEVEE240: A plan, a flag and a tenant's settings are declared records
 
 What the platform decides for a tenant (the plan it's on, the flags that turns on, the settings it's given) is kept by

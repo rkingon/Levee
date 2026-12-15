@@ -1,5 +1,9 @@
 namespace Levee;
 
+[ModuleOptions("Events", "Levee.Events")]
+[ModuleOptions("Invitations", "Levee.Invitations")]
+[ModuleOptions("Staff", "Levee.Identity")]
+[ModuleOptions("Webhooks", "Levee.Webhooks")]
 public sealed class LeveeOptions
 {
     /// <summary>
