@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee.Web.Vite;
@@ -15,7 +16,7 @@ namespace Levee.Web.Vite;
 /// read it as the page, and its HMR websocket needs UseWebSockets ahead of them. The build, everywhere else, is answered by
 /// MapLeveeWeb as routing finds it (<see cref="Build"/>), beneath whatever mount the app takes off itself.
 /// </summary>
-internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartupFilter
+internal sealed class ViteAssetsFirst(IWebHostEnvironment environment, IOptions<LeveeWebOptions> options) : IStartupFilter
 {
     private const string Immutable = "public, max-age=31536000, immutable";
 
@@ -36,7 +37,7 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
         if (environment.IsDevelopment())
         {
             var proxy = app.ApplicationServices.GetRequiredService<ViteProxy>();
-            app.Map(ViteLayout.DevBase.TrimEnd('/'), vite =>
+            app.Map(options.Value.Paths.DevelopmentAssets, vite =>
             {
                 vite.UseWebSockets();
                 vite.Run(proxy.ForwardAsync);
@@ -47,7 +48,7 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
     private static WithoutManifest? Files(IWebHostEnvironment environment) =>
         ViteLayout.BuildDirectory(environment) is var built && Directory.Exists(built) ? new WithoutManifest(new PhysicalFileProvider(built)) : null;
 
-    /// <summary>The build, served to a request whose path is beneath <c>/dist</c>, as the rest of its path; anything else under it is 404.</summary>
+    /// <summary>The build, served to a request whose path is beneath <see cref="LeveeWebPaths.Assets"/>, as the rest of its path; anything else under it is 404.</summary>
     public static void Build(IApplicationBuilder build, IWebHostEnvironment environment)
     {
         if (Files(environment) is { } files)

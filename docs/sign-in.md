@@ -1479,6 +1479,11 @@ a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes th
 declarations, and its handlers are the page's own, never Levee's: a Login of the app's can post its code forms to the
 Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has no password or passkey handler.
 
+These pages are the provider Host's defaults, not yet the app's components as a web's sign-in pages are
+([Webs](web.md#a-page-levees-sign-in-answers-with)): a Host that shows people its own replaces each at its path, as a
+Razor class library's page is replaced. In 0.17.0 each becomes a component the Host names where it composes sign-in,
+rendered in its own layout, Levee keeping the handlers ([its decision](decisions/an-identity-page-the-apps-own-component.md)).
+
 ## The provider's sweep
 
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
@@ -1943,8 +1948,9 @@ the code and `/Identity/Account/Device`, and polls `connect/token` until they an
 provider's discovery there, asks for `offline_access` (a refresh token; no `openid`, since the device needs no identity
 token), waits at the interval the provider gives, slower when it's asked to and after a poll that didn't arrive, and
 answers the person's tokens, `device.denied` or `device.expired`. It follows no redirect and sends nothing outside the
-provider's mount, so a refresh token reaches the provider alone; a handler of the device's own (a proxy's) is its third
-argument, refused if it follows redirects:
+provider's mount, so a refresh token reaches the provider alone. Its transport is its own, never a handler of the
+caller's (one that follows a redirect can't be told from one that doesn't); a device behind a proxy names it, the third
+argument (`IWebProxy`, the system's otherwise):
 
 <!-- snippet: device-sign-in -->
 ```csharp

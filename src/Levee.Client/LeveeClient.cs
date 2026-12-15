@@ -205,10 +205,20 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     }
 
     private Uri Path(string name, string? query = null) =>
-        AppPaths.Problem(_options.Prefix is { Length: > 1 } prefix ? prefix.TrimEnd('/') : _options.Prefix) is { } problem
+        AppPaths.Problem(Rooted(_options.Prefix)) is { } problem
             ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
                 + "a path beneath the client's BaseAddress. Fix: AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>, o => o.Prefix = \"/<your-path>\").")
             : Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
+
+    // 0.14 sent "ops" relative to a base address ending in /, which is where "/ops" goes beneath it now: read from the base
+    // address either way, and held to the same checks.
+    private static string? Rooted(string? prefix) => prefix switch
+    {
+        null or "" => prefix,
+        _ when prefix.Length > 1 && prefix.EndsWith('/') => Rooted(prefix.TrimEnd('/')),
+        ['/', ..] => prefix,
+        _ => "/" + prefix,
+    };
 
     /// <summary>Sends, and sends again after a transient failure, never past <see cref="LeveeClientOptions.RetryWindow"/> from the first send.</summary>
     private async Task<Result<T>> WithRetriesAsync<T>(int retries, Func<Task<Result<T>>> send, CancellationToken ct)

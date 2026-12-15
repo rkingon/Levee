@@ -60,6 +60,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
+        RouteClashes.Register(services);
         if (options.ThirdParty is { Registers: true })
         {
             CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), $"registers clients at {paths.Register} (DynamicRegistration())"));

@@ -24,9 +24,9 @@ bump: major
 - **A guest's sign-out never goes to the provider's sign-out:** no guest holds a sign-in in the browser there, so a person
   signed in at the provider since is left signed in and asked nothing; one the provider started went there too.
 - **A sign-in refused because the browser's work went to whoever signed in before (`guest_moved`) names both ways on:** finish
-  signing in as them, or sign out, from `GET /_levee/sign-out`, a page of the web's whose form posts the sign-out (one same-site
+  signing in as them, or sign out, from `GET /sign-out` (`o.Paths.SignOut`), a page of the web's whose form posts the sign-out (one same-site
   step first where the browser's antiforgery cookie didn't come, so it's never replaced). The page a form or a guest's start
-  is answered while such a sign-in is outstanding offers the sign-out too. `POST /_levee/sign-out` is anonymous-allowed, so an
+  is answered while such a sign-in is outstanding offers the sign-out too. `POST /sign-out` is anonymous-allowed, so an
   app's fallback authorization policy never sends a browser that's no one back into the refused sign-in.
 
 ## Levee.Identity

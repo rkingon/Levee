@@ -565,9 +565,11 @@ waits for it are [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 
 Both are Levee's paths, served before any sign-in or middleware of the app's: `/_vite/` in Development, ahead of the
 whole pipeline, and `/dist/` everywhere else, where only the build answers (`.vite/`, its manifest, never), beneath the
-web's mount as routing finds it, its literal prefix outranking any page's parameters, and answered at once. A page whose
-route begins with parameters (`/{org}/{project}/{mode}`) never matches what it links, its `[Authorize]` never challenges
-it and the app's middleware never reads it as a page; a route of the app's own under either is never reached. Nor does
+web's mount as routing finds it, its literal prefix outranking any page's parameters, and answered at once. Each is the
+app's to move where the web composes, `AddLeveeWeb(o => o.Paths.Assets = "/static/web")` (and `o.Paths.DevelopmentAssets`
+for Vite's), the build still written to `wwwroot/dist`. A page whose route begins with parameters (`/{org}/{project}/{mode}`)
+never matches what it links, its `[Authorize]` never challenges it and the app's middleware never reads it as a page; a
+route of the app's own beneath the prefix this environment serves refuses the web's start, naming where to move it. Nor does
 the app's response compression see them: compress them at the proxy or CDN in front of the web ([the
 decision](decisions/a-webs-assets-ahead-of-its-routes.md)).
 
@@ -1554,13 +1556,18 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 - **Every path is the app's, and so is every page.** Levee's defaults are plain paths of the web's, never a Levee-branded
   one, each the app's to move where the web composes, `AddLeveeWeb(o => o.Paths.SignIn = "/login")`, under its path base:
   the sign-in at `/sign-in`, its sign-out at `/sign-out`, its same-site step at `/sign-in/continue`, a guest's start at
-  `/guest` and a live page's recheck at `/live/recheck`. Each mapping refuses to start with one that isn't a literal path
-  of the web's own (a query, a route template, a dot segment, a trailing slash, the root) or one another answers already
-  (another of them, the provider's callbacks), saying where to move it ([startup checks](reference/startup-checks.md#webs)).
+  `/guest`, a live page's recheck at `/live/recheck` and its built assets at `/dist` (Vite's at `/_vite` in Development).
+  Each mapping refuses to start with one that isn't a literal path of the web's own (a query, a route template, a dot
+  segment, a trailing slash, the root) or one another answers already (another of them, the provider's callbacks), and the
+  web refuses to start where an endpoint of the app's own answers one too (a `GET /sign-in` of its own beside
+  `MapLeveeSignIn()`, a route at its OpenID Connect callback, one beneath the assets' prefix), saying where to move it
+  ([startup checks](reference/startup-checks.md#webs)).
   A sign-in registered and never mapped is refused at start too. A person signed in goes straight back to its `returnUrl`; a guest signs in from it, carrying
   what it made. A `returnUrl` is the browser's address, the path base with it: one that isn't a root-relative path of the
   web's own (another host, `//`, `/\`, `~/`, a control character, a dot segment, a path outside the web's path base) is the
-  web's root, never refused: it's the caller's input, and a link carrying a bad one still signs in
+  web's root, never refused: it's the caller's input, and a link carrying a bad one still signs in. Under a path base the
+  base is compared as the proxy forwarded it, by case (`/App/orders` isn't beneath `/app`), and the address goes on written
+  from what it decodes to
   ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)). A page another header names (a form's
   `Referer`, htmx's `HX-Current-URL`) is held to the path base the same way. An app's own route may still challenge
   itself (`Results.Challenge(...)`) ([the decision](decisions/an-apps-routes-are-its-own.md)).

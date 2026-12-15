@@ -594,7 +594,19 @@ AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its
 ### Overlapping
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, or one beneath the operations', so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: compose them before it builds, builder.Services.AddLeveeOperations(builder.Configuration), and map after.
 ```
 
 ### Unfit
@@ -1160,6 +1172,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
+### Document taken
+
+```text wrap
+… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
 ### Not a path
 
 ```text wrap
@@ -1169,13 +1187,25 @@ AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is 
 ### Overlapping
 
 ```text wrap
-AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
 ```
 
 ### Shared
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Shared moved
+
+```text wrap
+AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ## Vendor calls
@@ -1380,6 +1410,12 @@ AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the sa
 The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
 ```
 
+### Callback taken
+
+```text wrap
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+```
+
 ### Entry missing
 
 ```text wrap
@@ -1474,6 +1510,12 @@ This web registers its sign-in (…) and never maps it, so nothing answers the p
 
 ```text wrap
 This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the web's paths in a host that registers none of what it maps, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: register it before the app builds, …, and map after.
 ```
 
 ### Vite exited

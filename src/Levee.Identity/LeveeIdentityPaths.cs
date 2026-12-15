@@ -110,12 +110,55 @@ internal static class IdentityPathChecks
 
     public static readonly StartupCheck Overlapping = new("Sign-in",
         "AddLeveeIdentity's {0} ({1}) meets {2} ({3}): the same route, or one beneath the other, which answers every path beneath it, so one "
-        + "would answer the other's requests. Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
+        + "would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
 
     public static readonly StartupCheck Shared = new("Sign-in",
         "AddLeveeOperations' o.Paths.{0} ({1}) meets AddLeveeIdentity's {2} ({3}): the same route, or one beneath the other, which answers every path "
         + "beneath it, so one would answer the other's requests. "
-        + "Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
+        + "Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck SharedMoved = new("Sign-in",
+        "AddLeveeIdentity's {0} ({1}) meets AddLeveeOperations' o.Paths.{2} ({3}): the same route, or one beneath the other, which answers every path "
+        + "beneath it, so one would answer the other's requests. "
+        + "Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck Taken = new("Sign-in",
+        "AddLeveeIdentity's o.{0} is {1}, which {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
+        + "Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.{0} = \"/<your-path>\"), or move the app's.");
+
+    public static readonly StartupCheck DocumentTaken = new("Sign-in",
+        "{1} is where {0} puts the provider's document, which {2} answers too, so one of them would never run. Fix: map the app's at a path "
+        + "of its own; a client finds the provider by this one.");
+
+    /// <summary>An endpoint the provider maps at <c>o.Paths.</c><paramref name="name"/>, as its metadata.</summary>
+    public static LeveeRoute Endpoint(string name) => new((path, theirs) => IdentityPathChecks.Taken.Format("Paths." + name, path, theirs));
+
+    /// <summary>A document at the path <paramref name="specification"/> puts it, as its metadata.</summary>
+    public static LeveeRoute Document(string specification) => new((path, theirs) => IdentityPathChecks.DocumentTaken.Format(specification, path, theirs));
+
+    /// <summary>
+    /// What the provider answers before any endpoint, on every method: OpenIddict's endpoints and its discovery documents, and
+    /// a tenant's schemes' callbacks, every path beneath theirs.
+    /// </summary>
+    public static IEnumerable<RouteClashes.Answered> Answered(LeveeIdentityOptions options)
+    {
+        var paths = options.Paths;
+        foreach (var (name, path) in Named(paths).Where(n => n.Name is nameof(paths.Authorize) or nameof(paths.Token) or nameof(paths.EndSession)
+            or nameof(paths.Revoke) or nameof(paths.Introspect) or nameof(paths.Device) or nameof(paths.Keys)))
+        {
+            yield return new(Endpoint(name), path!, Subtree: false);
+        }
+        yield return new(Document("OpenID Connect Discovery"), Discovery[0], Subtree: false);
+        yield return new(Document("RFC 8414"), Discovery[1], Subtree: false);
+        if (options.Issuer?.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount)
+        {
+            yield return new(Document("RFC 8414"), Discovery[1] + mount, Subtree: false);
+        }
+        if (options.SignIn.Source is not null)
+        {
+            yield return new(Endpoint(nameof(paths.External)), paths.External, Subtree: true);
+        }
+    }
 
     /// <summary>A route the provider answers: one path, or every path beneath it (<see cref="Subtree"/>); a page is one beneath the pages' own.</summary>
     private sealed record Route(string Name, string Path, bool Subtree, bool Page = false);
@@ -146,9 +189,11 @@ internal static class IdentityPathChecks
         var routes = Routes(options);
         foreach (var route in routes)
         {
-            if (routes.FirstOrDefault(other => !ReferenceEquals(other, route) && Meet(route, other)) is { } met)
+            if (routes.FirstOrDefault(other => !ReferenceEquals(other, route) && Meet(route, other)) is { } other)
             {
-                throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format(Label(route), route.Path, Label(met), met.Path));
+                // The Fix names the one the app moved from Levee's default, never the one it left alone.
+                var (moved, met) = !Moved(route, paths) && Moved(other, paths) ? (other, route) : (route, other);
+                throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format(Label(moved), moved.Path, Label(met), met.Path));
             }
         }
     }
@@ -161,7 +206,10 @@ internal static class IdentityPathChecks
         {
             if (provider.FirstOrDefault(route => Meet(own, route)) is { } met)
             {
-                throw new InvalidOperationException(IdentityPathChecks.Shared.Format(own.Name, own.Path, Label(met), met.Path));
+                var hostMoved = own.Path != Default(own.Name);
+                throw new InvalidOperationException(!hostMoved && Moved(met, options.Paths)
+                    ? IdentityPathChecks.SharedMoved.Format(Label(met), met.Path, own.Name, own.Path)
+                    : IdentityPathChecks.Shared.Format(own.Name, own.Path, Label(met), met.Path));
             }
         }
     }
@@ -186,6 +234,25 @@ internal static class IdentityPathChecks
             .. options.Issuer?.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount ? [new Route("", Discovery[1] + mount, false)] : Array.Empty<Route>(),
             .. options.ThirdParty is not null ? [new Route("", ThirdParty.ProtectedResource, Subtree: true)] : Array.Empty<Route>(),
         ];
+    }
+
+    private static string Default(string name) => name switch
+    {
+        nameof(LeveePaths.Operations) => new LeveePaths().Operations,
+        nameof(LeveePaths.Live) => new LeveePaths().Live,
+        _ => new LeveePaths().Ready,
+    };
+
+    /// <summary>Whether the Host moved <paramref name="route"/> from Levee's default: a document, where its specification puts it, never is.</summary>
+    private static bool Moved(Route route, LeveeIdentityPaths paths)
+    {
+        var defaults = new LeveeIdentityPaths();
+        return route.Name switch
+        {
+            "" => false,
+            _ when route.Name.StartsWith("Paths.Pages.", StringComparison.Ordinal) => paths.Pages.All.Any(p => "Paths.Pages." + p.Name == route.Name && p.Path is not null),
+            _ => Named(defaults).FirstOrDefault(d => "Paths." + d.Name == route.Name).Path is { } original && original != route.Path,
+        };
     }
 
     // A page may sit beneath the pages' own path: it's one of them.

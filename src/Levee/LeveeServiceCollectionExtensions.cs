@@ -14,6 +14,7 @@ public static class LeveeServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
         RequestSpans.Listen();
+        StartedChecks.Register(services);
         var options = new LeveeOptions();
         configure?.Invoke(options);
         // Checked here: a detached teller has no caller to throw to.

@@ -22,7 +22,7 @@ internal interface ILeveeStartCheck
 
 /// <summary>
 /// Every <see cref="ILeveeStartCheck"/>, and the app's <see cref="IStartCheck"/>s, run once as a Host starts, before any hosted service: the unit of work's package runs
-/// them, since Levee's core holds no hosting. A Host that's built but never started (a test resolving the dispatcher, EF's
+/// them. A Host that's built but never started (a test resolving the dispatcher, EF's
 /// design-time tools) runs none of them, and its first operation still checks what it reaches.
 /// </summary>
 internal static class StartChecks

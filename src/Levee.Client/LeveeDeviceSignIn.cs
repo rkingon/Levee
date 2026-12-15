@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 
 namespace Levee.Client;
@@ -34,21 +35,26 @@ public sealed class LeveeDeviceSignIn : IDisposable
 
     /// <summary>
     /// The device's side against the provider at <paramref name="provider"/> (its mount included), as
-    /// <paramref name="clientId"/>; over <paramref name="transport"/> where the device has a handler of its own (a proxy's,
-    /// a test's), which may follow no redirect, else over one of its own that follows none.
+    /// <paramref name="clientId"/>, through <paramref name="proxy"/> where the device reaches it through one (the system's
+    /// otherwise). Its transport is its own and follows no redirect.
     /// </summary>
-    public LeveeDeviceSignIn(Uri provider, string clientId, HttpMessageHandler? transport = null)
+    public LeveeDeviceSignIn(Uri provider, string clientId, IWebProxy? proxy = null)
+        : this(provider, clientId, Transport(proxy), owned: true)
+    {
+    }
+
+    /// <summary>Over <paramref name="transport"/>, a test's: whatever it does with a redirect is the test's.</summary>
+    internal LeveeDeviceSignIn(Uri provider, string clientId, HttpMessageHandler transport)
+        : this(provider, clientId, transport, owned: false)
+    {
+    }
+
+    private LeveeDeviceSignIn(Uri provider, string clientId, HttpMessageHandler transport, bool owned)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        if (transport is not null && Follows(transport))
-        {
-            throw new ArgumentException("The transport follows redirects, and a device's refresh token would go wherever one sent it. "
-                + "Fix: a handler that follows none, new SocketsHttpHandler { AllowAutoRedirect = false } (or HttpClientHandler's), or none and the device makes its own.",
-                nameof(transport));
-        }
-        _own = transport is null ? new SocketsHttpHandler { AllowAutoRedirect = false } : null;
-        _http = new HttpClient(transport ?? _own!, disposeHandler: false) { BaseAddress = provider };
+        _own = owned ? transport : null;
+        _http = new HttpClient(transport, disposeHandler: false) { BaseAddress = provider };
         _clientId = clientId;
     }
 
@@ -58,21 +64,9 @@ public sealed class LeveeDeviceSignIn : IDisposable
         _own?.Dispose();
     }
 
-    // The handler that sends, under any that only pass a request on: one of .NET's own says whether it follows redirects.
-    private static bool Follows(HttpMessageHandler transport)
-    {
-        var handler = transport;
-        while (handler is DelegatingHandler { InnerHandler: { } inner })
-        {
-            handler = inner;
-        }
-        return handler switch
-        {
-            SocketsHttpHandler sockets => sockets.AllowAutoRedirect,
-            HttpClientHandler client => client.AllowAutoRedirect,
-            _ => false,
-        };
-    }
+    // No handler of the caller's: one that follows redirects can't be told apart from one that doesn't (a DelegatingHandler
+    // of anyone's may), and a redirect followed would send the person's refresh token wherever it named.
+    private static SocketsHttpHandler Transport(IWebProxy? proxy) => new() { AllowAutoRedirect = false, Proxy = proxy };
 
     /// <summary>What a device asks for: <c>offline_access</c>, a refresh token, so it stays signed in until it's revoked.</summary>
     public const string Scope = "offline_access";

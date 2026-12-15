@@ -12,8 +12,8 @@ bump: major
 - **`LeveeClient` sends beneath its `BaseAddress`, path and all:** a client whose base address has a path
   (`https://example.com/api`) reached `/ops` at the site's root before and reaches `/api/ops` now.
 - **`LeveeDeviceSignIn` takes the provider's address, not an `HttpClient`:** `new LeveeDeviceSignIn(new Uri("https://<your-host>/"),
-  "<your-device-client>")`, disposed once done; a handler of the device's own is its third argument, refused if it follows
-  redirects. It asks the provider's discovery for its endpoints there, sends nothing to a document naming another
+  "<your-device-client>")`, disposed once done; its transport is its own, never a handler of the caller's, and a device
+  behind a proxy names it, the third argument (`IWebProxy`). It asks the provider's discovery for its endpoints there, sends nothing to a document naming another
   issuer or to an endpoint outside the provider's mount, and follows no redirect: a refresh token goes to the provider alone.
 - **A third-party resource's metadata is named at the site's root** (RFC 9728), `/.well-known/oauth-protected-resource`
   then the resource's whole path; for a provider at its site's root, as before.
