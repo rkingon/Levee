@@ -30,7 +30,8 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
         Check(kind, key);
         var context = current.Context
             ?? throw new InvalidOperationException(SignalChecks.OutsideOperation.Format(kind));
-        if (context.Scope.ReadOnly)
+        // A write's admissions decide in a read-only unit of their own, which holds the write's context.
+        if (!context.DeclaresWrite || context.Scope.ReadOnly)
         {
             throw new InvalidOperationException(SignalChecks.FromRead.Format(kind, context.Descriptor.Name));
         }

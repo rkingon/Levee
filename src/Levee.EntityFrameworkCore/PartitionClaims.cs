@@ -20,10 +20,10 @@ internal sealed class PostgresPartitionClaims<TContext>(TContext db, CurrentOper
         {
             throw new InvalidOperationException(PartitionClaimChecks.ClaimedByUnheld.Format(context.Descriptor.Name, key, context.Principal.GetType().Name));
         }
-        if (context.Scope.Key is null || context.Scope.ReadOnly)
+        if (context.Scope.Key is null || !context.DeclaresWrite)
         {
             throw new InvalidOperationException(PartitionClaimChecks.ClaimedOutsidePartition.Format(context.Descriptor.Name, key,
-                context.Scope.Key is null ? "in no partition" : "in a read, which commits nothing"));
+                context.Scope.Key is null ? "in no partition" : "without declaring a write"));
         }
         var claimed = await db.Database.SqlQuery<Claimed>(FormattableStringFactory.Create(
             $"select acquired as \"Acquired\", holder as \"Holder\" from {Schema}.levee_partition_claim({{0}}, {{1}})",

@@ -350,15 +350,35 @@ public sealed class ConsentBeginTests : IDisposable
     }
 
     [Fact]
+    public async Task A_disconnect_from_an_operation_declaring_only_a_vendors_effect_is_refused_and_ends_no_attempt()
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => InAsync(Ada, async grant =>
+        {
+            await _services.GetRequiredService<AuthorizationCode<DriveApi>>().DisconnectAsync(grant, Ct);
+            return Unit.Value;
+        }, Effects.External));
+        var finished = await FinishAsync(begun, "code-1");
+
+        Assert.Contains("which doesn't declare Effects.Write", outside.Message, StringComparison.Ordinal);
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+    }
+
+    [Fact]
     public async Task A_begin_outside_a_write_or_with_no_authorization_endpoint_is_refused()
     {
         await using var unbegun = Compose(_ => { }, withAuthorize: false);
 
         var read = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             InAsync(Ada, grant => _services.GetRequiredService<AuthorizationCode<DriveApi>>().BeginAsync(grant, Ct), Effects.Read));
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InAsync(Ada, grant => _services.GetRequiredService<AuthorizationCode<DriveApi>>().BeginAsync(grant, Ct), Effects.External));
         var unregistered = await Assert.ThrowsAsync<InvalidOperationException>(() => BeginAsync(services: unbegun));
 
         Assert.Contains("which doesn't declare Effects.Write", read.Message, StringComparison.Ordinal);
+        Assert.Contains("which doesn't declare Effects.Write", outside.Message, StringComparison.Ordinal);
         Assert.Contains("names no authorization endpoint", unregistered.Message, StringComparison.Ordinal);
     }
 

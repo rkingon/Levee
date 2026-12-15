@@ -135,7 +135,7 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
     {
         var where = AmbientOperation.Current is not OperationContext running || !ReferenceEquals(running, current.Context) ? "outside a handler"
             : !running.Scope.Platform ? $"from {running.Descriptor.Name}, which isn't the platform's"
-            : running.Scope.ReadOnly ? $"from {running.Descriptor.Name}, a read, which commits nothing"
+            : !running.DeclaresWrite ? $"from {running.Descriptor.Name}, which declares no write"
             : null;
         if (where is not null)
         {

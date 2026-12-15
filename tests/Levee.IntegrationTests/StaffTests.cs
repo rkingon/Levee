@@ -176,6 +176,7 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         // A run-time check of Levee's: refused as internal, its message in the log.
         var inTenant = await dispatcher.SendAsync(new GrantStaffInTenant("acme", "eve@corp.test"), new Member("ada", "acme"), Ct);
+        var outside = await dispatcher.SendAsync(new GrantStaffOutside("mallory@corp.test"), Admin, Ct);
         var notADomain = await dispatcher.SendAsync(new GrantStaffDomain("corp"), Admin, Ct);
         await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
@@ -191,6 +192,9 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         });
 
         Assert.Equal(LeveeErrors.Internal, inTenant.Error?.Code);
+        Assert.Equal(StaffChecks.OutsidePlatform.Format("staff.grant_outside", "grant staff", "without declaring a write",
+            "grant and revoke staff in the platform's write (Platform = true, Effects = Effects.Write)"), outside.Value);
+        Assert.DoesNotContain((await dispatcher.SendAsync(new ListStaff(), Admin, Ct)).Value, g => g.To == "mallory@corp.test");
         Assert.Equal(LeveeErrors.InvalidInput, notADomain.Error?.Code);
         Assert.Equal(("42501", "42501"), (direct.SqlState, table.SqlState));
     }

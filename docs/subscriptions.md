@@ -128,7 +128,7 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
   caller, in its scope.
 - **Raised in the operation's scope.** A platform operation has none of its own, so it names the scope whose rows it
   changed: `RaiseAsync(kind, key, scope, ct)`, once for each. An unscoped operation's signal is heard only by unscoped
-  watchers. A signal raised outside an operation, or by one that declares only reads, is refused.
+  watchers. A signal raised outside an operation, or by one that declares no write (`Effects.Write`), is refused.
 - **Watched in the subscription's scope:** `WatchAsync` is called from a subscription's handler and scoped by what the
   dispatcher authorized; nothing the handler passes widens it. A platform subscription hears every scope's.
 - **Watch, then read, then follow.** `WatchAsync` returns once Levee is listening, so a change that commits between the
@@ -139,7 +139,7 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
 - **One listening connection per process,** Levee's: an app opens none of its own (LEVEE018) and names Levee's channel in
   no SQL (LEVEE022).
 
-**Held:** a signal raised outside an operation, by a read, into another scope by an operation that isn't a platform one,
+**Held:** a signal raised outside an operation, by one declaring no write, into another scope by an operation that isn't a platform one,
 or by a platform one naming none, and a watch outside a subscription's handler, are thrown
 ([Run-time checks](reference/run-time-checks.md#subscriptions)); Postgres delivers a signal only when the transaction
 that raised it commits, in its scope. **You decide:** each signal's kind and key, the writes that raise it, and what the
@@ -206,7 +206,7 @@ public Task ChangedAsync(string payload, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#subscriptions)): a signal raised outside an operation, by one that declares only reads, into
+- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#subscriptions)): a signal raised outside an operation, by one that declares no write, into
   another scope by an operation that isn't a platform one, or by a platform operation with no scope; a watch outside a
   subscription's handler; a kind that isn't dotted lowercase segments, or a key over 200 characters. A subscription sent
   as if it answered once, or an operation subscribed to, is `operation.streams` or `operation.answers_once`.

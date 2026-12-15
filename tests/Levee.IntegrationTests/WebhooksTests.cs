@@ -469,6 +469,24 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => list.ExecuteScalarAsync(Ct))).SqlState);
     }
 
+    [Fact]
+    public async Task An_endpoint_is_changed_by_a_declared_write_and_never_by_an_operation_declaring_only_a_vendors_effect()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+
+        var outside = await dispatcher.SendAsync(new UnsubscribeHookOutside(endpoint, tenant), ada, Ct);
+        var kept = (await dispatcher.SendAsync(new ListHooks(tenant), ada, Ct)).Value;
+        var written = await dispatcher.SendAsync(new UnsubscribeHook(endpoint, tenant), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, outside.Error?.Code);
+        Assert.Contains(_logs.Entries, e => e.Exception?.Message == WebhookChecks.WebhooksOutsideScope.Format("hooks_probe.unsubscribe_outside", "unsubscribe an endpoint",
+            "without declaring a write", "change them from the scope's own write (IScopedOperation, Effects.Write)"));
+        Assert.Contains(kept, h => h.Id == endpoint);
+        Assert.True(written.Value);
+    }
+
     /// <summary>A claim its endpoint was turned off under, before its send, is given back unattempted: its budget untouched, sent once the endpoint is on.</summary>
     [Fact]
     public async Task A_delivery_claimed_as_its_endpoint_turned_off_is_given_back_unattempted()

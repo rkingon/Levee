@@ -120,6 +120,19 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
     }
 }
 
+/// <summary>A partition's operation declaring only a vendor's effect that grants a member: writable, and declaring no write.</summary>
+[Operation("membership.grant_outside", "member.admin", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantMemberOutside(string Workspace, string Subject, string Role) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class GrantMemberOutsideHandler(IMemberships memberships) : IOperationHandler<GrantMemberOutside, string>
+{
+    public Task<Result<string>> HandleAsync(GrantMemberOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => memberships.GrantAsync(operation.Subject, operation.Role, ct));
+}
+
 [Operation("membership.revoke", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeMember(string Workspace, string Subject) : IOperation<bool>, IScopedOperation
 {

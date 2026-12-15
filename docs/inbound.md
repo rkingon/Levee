@@ -1042,9 +1042,10 @@ internal sealed class ReplayTextHandler(IInboundDeliveries deliveries) : IOperat
 <!-- end-snippet -->
 
 A replay answers `Replayed`, `NotFound` (none this operation may reach), `Unfinished` (still processing), `Processed`,
-or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's refused: a replay queues the delivery again.
+or `Expired` (its payload gone, past `ReplayFor`). Replayed from an operation declaring no write (a read, or one declaring `Effects.External` alone), it's refused: a replay
+queues the delivery again.
 
-**Held:** deliveries read or replayed outside a handler, or replayed from a read, are refused
+**Held:** deliveries read or replayed outside a handler, or replayed from an operation declaring no write, are refused
 ([run-time checks](reference/run-time-checks.md#inbound)); an operation reaches only the deliveries of its own scope, or
 its partition's, never a payload. **You decide:** the operations that list and replay, who may send them (a platform
 operator, for a parent's deliveries), and what the app shows of each.
@@ -1665,7 +1666,7 @@ in a transaction that can't hold the claim.
   a source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped.
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
-  bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, a caller holding a holder its connection doesn't bind, deliveries read or replayed outside a handler, a replay from a read,
+  bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, a caller holding a holder its connection doesn't bind, deliveries read or replayed outside a handler, a replay from an operation declaring no write,
   and a send for a delivery (from its hook or its poll, a handler, a stream's item, or a job or a process it enqueued or started) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice

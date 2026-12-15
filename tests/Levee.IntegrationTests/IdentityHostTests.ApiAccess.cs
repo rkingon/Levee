@@ -382,14 +382,17 @@ public sealed partial class IdentityHostTests
         var dispatcher = app.Services.GetRequiredService<Dispatcher>();
 
         var fromRead = await dispatcher.SendAsync(new IssueKeyFromRead("acme:live"), ada, Ct);
+        var fromOutside = await dispatcher.SendAsync(new IssueKeyOutside("acme:live"), ada, Ct);
         var unscoped = await dispatcher.SendAsync(new IssueKeyUnscoped(), ada, Ct);
         var cached = await dispatcher.SendAsync(new ListKeysCached("acme:live"), ada, Ct);
         using var scope = app.Services.CreateScope();
         var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scope.ServiceProvider.GetRequiredService<IApiKeys>().IssueAsync(Guid.CreateVersion7(), ["keys"], null, Ct));
 
-        Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_from_read", "issue an API key", "in a read, which commits nothing",
+        Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_from_read", "issue an API key", "without declaring a write",
             "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), fromRead.Value);
+        Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_outside", "issue an API key", "without declaring a write",
+            "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), fromOutside.Value);
         Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_unscoped", "issue an API key", "in no scope",
             "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), unscoped.Value);
         Assert.Equal(ApiKeyChecks.ListCached.Format("identity.keys_list_cached"), cached.Value);

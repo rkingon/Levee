@@ -615,7 +615,7 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action, $"DevUses.{dev.Way(_provider)}"));
         }
-        if (call is null || !call.Descriptor.Effects.HasFlag(Effects.Write))
+        if (call is null || !call.DeclaresWrite)
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.BeginOutsideAWrite.Format(_provider.Name,
                 call is null ? "outside any operation's handler" : $"from {call.Descriptor.Name}, which doesn't declare Effects.Write"));
@@ -773,7 +773,7 @@ internal sealed class ProviderGrants
     {
         const string action = "disconnect";
         var call = AmbientOperation.Current as OperationContext;
-        if (call is null || !call.Descriptor.Effects.HasFlag(Effects.Write))
+        if (call is null || !call.DeclaresWrite)
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.DisconnectOutsideAWrite.Format(_provider.Name,
                 call is null ? "outside any operation's handler" : $"from {call.Descriptor.Name}, which doesn't declare Effects.Write"));

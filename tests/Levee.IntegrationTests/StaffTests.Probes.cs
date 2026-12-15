@@ -66,6 +66,16 @@ internal sealed class GrantStaffInTenantHandler(IStaff staff) : IOperationHandle
     }
 }
 
+/// <summary>The platform's operation declaring only a vendor's effect asking to grant staff: writable, and declaring no write.</summary>
+[Operation("staff.grant_outside", "staff-admin", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffOutside([property: Personal] string Address) : IOperation<string>;
+
+internal sealed class GrantStaffOutsideHandler(IStaff staff) : IOperationHandler<GrantStaffOutside, string>
+{
+    public Task<Result<string>> HandleAsync(GrantStaffOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => staff.GrantAsync(operation.Address, ct));
+}
+
 /// <summary>A tenant's kept read that reaches the platform's staff list through a read in between.</summary>
 [Operation("staff.kept_list", "staff-admin")]
 [Cached(Seconds = 600)]

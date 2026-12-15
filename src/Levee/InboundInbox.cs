@@ -428,7 +428,7 @@ internal static class InboundChecks
         + "Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.");
 
     public static readonly RunTimeCheck ReplayFromRead = new(Area,
-        "{0} replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. "
+        "{0} replays a vendor's delivery, but declares no write: a replay queues the delivery's processing again. "
         + "Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.");
 
     public static readonly StartupCheck UnsealedAtStart = new(Area,

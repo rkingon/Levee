@@ -194,10 +194,10 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
     private OperationContext InPartition(string what, bool write)
     {
         var context = Running(what);
-        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(InvitationChecks.InvitationOutsidePartition.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "in a read, which commits nothing",
+                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "without declaring a write",
                 write ? "invite and revoke in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
                     : "list invitations from an operation in the partition (IScopedOperation), or an organization's from a member's operation at its level"));
         }
@@ -211,7 +211,7 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
     private OperationContext Own(string what, bool write)
     {
         var context = Running(what);
-        if (context.Principal is not IMemberPrincipal || !context.Scope.Unscoped || (write && context.Scope.ReadOnly))
+        if (context.Principal is not IMemberPrincipal || !context.Scope.Unscoped || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(InvitationChecks.InvitationNotThePersons.Format(context.Descriptor.Name, what, context.Principal.GetType().Name,
                 context.Scope.Unscoped ? "" : " in a scope", write ? ", Effects = Effects.Write, Idempotency = Idempotency.Idempotent" : ""));

@@ -56,7 +56,16 @@ internal static class JobChecks
         + "(ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.");
 
     public static readonly RunTimeCheck StartedFromRead = new(Area,
-        "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
+        "{0} declares no write, and a process is started with the write it follows, committed with it or not at all. Fix: start it from an "
+        + "operation that declares Effects.Write.");
+
+    public static readonly RunTimeCheck EnqueuedWithoutWrite = new(Area,
+        "{0} enqueues {1} and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue "
+        + "it from the handler of an operation that declares Effects.Write.");
+
+    public static readonly RunTimeCheck InsertedWithoutWrite = new(Area,
+        "{0} inserts a job through Oxbow's client and declares no write, and a job is queued with the write it follows, committed with it or "
+        + "not at all. Fix: enqueue it through IJobs from the handler of an operation that declares Effects.Write.");
 
     public static readonly RunTimeCheck CancelledWithoutWrite = new(Area,
         "{0} cancels job {1} and declares no write, and a cancel commits with the write that makes the job pointless. Fix: cancel it "
