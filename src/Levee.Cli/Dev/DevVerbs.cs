@@ -152,13 +152,19 @@ internal static partial class DevVerbs
     [System.Text.RegularExpressions.GeneratedRegex("\\s+")]
     private static partial System.Text.RegularExpressions.Regex Spaces();
 
-    /// <summary>A launch URL for a browser, opened where there's one to open it in, and said either way.</summary>
-    public static async Task<int> UiAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    /// <summary>A launch URL for a browser, opened where there's one to open it in (unless <c>--no-browser</c>), and said either way.</summary>
+    /// <param name="open">Opens a URL in the system's browser.</param>
+    public static async Task<int> UiAsync(Args args, string directory, TextWriter output, CancellationToken ct, Action<string, TextWriter>? open = null)
     {
         using var client = DevClient.Open(directory);
         var url = JsonDocument.Parse(await client.PostAsync("/launch", null, ct)).RootElement.GetProperty("url").GetString()!;
+        if (args.Flag("no-browser"))
+        {
+            await output.WriteLineAsync($"Open {url} in your browser (good once, for a minute).");
+            return 0;
+        }
         await output.WriteLineAsync($"Opening {url} (good once, for a minute).");
-        Open(url, output);
+        (open ?? Open)(url, output);
         return 0;
     }
 
@@ -166,7 +172,7 @@ internal static partial class DevVerbs
     /// Arms the collector with who the next sign-in through a Host's dev provider is, then opens the web's sign-in: the
     /// person still chooses the scheme on the provider's sign-in page, and its dev page answers at once as the one armed.
     /// </summary>
-    public static async Task<int> SignInAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    public static async Task<int> SignInAsync(Args args, string directory, TextWriter output, CancellationToken ct, Action<string, TextWriter>? open = null)
     {
         var who = args.Option("as") is { Length: > 0 } given ? given.Trim()
             : throw new CliException("dotnet levee dev signin needs who signs in. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.");
@@ -195,9 +201,13 @@ internal static partial class DevVerbs
             await output.WriteLineAsync($"It isn't held to {web.Name}: no --client, and its appsettings name no Identity:ClientId, so another web's sign-in "
                 + $"could take it first. Fix: dotnet levee dev signin {web.Name} --as {who} --client <your-web-client-id>.");
         }
-        await output.WriteLineAsync($"Opening {web.Name}'s sign-in at {url}: choose the scheme there. A browser already signed in to {web.Name}, "
+        var browser = !args.Flag("no-browser");
+        await output.WriteLineAsync($"{(browser ? "Opening" : "Open")} {web.Name}'s sign-in at {url}: choose the scheme there. A browser already signed in to {web.Name}, "
             + "or to its identity provider, goes straight back as whoever it is: sign out first.");
-        Open(url, output);
+        if (browser)
+        {
+            (open ?? Open)(url, output);
+        }
         return 0;
     }
 

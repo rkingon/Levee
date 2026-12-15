@@ -28,7 +28,11 @@ dotnet levee dev              # the Hosts, the webs, the database and the collec
 dotnet levee dev trace        # what the Hosts did, newest first
 dotnet levee dev inbox        # what they'd have sent
 dotnet levee dev ui           # the collector in a browser
+dotnet levee dev ui --no-browser   # its one-time URL printed, for a browser of your own
 ```
+
+In the background (`dotnet levee dev &`), `$!` is the .NET SDK's process that runs the tool, which passes on SIGTERM
+alone: `kill $!` stops dev and everything it started, as Ctrl+C does.
 
 A second `dotnet levee dev` in the same checkout (one Host in another terminal) joins the collector the first runs, and
 its Hosts' records go there until the first stops. The CLI finds it through `.levee/dev-collector.json`, which only
@@ -163,7 +167,7 @@ the containers.
 
 `dotnet levee dev ui` opens the collector in a browser at its own origin, `<checkout>.collector.localhost`, which
 browsers resolve to this machine: its one session cookie never sits beside the app's, nor another checkout's. The URL it
-opens is good once, for a minute.
+opens is good once, for a minute. `--no-browser` prints it and opens nothing, for a browser of your own (an agent's).
 
 The page reads what the CLI reads, from the same routes, and shows nothing an agent can't get at a terminal:
 
@@ -181,16 +185,19 @@ The page reads what the CLI reads, from the same routes, and shows nothing an ag
   offline.
 - **Sign in:** opens a web's sign-in in this browser, where the dev provider's page takes who signs in; what a
   `dotnet levee dev signin` armed is shown, since it takes the next sign-in first, and can be disarmed.
-- **Playground:** runs an operation on a Host, through its own operations' route (`/ops`, or where the Host moved them,
-  `o.Paths.Operations` under any group they're mapped in, named once beside the Host and kept): its authentication, its principal's delegate, its
-  access policy and admissions, as a client of it would. A Host with `AddLeveeDevelopment()` is called as the claims you
-  give, the first naming who, as `dotnet levee token` makes them; a Host on Levee.Identity takes its own tokens alone, so
-  you paste one it issued (a device sign-in). Without an operation, it lists the catalog as that caller sees it, each
-  operation's input schema with it.
+- **Playground:** runs an operation on a Host, through its own operations' route (where the Host says it maps them, its
+  `o.Paths.Operations`; one mapped only within a group or a branch, which the Host can't say, is named once beside it and
+  kept): its authentication, its principal's delegate, its access policy and admissions, as a client of it would. A Host
+  with `AddLeveeDevelopment()` is called as the claims you give, the first naming who, as `dotnet levee token` makes them;
+  a Host on Levee.Identity takes its own tokens alone, so you paste one it issued (a device sign-in). With neither, the
+  call carries no credential: an operation anyone may call runs, and the rest answer as they answer anyone. Without an
+  operation, it lists the catalog as that caller sees it, each operation's input schema with it.
 
 The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
-listens on this machine: first the Host proves, at its operations' path, that it holds the run's token, and the call then
-rides the connection that proof came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
+listens on this machine: first the Host says where it maps its operations (asked at its root by `LEVEE-DEV-OPERATIONS`,
+answered with the run's token over the paths it names, by a Host that maps them on the app; the path it routes, without a
+`UsePathBase` base), then proves, at that path, that it holds the run's token, and the call rides the connection those
+came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
 of its own, `LEVEE-DEV-HELLO`, answered only by a Host dev handed its collector; a webhook's replay asks it at the Host's
 root, naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay
 whose answer never comes may have been taken, and isn't sent again.
@@ -220,7 +227,9 @@ dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any schem
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
 its subject; anything else is a subject alone. It's good once, for two minutes, held to the web's client (`--client`, or
 the `Identity:ClientId` its appsettings name) and to `--scheme` or `--tenant` where given; adding a login to an account
-never takes it. A browser signed in already goes straight back as whoever it is: sign out first.
+never takes it. A browser signed in already goes straight back as whoever it is: sign out first. `--no-browser` prints the
+web's sign-in URL and opens nothing, for a browser of your own: the arm is the collector's, so whichever browser signs in
+next takes it.
 
 ## Jobs
 

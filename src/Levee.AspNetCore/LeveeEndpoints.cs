@@ -150,9 +150,35 @@ public static class LeveeEndpointRouteBuilderExtensions
                     : Results.Json(new { proof = DevReplay.OperationsHello(handoff.Token, c, http.Request.Host.Value ?? "", (http.Request.PathBase + http.Request.Path).ToUriComponent()) }))
                 .AllowAnonymous()
                 .ExcludeFromDescription();
+            // At the app's root, for a collector that doesn't know the path; mapped on the app alone, as a group's root is beneath its prefix.
+            if (endpoints is IApplicationBuilder app && app.Properties.TryAdd(PathsMapped, true))
+            {
+                endpoints.MapMethods("/", [DevReplay.PathsMethod], (string? c, HttpContext http) =>
+                    {
+                        if (c is not { Length: > 0 and <= 256 })
+                        {
+                            return Results.BadRequest();
+                        }
+                        var paths = OperationsPaths(http.RequestServices.GetRequiredService<EndpointDataSource>().Endpoints);
+                        return Results.Json(new { paths, proof = DevReplay.OperationsPaths(handoff.Token, c, http.Request.Host.Value ?? "", paths) });
+                    })
+                    .AllowAnonymous()
+                    .ExcludeFromDescription();
+            }
         }
         return group;
     }
+
+    private const string PathsMapped = "Levee.OperationsPaths";
+
+    /// <summary>Where the operations' hellos are mapped, each a path of literals alone, so a collector can ask one of them.</summary>
+    internal static IReadOnlyList<string> OperationsPaths(IEnumerable<Endpoint> endpoints) =>
+        [.. endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains(DevReplay.HelloMethod) == true && e.RoutePattern.Parameters.Count == 0)
+            .Select(e => "/" + string.Join('/', e.RoutePattern.PathSegments.Select(s => string.Concat(s.Parts.OfType<Microsoft.AspNetCore.Routing.Patterns.RoutePatternLiteralPart>().Select(l => l.Content)))))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Take(DevReplay.MostPaths)];
 
     /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
     internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)
