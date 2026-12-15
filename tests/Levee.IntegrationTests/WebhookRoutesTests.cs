@@ -29,6 +29,7 @@ public sealed class WebhookRoutesTests
         builder.Configuration.AddInMemoryCollection([new("Sample:BannedWords", "none")]);
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddSingleton<IAccessPolicy, GrantingEverything>();
+        builder.Services.AddHealthChecks();
         builder.Services.AddLeveeInbound<ProjectHooks, HookBody>("projects", o => o.Connect = (_, _, _) => ValueTask.FromResult<InboundConnection?>(null));
         builder.Services.AddLeveeInbound<OrgHooks, HookBody>("orgs",
             o => o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled));

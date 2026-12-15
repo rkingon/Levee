@@ -18,8 +18,9 @@ or says to move the app's where the path is a specification's.
 
 What's the app's to get right, left to routing and never compared:
 
-- **A route with a parameter, a constraint, a catch-all or a segment of several parts**, the app's or Levee's, and anything
-  in a group whose prefix has one; **an endpoint held to a host**, or in a group that holds its endpoints to one.
+- **A route with a parameter, a constraint, a catch-all or a segment of several parts**: the app's, and Levee's but where
+  each value it answers makes it a literal path (an operation's name, a protected resource's path); anything in a group
+  whose prefix has one; **an endpoint held to a host**, or in a group that holds its endpoints to one.
 - **A webhook's route** (`MapLeveeWebhook`): it always names `{connection}`, a parameter its mapping refuses to be
   without, so it's never a literal path. One mapped where the operations' `POST {name}` takes the same requests
   (`/ops/{connection}` beside `MapLeveeOperations()` at `/ops`) is answered ambiguous at its first delivery; map it apart,
