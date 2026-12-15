@@ -18,12 +18,14 @@ other's. The narrower check a webhook had of its own (a tie with `POST {name}` a
   app's own lookup (`o.Connect`) takes it. So `POST /hooks/status` beside `/hooks/{connection}` starts for a root's
   webhook, and is refused for one the app connects.
 - **As routing chooses:** a request's host is routed to the endpoints its most specific host names (a port read as a
-  number) before order, precedence or methods rank them; a trailing optional parameter may be left out; two segments
-  written alike take the same values; otherwise values are sampled, as routing's own constraints take them.
+  number) before order, precedence or methods rank them, unless the table holds a dynamic endpoint (a fallback to a page),
+  where hosts only drop what they don't match; a trailing optional parameter may be left out; two segments written alike
+  take the same values, and a segment of several parts beside a parameter may; otherwise values are sampled, as routing's
+  own constraints take them.
 - **Where:** the app's endpoints are held apart in the routing table the Levee call mapped on, as before. Levee's against
   each other are read from the Host's every endpoint, since a group names no builder it's in: the operations in
-  `MapGroup("/{tenant:guid}")` and a webhook in `MapGroup("/{tenant:guid}/ops")` meet only there. Two that a whole table
-  Levee mapped on holds only one of (two branches' own `UseEndpoints`) are never held against each other.
+  `MapGroup("/{tenant:guid}")` and a webhook in `MapGroup("/{tenant:guid}/ops")` meet only there. Two known to be in two
+  routing tables (two branches' own `UseEndpoints`, mapped there or in a group of theirs) are never held against each other.
 - **A path answered before routing** (OpenID Connect's callbacks, Vite's prefix, the provider's endpoints) refuses an
   app's endpoint whose route is that literal path, as before, and one of Levee's wherever a value it answers is that path.
 - **The inbound module runs the checks** where its Host composes no unit of work's package that would.
@@ -43,8 +45,8 @@ every route Levee maps alike, and whichever of two Levee routes the app moves, t
 - **The Host's every endpoint for the app's too:** a branch's own `UseEndpoints` is a table no request of the app's
   meets, and refusing the app's endpoint there refuses a Host that works.
 - **Only the table each call mapped on:** two Levee mappings in two groups would never be compared. The cost of reading
-  the whole Host: two branches whose Levee routes are all mapped inside groups, the same route in each, are refused,
-  since no public API names the table a group is in.
+  the whole Host: a group of the app's own, mapped before routing is used, names no table, so its route is compared with a
+  branch's; the same route in both is refused though no request meets both.
 - **`{connection}` asked as any value for every source:** a root's connection is a Guid as written, and every literal of
   the app's beside the webhook would have been refused.
 - **A constraint solver:** routing's constraints are checked by sampling; two segments written alike always meet.

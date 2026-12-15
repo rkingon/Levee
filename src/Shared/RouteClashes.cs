@@ -49,15 +49,32 @@ internal static class RouteClashes
             Problems(services, Routed(endpoints.DataSources.SelectMany(d => d.Endpoints)), answered(services)));
         checks.Mapped(endpoints);
         // Two of Levee's mappings in two groups (the operations', a webhook's) meet only in the Host's every endpoint, every
-        // branch's table among them: two a whole table it's mapped on tells apart are never held against each other.
+        // branch's table among them: two known to be in two tables are never held against each other.
         checks.Add(nameof(RouteClashes), services => services.GetService<EndpointDataSource>() is { } all
-            ? Between(services, Routed(all.Endpoints), [.. checks.MappedOn.OfType<IEndpointRouteBuilder>().Where(b => b is not RouteGroupBuilder).Select(Levees)])
+            ? Between(services, Routed(all.Endpoints), Tables(checks.MappedOn.OfType<IEndpointRouteBuilder>()))
             : []);
         return true;
     }
 
-    private static HashSet<LeveeRoute> Levees(IEndpointRouteBuilder table) =>
-        Routed(table.DataSources.SelectMany(d => d.Endpoints)).Select(e => e.Metadata.GetMetadata<LeveeRoute>()).OfType<LeveeRoute>().ToHashSet<LeveeRoute>(ReferenceEqualityComparer.Instance);
+    /// <summary>
+    /// The routing table each of Levee's routes is in, where it's known: a whole table's builder holds its groups' too; a
+    /// group's is the builder its branch's <c>UseRouting</c> made, which the application builder it creates carries. A group
+    /// of the app's own, mapped before routing is used, names none.
+    /// </summary>
+    private static Dictionary<LeveeRoute, object> Tables(IEnumerable<IEndpointRouteBuilder> builders)
+    {
+        var tables = new Dictionary<LeveeRoute, object>(ReferenceEqualityComparer.Instance);
+        foreach (var builder in builders.OrderBy(b => b is RouteGroupBuilder))
+        {
+            var table = builder is not RouteGroupBuilder ? builder
+                : builder.CreateApplicationBuilder().Properties.TryGetValue("__EndpointRouteBuilder", out var routing) ? routing : null;
+            foreach (var route in table is null ? [] : Routed(builder.DataSources.SelectMany(d => d.Endpoints)).Select(e => e.Metadata.GetMetadata<LeveeRoute>()).OfType<LeveeRoute>())
+            {
+                tables.TryAdd(route, table!);
+            }
+        }
+        return tables;
+    }
 
     private static List<RouteEndpoint> Routed(IEnumerable<Endpoint> all) =>
         [.. all.OfType<RouteEndpoint>().Where(e => e.Metadata.GetMetadata<ISuppressMatchingMetadata>()?.SuppressMatching != true)];
@@ -66,13 +83,14 @@ internal static class RouteClashes
     {
         var apps = endpoints.Where(e => e.Metadata.GetMetadata<LeveeRoute>() is null).ToList();
         var policies = services.GetService<ParameterPolicyFactory>();
+        var dynamic = Dynamic(endpoints);
         foreach (var levee in endpoints.Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null))
         {
             var route = levee.Metadata.GetMetadata<LeveeRoute>()!;
             var asked = Asked(levee, route, services).ToList();
             foreach (var app in apps)
             {
-                if (Taken(app, levee, asked, policies) is { } shown)
+                if (Taken(app, levee, asked, policies, dynamic) is { } shown)
                 {
                     yield return route.Refusal(shown, Named(app));
                 }
@@ -88,7 +106,7 @@ internal static class RouteClashes
                 var theirs = other.Metadata.GetMetadata<LeveeRoute>();
                 var asked = Asked(other, theirs, services).ToList();
                 var refusedAsEndpoints = theirs is not null && routed.Any(r =>
-                    Taken(r, other, asked, policies) is not null || Taken(other, r, [.. Asked(r, r.Metadata.GetMetadata<LeveeRoute>(), services)], policies) is not null);
+                    Taken(r, other, asked, policies, dynamic) is not null || Taken(other, r, [.. Asked(r, r.Metadata.GetMetadata<LeveeRoute>(), services)], policies, dynamic) is not null);
                 if (!refusedAsEndpoints && Reaches(other, asked, path, policies))
                 {
                     yield return path.Route.Refusal(path.Path, Named(other));
@@ -99,11 +117,12 @@ internal static class RouteClashes
 
     /// <summary>
     /// Each pair of Levee's endpoints where one takes a request the other is asked: refused once, by the one it's taken from;
-    /// never a pair one of <paramref name="tables"/> (a routing table's every endpoint of Levee's) holds only one of, nor two
-    /// endpoints of one route (a document at its path and beneath it).
+    /// never a pair <paramref name="tables"/> puts in two routing tables, nor two endpoints of one route (a document at its path
+    /// and beneath it).
     /// </summary>
-    private static IEnumerable<string> Between(IServiceProvider services, List<RouteEndpoint> endpoints, List<HashSet<LeveeRoute>> tables)
+    private static IEnumerable<string> Between(IServiceProvider services, List<RouteEndpoint> endpoints, Dictionary<LeveeRoute, object> tables)
     {
+        var dynamic = Dynamic(endpoints);
         var policies = services.GetService<ParameterPolicyFactory>();
         var levees = endpoints.Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null)
             .Select(e => (Endpoint: e, Route: e.Metadata.GetMetadata<LeveeRoute>()!)).ToList();
@@ -114,11 +133,12 @@ internal static class RouteClashes
             for (var j = 0; j < levees.Count; j++)
             {
                 var (one, other) = (levees[i], levees[j]);
-                if (i == j || one.Route == other.Route || met.Contains((j, i)) || tables.Any(t => t.Contains(one.Route) != t.Contains(other.Route)))
+                if (i == j || one.Route == other.Route || met.Contains((j, i))
+                    || tables.TryGetValue(one.Route, out var ours) && tables.TryGetValue(other.Route, out var theirs) && ours != theirs)
                 {
                     continue;
                 }
-                if (Taken(other.Endpoint, one.Endpoint, asked[i], policies) is { } shown)
+                if (Taken(other.Endpoint, one.Endpoint, asked[i], policies, dynamic) is { } shown)
                 {
                     met.Add((i, j));
                     yield return one.Route.Refusal(shown, Named(other.Endpoint));
@@ -128,8 +148,11 @@ internal static class RouteClashes
     }
 
     /// <summary>The request of <paramref name="levee"/>'s, as shown, that <paramref name="other"/> takes; null where it takes none.</summary>
-    private static string? Taken(RouteEndpoint other, RouteEndpoint levee, List<(IReadOnlyList<Part> Parts, string Shown)> asked, ParameterPolicyFactory? policies) =>
-        asked.FirstOrDefault(a => Takes(other, levee, a.Parts, policies)).Shown;
+    private static string? Taken(RouteEndpoint other, RouteEndpoint levee, List<(IReadOnlyList<Part> Parts, string Shown)> asked, ParameterPolicyFactory? policies, bool dynamic) =>
+        asked.FirstOrDefault(a => Takes(other, levee, a.Parts, policies, dynamic)).Shown;
+
+    /// <summary>A table with a dynamic endpoint (a fallback to a page, a dynamic controller route), where routing ranks hosts as it ranks the rest.</summary>
+    private static bool Dynamic(List<RouteEndpoint> endpoints) => endpoints.Any(e => e.Metadata.GetMetadata<IDynamicEndpointMetadata>()?.IsDynamic == true);
 
     /// <summary>
     /// A segment of a request an endpoint is asked: a value; a parameter it names no value for, which may be any it takes that
@@ -175,10 +198,11 @@ internal static class RouteClashes
     /// Whether routing would send a request <paramref name="levee"/> is asked (<paramref name="parts"/>) to <paramref name="other"/>,
     /// or find them both (an ambiguous match): the other's route may match it, they share a method and a host, and the other ranks
     /// no lower, as routing ranks them. Where both are held to hosts, a request's is routed to the endpoints its most specific
-    /// host names alone, before anything else ranks them; then order, precedence, and an endpoint held to methods, then to hosts,
-    /// over one that isn't.
+    /// host names alone, before anything else ranks them, unless the table holds a <paramref name="dynamic"/> endpoint, where
+    /// routing only drops those whose hosts don't match; then order, precedence, and an endpoint held to methods, then to
+    /// hosts, over one that isn't.
     /// </summary>
-    private static bool Takes(RouteEndpoint other, RouteEndpoint levee, IReadOnlyList<Part> parts, ParameterPolicyFactory? policies)
+    private static bool Takes(RouteEndpoint other, RouteEndpoint levee, IReadOnlyList<Part> parts, ParameterPolicyFactory? policies, bool dynamic)
     {
         var (otherMethods, leveeMethods) = (other.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods, levee.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods);
         var (otherHosts, leveeHosts) = (other.Metadata.GetMetadata<IHostMetadata>()?.Hosts, levee.Metadata.GetMetadata<IHostMetadata>()?.Hosts);
@@ -202,7 +226,7 @@ internal static class RouteClashes
         {
             > 0 => true,
             0 => ranked,
-            _ => false,
+            _ => dynamic && ranked,
         });
     }
 
@@ -280,8 +304,10 @@ internal static class RouteClashes
                 _ when (part.Several ?? (part.Parameter is { } alone ? RoutePatternFactory.Segment(alone) : null)) is { } theirs && Same(segment, theirs)
                     && !(part.Parameter is { } named && part.Answers?.ContainsKey(named.Name) == true) => true,
                 ([RoutePatternLiteralPart literal], _) => Takes(part, literal.Content, policies),
-                // Any value Levee's takes: some value the segment takes is one of them.
-                _ when part.Parameter is { ParameterPolicies.Count: 0 } any && part.Answers?.ContainsKey(any.Name) != true => true,
+                // Any value Levee's takes: some value the segment takes is one of them. A segment of several parts beside a
+                // parameter of Levee's may take one of its values, which no sample may show (9{tail:int} beside {tenant:int}).
+                _ when part.Parameter is { } any && part.Answers?.ContainsKey(any.Name) != true
+                    && (any.ParameterPolicies.Count == 0 || segment.Parts.Count > 1) => true,
                 _ => Samples.Any(v => Takes(part, v, policies) && Segment(segment, v, policies)),
             };
             if (!matched)

@@ -27,7 +27,7 @@ internal sealed class StartedChecks
     // A call that maps may be made more than once, and a web, its sign-in and the Host may each add one, run once between them.
     public void Add(string key, Func<IServiceProvider, IEnumerable<string>> check) => _checks.TryAdd(key, check);
 
-    /// <summary>Each builder a check of Levee's endpoints was added for, so a check across the Host's every table can tell two apart.</summary>
+    /// <summary>Each builder a check of Levee's endpoints was added for, so a check across the Host's every table can tell which a route is in.</summary>
     public IEnumerable<object> MappedOn => _mappedOn.Keys;
 
     public void Mapped(object builder) => _mappedOn.TryAdd(builder, 0);

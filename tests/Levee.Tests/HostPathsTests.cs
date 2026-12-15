@@ -148,6 +148,33 @@ public sealed class HostPathsTests
         Assert.Equal("the app's", await other.Content.ReadAsStringAsync(Ct));
     }
 
+    /// <summary>A dynamic endpoint at the node turns host preselection off: the app's, ordered ahead, takes the probe's own host.</summary>
+    [Fact]
+    public async Task An_apps_own_endpoint_ordered_ahead_on_a_wildcard_beside_a_dynamic_endpoint_is_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(health: h => h.RequireHost("probes.example.test"), apps: app =>
+        {
+            app.MapGet("/health/live", () => "the app's").RequireHost("*.example.test").Add(b => ((RouteEndpointBuilder)b).Order = -1);
+            app.MapPost("/health/live", () => "dynamic").WithMetadata(new Dynamic());
+        }));
+
+        Assert.Contains("o.Paths.Live answers /health/live", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class Dynamic : IDynamicEndpointMetadata
+    {
+        public bool IsDynamic => true;
+    }
+
+    [Fact]
+    public async Task An_apps_own_segment_of_several_parts_ordered_ahead_of_a_grouped_probe_is_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: "/{tenant:int}",
+            apps: app => app.MapGet("/9{tail:int}/health/live", (int tail) => tail).Add(b => ((RouteEndpointBuilder)b).Order = -1)));
+
+        Assert.Contains("o.Paths.Live answers /{tenant:int}/health/live", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Levees_route_check_reads_only_the_public_surface_of_ASP_NET_Core()
     {

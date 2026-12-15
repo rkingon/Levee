@@ -248,8 +248,10 @@ public sealed class WebhookRoutesTests
     }
 
     /// <summary>Each branch's own <c>UseEndpoints</c> is a routing table of its own: the same route in each meets no other.</summary>
-    [Fact]
-    public async Task The_same_webhook_route_in_two_branches_starts_and_answers_in_each()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_same_webhook_route_in_two_branches_starts_and_answers_in_each(bool grouped)
     {
         await using var app = App();
         foreach (var branch in new[] { "/east", "/west" })
@@ -257,7 +259,7 @@ public sealed class WebhookRoutesTests
             app.Map(branch, b =>
             {
                 b.UseRouting();
-                b.UseEndpoints(e => e.MapLeveeWebhook<ProjectHooks>("/hooks/{connection}"));
+                b.UseEndpoints(e => (grouped ? e.MapGroup("") : e).MapLeveeWebhook<ProjectHooks>("/hooks/{connection}"));
             });
         }
 
