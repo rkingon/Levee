@@ -68,7 +68,7 @@ internal sealed class LoadDatabase : IAsyncDisposable
             }
             await Execute(held, $"drop database if exists {Name} with (force)", ct);
             await Execute(held, $"create database {Name}", ct);
-            await Execute(held, $"comment on database {Name} is '{Marker}'", ct);
+            await Execute(held, $"comment on database {Name} is '{Marker.Replace("'", "''", StringComparison.Ordinal)}'", ct);
         }
         catch
         {
