@@ -60,6 +60,17 @@ docker compose -f benchmarks/Levee.LoadTests/compose.yaml up -d
 dotnet run -c Release --project benchmarks/Levee.LoadTests -- <scenario> [--duration 30s] [--tenants 10,100,1k,10k]
 ```
 
+`--duration` is each cell's, measured after its `--warmup`, so a scenario's time is its cells': `pool` measures 20 (five
+pool sizes, direct and through PgBouncer, reads then writes) with 5s of warmup each, 11m40s at its 30s and 21m40s at
+`--duration 60s`, before its seeding and isolation proof;
+`rls` 64 by default (each tenant count and table size, its two reads at one worker and at `--concurrency`, as the app
+role and again as the owner); `hot` two runs; `sustained` one. Nothing is printed while a scenario runs: its report
+prints, and is written, once it's done. A first look at the pool, four cells in about four and a half minutes:
+
+```sh
+dotnet run -c Release --project benchmarks/Levee.LoadTests -- pool --pools 16 --duration 60s
+```
+
 The compose file runs Postgres 17 (port 55432, `fsync=off` as above) and PgBouncer in transaction mode (port 56432). The
 runner makes its own database and least-privilege roles there each run, installs Levee's schema, the Sample's tables and
 Oxbow's queue with the grants `dotnet levee db` prints, and connects as those roles. One run at a time: it holds a lock on
