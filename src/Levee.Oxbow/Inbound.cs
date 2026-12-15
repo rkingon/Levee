@@ -113,7 +113,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         }
         finally
         {
-            traced?.EndRun(new DevOutcome(ending is null ? DevStatus.Ok : DevStatus.Failed, null, null, null, null));
+            traced?.EndRun(ending is null ? DevRunEnding.Completed : DevRunEnding.Failed);
         }
     }
 

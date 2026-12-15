@@ -308,26 +308,31 @@ internal sealed class DevCapture
         }
     }
 
-    /// <summary>How its runner settled a run, before it ended: what <see cref="EndRun"/> says over the outcome it's handed.</summary>
+    /// <summary>How its runner settled a run in its own words, before it ended: what its record says, however it ends.</summary>
     public void Settled(DevOutcome outcome) => _settled = outcome;
 
     /// <summary>
-    /// A run (<see cref="Run"/>) ended as its runner told the queue: offered once, as it was settled, else as
-    /// <paramref name="outcome"/> says.
+    /// A run (<see cref="Run"/>) ended as its runner told the queue (<paramref name="ending"/>, with Levee's
+    /// <paramref name="code"/> for it where one is known): offered once.
     /// </summary>
-    public void EndRun(DevOutcome outcome) => Offer(Stopwatch.GetElapsedTime(_started), () => Explained(_settled ?? outcome));
+    public void EndRun(DevRunEnding ending, string? code = null) => Offer(Stopwatch.GetElapsedTime(_started), () => _settled ?? Outcome(ending, code));
 
     /// <summary>
-    /// The runner's word, in the dispatched call's where that's why: a run that finished (done, or ended for good) finished as
-    /// its call did; one that failed failed as its call did only where the call failed too, under the same code, if it named
-    /// one. A failure after the call (its discard not kept or delivered) is the runner's alone.
+    /// How the queue was told it ended, as its record says it, in the dispatched call's words where they're why: a run done, or
+    /// ended for good, ended as its call did (a refusal whose discard was delivered is the refusal); one that failed failed as
+    /// its call did where that call failed too, under the same code if the runner names one. A snooze is the run put back,
+    /// whatever its call did; a failure after the call (its discard not kept) is the runner's alone.
     /// </summary>
-    private DevOutcome Explained(DevOutcome ended) => _dispatched switch
+    private DevOutcome Outcome(DevRunEnding ending, string? code) => (ending, _dispatched) switch
     {
-        null => ended,
-        var dispatched when ended.Status != DevStatus.Failed => dispatched,
-        { Status: DevStatus.Failed } dispatched when ended.ErrorCode is null || ended.ErrorCode == dispatched.ErrorCode => dispatched,
-        _ => ended,
+        (DevRunEnding.Completed, { } dispatched) => dispatched,
+        (DevRunEnding.Completed or DevRunEnding.Snoozed, _) => new DevOutcome(DevStatus.Ok, null, null, null, null),
+        (DevRunEnding.Ended, { Status: not DevStatus.Ok } dispatched) => dispatched,
+        (DevRunEnding.Ended, _) => new DevOutcome(DevStatus.Refused, code, null, null, null),
+        (DevRunEnding.Failed, { Status: DevStatus.Failed } dispatched) when code is null || code == dispatched.ErrorCode => dispatched,
+        (DevRunEnding.Failed, _) => new DevOutcome(DevStatus.Failed, code, null, null, null),
+        (DevRunEnding.Stopped, _) => new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null),
+        _ => throw new ArgumentOutOfRangeException(nameof(ending), ending, "A run ends as one of DevRunEnding's."),
     };
 
     private void Offer(TimeSpan elapsed, Func<DevOutcome> outcome)
@@ -393,4 +398,23 @@ internal sealed class DevAttempt(DevCapture capture)
 
     /// <summary>Whether its cancel's mark was read before it ran: handed back unrun, it ends cancelled, not snoozed.</summary>
     public bool Cancelled { get; set; }
+}
+
+/// <summary>What a run's worker told the queue of it: the one word its record's end is read from.</summary>
+internal enum DevRunEnding
+{
+    /// <summary>Done: nothing of it is left to run.</summary>
+    Completed,
+
+    /// <summary>Ended for good without being done: refused, its attempts or its time spent.</summary>
+    Ended,
+
+    /// <summary>Put back to run later, no attempt spent: no failure.</summary>
+    Snoozed,
+
+    /// <summary>Failed, to be tried again while it has attempts.</summary>
+    Failed,
+
+    /// <summary>Stopped before it finished, by a cancel asked of it, the node shutting down, or a rescuer taking it over.</summary>
+    Stopped,
 }

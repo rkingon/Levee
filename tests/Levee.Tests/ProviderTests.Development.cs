@@ -793,7 +793,7 @@ public sealed class RecordedProviderTraceTests
                 await vendor.LookupAsync("p", Ct);
                 await vendor.LookupAsync("p", Ct);
             }
-            capture.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
+            capture.EndRun(DevRunEnding.Completed);
 
             var trace = Assert.Single(sink.Traces);
             Assert.Equal([DevDisposition.PassedThrough, DevDisposition.Captured], trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => s.Call!.Disposition));
