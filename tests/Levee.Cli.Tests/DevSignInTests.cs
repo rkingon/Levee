@@ -13,14 +13,17 @@ namespace Levee.Cli.Tests;
 public sealed class DevSignInTests : IAsyncLifetime
 {
     private readonly string _root = Directory.CreateTempSubdirectory("levee-signin-").FullName;
+    private readonly DevRun _run;
     private DevCollector _collector = null!;
     private HttpClient _http = null!;
+
+    public DevSignInTests() => _run = new DevRun(_root);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public async ValueTask InitializeAsync()
     {
-        _collector = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
+        _collector = await DevCollector.StartAsync(_root, _run, Ct);
         _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = _collector.Url };
     }
 
@@ -138,6 +141,32 @@ public sealed class DevSignInTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.Forbidden, (await _http.SendAsync(take, Ct)).StatusCode);
         Assert.Equal("ada@example.com", await TakenAsync("google"));
+    }
+
+    [Fact]
+    public async Task No_browser_prints_the_ui_and_sign_in_urls_and_opens_neither_which_are_opened_otherwise()
+    {
+        List<string> opened = [];
+        void Open(string url, TextWriter _) => opened.Add(url);
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(_collector.Url.ToString(), _collector.BrowserOrigin, _collector.Token, DevProcess.Current));
+        _run.Add(new DevLaunch("l1", DevProcess.Current, [new DevRunnable("Site", Path.Combine(_root, "Site", "Site.csproj"), Web: true, Listens: true, SignsIn: false,
+            Development: true, Url: "http://localhost:5101")]));
+        using var ui = new StringWriter();
+        using var signIn = new StringWriter();
+
+        await DevVerbs.UiAsync(Args.Parse(["ui", "--no-browser"]), _root, ui, Ct, Open);
+        await DevVerbs.SignInAsync(Args.Parse(["signin", "--as", "ada@example.com", "--no-browser"]), _root, signIn, Ct, Open);
+        var unopened = opened.Count;
+        await DevVerbs.UiAsync(Args.Parse(["ui"]), _root, TextWriter.Null, Ct, Open);
+        await DevVerbs.SignInAsync(Args.Parse(["signin", "--as", "grace@example.com"]), _root, TextWriter.Null, Ct, Open);
+
+        Assert.StartsWith($"Open {_collector.BrowserOrigin}/launch/", ui.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Open Site's sign-in at http://localhost:5101/sign-in:", signIn.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, unopened);
+        Assert.Equal(2, opened.Count);
+        Assert.StartsWith($"{_collector.BrowserOrigin}/launch/", opened[0], StringComparison.Ordinal);
+        Assert.Equal("http://localhost:5101/sign-in", opened[1]);
     }
 
     [Fact]

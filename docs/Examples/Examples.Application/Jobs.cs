@@ -18,7 +18,7 @@ public interface INoteViews
 /// <summary>A message: to <paramref name="To"/> when it's a person's (a code, an invitation), else to the tenant's own account.</summary>
 public sealed record Mail(string Tenant, string Subject, string Body, string? To = null);
 
-// The vendor's in production, the developer's own outbox in development: Providers:Mail names which, in each environment.
+// The vendor's, its sends captured under dotnet levee dev; Providers:Mail names another where a run wants one (an outbox).
 [Port(SelectedBy = "Providers:Mail")]
 public interface IMailer
 {
