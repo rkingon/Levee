@@ -65,7 +65,7 @@ public sealed partial class SignInTests
             var tokens = scope.ServiceProvider.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
             var antiforgery = SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Single();
             using var client = _web.GetTestClient();
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + LeveeSignIn.SignOutPath)
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + AppSignIn.SignOut)
             {
                 Content = new FormUrlEncodedContent([KeyValuePair.Create(tokens.FormFieldName, tokens.RequestToken!), KeyValuePair.Create("returnUrl", "/")]),
             };

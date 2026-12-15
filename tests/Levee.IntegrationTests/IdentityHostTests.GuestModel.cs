@@ -301,10 +301,10 @@ public sealed partial class IdentityHostTests
                 case 4 or 5:
                     tab.Flow = new Flow(_random.Next(2) == 0 ? "Ada" : "Bea", $"{tab.Name}{_step}");
                     Log($"{tab.Name} signs in as {tab.Flow.Person} ({tab.Flow.Name})");
-                    await NavigateAsync(tab, new Uri(Web, LeveeSignIn.SignInPath + "?returnUrl=/whoami"), Entry());
+                    await NavigateAsync(tab, new Uri(Web, AppSignIn.SignIn + "?returnUrl=/whoami"), Entry());
                     break;
                 case 6:
-                    await NavigateAsync(tab, new Uri(Web, LeveeSignIn.GuestPath + "?returnUrl=/whoami"), Entry());
+                    await NavigateAsync(tab, new Uri(Web, AppSignIn.Guest + "?returnUrl=/whoami"), Entry());
                     break;
                 case 7:
                     // The provider's own sign-in, from a page of its own: no web asked for it.
@@ -494,7 +494,7 @@ public sealed partial class IdentityHostTests
                 {
                     tab.Flow = null;
                 }
-                if (hop.Method == HttpMethod.Post && hop.Url.AbsolutePath == LeveeSignIn.SignOutPath)
+                if (hop.Method == HttpMethod.Post && hop.Url.AbsolutePath == AppSignIn.SignOut)
                 {
                     _signedOut.Add(_step);
                     Log("   signed out");
@@ -552,7 +552,7 @@ public sealed partial class IdentityHostTests
                 return;
             }
             Log($"{tab.Name} signs out");
-            await SendAsync(tab, new Hop(HttpMethod.Post, new Uri(Web, LeveeSignIn.SignOutPath), Web, SameSite: true, Headers: [("RequestVerificationToken", token)]));
+            await SendAsync(tab, new Hop(HttpMethod.Post, new Uri(Web, AppSignIn.SignOut), Web, SameSite: true, Headers: [("RequestVerificationToken", token)]));
         }
 
         /// <summary>Every response delivered, every held one with it; then the browser signs in until someone is, each guest's work carried.</summary>
@@ -587,7 +587,7 @@ public sealed partial class IdentityHostTests
                 }
                 tab.Flow = new Flow(person, $"settle-{person}");
                 Log($"settle: signs in as {person}");
-                await NavigateAsync(tab, new Uri(Web, LeveeSignIn.SignInPath + "?returnUrl=/whoami"), Web);
+                await NavigateAsync(tab, new Uri(Web, AppSignIn.SignIn + "?returnUrl=/whoami"), Web);
                 for (var hops = 0; hops < 16 && (tab.Next is not null || tab.Flow?.LoginReturn is not null); hops++)
                 {
                     if (tab.Next is not null)

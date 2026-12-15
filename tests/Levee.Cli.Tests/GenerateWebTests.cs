@@ -143,13 +143,37 @@ public sealed class GenerateWebTests : IDisposable
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
-        Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
+        Assert.Equal("<Shell><Routes /></Shell>\n", Read("src", "Acme.Billing.Site", "Components", "App.razor"));
+        // Every path Levee maps and every page a person reads is the web's own, named where it composes.
+        Assert.Contains("""
+            builder.Services.AddLeveeWeb(o =>
+            {
+                o.Paths.SignIn = "/sign-in";
+                o.Paths.SignOut = "/sign-out";
+                o.Paths.Continue = "/sign-in/continue";
+                o.Paths.Guest = "/guest";
+                o.Paths.LiveRecheck = "/live/recheck";
+                o.Pages.SignOut<SignOut>();
+                o.Pages.SignInFailed<SignInFailed>();
+                o.Pages.SessionUnavailable<SessionUnavailable>();
+                o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+            });
+            """, Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        foreach (var page in new[] { "SignOut", "SignInFailed", "SessionUnavailable", "DevelopmentSignIn" })
+        {
+            var component = Read("src", "Acme.Billing.Site", "Components", $"{page}.razor");
+            Assert.StartsWith($"@inherits LeveePage<{page}State>\n<Shell>", component, StringComparison.Ordinal);
+        }
+        Assert.Contains("<a href=\"@State.TryAgain\" data-no-prefetch", Read("src", "Acme.Billing.Site", "Components", "SignInFailed.razor"), StringComparison.Ordinal);
+        Assert.DoesNotContain(Directory.EnumerateFiles(App, "*", SearchOption.AllDirectories), f => !f.Contains("node_modules", StringComparison.Ordinal)
+            && File.ReadAllText(f).Contains("_levee", StringComparison.Ordinal));
         // A menu is the platform's popover, placed by CSS anchor positioning, with no script.
-        Assert.Contains("""<button type="button" popovertarget="menu" style="anchor-name: --menu" """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
-        Assert.Contains("""<nav id="menu" popover style="position-anchor: --menu" class="anchored """, Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("""<button type="button" popovertarget="menu" style="anchor-name: --menu" """, Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
+        Assert.Contains("""<nav id="menu" popover style="position-anchor: --menu" class="anchored """, Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
         Assert.Contains("static override readonly owns = 'children';", Read("src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts"), StringComparison.Ordinal);
         // A fresh web's console has no 404: the browser asks for no /favicon.ico.
-        Assert.Contains("<link rel=\"icon\" href=\"data:,\" />", Read("src", "Acme.Billing.Site", "Components", "App.razor"), StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"icon\" href=\"data:,\" />", Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
         Assert.Contains(".AddHttpMessageHandler<ForwardCredentials>()", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("public sealed class ForwardCredentials", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("node_modules/", Read(".gitignore"), StringComparison.Ordinal);
@@ -272,7 +296,9 @@ public sealed class GenerateWebTests : IDisposable
         Assert.DoesNotContain("AddLeveeDevelopmentSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
-        Assert.DoesNotContain("/_levee/sign-in", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeWeb(o => o.Paths.LiveRecheck = \"/live/recheck\");", program, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "SignOut.razor")));
+        Assert.DoesNotContain("/sign-in", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -348,7 +374,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("dotnet levee generate live Notes --from WatchNotes   # a page following WatchNotes", output, StringComparison.Ordinal);
         Assert.Equal(["Home.razor"], Directory.GetFiles(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages")).Select(Path.GetFileName));
-        Assert.DoesNotContain("Live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"app\.Map\w*Live\(\);", Read("src", "Acme.Billing.Site", "Program.cs"));
     }
 
     [Fact]
@@ -359,7 +385,7 @@ public sealed class GenerateWebTests : IDisposable
         var web = await Run(App, "generate", "web", "Site");
 
         Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "Pages", "Live.razor")));
-        Assert.DoesNotContain("live", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(@"app\.Map\w*Live\(\);", Read("src", "Acme.Billing.Site", "Program.cs"));
         Assert.Contains("dotnet levee generate live <Page> --from <Subscription>   # once Contracts has a subscription", web.Output, StringComparison.Ordinal);
     }
 
@@ -407,11 +433,14 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);", program, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeSignIn();", program, StringComparison.Ordinal);
         Assert.DoesNotContain("DevelopmentSignIn", program, StringComparison.Ordinal);
+        Assert.Contains("    o.Pages.SessionUnavailable<SessionUnavailable>();\n});", program, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Portal", "Components", "SignInFailed.razor")));
+        Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Portal", "Components", "DevelopmentSignIn.razor")));
         var tests = Read("tests", "Acme.Billing.BrowserTests", "Portal", "PortalPagesTests.cs");
         Assert.Contains("using Levee.Testing;", tests, StringComparison.Ordinal);
         Assert.Contains("        web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n", tests, StringComparison.Ordinal);
         Assert.Contains("await LeveeWebSession.CookieAsync(_web.Services, \"the-callers-token\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))", tests, StringComparison.Ordinal);
-        Assert.DoesNotContain("/_levee/sign-in", tests, StringComparison.Ordinal);
+        Assert.DoesNotContain("/sign-in", tests, StringComparison.Ordinal);
         // The web written before the Host took Levee.Identity keeps Development's stand-in; a public one signs no one in.
         Assert.Contains("AddLeveeDevelopmentSignIn", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", Read("src", "Acme.Billing.Docs", "Program.cs"), StringComparison.Ordinal);

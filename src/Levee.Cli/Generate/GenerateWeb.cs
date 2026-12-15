@@ -506,13 +506,18 @@ internal static partial class GenerateWeb
                     @using {shared}.Components
 
                     """,
-                [$"{Dir}/Components/App.razor"] = $"""
+                [$"{Dir}/Components/App.razor"] = """
+                    <Shell><Routes /></Shell>
+
+                    """,
+                [$"{Dir}/Components/Shell.razor"] = $$"""
+                    @* The web's document, every page's: the routed ones (App) and each page Levee's sign-in answers with. *@
                     <!DOCTYPE html>
                     <html lang="en">
                     <head>
                         <meta charset="utf-8" />
                         <meta name="viewport" content="width=device-width, initial-scale=1" />
-                        <title>{App.Name}: {Name}</title>
+                        <title>{{App.Name}}: {{Name}}</title>
                         @* No icon until the brand has one: the browser asks for no /favicon.ico, which nothing serves. *@
                         <link rel="icon" href="data:," />
                         <ThemeVariables Theme="Brand.Theme" />
@@ -520,7 +525,7 @@ internal static partial class GenerateWeb
                     </head>
                     <body class="bg-background font-sans text-foreground">
                         <header class="flex items-center justify-between gap-4 border-b border-border p-4">
-                            <a href="/" class="font-semibold">{App.Name}: {Name}</a>
+                            <a href="/" class="font-semibold">{{App.Name}}: {{Name}}</a>
                             @* A menu with no script: the browser opens it from its button and closes it on Escape or a click elsewhere; anchored places it against the button. *@
                             <button type="button" popovertarget="menu" style="anchor-name: --menu" class="rounded-control border border-input px-3 py-1">Menu</button>
                             <nav id="menu" popover style="position-anchor: --menu" class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
@@ -529,10 +534,14 @@ internal static partial class GenerateWeb
                                 </ul>
                             </nav>
                         </header>
-                        <Routes />
+                        @ChildContent
                         <PageWide />
                     </body>
                     </html>
+
+                    @code {
+                        [Parameter] public RenderFragment? ChildContent { get; set; }
+                    }
 
                     """,
                 [$"{Dir}/Components/Routes.razor"] = """
@@ -684,7 +693,119 @@ internal static partial class GenerateWeb
 
                     """,
             };
+            if (!Public)
+            {
+                foreach (var (path, page) in SignInPages())
+                {
+                    files[$"{Dir}/Components/{path}.razor"] = page;
+                }
+            }
             return files;
+        }
+
+        /// <summary>
+        /// The pages Levee's sign-in answers with, the web's own in its own layout: what each says is the state Levee gives it,
+        /// and each link that starts a sign-in or a sign-out is followed, never fetched ahead.
+        /// </summary>
+        private IEnumerable<(string Path, string Page)> SignInPages()
+        {
+            const string Main = "mx-auto flex max-w-md flex-col gap-4 p-4";
+            const string Link = "underline";
+            yield return ("SignOut", $$"""
+                @inherits LeveePage<SignOutState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Sign out</h1>
+                        @if (State.SignOut is { } signOut)
+                        {
+                            <p>Sign out of this browser: whoever is signed in here, and any sign-in still to finish, ends.</p>
+                            <PostForm To="signOut"><button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign out</button></PostForm>
+                        }
+                        else
+                        {
+                            <p><a href="@State.Continue" data-no-prefetch class="{{Link}}">Continue to sign out</a></p>
+                        }
+                    </main>
+                </Shell>
+
+                """);
+            yield return ("SignInFailed", $$"""
+                @inherits LeveePage<SignInFailedState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Sign-in didn't finish</h1>
+                        @if (State.FinishSignIn is { } finish)
+                        {
+                            <p>What was made on this browser before signing in went to the person who signed in on it before you. Sign in as them to finish, or sign out of this browser to sign in as someone else.</p>
+                            <p><a href="@finish" data-no-prefetch class="{{Link}}">Finish signing in</a></p>
+                            <p><a href="@State.SignOut" data-no-prefetch class="{{Link}}">Sign out</a></p>
+                        }
+                        else
+                        {
+                            <p>@(State.Refused ? "The sign-in was refused or interrupted before it came back here." : "The sign-in couldn't be finished just now.")</p>
+                            <p><a href="@State.TryAgain" data-no-prefetch class="{{Link}}">Try again</a></p>
+                        }
+                        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+                    </main>
+                </Shell>
+
+                """);
+            yield return ("SessionUnavailable", $$"""
+                @inherits LeveePage<SessionUnavailableState>
+                <Shell>
+                    <main class="{{Main}}">
+                        <h1 class="text-2xl font-semibold">Not available just now</h1>
+                        @if (State.FinishSignIn is { } finish)
+                        {
+                            <p>The sign-in you started hasn't finished, and nothing of what you made is lost. Finish it, or sign out of this browser to start again.</p>
+                            <p><a href="@finish" data-no-prefetch class="{{Link}}">Finish signing in</a></p>
+                            <p><a href="@State.SignOut" data-no-prefetch class="{{Link}}">Sign out</a></p>
+                        }
+                        else
+                        {
+                            <p>Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.</p>
+                            @if (State.TryAgain is { } again)
+                            {
+                                <p><a href="@again" data-no-prefetch class="{{Link}}">Try again</a></p>
+                            }
+                        }
+                        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+                    </main>
+                </Shell>
+
+                """);
+            if (!SignsIn)
+            {
+                yield return ("DevelopmentSignIn", $$"""
+                    @inherits LeveePage<DevelopmentSignInState>
+                    <Shell>
+                        <main class="{{Main}}">
+                            <h1 class="text-2xl font-semibold">Sign in</h1>
+                            <p>Development only: whoever you say you are, with no password. The app's own sign-in takes this place everywhere else.</p>
+                            @if (State.SignOut is { } signOut)
+                            {
+                                <PostForm To="signOut" class="flex items-center gap-2">
+                                    <span>Signed in as @string.Join(", ", State.SignedInAs.Select(v => $"{v.Key} {v.Value}")).</span>
+                                    <button type="submit" class="rounded-control border border-input px-3 py-1">Sign out</button>
+                                </PostForm>
+                            }
+                            @if (State.Error is { } error)
+                            {
+                                <p role="alert" class="text-destructive">@error</p>
+                            }
+                            <PostForm To="State.SignIn" class="flex flex-col gap-2">
+                                @foreach (var field in State.Fields)
+                                {
+                                    <label for="field-@field.Name">@field.Label</label>
+                                    <input id="field-@field.Name" name="@field.Name" value="@field.Value" autofocus="@(field == State.Fields[0])" class="rounded-control border border-input px-3 py-1" />
+                                }
+                                <button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign in</button>
+                            </PostForm>
+                        </main>
+                    </Shell>
+
+                    """);
+            }
         }
 
         private string Program()
@@ -720,7 +841,7 @@ internal static partial class GenerateWeb
                     // the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
-                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password), which refuses to start outside
+                    // Who the page's caller is: Development's sign-in (no password), which refuses to start outside
                     // Development, its fields the claims the Host's Authentication.Principal reads, as the identity provider's token
                     // carries them: change both together. Everywhere else, the app's identity provider (Identity:Authority, ClientId,
                     // ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
@@ -753,10 +874,30 @@ internal static partial class GenerateWeb
                     app.MapLeveeSignIn();
                 }
                 """;
+            var web = Public
+                ? """
+                    // Where the web answers what Levee maps for it: a path of its own.
+                    builder.Services.AddLeveeWeb(o => o.Paths.LiveRecheck = "/live/recheck");
+                    """
+                : $$"""
+                    // Where the web answers what Levee maps for it, each a path of its own, and the pages its sign-in answers with,
+                    // each its own component in its own layout.
+                    builder.Services.AddLeveeWeb(o =>
+                    {
+                        o.Paths.SignIn = "/sign-in";
+                        o.Paths.SignOut = "/sign-out";
+                        o.Paths.Continue = "/sign-in/continue";
+                        o.Paths.Guest = "/guest";
+                        o.Paths.LiveRecheck = "/live/recheck";
+                        o.Pages.SignOut<SignOut>();
+                        o.Pages.SignInFailed<SignInFailed>();
+                        o.Pages.SessionUnavailable<SessionUnavailable>();{{(SignsIn ? "" : "\n    o.Pages.DevelopmentSignIn<DevelopmentSignIn>();")}}
+                    });
+                    """;
             return $$"""
                 {{string.Concat(usings.Distinct().Select(u => $"using {u};\n"))}}
                 var builder = WebApplication.CreateBuilder(args);
-                builder.Services.AddLeveeWeb();
+                {{web}}
                 var platform = new Uri(builder.Configuration["{{Dev.PlatformSetting}}"]
                     ?? throw new InvalidOperationException("{{Dev.PlatformSetting}} isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
                         + "dotnet levee dev, which starts its Host and gives each web its URL, or set {{Dev.PlatformSetting}} to the Host's URL "
@@ -1035,9 +1176,9 @@ internal static partial class GenerateWeb
                 {
                     _platform.Answer("health.ping", Pong);
                     var client = _web.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-                    var form = await client.GetStringAsync("/_levee/sign-in", Ct);
+                    var form = await client.GetStringAsync("/sign-in", Ct);
 
-                    using var signedIn = await client.PostAsync("/_levee/sign-in", new FormUrlEncodedContent(
+                    using var signedIn = await client.PostAsync("/sign-in", new FormUrlEncodedContent(
                         [new("sub", "ada"),{{(ReadsTenant ? " new(\"tenant\", \"acme\")," : "")}} new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
                     using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
                     ping.Headers.Add("HX-Request", "true");

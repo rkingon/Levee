@@ -24,4 +24,9 @@
     <!-- Wycheproof's Ed25519 corpus (Apache-2.0), C2SP/wycheproof at a3d5d1423f2592d6646836a45a21a1b209da9f4d. -->
     <None Include="Vectors/wycheproof-ed25519.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- A test web's sign-in paths and pages, as an app names them. -->
+    <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
+    <Using Include="Levee.Fixtures" />
+  </ItemGroup>
 </Project>

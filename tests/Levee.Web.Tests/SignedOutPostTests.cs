@@ -37,6 +37,7 @@ public sealed class SignedOutPostTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ApplicationName = "Levee.Web.Tests.SignedOutPost" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.RunVite = false);
         if (development)
         {
@@ -107,10 +108,10 @@ public sealed class SignedOutPostTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         Assert.False(refused.Headers.Contains("HX-Refresh"));
-        Assert.Equal($"{pathBase}/_levee/sign-in?returnUrl={Uri.EscapeDataString($"{pathBase}/notes/new")}", signIn);
+        Assert.Equal($"{pathBase}/sign-in?returnUrl={Uri.EscapeDataString($"{pathBase}/notes/new")}", signIn);
         Assert.Equal(HttpStatusCode.OK, form.StatusCode);
-        Assert.Contains($"""action="{pathBase}/_levee/sign-in" """, page, StringComparison.Ordinal);
-        Assert.Contains($"""name="returnUrl" value="{pathBase}/notes/new" """, page, StringComparison.Ordinal);
+        Assert.Contains($"""action="{pathBase}/sign-in"><input""", page, StringComparison.Ordinal);
+        Assert.Contains($"name=\"returnUrl\" value=\"{pathBase}/notes/new\"", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -127,8 +128,8 @@ public sealed class SignedOutPostTests : IAsyncDisposable
         again.Headers.Add("Cookie", string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
         using var challenged = await web.SendAsync(again, Ct);
 
-        Assert.Equal("/_levee/sign-in?returnUrl=%2Fnotes%2Fnew", signIn);
-        Assert.StartsWith("/_levee/sign-in/continue?state=", continued, StringComparison.Ordinal);
+        Assert.Equal("/sign-in?returnUrl=%2Fnotes%2Fnew", signIn);
+        Assert.StartsWith("/sign-in/continue?state=", continued, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize?", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
     }

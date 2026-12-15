@@ -77,7 +77,7 @@ public sealed partial class IdentityHostTests
         var posting = browser.SendAsync(post, Ct);
         await faults.HeldGuest.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         // Another tab's sign-in begins, finding no guest yet; then the form's guest is published, its answer on its way.
-        var (login, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, LeveeSignIn.SignInPath + "?returnUrl=/caller"), ModelWeb, SameSite: true));
+        var (login, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, AppSignIn.SignIn + "?returnUrl=/caller"), ModelWeb, SameSite: true));
         hold.SetResult();
         using var noted = await posting;
         using var verified = await CodeAtLoginAsync(browser, login, at, ada);

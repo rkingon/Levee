@@ -50,7 +50,7 @@ public sealed partial class SignInTests
     {
         await WebAsync();
 
-        using var entered = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=/drafts", cookie: null, browser: null);
+        using var entered = await SendAsync(AppSignIn.Guest + "?returnUrl=/drafts", cookie: null, browser: null);
         var (at, cookie) = await StepAsync(entered);
         using var continued = await SendAsync(at, cookie, browser: null);
 

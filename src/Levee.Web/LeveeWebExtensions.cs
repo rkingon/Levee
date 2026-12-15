@@ -13,8 +13,8 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
-    Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(o => o.Paths.LiveRecheck = \"/live/recheck\"), every path Levee maps the web's own, AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
+    Index = "a Web project: `AddLeveeWeb(o => o.Paths...)`, `MapLeveeWeb<App>()`, sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
 {
@@ -63,11 +63,13 @@ public static class LeveeWebApplicationExtensions
     /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served ahead of the app's
     /// whole pipeline, its routing and sign-in included: Vite's build under /dist/ (hashed, cached for good) or, in
     /// Development, Vite itself under /_vite/, its HMR websocket included. Call it after <c>UseAuthentication</c> and
-    /// <c>UseAuthorization</c>.
+    /// <c>UseAuthorization</c>. A live page's browser answers at <see cref="LeveeWebPaths.LiveRecheck"/>, which it refuses to
+    /// start without.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
         ArgumentNullException.ThrowIfNull(app);
+        LeveeWebPaths.Require(app.Services, nameof(MapLeveeWeb), nameof(LeveeWebPaths.LiveRecheck));
         var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
         app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
         app.Services.GetRequiredService<ViteImages>().App = typeof(TApp).Assembly;
@@ -94,7 +96,7 @@ public static class LeveeWebApplicationExtensions
         });
         FragmentEndpoints.Map(app, typeof(TApp).Assembly);
         // A live page's browser answering who it's signed in as now; open to anyone, so one signed out can say so.
-        app.MapGet(LiveCaller.RecheckPath, (string token, HttpContext http) =>
+        app.MapGet(LeveeWebPaths.Of(app.Services).LiveRecheck!, (string token, HttpContext http) =>
         {
             LiveCaller.Answer(token, http.User);
             return Results.NoContent();

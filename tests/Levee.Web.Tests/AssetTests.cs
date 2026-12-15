@@ -100,6 +100,7 @@ public sealed class AssetTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = _root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.RunVite = false);
         var app = Started(builder.Build());
         app.MapGet("/_vite/probe", () => "the app's");
@@ -148,6 +149,7 @@ public sealed class AssetTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ContentRootPath = _root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o =>
         {
             o.RunVite = false;

@@ -112,7 +112,7 @@ public sealed partial class IdentityHostTests
         switch (late)
         {
             case Late.SignOut:
-                held = await HeldAsync(web, HttpMethod.Post, LeveeSignIn.SignOutPath, asFirst,
+                held = await HeldAsync(web, HttpMethod.Post, AppSignIn.SignOut, asFirst,
                     new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", form), KeyValuePair.Create("returnUrl", "/anyone")]));
                 Assert.Equal(HttpStatusCode.Redirect, held.StatusCode);
                 break;
@@ -430,7 +430,7 @@ public sealed partial class IdentityHostTests
         var first = await StartedAsync(host, browser);
         var address = Address();
         // A person's sign-in from the first guest, held at its way back to the web.
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        using var login = await browser.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=%2Fcaller", Ct);
         using var sent = await SendCodeAsync(browser, address, System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!);
         sites.Stop = at => at.AbsolutePath == "/signin-oidc";
         using var verified = await VerifyAsync(browser, address);

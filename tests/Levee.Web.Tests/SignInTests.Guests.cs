@@ -103,9 +103,9 @@ public sealed partial class SignInTests
         await WebAsync();
         using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
 
-        using var carrying = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
+        using var carrying = await SendAsync("/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
         // Another browser: this one's claim holds its guest, which a sign-in from it carries whether or not it presents it.
-        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null, browser: "another-browser");
+        using var none = await SendAsync("/sign-in?returnUrl=%2Fdrafts", cookie: null, browser: "another-browser");
 
         Assert.StartsWith("https://identity.test/connect/authorize?", carrying.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("prompt=login", carrying.Headers.Location!.Query, StringComparison.Ordinal);
@@ -319,6 +319,7 @@ public sealed partial class SignInTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject"));
         builder.Services.AddAntiforgery();
         await using var web = builder.Build();
@@ -338,8 +339,9 @@ public sealed partial class SignInTests
     [InlineData("/signin-oidc/help", null, true)]
     [InlineData("/login", "/login", false)]
     [InlineData("/signin-oidc", null, false)]
-    [InlineData("/_levee/sign-in/continue", null, false)]
-    [InlineData("/_levee/sign-out", null, false)]
+    [InlineData("/sign-in/continue", null, false)]
+    [InlineData("/sign-out", null, false)]
+    [InlineData("/SIGN-OUT", null, false)]
     public async Task A_sign_in_path_the_provider_answers_already_is_refused_as_the_web_maps_it(string path, string? callback, bool mapped)
     {
         var mapping = WebAsync(signInPath: path, oidc: o => o.CallbackPath = callback ?? o.CallbackPath);
@@ -351,7 +353,8 @@ public sealed partial class SignInTests
         else
         {
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => mapping);
-            Assert.Contains("which the web answers already", refused.Message, StringComparison.Ordinal);
+            Assert.StartsWith($"LeveeWebPaths.SignIn is {path}, which ", refused.Message, StringComparison.Ordinal);
+            Assert.Contains(" answers already, so one of them would never run. Fix: ", refused.Message, StringComparison.Ordinal);
         }
     }
 }

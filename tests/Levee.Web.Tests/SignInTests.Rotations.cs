@@ -49,8 +49,10 @@ public sealed partial class SignInTests
         {
             ["Identity:Authority"] = "https://identity.test/", ["Identity:ClientId"] = "web", ["Identity:ClientSecret"] = "web-secret",
         });
+        builder.Services.AddAppSignIn();
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
         await using var overIdentity = builder.Build();
+        overIdentity.MapLeveeSignIn();
         await overIdentity.StartAsync(Ct);
 
         Assert.StartsWith($"This web keeps its sessions in a store of its own ({nameof(MemorySessions)})", refused.Message, StringComparison.Ordinal);
