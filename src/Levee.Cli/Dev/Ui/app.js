@@ -95,6 +95,40 @@ async function session() {
   antiforgeryHeader = s.header;
 }
 
+// JSON indented from its own text, never through JS values: a number past 2^53 shows as it was sent, not another one.
+function indented(text) {
+  let out = '';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  const line = () => `\n${'  '.repeat(depth)}`;
+  for (const c of text) {
+    if (inString) {
+      out += c;
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"') {
+      inString = true;
+      out += c;
+    } else if (c === '{' || c === '[') {
+      depth++;
+      out += c + line();
+    } else if (c === '}' || c === ']') {
+      depth--;
+      const open = out.trimEnd();
+      out = open.endsWith('{') || open.endsWith('[') ? open + c : open + line() + c;
+    } else if (c === ',') {
+      out += c + line();
+    } else if (c === ':') {
+      out += ': ';
+    } else if (!/\s/.test(c)) {
+      out += c;
+    }
+  }
+  return out;
+}
+
 const query = (params) => {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, v);
@@ -520,7 +554,7 @@ async function playground(params) {
       let json = null;
       try {
         json = JSON.parse(a.body);
-        shown = JSON.stringify(json, null, 2);
+        shown = indented(a.body);
       } catch {
         // Not JSON: shown as the Host sent it.
       }

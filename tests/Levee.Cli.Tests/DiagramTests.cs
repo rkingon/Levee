@@ -262,6 +262,21 @@ public sealed class DiagramTests
     }
 
     [Fact]
+    public void What_the_writer_can_be_given_its_reader_reads_back_a_fact_without_its_source_never_made()
+    {
+        var drop = Evidence.Of(new DevChoice(DevUse.Drop, null), Evidence.Runtime);
+
+        Assert.Throws<ArgumentException>(() => drop with { Source = " " });
+        Assert.Throws<ArgumentException>(() => Evidence.Unknown<string>(""));
+
+        var model = Model();
+        var vendor = model.Roles[0].Vendors[0];
+        var restated = model with { Roles = [model.Roles[0] with { Vendors = [vendor with { DevChoice = drop with { Source = "the run's --off" } }] }, .. model.Roles.Skip(1)] };
+        var json = ArchModelJson.Serialize(restated);
+        Assert.Equal(json, ArchModelJson.Serialize(ArchModelJson.Parse(json, "the model")));
+    }
+
+    [Fact]
     public void A_model_of_another_version_is_refused()
     {
         var json = ArchModelJson.Serialize(Model()).Replace("\"v\": 1", "\"v\": 2", StringComparison.Ordinal);

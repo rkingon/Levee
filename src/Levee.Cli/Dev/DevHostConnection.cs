@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 namespace Levee.Cli;
 
@@ -14,7 +15,27 @@ internal sealed class DevHostConnection
     private long _written;
     private int _opened;
 
+    /// <summary>What a hello's answer is read to: its proof is a line, so anything longer isn't one.</summary>
+    public const int MaxHello = 4096;
+
     public long Written => Interlocked.Read(ref _written);
+
+    /// <summary>
+    /// At most <paramref name="cap"/> bytes of an answer read with its headers alone, as they come: a length the sender claims
+    /// is never trusted, and what follows the cap is never read.
+    /// </summary>
+    public static async Task<(string Text, bool Truncated)> ReadAsync(HttpContent content, int cap, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = new byte[cap + 1];
+        var read = 0;
+        int n;
+        while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct)) > 0)
+        {
+            read += n;
+        }
+        return (Encoding.UTF8.GetString(buffer, 0, Math.Min(read, cap)), read > cap);
+    }
 
     /// <summary>The Host's URL is dev's own, on this machine's loopback: nothing is sent anywhere else.</summary>
     public static bool Loopback(Uri at) =>

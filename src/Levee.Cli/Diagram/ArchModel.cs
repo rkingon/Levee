@@ -12,9 +12,11 @@ namespace Levee.Cli;
 [JsonConverter(typeof(EvidenceJson))]
 internal sealed record Evidence<T>(bool Known, string Source, T? Value)
 {
-    /// <summary>What proves it, or why nothing does: a fact with neither isn't one.</summary>
-    public string Source { get; init; } = !string.IsNullOrWhiteSpace(Source) ? Source
-        : throw new ArgumentException("a fact says what proves it, or why nothing does.", nameof(Source));
+    /// <summary>What proves it, or why nothing does: a fact with neither isn't one, however it's made (a <c>with</c> too).</summary>
+    public string Source { get; init => field = Proved(value); } = Proved(Source);
+
+    private static string Proved(string source) =>
+        !string.IsNullOrWhiteSpace(source) ? source : throw new ArgumentException("a fact says what proves it, or why nothing does.", nameof(source));
 
     /// <summary>This, or <paramref name="later"/> where this is unknown and it's known: a known fact is never replaced.</summary>
     public Evidence<T> Or(Evidence<T> later) => Known || !later.Known ? this : later;

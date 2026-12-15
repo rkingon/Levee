@@ -25,6 +25,8 @@ internal static partial class DevInbound
 
     private const int MaxHeaders = 32;
 
+    private const int MaxMessage = 64 * 1024;
+
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     // What a fixture can't set: how the request is framed and addressed, and the replay's own mark.
@@ -137,7 +139,7 @@ internal static partial class DevInbound
             DevReplay.Mark(token, time.GetUtcNow(), DevReplay.Nonce(), at.Authority, target.PathAndQuery, fixture, body, headers.Select(h => KeyValuePair.Create(h.Name, h.Value))));
         try
         {
-            using var response = await http.SendAsync(request, deadline.Token);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var webhook = Value(response, DevReplay.WebhookAnswer);
             return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
                 webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token) : null));
@@ -161,7 +163,7 @@ internal static partial class DevInbound
         {
             // At the root, naming no route or connection until the listener proves it's the Host.
             using var asked = DevHostConnection.Request(new HttpMethod(DevReplay.HelloMethod), new Uri(at, $"/?c={challenge}"));
-            hello = await http.SendAsync(asked, ct);
+            hello = await http.SendAsync(asked, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (Exception e) when (e is HttpRequestException or IOException)
         {
@@ -177,9 +179,12 @@ internal static partial class DevInbound
             string? proof = null;
             try
             {
-                proof = hello.IsSuccessStatusCode ? JsonDocument.Parse(await hello.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("proof").GetString() : null;
+                if (hello.IsSuccessStatusCode && await DevHostConnection.ReadAsync(hello.Content, DevHostConnection.MaxHello, ct) is (var body, false))
+                {
+                    proof = JsonDocument.Parse(body).RootElement.GetProperty("proof").GetString();
+                }
             }
-            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or IOException or HttpRequestException)
             {
             }
             return DevReplay.Same(DevReplay.Hello(token, challenge, at.Authority), proof) ? null
@@ -219,11 +224,14 @@ internal static partial class DevInbound
     private static string? Value(HttpResponseMessage response, string header) =>
         response.Headers.TryGetValues(header, out var values) ? string.Join(",", values) : null;
 
+    /// <summary>The route's refusal, where it said one in JSON within <see cref="MaxMessage"/> bytes; anything else isn't read further.</summary>
     private static async Task<string?> MessageAsync(HttpResponseMessage response, CancellationToken ct)
     {
+        var (body, truncated) = await DevHostConnection.ReadAsync(response.Content, MaxMessage, ct);
         try
         {
-            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.TryGetProperty("message", out var message) ? message.GetString() : null;
+            return !truncated && JsonDocument.Parse(body).RootElement is { ValueKind: JsonValueKind.Object } answer
+                && answer.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String ? message.GetString() : null;
         }
         catch (JsonException)
         {

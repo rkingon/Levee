@@ -149,7 +149,7 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_playground_sends_an_input_as_it_was_written()
+    public async Task The_playground_sends_an_input_and_shows_an_answer_as_each_was_written()
     {
         _collector.Run.Add(new DevLaunch("one", DevProcess.Current,
             [new DevRunnable("Api", "/app/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: "http://127.0.0.1:9")]));
@@ -158,7 +158,7 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         await page.RouteAsync("**/playground", async route =>
         {
             sent.TrySetResult(route.Request.PostData ?? "");
-            await route.FulfillAsync(new() { Status = 200, ContentType = "application/json", Body = """{"host":"Api","operation":"notes.get","status":200,"body":"{}","truncated":false}""" });
+            await route.FulfillAsync(new() { Status = 200, ContentType = "application/json", Body = """{"host":"Api","operation":"notes.get","status":200,"body":"{\"id\":9007199254740993}","truncated":false}""" });
         });
 
         await page.GotoAsync($"{_collector.BrowserOrigin}/#/playground?operation=notes.get");
@@ -171,6 +171,8 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         Assert.Equal("9007199254740993", asked["input"]!["id"]!.ToJsonString());
         Assert.Equal("notes.get", asked["operation"]!.GetValue<string>());
         Assert.Equal("ada", asked["claims"]![0]!["value"]!.GetValue<string>());
+        // The answer's id as the Host sent it, indented.
+        await Assertions.Expect(page.Locator("pre")).ToHaveTextAsync("{\n  \"id\": 9007199254740993\n}");
     }
 
     [Fact]
