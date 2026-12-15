@@ -37,4 +37,12 @@ internal static class DriveConsentWithoutAWeb
         return app;
     }
     // end-snippet
+
+    public static void AddConsentRefusedPage(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: consent-host-page
+        // A consent that refused the browser is the app's page, at the refusal's status; not named, it's Levee's plain text.
+        builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefused>());
+        // end-snippet
+    }
 }

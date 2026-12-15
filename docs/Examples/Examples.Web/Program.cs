@@ -12,14 +12,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 // begin-snippet: web-compose
 // Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
-// served ahead of the app's routes and sign-in. Every page its sign-in answers with is the web's own component, in its own
-// layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
+// served ahead of the app's routes and sign-in. Every page its sign-in and a consent answer with is the web's own component,
+// in its own layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
 builder.Services.AddLeveeWeb(o =>
 {
     o.Pages.SignOut<SignOut>();
     o.Pages.SignInFailed<SignInFailed>();
     o.Pages.SessionUnavailable<SessionUnavailable>();
     o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+    o.Pages.ConsentRefused<ConsentRefused>();
 });
 // end-snippet
 

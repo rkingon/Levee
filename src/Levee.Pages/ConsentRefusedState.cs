@@ -1,0 +1,49 @@
+namespace Levee.Web;
+
+/// <summary>Why a consent's begin or callback refused the browser.</summary>
+public enum ConsentRefusal
+{
+    /// <summary>No one is signed in for the consent to act for, 401: they sign in, and begin again.</summary>
+    SignInRequired,
+
+    /// <summary>The begin's form no longer holds (rendered before a sign-in, or for someone else), 400: the page again renders one that does.</summary>
+    FormExpired,
+
+    /// <summary>The app's begin operation refused it, with its own status.</summary>
+    NotBegun,
+
+    /// <summary>
+    /// The vendor sent back a browser that began no such consent, or whose consent ended or was begun again since, 400: begin
+    /// again.
+    /// </summary>
+    NotThisBrowsers,
+
+    /// <summary>The app's finish operation refused it, with its own status.</summary>
+    NotFinished,
+}
+
+/// <summary>A consent that refused the browser, and the way back from it: a page of links alone.</summary>
+public sealed class ConsentRefusedState
+{
+    internal ConsentRefusedState(ConsentRefusal refusal, string back, bool retryable, string traceId) =>
+        (Refusal, Back, Retryable, TraceId) = (refusal, back, retryable, traceId);
+
+    /// <summary>Why it refused.</summary>
+    public ConsentRefusal Refusal { get; }
+
+    /// <summary>
+    /// Where the browser goes on from here: the return the app gave the consent's begin (its query and fragment as given, so a
+    /// return carries nothing the page mayn't show), held beneath its mount as the way back from a finished consent is; else
+    /// the mount's root, as where the browser began no such consent.
+    /// </summary>
+    public string Back { get; }
+
+    /// <summary>
+    /// A callback whose finish didn't answer just now, nothing spent and its attempt kept: the same address again in a moment
+    /// (a reload) may finish it. Otherwise <see cref="Back"/> begins again.
+    /// </summary>
+    public bool Retryable { get; }
+
+    /// <summary>The request's trace id, as the log has it.</summary>
+    public string TraceId { get; }
+}

@@ -1,0 +1,15 @@
+@using Levee.Web
+@* A consent that refused the browser, in the app's own layout: why, and the way back. *@
+@inherits LeveePage<ConsentRefusedState>
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Not connected</title></head>
+<body>
+    <main>
+        <h1>Not connected</h1>
+        <p>@(State.Refusal is ConsentRefusal.FormExpired ? "This form expired. Go back to its page and connect again." : State.Retryable ? "Try this page again in a moment." : "Begin again.")</p>
+        <p><a href="@State.Back">Back</a></p>
+        <p><small>Trace id: <code>@State.TraceId</code></small></p>
+    </main>
+</body>
+</html>

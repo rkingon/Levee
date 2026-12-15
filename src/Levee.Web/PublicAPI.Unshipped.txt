@@ -79,3 +79,4 @@ Levee.Web.SignOutState.SignOut.get -> Levee.Web.PostTarget?
 *REMOVED*const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!
 *REMOVED*const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!
 *REMOVED*const Levee.Web.LeveeSignIn.SignOutPath = "/_levee/sign-out" -> string!
+Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void
