@@ -4421,9 +4421,10 @@ Right: the connect operation begins the consent, and the web sends the browser o
 // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme, and back to the
+    // page as the browser reads it, under the web's mount.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"));
 
     // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
@@ -4492,9 +4493,10 @@ Right: the callback mapped, its operation carrying what the mapping checked.
 // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme, and back to the
+    // page as the browser reads it, under the web's mount.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"));
 
     // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));

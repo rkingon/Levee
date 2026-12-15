@@ -323,6 +323,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 };
             });
         });
+        authentication.AddScheme<AuthenticationSchemeOptions, IdentitySessionHandler>(LeveeIdentitySession.Scheme, null,
+            o => (o.ForwardChallenge, o.ForwardForbid) = (IdentityConstants.ApplicationScheme, IdentityConstants.ApplicationScheme));
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path, options) ? IdentityConstants.ApplicationScheme
             // A scheme the Host activates beside this one (an API key's, AddLeveeApiKeys) takes the bearer tokens it says are its own;

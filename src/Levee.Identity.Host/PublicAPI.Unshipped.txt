@@ -451,3 +451,5 @@ const Levee.Identity.DeviceState.Allow = "yes" -> string!
 const Levee.Identity.DeviceState.CodeField = "user_code" -> string!
 const Levee.Identity.DeviceState.DecisionField = "approve" -> string!
 const Levee.Identity.DeviceState.Deny = "no" -> string!
+const Levee.Identity.LeveeIdentitySession.Scheme = "Levee.Identity.Session" -> string!
+Levee.Identity.LeveeIdentitySession
