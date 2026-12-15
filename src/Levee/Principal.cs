@@ -215,7 +215,7 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
 /// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write granting the member (IMemberships.GrantAsync); a web links /_levee/guest?returnUrl=.",
+    Shape = "A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write granting the member (IMemberships.GrantAsync); a web links its /guest?returnUrl= (o.Paths.Guest).",
     Index = "a guest: `o.SignIn.Guests(...)`",
     Doc = "docs/sign-in.md#Guests")]
 public interface IGuestPrincipal : IScopedPrincipal;

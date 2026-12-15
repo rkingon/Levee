@@ -588,11 +588,11 @@ describe("a live page's stream", () => {
     const heard = (event) => failed.push(event.detail?.code);
     document.addEventListener('levee:failed', heard);
     try {
-      source.dispatchEvent(new MessageEvent('levee:recheck', { data: '/_levee/live/recheck?token=t1' }));
-      source.dispatchEvent(new MessageEvent('levee:recheck', { data: 'https://elsewhere.test/_levee/live/recheck?token=t2' }));
+      source.dispatchEvent(new MessageEvent('levee:recheck', { data: '/live/recheck?token=t1' }));
+      source.dispatchEvent(new MessageEvent('levee:recheck', { data: 'https://elsewhere.test/live/recheck?token=t2' }));
       await Promise.resolve();
       // Each test configures htmx again, so each listener it added hears it: what's said, not how often.
-      assert.deepEqual([...new Set(fetched.map((f) => f.join(' ')))], [`${new URL('/_levee/live/recheck?token=t1', document.baseURI).href} same-origin`]);
+      assert.deepEqual([...new Set(fetched.map((f) => f.join(' ')))], [`${new URL('/live/recheck?token=t1', document.baseURI).href} same-origin`]);
 
       source.dispatchEvent(new MessageEvent('levee:closed', { data: JSON.stringify({ code: 'access.denied' }) }));
       source.dispatchEvent(new MessageEvent('levee:closed', { data: JSON.stringify({ code: 'live.caller_changed' }) }));
@@ -640,20 +640,20 @@ describe("a live page's stream", () => {
       return source;
     };
     const fetch = globalThis.fetch;
-    globalThis.fetch = () => Promise.resolve(new Response(null, { status: 401, headers: { 'Levee-Sign-In': '/_levee/sign-in' } }));
+    globalThis.fetch = () => Promise.resolve(new Response(null, { status: 401, headers: { 'Levee-Sign-In': '/sign-in' } }));
     const assign = location.assign;
     const went = [];
     location.assign = (url) => { went.push(String(url)); };
     history.replaceState(null, '', '/acme/notes?tab=2');
     try {
       const told = opened();
-      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: 'https://elsewhere.test/_levee/sign-in' }));
-      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/_levee/sign-in' }));
+      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: 'https://elsewhere.test/sign-in' }));
+      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/sign-in' }));
       const rechecked = opened();
-      rechecked.dispatchEvent(new MessageEvent('levee:recheck', { data: '/_levee/live/recheck?token=t1' }));
+      rechecked.dispatchEvent(new MessageEvent('levee:recheck', { data: '/live/recheck?token=t1' }));
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      const back = new URL('/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2', document.baseURI).href;
+      const back = new URL('/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2', document.baseURI).href;
       assert.deepEqual([...new Set(went)], [back]);
       assert.deepEqual([told.closed, rechecked.closed], [true, true]);
     } finally {

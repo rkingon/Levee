@@ -40,6 +40,7 @@ public sealed class TwoWebsTests : IDisposable
         }
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = web, EnvironmentName = "Production", ContentRootPath = Path.Combine(_root, web) });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb();
         await using var app = builder.Build();
         app.MapLeveeWeb<TApp>();

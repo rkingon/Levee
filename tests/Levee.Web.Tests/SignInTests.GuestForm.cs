@@ -27,6 +27,7 @@ public sealed partial class SignInTests
         _provider = form => Task.FromResult(form.Contains("grant_type=urn", StringComparison.Ordinal) ? GuestAnswer() : new HttpResponseMessage(HttpStatusCode.OK));
         await WebAsync(environment: "Development", services: s =>
         {
+            s.AddAppSignIn();
             s.AddLeveeWeb(o => o.RunVite = false);
             s.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri("http://platform"))
                 .AddHttpMessageHandler<ForwardSession>()

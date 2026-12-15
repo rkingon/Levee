@@ -136,12 +136,14 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
         builder.Services.AddSingleton<IWebSessionStore>(new MemorySessions(_time));
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o =>
         {
             o.RunVite = false;
             live?.Invoke(o);
         });
         // Refreshed near its expiry alone unless a test says otherwise, so a test says when.
+        builder.Services.AddAppSignIn();
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
         {
             o.Recheck = recheck ?? TimeSpan.FromHours(1);
@@ -313,12 +315,12 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         using var insecure = await SendAsync("/acme/notes/held", cookie, page: "http://web.test/acme/notes");
 
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
         // Both, and htmx would reload the page it just left, as no one.
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
         Assert.True(Clears(fragment));
-        Assert.Equal("/_levee/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
-        Assert.Equal("/_levee/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
         Assert.Empty(_platform.Sent);
     }
 
@@ -331,7 +333,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         using var fragment = await SendAsync("/app/acme/notes/held", cookie, page: "https://web.test/app/acme/notes");
 
-        Assert.Equal("/app/_levee/sign-in?returnUrl=%2Fapp%2Facme%2Fnotes", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/app/sign-in?returnUrl=%2Fapp%2Facme%2Fnotes", fragment.Headers.GetValues("HX-Redirect").Single());
     }
 
     [Fact]
@@ -340,9 +342,9 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         await WebAsync();
 
         // A browser that sent no antiforgery cookie takes one step of the web's own first; the challenge goes on from there.
-        using var signedOut = await ContinuedAsync(await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page));
-        using var signedIn = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
-        using var elsewhere = await ContinuedAsync(await SendAsync("/_levee/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page));
+        using var signedOut = await ContinuedAsync(await SendAsync("/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page));
+        using var signedIn = await SendAsync("/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
+        using var elsewhere = await ContinuedAsync(await SendAsync("/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page));
 
         Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
@@ -358,7 +360,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             Assert.Equal(HttpStatusCode.OK, step.StatusCode);
             var page = await step.Content.ReadAsStringAsync(Ct);
             var at = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "content=\"0;url=([^\"]+)\"").Groups[1].Value);
-            Assert.StartsWith("/_levee/sign-in/continue?state=", at, StringComparison.Ordinal);
+            Assert.StartsWith("/sign-in/continue?state=", at, StringComparison.Ordinal);
             return await SendAsync(at, string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])), As.Page);
         }
     }
@@ -604,8 +606,8 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         _time.Advance(TimeSpan.FromMinutes(3));
         await ChangeAsync();
         await ReadAsync(body, said, s => s.Contains("event: levee:recheck", StringComparison.Ordinal) && Pushes(s) == 2);
-        var token = System.Text.RegularExpressions.Regex.Match(said.ToString(), @"event: levee:recheck\ndata: /_levee/live/recheck\?token=([\w-]+)\n").Groups[1].Value;
-        using var answered = await SendAsync($"{LiveCaller.RecheckPath}?token={token}", another, As.Page);
+        var token = System.Text.RegularExpressions.Regex.Match(said.ToString(), @"event: levee:recheck\ndata: /live/recheck\?token=([\w-]+)\n").Groups[1].Value;
+        using var answered = await SendAsync($"{AppSignIn.LiveRecheck}?token={token}", another, As.Page);
         await ChangeAsync();
         await ReadAsync(body, said, s => Pushes(s) == 3);
         _time.Advance(TimeSpan.FromMinutes(2));
@@ -816,7 +818,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
         Assert.Equal("text/event-stream", stream.Content.Headers.ContentType!.MediaType);
-        Assert.Equal("event: levee:sign-in\ndata: /_levee/sign-in\n\n", await stream.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("event: levee:sign-in\ndata: /sign-in\n\n", await stream.Content.ReadAsStringAsync(Ct));
         Assert.True(Clears(stream));
         Assert.Empty(_platform.Sent);
     }
@@ -829,11 +831,11 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         _time.Advance(TimeSpan.FromMinutes(59));
 
         // A token this replica never asked: the stream it's for is held by another.
-        using var recheck = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", cookie, As.Page);
-        using var signedIn = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", await SessionAsync(), As.Page);
+        using var recheck = await SendAsync(AppSignIn.LiveRecheck + "?token=elsewhere", cookie, As.Page);
+        using var signedIn = await SendAsync(AppSignIn.LiveRecheck + "?token=elsewhere", await SessionAsync(), As.Page);
 
         Assert.Equal(HttpStatusCode.Unauthorized, recheck.StatusCode);
-        Assert.Equal("/_levee/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
+        Assert.Equal("/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
         // Said to the runtime with no body, so an app's status pages leave it as it is.
         Assert.Equal(0, recheck.Content.Headers.ContentLength);
         Assert.True(Clears(recheck));

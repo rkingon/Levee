@@ -55,6 +55,7 @@ public sealed partial class FormKeyTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests", EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.RunVite = false);
         builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri("http://platform"))
             .AddHttpMessageHandler<ForwardVisitor>()

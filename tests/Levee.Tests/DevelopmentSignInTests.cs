@@ -130,6 +130,7 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         var authentication = builder.Services.AddAuthentication();
         if (fields is not null)
         {
+            builder.Services.AddAppSignIn();
             authentication.AddLeveeDevelopmentSignIn(fields);
         }
         builder.Services.AddLeveeClient(LeveeComposition.Catalog, http => http.BaseAddress = new Uri("http://platform"))
@@ -155,12 +156,12 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
 
     private static async Task<string> SignInAsync(HttpClient web, params KeyValuePair<string, string>[] values)
     {
-        var form = await web.GetStringAsync("/_levee/sign-in", Ct);
+        var form = await web.GetStringAsync("/sign-in", Ct);
         foreach (var (name, _) in values)
         {
             Assert.Contains($"name=\"{name}\"", form, StringComparison.Ordinal);
         }
-        using var signIn = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([.. values, new("returnUrl", "/me")]), Ct);
+        using var signIn = await web.PostAsync("/sign-in", new FormUrlEncodedContent([.. values, new("returnUrl", "/me")]), Ct);
         Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
         Assert.Equal("/me", signIn.Headers.Location?.OriginalString);
         var cookie = signIn.Headers.TryGetValues("Set-Cookie", out var cookies)
@@ -202,7 +203,7 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
                 ? new Member(user, $"{org}:{workspace}") : null);
         var web = (await WebAsync(host, [new("user", "User"), new("org", "Organization"), new("workspace", "Workspace")])).GetTestClient();
 
-        var form = await web.GetStringAsync("/_levee/sign-in", Ct);
+        var form = await web.GetStringAsync("/sign-in", Ct);
         var cookie = await SignInAsync(web, new("user", "u_7"), new("org", "acme"), new("workspace", "design"));
 
         Assert.Contains(">Organization</label>", form, StringComparison.Ordinal);
@@ -210,7 +211,7 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
         Assert.DoesNotContain("name=\"sub\"", form, StringComparison.Ordinal);
         Assert.Equal((HttpStatusCode.OK, "u_7"), await GetAsync(web, "/whoami/acme:design", cookie));
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(web, "/whoami/acme:ops", cookie)).Status);
-        Assert.Contains("Signed in as u_7, Organization acme, Workspace design.", await GetStringAsync(web, "/_levee/sign-in", cookie), StringComparison.Ordinal);
+        Assert.Contains("Signed in as u_7, Organization acme, Workspace design.", await GetStringAsync(web, "/sign-in", cookie), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -255,8 +256,8 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
     {
         var web = (await WebAsync(await HostAsync(SubjectAndTenant), Scaffold)).GetTestClient();
 
-        using var nobody = await web.PostAsync("/_levee/sign-in", new FormUrlEncodedContent([new("sub", " "), new("tenant", ""), new("returnUrl", elsewhere)]), Ct);
-        using var away = await web.PostAsync("/_levee/sign-in",
+        using var nobody = await web.PostAsync("/sign-in", new FormUrlEncodedContent([new("sub", " "), new("tenant", ""), new("returnUrl", elsewhere)]), Ct);
+        using var away = await web.PostAsync("/sign-in",
             new FormUrlEncodedContent([new("sub", "ada"), new("tenant", "acme"), new("returnUrl", elsewhere)]), Ct);
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, nobody.StatusCode);

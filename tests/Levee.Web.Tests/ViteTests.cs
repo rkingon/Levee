@@ -70,6 +70,7 @@ public sealed class ViteTests : IDisposable
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ContentRootPath = _root });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb();
         await using var app = builder.Build();
 
@@ -84,6 +85,7 @@ public sealed class ViteTests : IDisposable
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = _root });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.Ui = "nowhere");
         await using var app = builder.Build();
 

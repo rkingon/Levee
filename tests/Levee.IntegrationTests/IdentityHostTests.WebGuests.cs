@@ -57,7 +57,7 @@ public sealed partial class IdentityHostTests
     /// </summary>
     private static async Task<HttpResponseMessage> WebCodeSignInAsync(HttpClient browser, string address, string returnUrl = "/caller", string? start = null)
     {
-        using var login = await browser.GetAsync("https://web.test" + (start ?? LeveeSignIn.SignInPath + "?returnUrl=" + Uri.EscapeDataString(returnUrl)), Ct);
+        using var login = await browser.GetAsync("https://web.test" + (start ?? AppSignIn.SignIn + "?returnUrl=" + Uri.EscapeDataString(returnUrl)), Ct);
         var at = login.RequestMessage!.RequestUri!;
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         var back = System.Web.HttpUtility.ParseQueryString(at.Query)["ReturnUrl"]!;
@@ -238,7 +238,7 @@ public sealed partial class IdentityHostTests
         var guest = await SubjectAsync(host, guestToken);
 
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
-        using var signedOut = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent(
+        using var signedOut = await browser.PostAsync("https://web.test" + AppSignIn.SignOut, new FormUrlEncodedContent(
             [KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]), Ct);
         // The provider's own sign-in on this browser is untouched: a client asking is answered at once.
         using var provider = await Client(host).GetAsync(Authorization.New().Url, Ct);
@@ -259,13 +259,13 @@ public sealed partial class IdentityHostTests
         await using var _web = web;
         var sites = new TwoSites(host, web);
         using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
-        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        using var started = await browser.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/me", Ct);
         var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
         await UserAsync(host, "lee@example.test", "Correct-horse-12");
         await PasswordAsync(browser, "lee@example.test", "Correct-horse-12", followed: true);
 
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
-        using var signedOut = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent(
+        using var signedOut = await browser.PostAsync("https://web.test" + AppSignIn.SignOut, new FormUrlEncodedContent(
             [KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]), Ct);
         using var stillThere = await browser.GetAsync(Authorization.New().Url.Replace("state=s", "state=t", StringComparison.Ordinal), Ct);
 
@@ -339,7 +339,7 @@ public sealed partial class IdentityHostTests
             // A form's post goes back to its page once the sign-in is finished, never to where it posted.
             using var form = new HttpRequestMessage(HttpMethod.Post, "https://web.test/checked") { Headers = { Referrer = new Uri("https://web.test/caller?tab=2") } };
             using var posted = await browser.SendAsync(form, Ct);
-            Assert.Equal("/_levee/sign-in?returnUrl=%2Fcaller%3Ftab%3D2",
+            Assert.Equal("/sign-in?returnUrl=%2Fcaller%3Ftab%3D2",
                 System.Net.WebUtility.HtmlDecode(FinishSigningIn().Match(await posted.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
         }
         using var tried = await browser.GetAsync("https://web.test" + System.Net.WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
@@ -403,12 +403,12 @@ public sealed partial class IdentityHostTests
         var (_, firstToken) = await StartAsync(browser);
         var guest = await SubjectAsync(host, firstToken);
         var address = Address();
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        using var login = await browser.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=%2Fcaller", Ct);
         var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
 
         // Another tab signs the guest out, and perhaps starts another.
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
-        using (var _ = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent(
+        using (var _ = await browser.PostAsync("https://web.test" + AppSignIn.SignOut, new FormUrlEncodedContent(
             [KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]), Ct))
         {
         }
@@ -503,7 +503,7 @@ public sealed partial class IdentityHostTests
         var sites = new TwoSites(host, web);
         using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
         var first = await SubjectAsync(host, (await StartAsync(browser)).Token);
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        using var login = await browser.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=%2Fcaller", Ct);
         var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
         // Another tab's guest, its session's cookies over the first's; the first gone meanwhile.
         using var tab = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
@@ -606,7 +606,7 @@ public sealed partial class IdentityHostTests
         var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
         await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
-        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        using var started = await browser.GetAsync("https://web.test" + AppSignIn.Guest + "?returnUrl=/me", Ct);
         var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
 
         using var signedIn = await WebCodeSignInAsync(browser, Address());
@@ -648,7 +648,7 @@ public sealed partial class IdentityHostTests
         using var signedIn = await WebCodeSignInAsync(browser, Address());
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
 
-        using var signedOut = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent(
+        using var signedOut = await browser.PostAsync("https://web.test" + AppSignIn.SignOut, new FormUrlEncodedContent(
             [KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "https://evil.test/")]), Ct);
 
         Assert.Equal("https://web.test/", signedOut.RequestMessage!.RequestUri!.ToString());
@@ -687,7 +687,7 @@ public sealed partial class IdentityHostTests
         await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var address = Address();
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        using var login = await browser.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=%2Fcaller", Ct);
         var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
 
         // Another tab makes the visitor a guest while the sign-in is at the provider.
@@ -759,7 +759,7 @@ public sealed partial class IdentityHostTests
         // Nothing revoked: the session the person had at the provider still refreshes for its other client.
         Assert.True(refreshed.TryGetProperty("access_token", out _), refreshed.ToString());
         // The page answers the guest without asking for a sign-in, so its try is a sign-in to it, which carries the guest.
-        Assert.Equal(LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", again);
+        Assert.Equal(AppSignIn.SignIn + "?returnUrl=%2Fcaller", again);
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
         Assert.Equal(person, await SubjectAsync(host, await AccessAsync(browser)));
@@ -776,7 +776,7 @@ public sealed partial class IdentityHostTests
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var (address, earlier) = (Address(), Address());
         // One tab begins a sign-in with no one here.
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        using var login = await browser.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=%2Fcaller", Ct);
         var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
 
         // Another makes a guest and signs it in, its merge not finishing, and the guest's session ends as it's next asked.

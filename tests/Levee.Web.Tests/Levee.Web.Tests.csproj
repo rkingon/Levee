@@ -19,5 +19,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../Fixtures/Dev/send.v1.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A test web's sign-in paths and pages, as an app names them. -->
+    <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
+    <Using Include="Levee.Fixtures" />
   </ItemGroup>
 </Project>

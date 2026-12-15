@@ -35,7 +35,7 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>The web's sign-in by an emailed code, up to the callback's answer (not delivered): the callback's request and its answer.</summary>
-    private static async Task<(Uri Callback, HttpResponseMessage Answer)> SignInToCallbackAsync(ModelBrowser browser, string address, string from = LeveeSignIn.SignInPath + "?returnUrl=/whoami")
+    private static async Task<(Uri Callback, HttpResponseMessage Answer)> SignInToCallbackAsync(ModelBrowser browser, string address, string from = AppSignIn.SignIn + "?returnUrl=/whoami")
     {
         var (login, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, from), ModelWeb, SameSite: true));
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
@@ -104,7 +104,7 @@ public sealed partial class IdentityHostTests
         browser.Keep(ModelWeb, form);
 
         // The browser signs out: what Ada's sign-in moved stays hers, and the browser is free.
-        var (signedOut, _) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, LeveeSignIn.SignOutPath), ModelWeb, SameSite: true,
+        var (signedOut, _) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, AppSignIn.SignOut), ModelWeb, SameSite: true,
             Headers: [("RequestVerificationToken", await form.Content.ReadAsStringAsync(Ct))]));
         signedOut.Dispose();
         var (_, byBea) = await SignInToCallbackAsync(browser, bea);
@@ -157,7 +157,7 @@ public sealed partial class IdentityHostTests
         var form = await confirm.Content.ReadAsStringAsync(Ct);
         var token = System.Text.RegularExpressions.Regex.Match(form, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
         var returnUrl = System.Text.RegularExpressions.Regex.Match(form, "name=\"returnUrl\" value=\"([^\"]+)\"").Groups[1].Value;
-        var (provider, asked) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, LeveeSignIn.SignOutPath), ModelWeb, SameSite: true,
+        var (provider, asked) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, AppSignIn.SignOut), ModelWeb, SameSite: true,
             Form: [("__RequestVerificationToken", token), ("returnUrl", WebUtility.HtmlDecode(returnUrl))]));
         // Bea's try signed her in at the provider: its own sign-out asks her too, and she confirms.
         var confirming = await provider.Content.ReadAsStringAsync(Ct);
@@ -192,7 +192,7 @@ public sealed partial class IdentityHostTests
         noted.Dispose();
 
         // A link on another site: the browser's Strict antiforgery cookie stays behind until the web's own step.
-        var (started, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, LeveeSignIn.GuestPath + "?returnUrl=/whoami"),
+        var (started, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, AppSignIn.Guest + "?returnUrl=/whoami"),
             new Uri("https://elsewhere.test/"), SameSite: false));
 
         Assert.Equal("/whoami", at.AbsolutePath);

@@ -85,7 +85,7 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         });
         var providerJar = new Dictionary<string, string>(StringComparer.Ordinal);
         var address = $"funnel{Guid.NewGuid():N}@example.test";
-        using var challenged = await GetAsync(browser, jar, $"/_levee/sign-in?returnUrl=/{guest}/notes");
+        using var challenged = await GetAsync(browser, jar, $"/sign-in?returnUrl=/{guest}/notes");
         using var authorize = await GetAsync(provider, providerJar, challenged.Headers.Location!.PathAndQuery);
         using var login = await GetAsync(provider, providerJar, authorize.Headers.Location!.PathAndQuery);
         var returnUrl = System.Web.HttpUtility.ParseQueryString(authorize.Headers.Location!.Query)["ReturnUrl"]!;
