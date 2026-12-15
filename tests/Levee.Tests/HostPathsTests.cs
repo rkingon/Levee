@@ -59,35 +59,21 @@ public sealed class HostPathsTests
     [Theory]
     [InlineData(null, "/health/live")]
     [InlineData("/api", "/api/health/live")]
-    [InlineData("/tenants/{tenant:int}", "/tenants/{tenant:int}/health/live")]
     public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(string? grouped, string at)
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, beside: on => on.MapGet("/health/live", () => "the app's")));
 
-        Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, and the app's own endpoint 'HTTP: GET {at}' is mapped there too", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("example.test", "example.test:*")]
-    [InlineData("*:8081", "probes.test:8081")]
-    [InlineData("*.example.test", "a.example.test")]
-    public async Task An_apps_own_endpoint_at_a_probe_held_to_a_host_the_probe_answers_too_is_refused(string probes, string apps)
-    {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(health: h => h.RequireHost(probes),
-            apps: app => app.MapGet("/health/live", () => "the app's").RequireHost(apps)));
-
-        Assert.Contains("o.Paths.Live answers /health/live", refused.Message, StringComparison.Ordinal);
-    }
-
     [Fact]
-    public async Task An_apps_own_endpoint_that_shares_no_request_with_a_probe_starts_beside_it()
+    public async Task An_apps_own_endpoint_whose_route_has_a_parameter_or_a_host_is_left_to_routing_and_starts()
     {
-        await using var app = await HostAsync(grouped: "/tenants/{tenant:int}", health: h => h.RequireHost("*:8081"),
-            beside: on => on.MapGet("/health/ready", (int tenant) => tenant).RequireHost("*:8080"));
-        // A host named over the wildcard: the probe answers its own host, the app's every other on the port.
-        await using var named = await HostAsync(health: h => h.RequireHost("probes.test:8081"),
-            apps: app => app.Map("/health/live", () => "the app's").RequireHost("*:8081"));
+        await using var grouped = await HostAsync(grouped: "/tenants/{tenant:range(2,10)}", beside: on => on.MapGet("/health/live", (int tenant) => tenant));
+        await using var held = await HostAsync(grouped: "/api", beside: on => ((RouteGroupBuilder)on).RequireHost("api.test").MapGet("/health/live", () => "the app's"));
+        await using var hosted = await HostAsync(health: h => h.RequireHost("probes.test:8081"),
+            apps: app => app.MapGet("/health/live", () => "the app's").RequireHost("*:8081"));
     }
 
     [Fact]
@@ -124,15 +110,12 @@ public sealed class HostPathsTests
         }
     }
 
-    [Theory]
-    [InlineData("/ops/{id}")]
-    [InlineData("/ops/{id?}")]
-    [InlineData("/ops/probe.echo")]
-    public async Task An_apps_own_endpoint_that_would_take_an_operation_is_refused(string route)
+    [Fact]
+    public async Task An_apps_own_endpoint_at_an_operations_path_is_refused()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost(route, () => "the app's")));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost("/ops/probe.echo", () => "the app's")));
 
-        Assert.Matches($@"o\.Paths\.Operations answers /ops/[a-z.]+, which the app's own endpoint 'HTTP: POST {System.Text.RegularExpressions.Regex.Escape(route)}' answers too", refused.Message);
+        Assert.Contains("o.Paths.Operations answers /ops/probe.echo, and the app's own endpoint 'HTTP: POST /ops/probe.echo' is mapped there too", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -159,7 +142,6 @@ public sealed class HostPathsTests
             app.MapGet("/ops/{id}", (string id) => id);
             app.MapPost("/ops/{id:int}", (int id) => id);
             app.MapGet("/health/live/{probe}", (string probe) => probe);
-            app.MapFallback("/health/ready", () => "the app's");
         });
         using var http = app.GetTestClient();
 

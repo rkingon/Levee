@@ -14,11 +14,12 @@ Levee.Identity's are `o.Paths` on `AddLeveeIdentity`: each endpoint (OpenIddict'
 and web-session endpoints beside them, the signing keys), the sign-in pages under `o.Paths.Account`
 (`/Identity/Account`) or one at a time (`o.Paths.Pages.Login`), and a tenant's schemes' callbacks (`/signin-external`).
 The discovery documents stay where their specifications put them. A webhook's route, a public API's prefix and an MCP
-server's path were, and stay, the app's own argument. An endpoint of the app's own that would take what one of Levee's
-answers (the same route and a method they share, ahead of Levee's or tied with it, or a path OpenIddict or a callback
-answers before routing) refuses the Host's start, naming the setting that moves Levee's; one routing would never confuse
-with it (another method, a constraint the request fails, a fallback, a narrower host) starts. Two of Levee's paths that
-meet are refused with the Fix on the one the app moved from its default.
+server's path were, and stay, the app's own argument. An endpoint of the app's own mapped at the very path one of
+Levee's answers (its route a literal path, a group's prefix in it, on a method both take or on every method; or at
+a path OpenIddict or a callback answers before routing, or beneath the assets' prefix) refuses the Host's start, naming the
+setting that moves Levee's. Only that is checked, by comparing paths, never by guessing what routing would choose: a route
+of the app's with a parameter, a constraint or a catch-all, or one held to a host, is left to routing and starts. Two of
+Levee's paths that meet are refused with the Fix on the one the app moved from its default.
 
 A Host or a web mounted under a path of a site, by a proxy that takes the mount off and names it (`X-Forwarded-Prefix`,
 with ASP.NET Core's forwarded headers) or one that leaves it in for the app's own `UsePathBase`, writes every URL beneath

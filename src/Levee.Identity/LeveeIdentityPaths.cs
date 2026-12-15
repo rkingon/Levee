@@ -123,18 +123,19 @@ internal static class IdentityPathChecks
         + "Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
 
     public static readonly StartupCheck Taken = new("Sign-in",
-        "AddLeveeIdentity's o.{0} is {1}, which {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
+        "AddLeveeIdentity's o.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
         + "Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.{0} = \"/<your-path>\"), or move the app's.");
 
     public static readonly StartupCheck DocumentTaken = new("Sign-in",
-        "{1} is where {0} puts the provider's document, which {2} answers too, so one of them would never run. Fix: map the app's at a path "
+        "{1} is where {0} puts the provider's document, and {2} is mapped there too, so a request there reaches only one of them. Fix: map the app's at a path "
         + "of its own; a client finds the provider by this one.");
 
     /// <summary>An endpoint the provider maps at <c>o.Paths.</c><paramref name="name"/>, as its metadata.</summary>
     public static LeveeRoute Endpoint(string name) => new((path, theirs) => IdentityPathChecks.Taken.Format("Paths." + name, path, theirs));
 
-    /// <summary>A document at the path <paramref name="specification"/> puts it, as its metadata.</summary>
-    public static LeveeRoute Document(string specification) => new((path, theirs) => IdentityPathChecks.DocumentTaken.Format(specification, path, theirs));
+    /// <summary>A document at the path <paramref name="specification"/> puts it, as its metadata, asked with <paramref name="values"/> where its route has parameters.</summary>
+    public static LeveeRoute Document(string specification, Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>>? values = null) =>
+        new((path, theirs) => IdentityPathChecks.DocumentTaken.Format(specification, path, theirs), values);
 
     /// <summary>
     /// What the provider answers before any endpoint, on every method: OpenIddict's endpoints and its discovery documents, and

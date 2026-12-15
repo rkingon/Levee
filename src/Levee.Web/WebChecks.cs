@@ -21,7 +21,7 @@ internal static class WebChecks
         + "trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck PathTaken = new(Area,
-        "LeveeWebPaths.{0} is {1}, which {2} answers already, so one of them would never run. Fix: move it to a path of its own "
+        "LeveeWebPaths.{0} answers {1}, which {2} answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own "
         + "where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck Uncomposed = new(Area,

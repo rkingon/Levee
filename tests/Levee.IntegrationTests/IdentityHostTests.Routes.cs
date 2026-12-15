@@ -15,10 +15,10 @@ public sealed partial class IdentityHostTests
         var token = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapGet("/connect/token", () => "the app's")));
         var page = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapGet("/Identity/Account/Login", () => "the app's")));
 
-        Assert.Contains("AddLeveeIdentity's o.Paths.Token is /connect/token, which the app's own endpoint 'HTTP: GET /connect/token' answers too", token.Message,
+        Assert.Contains("AddLeveeIdentity's o.Paths.Token answers /connect/token, and the app's own endpoint 'HTTP: GET /connect/token' is mapped there too", token.Message,
             StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Token = \"/<your-path>\"", token.Message, StringComparison.Ordinal);
-        Assert.Contains("AddLeveeIdentity's o.Paths.Pages.Login is /Identity/Account/Login", page.Message, StringComparison.Ordinal);
+        Assert.Contains("AddLeveeIdentity's o.Paths.Pages.Login answers /Identity/Account/Login", page.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed partial class IdentityHostTests
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db,
             map: app => app.MapGet("/.well-known/oauth-protected-resource/mcp", () => "the app's")));
 
-        Assert.Contains("/.well-known/oauth-protected-resource/{**path} is where RFC 9728 puts the provider's document", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("/.well-known/oauth-protected-resource/mcp is where RFC 9728 puts the provider's document, and the app's own endpoint 'HTTP: GET /.well-known/oauth-protected-resource/mcp' is mapped there too", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

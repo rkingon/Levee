@@ -50,7 +50,7 @@ public sealed partial class SignInTests
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), apps: web => web.MapGet("/sign-in", () => "the app's")));
 
-        Assert.Contains("LeveeWebPaths.SignIn is /sign-in, which the app's own endpoint 'HTTP: GET /sign-in' answers", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignIn answers /sign-in, which the app's own endpoint 'HTTP: GET /sign-in' answers", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.SignIn = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
     }
 
@@ -62,24 +62,47 @@ public sealed partial class SignInTests
         var callback = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.MapGet("/signin-oidc", () => "the app's")));
 
-        Assert.Contains("LeveeWebPaths.SignOut is /sign-out", grouped.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignOut answers /sign-out", grouped.Message, StringComparison.Ordinal);
         Assert.Contains("OpenID Connect's CallbackPath is /signin-oidc", callback.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task An_apps_own_endpoint_routing_chooses_over_the_sign_in_is_refused_and_one_at_a_callback_slashed()
+    public async Task An_apps_own_endpoint_on_every_method_at_the_sign_in_is_refused_and_one_at_a_callback_slashed()
     {
-        var first = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
-            apps: web => web.MapGet("/{**page}", (string? page) => page).WithOrder(-1)));
-        var complex = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
-            apps: web => web.MapGet("/sign-{step}", (string step) => step).WithOrder(-1)));
-        Assert.Contains("which the app's own endpoint 'HTTP: GET /sign-{step}' answers", complex.Message, StringComparison.Ordinal);
+        var any = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.Map("/sign-in", () => "the app's")));
         var slashed = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
             apps: web => web.MapGet("/signin-oidc", () => "the app's"),
             services: s => s.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/signin-oidc/")));
 
-        Assert.Contains("LeveeWebPaths.SignIn is /sign-in, which the app's own endpoint 'HTTP: GET /{**page}' answers", first.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignIn answers /sign-in, which the app's own endpoint '/sign-in' answers too", any.Message, StringComparison.Ordinal);
         Assert.Contains("OpenID Connect's CallbackPath is /signin-oidc/", slashed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_whose_route_has_parameters_is_left_to_routing_and_starts()
+    {
+        await using var all = await ComposedAsync(o => AppSignIn.Use(o), apps: web => web.MapGet("/{**page}", (string? page) => page).WithOrder(-1));
+        await using var complex = await ComposedAsync(o => AppSignIn.Use(o), apps: web => web.MapGet("/sign-{step}", (string step) => step).WithOrder(-1));
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_in_a_group_is_compared_at_its_path_beneath_the_groups_prefix()
+    {
+        await using var beside = await ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
+        {
+            var api = web.MapGroup("/api");
+            api.MapLeveeSignIn();
+            api.MapGet("/signin-oidc", () => "the app's");
+        });
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
+        {
+            var api = web.MapGroup("/api");
+            api.MapLeveeSignIn();
+            api.MapGet("/sign-in", () => "the app's");
+        }));
+        Assert.Contains("LeveeWebPaths.SignIn answers /api/sign-in", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -91,8 +114,7 @@ public sealed partial class SignInTests
             web.Use((http, next) => http.Request.Path == "/sign-in" && HttpMethods.IsGet(http.Request.Method)
                 ? http.Response.WriteAsync(http.GetEndpoint()?.DisplayName ?? "", Ct)
                 : next(http));
-            web.Map("/sign-in", () => "the app's");
-            web.MapFallback("/sign-in", () => "the app's");
+            web.MapPost("/sign-in", () => "the app's");
             web.MapGet("/sign-in/{step}", (string step) => step);
             web.MapGet("/signin-oidc/{rest}", (string rest) => rest);
             web.MapGet("/{**number:int}", (int number) => number).WithOrder(-1);
@@ -161,7 +183,7 @@ public sealed partial class SignInTests
             group.MapLeveeSignIn();
             group.MapGet("/sign-in", () => "the app's");
         }));
-        Assert.Contains("LeveeWebPaths.SignIn is /sign-in", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.SignIn answers /sign-in", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
