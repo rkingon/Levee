@@ -200,7 +200,7 @@ Under `dotnet levee dev`, a Host that signs people in (`AddLeveeIdentity`, its e
 dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
 `.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
 Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentity`'s `o.Paths.DevSignIn` moves it (mapped
-under dev alone, and refused as it maps where a page of the provider's would answer the same path), where you type who signs in (an email, a subject, a name,
+under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
 its issuer's binding, a guest's merge, the app's `Decides` and admission. No client id, no secret, no redirect URI
