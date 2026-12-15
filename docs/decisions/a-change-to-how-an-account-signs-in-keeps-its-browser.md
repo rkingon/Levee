@@ -12,9 +12,10 @@ browser's provider cookie fails its next check, a refresh token issued before is
 write the browser's own cookie again: the same sign-in (its `sid`, when and how it was proved, its lifetime) and every
 claim it carried, the stamp alone new. The change is made over the account as it's read again, and Identity writes it
 only over that same row (its concurrency stamp), so a stamp another browser moves meanwhile refuses it: nothing changes,
-and the page is shown again, as an expired form is. No lock is held while it's made, since a password's validators may
-need a connection of their own. A sign-in found ended (signed out in another tab) is never written back. Removing a
-login or passkey the account no longer holds moves nothing and writes nothing.
+and the page is shown again, as an expired form is. A password's change holds no lock while it's made, since its
+validators may need a connection of their own; a login's or passkey's removal holds the account's lock while it counts
+the ways in that remain. A sign-in found ended (signed out in another tab) is never written back. Removing a login or
+passkey the account no longer holds moves nothing and writes nothing.
 
 **Why:** the provider's cookie is checked against the stamp on every page since the check writes no cookie, so a stamp
 the person moved themselves signed out the very browser that moved it, at its next page. Writing the cookie again is the
