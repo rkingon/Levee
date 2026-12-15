@@ -166,7 +166,15 @@ internal sealed record DevTrace(
     /// <summary>The call this one was dispatched from (a handler's or a process step's send): its caller, unlike <c>LinkedCallId</c>'s enqueuer.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ParentCallId { get; init; }
+
+    /// <summary>The job and the attempt of it this call is, for a job's attempt (or a process's): what its row's errors name it by.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DevJobRun? Job { get; init; }
 }
+
+/// <param name="Id">The job's id in Oxbow's queue.</param>
+/// <param name="Attempt">Which attempt of it, as Oxbow numbers them (from 1) and its row's errors record them.</param>
+internal sealed record DevJobRun(long Id, int Attempt);
 
 internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);
 

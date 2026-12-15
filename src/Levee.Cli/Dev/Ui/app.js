@@ -95,38 +95,56 @@ async function session() {
   antiforgeryHeader = s.header;
 }
 
+// What an answer may grow to indented: indentation grows with depth, so an answer nested deep enough past it is shown as sent.
+const indentBudget = 2 * 1024 * 1024;
+
 // JSON indented from its own text, never through JS values: a number past 2^53 shows as it was sent, not another one.
 function indented(text) {
-  let out = '';
+  const parts = [];
+  let size = 0;
   let depth = 0;
   let inString = false;
   let escaped = false;
-  const line = () => `\n${'  '.repeat(depth)}`;
+  // A bracket just opened: its line break waits on what follows, so an empty one stays [] or {}.
+  let opened = false;
+  const put = (s) => {
+    parts.push(s);
+    size += s.length;
+  };
+  const line = () => put(`\n${'  '.repeat(depth)}`);
   for (const c of text) {
     if (inString) {
-      out += c;
+      put(c);
       if (escaped) escaped = false;
       else if (c === '\\') escaped = true;
       else if (c === '"') inString = false;
-    } else if (c === '"') {
-      inString = true;
-      out += c;
-    } else if (c === '{' || c === '[') {
-      depth++;
-      out += c + line();
+    } else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      continue;
     } else if (c === '}' || c === ']') {
       depth--;
-      const open = out.trimEnd();
-      out = open.endsWith('{') || open.endsWith('[') ? open + c : open + line() + c;
-    } else if (c === ',') {
-      out += c + line();
-    } else if (c === ':') {
-      out += ': ';
-    } else if (!/\s/.test(c)) {
-      out += c;
+      if (!opened) line();
+      opened = false;
+      put(c);
+    } else {
+      if (opened) line();
+      opened = false;
+      if (c === '"') {
+        inString = true;
+        put(c);
+      } else if (c === '{' || c === '[') {
+        depth++;
+        put(c);
+        opened = true;
+      } else if (c === ',') {
+        put(c);
+        line();
+      } else {
+        put(c === ':' ? ': ' : c);
+      }
     }
+    if (size > indentBudget) return text;
   }
-  return out;
+  return parts.join('');
 }
 
 const query = (params) => {

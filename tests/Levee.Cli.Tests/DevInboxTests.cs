@@ -140,7 +140,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     public async Task A_hello_or_an_answer_is_read_to_its_cap_and_no_further()
     {
         await using var padded = await FakeHost.StartAsync(Token, helloPadding: DevHostConnection.MaxHello);
-        await using var endless = await FakeHost.StartAsync(Token, answersForever: true);
+        await using var endless = await FakeHost.StartAsync(Token, refusal: Refusal.Endless);
 
         var (status, message, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", padded.Url))], Token, TimeProvider.System, Ct);
         // A refusal whose body never ends is answered by its status, not waited out.
@@ -150,6 +150,19 @@ public sealed class DevInboxTests : IAsyncLifetime
         Assert.Equal(502, status);
         Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
         Assert.Empty(padded.Posts);
+        Assert.Equal((400, null, null), (refused!.Status, refused.Webhook, refused.Message));
+    }
+
+    [Fact]
+    public async Task A_refusal_whose_message_stalls_is_answered_by_the_status_it_sent()
+    {
+        await using var stalled = await FakeHost.StartAsync(Token, refusal: Refusal.Stalls);
+
+        // Its message waited for a few seconds, never the replay's whole deadline, and the 400 kept.
+        var (status, message, refused) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", stalled.Url))], Token, TimeProvider.System, Ct)
+            .WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal((200, null), (status, message));
         Assert.Equal((400, null, null), (refused!.Status, refused.Webhook, refused.Message));
     }
 
@@ -251,6 +264,13 @@ public sealed class DevInboxTests : IAsyncLifetime
 
     internal sealed record Post(string Path, string Connection, string Body, string? Mark, string? Signature, string? Authorization);
 
+    public enum Refusal
+    {
+        None,
+        Endless,
+        Stalls,
+    }
+
     /// <summary>A Host's dev side on a real loopback port: a hello answered with its token, a replay taken by a webhook route.</summary>
     private sealed class FakeHost : IAsyncDisposable
     {
@@ -271,8 +291,8 @@ public sealed class DevInboxTests : IAsyncLifetime
         public ConcurrentQueue<Post> Posts { get; } = new();
 
         /// <param name="helloPadding">Characters of padding the hello's answer carries beside its proof.</param>
-        /// <param name="answersForever">Whether a replay's answer is a refusal whose body never ends.</param>
-        public static async Task<FakeHost> StartAsync(string token, bool closesAfterHello = false, int helloPadding = 0, bool answersForever = false)
+        /// <param name="refusal">How a replay is refused, where it is: a body that never ends, or one that stops short and stalls.</param>
+        public static async Task<FakeHost> StartAsync(string token, bool closesAfterHello = false, int helloPadding = 0, Refusal refusal = Refusal.None)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
@@ -295,12 +315,18 @@ public sealed class DevInboxTests : IAsyncLifetime
                 using var reader = new StreamReader(request.Body);
                 self!.Posts.Enqueue(new Post(request.Path + request.QueryString, http.Connection.Id, await reader.ReadToEndAsync(http.RequestAborted),
                     One(request, DevReplay.Header), One(request, "Stripe-Signature"), One(request, "Authorization")));
-                if (answersForever)
+                if (refusal != Refusal.None)
                 {
                     http.Response.StatusCode = StatusCodes.Status400BadRequest;
                     var chunk = new byte[16 * 1024];
                     try
                     {
+                        if (refusal == Refusal.Stalls)
+                        {
+                            await http.Response.Body.WriteAsync("{\"mess"u8.ToArray(), http.RequestAborted);
+                            await http.Response.Body.FlushAsync(http.RequestAborted);
+                            await Task.Delay(Timeout.Infinite, http.RequestAborted);
+                        }
                         while (!http.RequestAborted.IsCancellationRequested)
                         {
                             await http.Response.Body.WriteAsync(chunk, http.RequestAborted);

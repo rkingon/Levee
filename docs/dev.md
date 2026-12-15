@@ -43,7 +43,8 @@ its user can read.
 Each call a Host makes under `dotnet levee dev` is one record: an operation or query, each attempt of a job or a process,
 and each attempt of an inbound delivery. It has an id of its own, and a retry gets a new one. A job's attempt is linked to
 the call that enqueued it, never made its child: the enqueuer's id is kept in the job's row, so every attempt, a retry's
-included, says which call it came from. An operation a handler or a process's step sends is a call of its own too,
+included, says which call it came from, and its record names the job and the attempt it is (`job`), which is how the
+queue's view finds what an attempt threw. An operation a handler or a process's step sends is a call of its own too,
 its record naming the call it was sent from (`parentCallId`).
 
 ```sh
