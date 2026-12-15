@@ -192,7 +192,10 @@ await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
    which the upgrade lists nowhere: the leads keep each retired behind the app's own,
    `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
    `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
-   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). Where the
+   Tool writes them, the pipeline fixture writes the same as the Tool does, which a 0.14 fixture doesn't: its
+   `LeveePostgres.StartAsync` gets `Sql = LeveeSchema.CredentialLeads(AcmeCredentials.Leads)` in its `LeveePostgresOptions`,
+   or every pipeline test fails at the Host's start ("The Host declares the credential leads …"). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
 3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
@@ -444,7 +447,7 @@ public static void IdentityPaths(LeveeIdentityOptions o)
   # forwarded.conf
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto $scheme;
-  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Host $http_host;
 
   location /auth/ { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /auth; proxy_pass http://identity/; }
   location /app/  { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /app;  proxy_pass http://web/; }
