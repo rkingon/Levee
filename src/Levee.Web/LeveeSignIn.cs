@@ -382,7 +382,7 @@ public static partial class LeveeSignIn
                 // browser that keeps no cookie would refresh forever.
                 if (step is not null)
                 {
-                    await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(signOut: null, again),
+                    await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(signOut: null, again),
                         StatusCodes.Status200OK, linksAlone: true);
                     return;
                 }
@@ -397,7 +397,7 @@ public static partial class LeveeSignIn
             }
             http.Response.Cookies.Delete(stepCookie, new CookieOptions { Path = path });
         }
-        await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(PostTarget.To(http, signOut, back), @continue: null),
+        await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(PostTarget.To(http, signOut, back), @continue: null),
             StatusCodes.Status200OK);
     }
 
@@ -1105,7 +1105,7 @@ public static partial class LeveeSignIn
         var state = movedToAnother
             ? new SignInFailedState(refused, tryAgain: null, $"{http.Request.PathBase}{paths.SignIn}{back}", $"{http.Request.PathBase}{paths.SignOut}{back}", Trace(http))
             : new SignInFailedState(refused, again, finishSignIn: null, signOut: null, Trace(http));
-        return LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignInFailedPage, state,
+        return LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignInFailedPage, state,
             refused ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway, linksAlone: true);
     }
 
@@ -1127,7 +1127,7 @@ public static partial class LeveeSignIn
         var state = await GuestMerge.OutstandingAsync(http)
             ? new SessionUnavailableState(tryAgain: null, $"{request.PathBase}{paths.SignIn}{returning}", $"{request.PathBase}{paths.SignOut}{returning}", Trace(http))
             : new SessionUnavailableState(HttpMethods.IsGet(request.Method) ? back : null, finishSignIn: null, signOut: null, Trace(http));
-        await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SessionUnavailablePage, state, StatusCodes.Status503ServiceUnavailable,
+        await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SessionUnavailablePage, state, StatusCodes.Status503ServiceUnavailable,
             linksAlone: true);
     }
 

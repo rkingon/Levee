@@ -1706,7 +1706,9 @@ Every page a person reads on the way is the web's own component, rendered in its
 `o.Pages.SignOut<SignOut>()`, `SignInFailed<SignInFailed>()`, `SessionUnavailable<SessionUnavailable>()`, and
 `DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each inherits `LeveePage<TState>`, and Levee gives
 it what to say as `State`: its links (already under the path base), the request's trace id, and each form's action and
-antiforgery token, which `<PostForm To="...">` renders around the web's own fields and button:
+antiforgery token, which `<PostForm To="...">` renders around the web's own fields and button. `LeveePage<TState>` and
+`<PostForm>` come with Levee.Web from Levee.Pages, the same a Host's own sign-in pages are written with
+([Sign-in](sign-in.md#a-page-of-the-apps-own)):
 
 <!-- snippet: web-sign-out-page -->
 ```razor

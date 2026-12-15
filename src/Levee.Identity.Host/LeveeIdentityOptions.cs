@@ -20,6 +20,12 @@ public sealed class LeveeIdentityOptions
     /// <summary>Where each of the provider's endpoints and pages is.</summary>
     public LeveeIdentityPaths Paths { get; } = new();
 
+    /// <summary>
+    /// The sign-in pages the app renders itself, each its own component (<c>o.Pages.Login&lt;SignIn&gt;()</c>); a page it
+    /// doesn't name is Levee's plain one.
+    /// </summary>
+    public LeveeIdentityPageComponents Pages { get; } = new();
+
     /// <summary>Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.</summary>
     public Action<IdentityOptions>? Identity { get; set; }
 

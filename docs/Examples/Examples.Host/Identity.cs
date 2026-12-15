@@ -66,6 +66,19 @@ internal static class Identity
         // end-snippet
     }
 
+    // An app whose people sign in on a page of its own, Levee's handlers behind it.
+    public static void AddOwnSignInPage(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: identity-pages
+        // The pages the app renders itself, each its own component; the rest are Levee's plain ones.
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        {
+            o.SignIn.EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}")).Passkeys();
+            o.Pages.Login<Components.SignIn>();
+        });
+        // end-snippet
+    }
+
     // An app that trusts Google to vouch for the address an invitation names.
     public static void AddGoogleVouching(this WebApplicationBuilder builder)
     {

@@ -7,7 +7,7 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>The signed-in person's consents to third-party clients, each revoked here at once, with every token issued under it.</summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
-internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList consents, PartitionNames names) : PageModel
+internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList consents, PartitionNames names) : PageModel, IStatedPage
 {
     public IReadOnlyList<Consent> Consents { get; private set; } = [];
 
@@ -37,4 +37,7 @@ internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList
         await consents.RevokeAsync(user.Id, Id, HttpContext.RequestAborted);
         return RedirectToPage();
     }
+
+    public object State() => new ConsentsState(
+        [.. Consents.Select(c => new ConsentForm(c, Names.GetValueOrDefault(c.Scope, c.Scope), AppPages.Form(HttpContext, Url.Page("Consents", "Revoke"), ("Id", c.Id.ToString()))))]);
 }

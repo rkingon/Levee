@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 /// (a forgotten password's way back), through Identity's own validated reset, so a refused one leaves the old in place.
 /// </summary>
 internal sealed class PasswordModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, GuestStore guests, TimeProvider time)
-    : PageModel
+    : PageModel, IStatedPage
 {
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
@@ -82,4 +82,6 @@ internal sealed class PasswordModel(SignInMethods methods, SignInManager<Identit
         Fresh = methods.Codes && Accounts.Proved(cookie) is { Method: "otp", At: var at } && time.GetUtcNow() - at <= FreshFor;
         return user;
     }
+
+    public object State() => new PasswordState(Error, Has, Has && !Fresh, Done, Codes, AppPages.Form(HttpContext, Url.Page("Password")));
 }

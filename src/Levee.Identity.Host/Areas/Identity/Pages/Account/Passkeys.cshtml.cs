@@ -9,7 +9,7 @@ namespace Levee.Identity.Pages.Account;
 /// The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in. A guest manages none: a
 /// passkey of a guest's is made by registering, which verifies it.
 /// </summary>
-internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests) : PageModel
+internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests) : PageModel, IStatedPage
 {
     public IReadOnlyList<UserPasskeyInfo> Passkeys { get; private set; } = [];
 
@@ -93,4 +93,9 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         Passkeys = [.. await users.GetPasskeysAsync(user)];
         return Page();
     }
+
+    public object State() => new PasskeysState(Error, Add,
+        AppPages.Passkey(HttpContext, Url.Page("Passkeys", "Add"), "create", Url.Page("Passkeys", "Options"), ("ReturnUrl", ReturnUrl)),
+        [.. Passkeys.Select(p => new PasskeyForm(p.Name, p.CreatedAt, AppPages.Form(HttpContext, Url.Page("Passkeys", "Remove"), ("Id", Convert.ToBase64String(p.CredentialId)))))],
+        Add && ReturnUrl != "/" ? ReturnUrl : null);
 }

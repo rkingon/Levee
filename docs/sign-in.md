@@ -1498,10 +1498,73 @@ encoded as `%2B`): the Login page prefills the code field of its kind, for a cod
 nothing else with it. No code is sent, no account looked up, no one signed in, and a hint that's no address, of a method
 not declared, or given twice is ignored ([the decision](decisions/a-sign-in-hinted-by-its-client.md)).
 
-An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
-a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
-declarations, and its handlers are the page's own, never Levee's: a Login of the app's can post its code forms to the
-Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has no password or passkey handler.
+### A page of the app's own
+
+A page a person reads is the app's to render: it names a component of its own where the Host composes sign-in, and Levee
+renders it in that page's place, keeping the page's handlers, its route, its authorization and the headers it sends. Each
+inherits `LeveePage<TState>` (Levee.Pages, in the `Levee.Web` namespace a web's pages use): `LoginState`, `CodeState`,
+`RegisterState`, `PasskeysState`, `PasswordState`, `ExternalLoginState`, `LoginsState`, `LogoutState`, `LockoutState`,
+`AccessDeniedState`, `SignedOutState`, `ConsentState`, `ConsentsState`, `DeviceState` and `ProviderErrorState`. A state
+holds what the page says (Levee's sentences, the page's to show or say its own way) and each form as a `PostTarget`:
+`<PostForm To="...">` renders its action, its antiforgery token and the fields its handler reads back, around the inputs
+a person fills in, each named as the state's member says (`Address`, `Name`, `Password`, `Code`). A form is null where
+its method isn't declared. A passkey's form carries its ceremony's attributes and the field its credential is written to,
+and `<PasskeyScript />` anywhere on the page runs the ceremony.
+
+<!-- snippet: identity-pages -->
+```csharp
+// The pages the app renders itself, each its own component; the rest are Levee's plain ones.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+{
+    o.SignIn.EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}")).Passkeys();
+    o.Pages.Login<Components.SignIn>();
+});
+```
+<!-- end-snippet -->
+
+<!-- snippet: identity-sign-in-page -->
+```razor
+@* The provider's sign-in, in the app's own layout: Levee gives it each declared method's form, its action, its token and
+   what its handler reads back; the inputs a person fills in are the page's, by the names the state gives. *@
+@inherits LeveePage<LoginState>
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Sign in to Examples</title></head>
+<body>
+    <main>
+        <h1>Sign in to Examples</h1>
+        @if (State.Error is { } error)
+        {
+            <p role="alert">@error</p>
+        }
+        @if (State.Email is { } email)
+        {
+            <PostForm To="email">
+                <label for="email">Email</label>
+                <input id="email" name="Address" type="text" inputmode="email" autocomplete="email" value="@State.EmailHint" required />
+                <button type="submit">Email me a code</button>
+            </PostForm>
+        }
+        @if (State.Passkey is { } passkey)
+        {
+            <PostForm To="passkey"><button type="submit">Sign in with a passkey</button><p role="alert" aria-live="polite"></p></PostForm>
+            <PasskeyScript />
+        }
+        @foreach (var provider in State.External)
+        {
+            <PostForm To="provider.Form"><button type="submit">Continue with @provider.DisplayName</button></PostForm>
+        }
+    </main>
+</body>
+</html>
+```
+<!-- end-snippet -->
+
+A page the app doesn't name is Levee's plain one, and a layout of the app's at the layout's path restyles every one of
+those at once. Every page, the app's or Levee's, is sent with `Referrer-Policy: no-referrer`, and the app's never kept by
+a cache. A Razor Page of the app's at a page's area path (`Areas/Identity/Pages/Account/Login.cshtml`) is its own,
+handlers and all, never Levee's: one is removed when its page moves to `o.Pages`
+([the decision](decisions/sign-in-pages-are-the-apps-components.md)).
 
 ## The provider's sweep
 
@@ -2070,8 +2133,8 @@ before it expires. Where the app decides who signs in ([above](#staff-and-who-si
 is the kind it decides for the device's client, asked as the person approves it and at each refresh; a guest approves no
 device. A decision that can't answer as they allow it denies nothing: the page says to try again, and the code stays
 pending. The page is Levee's, on the sign-in
-pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
-in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
+pages' one layout (`_LeveeIdentityLayout`), or the app's own (`o.Pages.Device<T>()`), as any of them
+([A page of the app's own](#a-page-of-the-apps-own)). Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
 the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
 person's, with what the device asked for (`offline_access`, for a refresh token), and their memberships decide the rest.
 A code answers once, and a person tries a few a minute: a code presented again after it's been answered revokes what it
@@ -2250,8 +2313,8 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   `t.DynamicRegistration()` lets a client register itself at `connect/register` (RFC 7591), off by default: anyone may
   then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
   `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
-- **The consent:** the member signs in as the app signs people in, and Levee's consent page (on `_LeveeIdentityLayout`)
-  names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
+- **The consent:** the member signs in as the app signs people in, and the consent page (Levee's, on
+  `_LeveeIdentityLayout`, or the app's own: `o.Pages.Consent<T>()`) names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
   `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
   each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
@@ -2874,7 +2937,8 @@ leads are later; it's pending until its first token, as any client is, and read 
   too, by the address it names.
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or through the
   provider (`SignInAsGuest`); when the app makes one is its own, on one action that needs a caller.
-- **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
+- **The pages:** the app's own components, page by page (`o.Pages`), or Levee's plain ones restyled by the layout; and
+  the external logins offered.
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
   them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
   whether a first sign-in by one skips "new here?".
@@ -2912,6 +2976,4 @@ leads are later; it's pending until its first token, as any client is, and read 
   adapter, chosen in that environment, keeps its test addresses' codes.
 - [Which addresses a code is sent to](decisions/an-address-admitted-before-its-code.md): the app's code delivery, and its
   sign-in decision.
-- [Sign-in's pages replaced by the app's own](decisions/sign-in-pages-replaced-by-the-app.md): the
-  layout restyled at its path; a page replaced is the app's, handlers and all.
 - [The client on a signed-in record](decisions/the-client-on-a-signed-in-record.md): asked of the app's sign-in decision.

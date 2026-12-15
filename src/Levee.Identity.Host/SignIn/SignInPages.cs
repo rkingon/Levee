@@ -102,8 +102,18 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
     /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
     public static IReadOnlyList<string> ThirdParty { get; } = ["/Account/Consent", "/Account/Consents"];
 
-    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty, LeveeIdentityPaths paths)
+    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty, LeveeIdentityPaths paths, LeveeIdentityPageComponents components)
     {
+        var own = typeof(SignInPages).Assembly;
+        options.Conventions.AddAreaFolderApplicationModelConvention(Area, "/Account", model =>
+        {
+            // Levee's own page alone: one of the app's at the same path is its own, rendered as it renders it.
+            if (model.PageType.Assembly == own && model.ViewEnginePath.StartsWith("/Account/", StringComparison.Ordinal)
+                && model.ViewEnginePath["/Account/".Length..] is var name && !name.Contains('/', StringComparison.Ordinal))
+            {
+                model.Filters.Add(new AppPages(name, components.Of(name)));
+            }
+        });
         var account = paths.Account.TrimStart('/');
         if (!string.Equals(account, Routed, StringComparison.Ordinal) || paths.Pages.All.Any(p => p.Path is not null))
         {

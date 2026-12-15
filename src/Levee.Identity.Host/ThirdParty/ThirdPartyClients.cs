@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
 namespace Levee.Identity;
 
 /// <summary>
@@ -79,6 +84,14 @@ internal static class ThirdParty
 
     /// <summary>The access words a consent asked for, as they were resolved when it was asked: what the page shows and the answer grants.</summary>
     public const string WordsField = "levee_words";
+
+    /// <summary>
+    /// Whether <paramref name="field"/> is one the consent page adds to the request it posts back, never the client's: its own,
+    /// or the antiforgery token under the name the Host configured.
+    /// </summary>
+    public static bool Answers(HttpContext http, string field) =>
+        field is ConsentField or DecisionField or PartitionField
+        || field == http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName;
 
     /// <summary>
     /// The protocol's scopes a connector asks beside the words it wants, or instead of them: never access words, so a request

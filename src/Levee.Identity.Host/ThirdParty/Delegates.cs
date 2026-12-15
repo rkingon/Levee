@@ -21,9 +21,6 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
     Microsoft.Extensions.Options.IOptions<IdentityOptions> identity)
 {
-    // The fields the consent page adds to the request it posts back; the words, the server's own, kept with it and posted back.
-    private static readonly string[] Answer = [ThirdParty.ConsentField, ThirdParty.DecisionField, ThirdParty.PartitionField, "__RequestVerificationToken"];
-
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
     /// <paramref name="proof"/>'s sign-in): asks their consent, or, answering it, grants it.
@@ -81,7 +78,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope, $"{resource.Mark.Name} no longer takes what was asked; start again.");
         }
-        if ((string?)http.Request.Form[ThirdParty.DecisionField] != "allow")
+        if ((string?)http.Request.Form[ThirdParty.DecisionField] != ConsentState.Allow)
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "The member didn't allow it.");
         }
@@ -265,7 +262,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     // The authorization request as the client sent it, without the consent's own fields or a prompt the sign-in answered.
     private static Dictionary<string, string> Original(HttpContext http) =>
         (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => !Answer.Contains(p.Key, StringComparer.Ordinal) && p.Key != Parameters.Prompt)
+            .Where(p => !ThirdParty.Answers(http, p.Key) && p.Key != Parameters.Prompt)
             .ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
 
     // The access words a request names, the protocol's scopes beside them taken out.

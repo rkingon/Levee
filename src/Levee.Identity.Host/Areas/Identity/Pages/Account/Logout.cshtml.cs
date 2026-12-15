@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Identity.Pages.Account;
 
 /// <summary>Signing out, asked first: a link another site sends signs no one out. Confirmed, the cookie's sign-in ends for every client.</summary>
-internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOptions<IdentityOptions> identity) : PageModel
+internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOptions<IdentityOptions> identity) : PageModel, IStatedPage
 {
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
@@ -34,4 +34,6 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
         PendingLogin.End(HttpContext);
         return LocalRedirect(Addresses.Local(HttpContext, ReturnUrl));
     }
+
+    public object State() => new LogoutState(AppPages.Form(HttpContext, Url.Page("Logout"), ("ReturnUrl", ReturnUrl)));
 }

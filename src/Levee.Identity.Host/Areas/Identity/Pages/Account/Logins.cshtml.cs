@@ -12,7 +12,7 @@ namespace Levee.Identity.Pages.Account;
 /// </summary>
 internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, LoginEvidence evidence,
     ExternalSchemes schemes, Provisionings provisionings)
-    : PageModel
+    : PageModel, IStatedPage
 {
     public IReadOnlyList<(UserLoginInfo Login, LoginStanding Standing)> Logins { get; private set; } = [];
 
@@ -118,6 +118,11 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         Providers = [.. (await schemes.ListedAsync(HttpContext.RequestAborted)).Where(s => !logins.Any(l => l.Login.LoginProvider == s.Name))];
         return Page();
     }
+
+    public object State() => new LoginsState(Error,
+        [.. Logins.Select(l => new LoginForm(l.Login.ProviderDisplayName ?? l.Login.LoginProvider, l.Standing != LoginStanding.Unadmitted, l.Standing != LoginStanding.Unoffered,
+            AppPages.Form(HttpContext, Url.Page("Logins", "Remove"), ("Provider", l.Login.LoginProvider), ("Key", l.Login.ProviderKey))))],
+        [.. Providers.Select(p => new ProviderForm(p.DisplayName, AppPages.Form(HttpContext, Url.Page("Logins", "Add"), ("Provider", p.Name))))]);
 }
 
 /// <summary>What a person adding a login is told when its provisioning didn't commit, so it isn't a way in yet.</summary>

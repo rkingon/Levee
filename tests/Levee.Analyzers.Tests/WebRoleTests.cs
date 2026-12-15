@@ -122,6 +122,7 @@ public sealed class WebRoleTests
     [InlineData("Microsoft.Net.Http.Headers", false)]
     [InlineData("System.Text.Json", false)]
     [InlineData("Levee.Web", false)]
+    [InlineData("Levee.Pages", false)]
     [InlineData("OpenTelemetry", false)]
     [InlineData("OpenTelemetry.Exporter.OpenTelemetryProtocol", false)]
     [InlineData("Stripe.net", true)]

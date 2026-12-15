@@ -87,7 +87,8 @@ public sealed partial class IdentityHostTests
     private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
-        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null) =>
+        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null,
+        Action<LeveeIdentityOptions>? identity = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -102,6 +103,7 @@ public sealed partial class IdentityHostTests
                         clients?.Invoke(t);
                     }, localhost);
                 }
+                identity?.Invoke(o);
             },
             services: s =>
             {

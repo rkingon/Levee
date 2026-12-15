@@ -14,7 +14,7 @@ namespace Levee.Identity.Pages.Account;
 /// matched to an account: only a code confirms one.
 /// </summary>
 internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
-    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, ILogger<ExternalLoginModel> log) : PageModel
+    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, ILogger<ExternalLoginModel> log) : PageModel, IStatedPage
 {
     public string? Error { get; private set; }
 
@@ -302,4 +302,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
                 return Page();
         }
     }
+
+    public object State() => new ExternalLoginState(Error, Pending?.Display, Pending?.Account,
+        Pending is { } adding && Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Confirm"), ("Nonce", adding.Nonce.ToString()), ("ReturnUrl", ReturnUrl)) : null,
+        Pending is not null && Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Decline"), ("ReturnUrl", ReturnUrl)) : null,
+        Pending is { } placing && !Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "New"), ("Nonce", placing.Nonce.ToString())) : null,
+        Pending is { } linking && !Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Link"), ("Nonce", linking.Nonce.ToString())) : null,
+        Continue, Url.Page("Login", new { returnUrl = ReturnUrl })!);
 }

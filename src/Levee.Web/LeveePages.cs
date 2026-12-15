@@ -51,48 +51,12 @@ public sealed class LeveeWebPages
             throw new InvalidOperationException(WebChecks.PageMissing.Format(mapping, missing, page.State));
         }
     }
-
-    /// <summary>
-    /// <paramref name="page"/> rendered with <paramref name="state"/>, the whole response, never kept by a cache. A page of links
-    /// alone keeps the browser's antiforgery cookie as it was: one this request didn't carry (a callback from another site never
-    /// carries the Strict cookie) is never replaced by a token the app's layout asks for, since it's who the browser is to its guest.
-    /// </summary>
-    internal static Task RenderAsync(HttpContext http, Type? page, object state, int status, bool linksAlone = false)
-    {
-        // Named as each mapping starts; a web that never mapped one has no page of it to render.
-        ArgumentNullException.ThrowIfNull(page);
-        http.Response.Headers.CacheControl = "no-store";
-        if (linksAlone && http.RequestServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.Cookie.Name is { } name && !http.Request.Cookies.ContainsKey(name))
-        {
-            http.Response.OnStarting(() =>
-            {
-                var kept = http.Response.Headers.SetCookie.Where(c => c is null || !c.StartsWith(name + "=", StringComparison.Ordinal)).ToArray();
-                http.Response.Headers.SetCookie = kept;
-                return Task.CompletedTask;
-            });
-        }
-        return new RazorComponentResult(page, new Dictionary<string, object?>(StringComparer.Ordinal) { [nameof(LeveePage<object>.State)] = state })
-        {
-            StatusCode = status,
-            PreventStreamingRendering = true,
-        }.ExecuteAsync(http);
-    }
 }
 
 /// <summary>A page of the app's as an endpoint's result.</summary>
 internal sealed class PageResult(Type? page, object state, int status) : IResult
 {
-    public Task ExecuteAsync(HttpContext httpContext) => LeveeWebPages.RenderAsync(httpContext, page, state, status);
-}
-
-/// <summary>
-/// A page of the app's that Levee.Web answers with: <c>@inherits LeveePage&lt;SignOutState&gt;</c>, in the app's own layout,
-/// saying what <see cref="State"/> holds.
-/// </summary>
-public abstract class LeveePage<TState> : ComponentBase where TState : class
-{
-    /// <summary>What the page says, and where its forms and links go.</summary>
-    [Parameter, EditorRequired] public TState State { get; set; } = null!;
+    public Task ExecuteAsync(HttpContext httpContext) => LeveePages.RenderAsync(httpContext, page, state, status);
 }
 
 /// <summary>
@@ -190,57 +154,4 @@ public sealed class DevelopmentSignInState
 
     /// <summary>The form that signs out, for someone signed in; null for no one.</summary>
     public PostTarget? SignOut { get; }
-}
-
-/// <summary>Where one of Levee's forms posts, with what it carries (its antiforgery token, its return address): <see cref="PostForm"/> renders it.</summary>
-public sealed class PostTarget
-{
-    internal PostTarget(string action, IReadOnlyList<KeyValuePair<string, string>> hidden) => (Action, Hidden) = (action, hidden);
-
-    internal string Action { get; }
-
-    internal IReadOnlyList<KeyValuePair<string, string>> Hidden { get; }
-
-    /// <summary>A form to <paramref name="path"/> under the web's path base, carrying the browser's antiforgery token and <paramref name="returnUrl"/>.</summary>
-    internal static PostTarget To(HttpContext http, string path, string returnUrl)
-    {
-        var tokens = http.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
-        return new($"{http.Request.PathBase}{path}", [new(tokens.FormFieldName, tokens.RequestToken!), new("returnUrl", returnUrl)]);
-    }
-}
-
-/// <summary>
-/// A form posting to one of Levee's (<see cref="To"/>): its action and what it carries are Levee's, everything inside it and
-/// its other attributes the app's. <c>&lt;PostForm To="@State.SignOut" class="..."&gt;&lt;button&gt;Sign out&lt;/button&gt;&lt;/PostForm&gt;</c>.
-/// </summary>
-public sealed class PostForm : ComponentBase
-{
-    /// <summary>Where it posts, as a page's state gives it.</summary>
-    [Parameter, EditorRequired] public PostTarget To { get; set; } = null!;
-
-    /// <summary>The form's own content: its fields and its button.</summary>
-    [Parameter] public RenderFragment? ChildContent { get; set; }
-
-    /// <summary>The element's other attributes (<c>class</c>); never its method or action, which are Levee's.</summary>
-    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
-
-    protected override void BuildRenderTree(RenderTreeBuilder builder)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(To);
-        builder.OpenElement(0, "form");
-        builder.AddMultipleAttributes(1, AdditionalAttributes?.Where(a => !a.Key.Equals("method", StringComparison.OrdinalIgnoreCase) && !a.Key.Equals("action", StringComparison.OrdinalIgnoreCase)));
-        builder.AddAttribute(2, "method", "post");
-        builder.AddAttribute(3, "action", To.Action);
-        foreach (var (name, value) in To.Hidden)
-        {
-            builder.OpenElement(4, "input");
-            builder.AddAttribute(5, "type", "hidden");
-            builder.AddAttribute(6, "name", name);
-            builder.AddAttribute(7, "value", value);
-            builder.CloseElement();
-        }
-        builder.AddContent(8, ChildContent);
-        builder.CloseElement();
-    }
 }
