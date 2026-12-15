@@ -159,7 +159,10 @@ composes the app (each Host, the Tool, a pipeline test) composes it too
 Each root's generated `LeveeComposition.Modules` lists the modules it composes, and `AddLeveeOperations` registers each
 once, after the app's options: what a module is configured with in code is its own extension on those options, inside the
 call that composes the app (`o => o.<YourModule>(...)`), delegates included; options for a module the app doesn't compose
-refuse the start.
+refuse the start. What a module provides, used where no module composed provides it (a handler taking `IWebhooks`, an
+`o.Webhooks(...)` without its package), fails the build with the package to reference
+([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)); a call that reaches a port no
+module provides anyway is refused with the same Fix.
 
 What it keeps in the app's database (its tables, under Levee's own isolation or reached through its functions alone, its
 functions, its triggers) is installed by the owner after the app's migrations (Levee's own upgrade among them) and before

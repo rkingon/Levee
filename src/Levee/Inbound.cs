@@ -1166,6 +1166,7 @@ public sealed class InboundSender
     Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) in a read, what arrived and how each ended; ReplayAsync(delivery, ct) in a write, reprocessing one failed, refused or rejected.",
     Index = "`IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler",
     Doc = "docs/inbound.md#Looked at, and replayed")]
+[ProvidedByModule("Levee.Inbound")]
 public interface IInboundDeliveries
 {
     /// <summary>The deliveries of <paramref name="source"/> last received since <paramref name="since"/>, oldest first, at most <paramref name="take"/>.</summary>

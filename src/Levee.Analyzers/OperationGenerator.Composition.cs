@@ -6,7 +6,7 @@ namespace Levee.Analyzers;
 public sealed partial class OperationGenerator
 {
     private static void Compose(SourceProductionContext context, Compilation compilation, Role role, List<OperationModel> own, List<HandlerModel> ownHandlers,
-        List<AdapterModel> ownAdapters, string? ownRegistration, List<string> ownRefusals, List<WordLine> ownWords)
+        List<AdapterModel> ownAdapters, string? ownRegistration, List<string> ownRefusals, List<WordLine> ownWords, List<(INamedTypeSymbol Port, string Type)> ownTaken)
     {
         var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) != Role.None).ToList();
         var refusals = ownRefusals.Concat(referenced.SelectMany(a => a.GetAttributes())
@@ -69,6 +69,17 @@ public sealed partial class OperationGenerator
             foreach (var op in operations.Where(o => o.Joins == InvitedJoin))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.InvitationsUncomposed, op.Location, compilation.AssemblyName, op.Type.ToDisplayString()));
+            }
+        }
+        // A port a module provides, taken where no module composed provides it: its stand-in would refuse every call as it runs.
+        if (!Roles.IsTest(role))
+        {
+            foreach (var taking in ownTaken.Concat(LeveeModules.TakenBy(referenced)).Where(t => !LeveeModules.Provide(modules, t.Port))
+                .GroupBy(t => t.Port, SymbolEqualityComparer.Default).OrderBy(g => g.Key!.Name, StringComparer.Ordinal))
+            {
+                var port = (INamedTypeSymbol)taking.Key!;
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.PortUncomposed, Location.None, compilation.AssemblyName, port.Name,
+                    string.Join(", ", taking.Select(t => t.Type).Distinct().OrderBy(t => t, StringComparer.Ordinal)), LeveeModules.PackageOf(port)));
             }
         }
         var source = new StringBuilder()

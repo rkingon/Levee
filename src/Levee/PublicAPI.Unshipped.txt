@@ -217,3 +217,5 @@ Levee.LeveePaths.Operations.get -> string!
 Levee.LeveePaths.Operations.set -> void
 Levee.LeveePaths.Ready.get -> string!
 Levee.LeveePaths.Ready.set -> void
+Levee.LeveeTakesAttribute
+Levee.LeveeTakesAttribute.LeveeTakesAttribute(System.Type! port, string! type) -> void

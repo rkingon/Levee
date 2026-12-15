@@ -1149,10 +1149,24 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 … takes its holder from its input (… is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. Fix: a client's holder is its caller's: take IHeldOperation off … and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); the platform's own work for one holder is [Operation("…", "<your-access>", Internal = true)]
 ```
 
-## LEVEE235: An invitation's acceptance is composed with Levee's invitations
+## LEVEE216: A held credential is opened by its holder's call
+
+```text wrap
+… handles …, which reaches every holder's rows (Holders = Holders.Any), and hands …, a credential read from a row, to …: a credential opens for its own holder's calls alone, and one reaching every holder lists, rotates and disconnects credentials without opening one, so Levee refuses the send as it runs. Fix: send it from an operation its holder calls (its caller an IHeldPrincipal), or from the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey); keep … to what manages every holder's credentials
+```
+
+## LEVEE235: What a module of Levee's own provides is composed with it
 
 ```text wrap
 … composes …, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include="Levee.Invitations" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… composes what takes … (…), and no module of Levee's it composes provides …, so every call to it would be refused as it runs. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… configures LeveeOptions.…, the options of Levee's module in …, and doesn't reference …, which declares them. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
 ```
 
 ## LEVEE240: A plan, a flag and a tenant's settings are declared records

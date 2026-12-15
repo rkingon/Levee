@@ -393,7 +393,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named, ActionName(caller)));
         }
-        else if (!sdk && Sent(invocation, client) is null)
+        // A call the compiler couldn't bind (a type argument it can't infer) is its error alone: what it sends isn't known.
+        else if (!sdk && Sent(invocation, client) is null && Into(invocation) is not IInvalidOperation)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named, "<yourClient>",
                 invocation.Arguments.FirstOrDefault()?.Value.Syntax.ToString() ?? "<yourSendId>"));
@@ -591,7 +592,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     };
 
     /// <summary>The send a keyed request goes straight into, through the rest of its own <c>With...</c> chain; null when it goes anywhere else.</summary>
-    private static IInvocationOperation? Sent(IOperation request, INamedTypeSymbol client)
+    private static IInvocationOperation? Sent(IOperation request, INamedTypeSymbol client) =>
+        Into(request) is IArgumentOperation { Parameter.Name: "request", Parent: IInvocationOperation send } && IsSend(send, client) ? send : null;
+
+    /// <summary>What a request goes into past the rest of its own <c>With...</c> chain.</summary>
+    private static IOperation? Into(IOperation request)
     {
         for (var at = request; at.Parent is { } parent; at = parent)
         {
@@ -601,10 +606,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                     continue;
                 case IInvocationOperation chained when ReferenceEquals(chained.Instance, at) && chained.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest:
                     continue;
-                case IArgumentOperation { Parameter.Name: "request", Parent: IInvocationOperation send } when IsSend(send, client):
-                    return send;
                 default:
-                    return null;
+                    return parent;
             }
         }
         return null;

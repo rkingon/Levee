@@ -2,7 +2,10 @@ using System.Globalization;
 
 namespace Levee.Analyzers.Tests;
 
-/// <summary>LEVEE215: an input naming its holder is the platform's own operation's; and Holders = Any reaches the descriptor.</summary>
+/// <summary>
+/// LEVEE215: an input naming its holder is the platform's own operation's; and Holders = Any reaches the descriptor. LEVEE216:
+/// what reaches every holder opens no credential.
+/// </summary>
 public sealed class HolderRuleTests
 {
     [Theory]
@@ -45,5 +48,136 @@ public sealed class HolderRuleTests
             """, "App", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
 
         Assert.Equal(every, output.Generated("Levee.Composition.g.cs").Contains(".ReachingEveryHolder()", StringComparison.Ordinal));
+    }
+
+    private const string Pushes = """
+        using Levee;
+        namespace Acme.Contracts;
+        [Credential] public sealed partial record DestinationKey([property: Secret] string Key);
+        public sealed class Connection { public Sealed<DestinationKey> Key { get; private set; } = Sealed.Of(new DestinationKey("k")); public void Rotate(Sealed<DestinationKey> key) => Key = key; }
+        [Operation("connections.push_any", "admin", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Any)]
+        public sealed record PushAny(string Tenant) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }
+        [Operation("connections.push", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+        public sealed record Push(string Tenant) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }
+        [Operation("connections.rotate_any", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Holders = Holders.Any)]
+        public sealed record RotateAny(string Tenant, string Key) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }
+        """;
+
+    private static async Task<Probe.Output> Handling(string handler)
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Pushes, "Acme.Contracts", GeneratorTests.Levee);
+        return await Probe.CompileAsync("Application", $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Acme.Contracts;
+            namespace Acme.Application;
+            [Port] public interface IDestinations { Task<Result<Unit>> PushAsync(Sealed<DestinationKey> key, CancellationToken ct); }
+            [Port] public interface IConnections { Task<Connection> FindAsync(CancellationToken ct); }
+            public interface IKeyIndex { bool Contains(Sealed<DestinationKey> key); }
+            {{handler}}
+            """, "Acme.Application", GeneratorTests.Levee, contracts.Reference());
+    }
+
+    [Theory]
+    [InlineData("await destinations.PushAsync((await connections.FindAsync(ct)).Key, ct)", "(await connections.FindAsync(ct)).Key")]
+    [InlineData("await destinations.PushAsync(key, ct)", "key")]
+    [InlineData("await connections.FindAsync(ct) is { Key: { } held } ? await destinations.PushAsync(held, ct) : Unit.Value", "held")]
+    [InlineData("(await connections.FindAsync(ct)).Key is { } held ? await destinations.PushAsync(held, ct) : Unit.Value", "held")]
+    public async Task What_reaches_every_holder_hands_no_credential_it_read_to_a_port(string push, string handed)
+    {
+        var output = await Handling($$"""
+            internal sealed class PushAnyHandler(IConnections connections, IDestinations destinations) : IOperationHandler<PushAny, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(PushAny operation, OperationContext context, CancellationToken ct)
+                {
+                    var key = (await connections.FindAsync(ct)).Key;
+                    return {{push}};
+                }
+            }
+            """);
+
+        var refused = Assert.Single(output.Errors, d => d.Id == "LEVEE216");
+        Assert.StartsWith($"PushAnyHandler handles PushAny, which reaches every holder's rows (Holders = Holders.Any), and hands {handed}, a credential read from a row, to IDestinations.PushAsync",
+            refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Its_holders_call_hands_it_to_a_port_and_what_reaches_every_holder_looks_at_it_and_rotates_it()
+    {
+        var output = await Handling("""
+            internal sealed class PushHandler(IConnections connections, IDestinations destinations) : IOperationHandler<Push, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(Push operation, OperationContext context, CancellationToken ct) =>
+                    await destinations.PushAsync((await connections.FindAsync(ct)).Key, ct);
+            }
+            internal sealed class RotateAnyHandler(IConnections connections) : IOperationHandler<RotateAny, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(RotateAny operation, OperationContext context, CancellationToken ct)
+                {
+                    var connection = await connections.FindAsync(ct);
+                    if (Kept(connection.Key))
+                    {
+                        connection.Rotate(Sealed.Of(new DestinationKey(operation.Key)));
+                    }
+                    return Unit.Value;
+                }
+
+                private static bool Kept(Sealed<DestinationKey>? key) => key is not null;
+            }
+            internal sealed class ListAnyHandler(IConnections connections, IDestinations destinations, System.Collections.Generic.ICollection<Sealed<DestinationKey>> seen,
+                IKeyIndex index) : IOperationHandler<PushAny, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(PushAny operation, OperationContext context, CancellationToken ct)
+                {
+                    if (seen.Contains((await connections.FindAsync(ct)).Key) || index.Contains((await connections.FindAsync(ct)).Key))
+                    {
+                        return Unit.Value;
+                    }
+                    var key = (await connections.FindAsync(ct)).Key;
+                    key = Sealed.Of(new DestinationKey("new"));
+                    return await destinations.PushAsync(key, ct);
+                }
+            }
+            """);
+
+        Assert.DoesNotContain("LEVEE216", output.Ids);
+    }
+
+    [Fact]
+    public async Task A_handler_of_both_is_refused_in_the_every_holder_operations_handling_alone()
+    {
+        var output = await Handling("""
+            internal sealed class PushesHandler(IConnections connections, IDestinations destinations) : IOperationHandler<Push, Unit>, IOperationHandler<PushAny, Unit>
+            {
+                async Task<Result<Unit>> IOperationHandler<Push, Unit>.HandleAsync(Push operation, OperationContext context, CancellationToken ct) =>
+                    await destinations.PushAsync((await connections.FindAsync(ct)).Key, ct);
+
+                async Task<Result<Unit>> IOperationHandler<PushAny, Unit>.HandleAsync(PushAny operation, OperationContext context, CancellationToken ct) =>
+                    await destinations.PushAsync((await connections.FindAsync(ct)).Key, ct);
+            }
+            """);
+
+        var refused = Assert.Single(output.Errors, d => d.Id == "LEVEE216");
+        Assert.StartsWith("PushesHandler handles PushAny", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    /// <summary>Code the compiler refuses (a local initialized from itself) is its error alone, followed without end by nothing.</summary>
+    [Fact]
+    public async Task A_local_initialized_from_itself_is_the_compilers_error_alone()
+    {
+        var output = await Handling("""
+            internal sealed class PushAnyHandler(IDestinations destinations) : IOperationHandler<PushAny, Unit>
+            {
+                public async Task<Result<Unit>> HandleAsync(PushAny operation, OperationContext context, CancellationToken ct)
+                {
+                    Sealed<DestinationKey> key = key;
+                    return await destinations.PushAsync(key, ct);
+                }
+            }
+            """);
+
+        Assert.Contains("CS0165", output.Ids);
+        Assert.DoesNotContain("LEVEE216", output.Ids);
     }
 }

@@ -142,13 +142,42 @@ internal static class LeveeModules
     /// <summary>The port of Levee's core an invitation's acceptance needs a module to provide.</summary>
     public const string Invitations = "Levee.IInvitations";
 
+    public const string TakesAttribute = "Levee.LeveeTakesAttribute";
+
+    private const string ProvidedByAttribute = "Levee.ProvidedByModuleAttribute";
+
+    /// <summary>The package of Levee's that composes a module providing <paramref name="port"/>; null for a type no module provides.</summary>
+    public static string? PackageOf(ITypeSymbol port) =>
+        port.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == ProvidedByAttribute)
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).FirstOrDefault(p => p is not null);
+
+    /// <summary>
+    /// Each of <paramref name="registered"/> taking a port a module provides in a constructor the container may call (a public
+    /// one), with the port: how a handler, an adapter or a helper reaches one, since nothing outside the composition locates a
+    /// service (LEVEE005).
+    /// </summary>
+    public static List<(INamedTypeSymbol Port, string Type)> Taken(IEnumerable<INamedTypeSymbol> registered) =>
+        [.. registered.SelectMany(t => t.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public).SelectMany(c => c.Parameters).Select(p => p.Type).OfType<INamedTypeSymbol>()
+                .Where(p => PackageOf(p) is not null).Select(p => (Port: p, Type: t.ToDisplayString())))
+            .GroupBy(t => (t.Port.ToDisplayString(), t.Type)).Select(g => g.First())];
+
+    /// <summary>Each port a module provides the assemblies' generated code publishes a type of theirs as taking.</summary>
+    public static IEnumerable<(INamedTypeSymbol Port, string Type)> TakenBy(IEnumerable<IAssemblySymbol> assemblies) =>
+        assemblies.SelectMany(a => a.GetAttributes())
+            .Where(a => a.AttributeClass?.ToDisplayString() == TakesAttribute && a.ConstructorArguments.Length == 2)
+            .Select(a => (Port: a.ConstructorArguments[0].Value as INamedTypeSymbol, Type: a.ConstructorArguments[1].Value as string))
+            .Where(t => t.Port is not null && t.Type is not null)
+            .Select(t => (t.Port!, t.Type!));
+
     /// <summary>A module: its type, name and schema's version, and each port of Levee's core it provides.</summary>
     public sealed record Module(INamedTypeSymbol Type, string Name, int Schema, IReadOnlyList<ITypeSymbol> Provides);
 
     /// <summary>Whether one of <paramref name="modules"/> provides <paramref name="port"/>, the very type the compilation's Levee declares.</summary>
     public static bool Provide(Compilation compilation, IEnumerable<Module> modules, string port) =>
-        compilation.GetTypeByMetadataName(port) is { } declared
-        && modules.Any(m => m.Provides.Any(p => SymbolEqualityComparer.Default.Equals(p, declared)));
+        compilation.GetTypeByMetadataName(port) is { } declared && Provide(modules, declared);
+
+    public static bool Provide(IEnumerable<Module> modules, ITypeSymbol port) =>
+        modules.Any(m => m.Provides.Any(p => SymbolEqualityComparer.Default.Equals(p, port)));
 
     /// <summary>The module whose Host side <paramref name="assembly"/> is, by name; null for any other assembly.</summary>
     public static string? HostOf(IAssemblySymbol assembly) =>

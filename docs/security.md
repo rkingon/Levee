@@ -1075,7 +1075,7 @@ accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 the caller's verified addresses (`scope.uninvited` otherwise), as the accepting write opens; its email is a job enqueued
 with the invitation, so it's sent only if it commits, and an email operation whose address isn't `[Personal]` refuses the
 start ([startup checks](reference/startup-checks.md#delivery-unmarked)); an accepting write composed without Levee.Invitations
-fails the build ([LEVEE235](rules.md#levee235-an-invitations-acceptance-is-composed-with-levees-invitations)). **You decide:** the role and expiry each
+fails the build ([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)). **You decide:** the role and expiry each
 invitation carries, the email operation and its send id, and the policy's arm for its sender.
 
 ### Verified addresses

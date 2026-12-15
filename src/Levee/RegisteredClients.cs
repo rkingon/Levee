@@ -15,6 +15,7 @@ namespace Levee;
     Shape = "The client asks connect/token for scope=<word> <word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word.",
     Index = "`scope=` at `connect/token`",
     Doc = "docs/sign-in.md#A token narrowed to some of its words")]
+[ProvidedByModule("Levee.ApiAccess")]
 public interface IRegisteredClients
 {
     /// <summary>
@@ -46,6 +47,23 @@ public interface IRegisteredClients
 
     /// <summary>The scope's clients, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct);
+}
+
+/// <summary>Levee.ApiAccess' clients where the app doesn't compose it: every call refused with the reference that composes it.</summary>
+internal sealed class UncomposedRegisteredClients(CurrentOperation current) : IRegisteredClients
+{
+    private InvalidOperationException Refused(string what) =>
+        new(UncomposedApiKeys.Uncomposed.Format(current.Context?.Descriptor.Name ?? "An operation", nameof(IRegisteredClients), what));
+
+    public Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => throw Refused("issue a client");
+
+    public Task<Result<IssuedClient>> IssueForHandOverAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => throw Refused("issue a client to hand over");
+
+    public Task<bool> HandOverAsync(Guid id, CancellationToken ct) => throw Refused("hand a client over");
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a client");
+
+    public Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct) => throw Refused("list clients");
 }
 
 /// <summary>A client as it's issued: <see cref="Secret"/> is answered this once, and kept nowhere but its hash.</summary>

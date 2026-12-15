@@ -34,7 +34,7 @@ public sealed partial class CodeRules
 
     /// <summary>What the generator writes on an assembly, which the composition and <c>dotnet levee catalog</c> read as its word.</summary>
     private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
-        Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
+        Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", LeveeModules.TakesAttribute, "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
         "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeProcessAttribute", "Levee.LeveeSettingsAttribute", "Levee.LeveeCredentialAttribute",
         "Levee.LeveeMapsAttribute", "Levee.LeveeSentAttribute", "Levee.LeveeAssertedAttribute", "Levee.LeveeAnsweredAttribute",
         ModuleModels.ModelAttribute, ModuleModels.MapsAttribute, LeveeModules.ModuleAttribute, LeveeModules.ComposedAttribute, LeveeModules.ComposesAttribute, LeveeModules.HostAttribute);

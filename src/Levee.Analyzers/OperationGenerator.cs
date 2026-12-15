@@ -127,6 +127,14 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
         PublishProcesses(source, processes, own, compilation);
         PublishDeclarers(source, compilation, role);
+        // What the generator registers whatever the settings say: an adapter a setting chooses needn't resolve where it isn't
+        // chosen, and its port's stand-in names the package if it's chosen without it.
+        var taken = Roles.IsTest(role) ? [] : LeveeModules.Taken(handlers.Select(h => h.Handler).Concat(processes.Select(p => p.Process)).Concat(helpers)
+            .Concat(grants).Concat(checks).Concat(adapters.GroupBy(a => a.Adapter, SymbolEqualityComparer.Default).Where(g => g.Any(a => Chosen(a) is null)).Select(g => g.First().Adapter)));
+        foreach (var (port, type) in taken)
+        {
+            source.AppendLine($"[assembly: global::Levee.LeveeTakes(typeof({port.ToDisplayString(Global)}), {Literal(type)})]");
+        }
         // A process's discard, declared on its input as a job's is on its operation: what its run is.
         foreach (var input in processes.Select(p => p.Input).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .Where(i => SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, compilation.Assembly)))
@@ -276,7 +284,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         if (role == Role.Composition || ((role is Role.Host or Role.Tool || Roles.ComposesTests(role)) && !composed && application))
         {
-            Compose(context, compilation, role, operations, handlers, adapters, registers ? registration : null, refusals, words);
+            Compose(context, compilation, role, operations, handlers, adapters, registers ? registration : null, refusals, words, taken);
             DuplicateProcesses(context, compilation, processes, ownOnly: false);
             DuplicateSections(context, compilation, settings);
             PortsOnSecrets(context, compilation, settings);
