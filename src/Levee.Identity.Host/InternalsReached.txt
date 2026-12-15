@@ -120,6 +120,11 @@ Levee.LeveeHealthChecks.Unique(System.Collections.Generic.IEnumerable<string>, s
 Levee.LeveeJson.Redact(object, System.Type, System.Text.Json.JsonSerializerOptions)
 Levee.LeveeModule.Name
 Levee.LeveeOptions.Leads
+Levee.LeveePaths.LeveePaths()
+Levee.LeveeRoute
+Levee.LeveeRoute.LeveeRoute(System.Func<string, string, string>, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyDictionary<string, string>>>)
+Levee.LeveeRoute.Refusal(string, string)
+Levee.LeveeRoute.Values(System.IServiceProvider)
 Levee.MemberStanding
 Levee.MemberStanding.Invitations
 Levee.MemberStanding.Memberships
@@ -156,6 +161,10 @@ Levee.SentOnceState.Burned
 Levee.SentOnceState.Committed
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartedChecks
+Levee.StartedChecks.Add(string, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<string>>)
+Levee.StartedChecks.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection)
+Levee.StartedChecks.RunAsync(System.IServiceProvider)
 Levee.StartupCheck
 Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)
