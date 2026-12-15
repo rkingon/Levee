@@ -267,6 +267,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
             Assert.All(Upkeep(sourcesFirst, "a-holders", "default").Values, q => Assert.Equal("default", q));
             Assert.Equal(4, Upkeep(sourcesFirst, "a-holders", "default").Count);
             Assert.All(Upkeep(sourcesFirst, "z-holders", "a-holders").Values, q => Assert.Equal("a-deliveries", q));
+            Assert.Equal(4, Upkeep(sourcesFirst, "z-holders", "a-holders").Count);
             Assert.Empty(Upkeep(sourcesFirst));
         }
     }

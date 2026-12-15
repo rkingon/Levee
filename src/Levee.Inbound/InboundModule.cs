@@ -32,6 +32,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
     {
         services.TryAddScoped<IInbox, PostgresInbox>();
         services.TryAddScoped<IInboundRoots, PostgresInboundRoots>();
+        services.TryAddSingleton<InboundRootProofs>();
         // In place of core's stand-in, whichever is registered first.
         services.Replace(ServiceDescriptor.Scoped<IInboundDeliveries, PostgresInboundDeliveries>());
         services.TryAddSingleton<InboundAcceptor>();

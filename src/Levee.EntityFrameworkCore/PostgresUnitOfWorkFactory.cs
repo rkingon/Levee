@@ -54,9 +54,6 @@ internal sealed class IsolationChecked
     /// which the search path finds, what a credential's encryption context names; and the columns a fill proves the platform's.
     /// </summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), SealedTables> SealedTables { get; } = new();
-
-    /// <summary>How each connection root's table is isolated, proven once per model and target: a policy changes only with a migration.</summary>
-    public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, IsolationTarget), RootIsolation> Roots { get; } = new();
 }
 
 /// <summary>

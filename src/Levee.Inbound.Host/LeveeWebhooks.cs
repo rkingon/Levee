@@ -135,24 +135,50 @@ internal static class WebhookRoutes
         && (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods || methods.Contains(HttpMethods.Post, StringComparer.OrdinalIgnoreCase));
 
     // Routing's own order: its order, then its hosts (one restricted is chosen before one that isn't), then each segment's
-    // precedence; tied only where every one of them is the same.
+    // precedence; tied where every one of them is, and some request matches both.
     private static bool Tie(RouteEndpoint a, RouteEndpoint b) =>
         a.Order == b.Order
-        && Hosts(a).SetEquals(Hosts(b))
+        && Hosts(a, b)
         && a.RoutePattern.PathSegments.Count == b.RoutePattern.PathSegments.Count
         && a.RoutePattern.PathSegments.Zip(b.RoutePattern.PathSegments).All(s => Same(s.First, s.Second));
 
-    private static HashSet<string> Hosts(Endpoint e) => new(e.Metadata.GetMetadata<IHostMetadata>()?.Hosts ?? [], StringComparer.OrdinalIgnoreCase);
+    // Both answer any host, or a host both name (a wildcard compared as written).
+    private static bool Hosts(Endpoint a, Endpoint b) =>
+        (a.Metadata.GetMetadata<IHostMetadata>()?.Hosts ?? [], b.Metadata.GetMetadata<IHostMetadata>()?.Hosts ?? []) switch
+        {
+            ({ Count: 0 }, { Count: 0 }) => true,
+            ({ Count: > 0 } x, { Count: > 0 } y) => x.Intersect(y, StringComparer.OrdinalIgnoreCase).Any(),
+            _ => false,
+        };
 
     private static bool Same(RoutePatternPathSegment a, RoutePatternPathSegment b) =>
         a.Parts.Count == b.Parts.Count && a.Parts.Zip(b.Parts).All(p => p switch
         {
             (RoutePatternLiteralPart x, RoutePatternLiteralPart y) => string.Equals(x.Content, y.Content, StringComparison.OrdinalIgnoreCase),
             (RoutePatternSeparatorPart x, RoutePatternSeparatorPart y) => x.Content == y.Content,
-            (RoutePatternParameterPart x, RoutePatternParameterPart y) => x.IsOptional == y.IsOptional && x.IsCatchAll == y.IsCatchAll
-                && x.ParameterPolicies.Select(c => c.Content).SequenceEqual(y.ParameterPolicies.Select(c => c.Content), StringComparer.Ordinal),
+            (RoutePatternParameterPart x, RoutePatternParameterPart y) => x.IsOptional == y.IsOptional && x.IsCatchAll == y.IsCatchAll && Overlap(x, y),
             _ => false,
         });
+
+    // Precedence counts a parameter as constrained or not, never by which constraint: two constrained ones tie unless their
+    // values can't meet, as a number, a Guid and a bool can't.
+    private static bool Overlap(RoutePatternParameterPart a, RoutePatternParameterPart b) =>
+        (a.ParameterPolicies.Count, b.ParameterPolicies.Count) switch
+        {
+            (0, 0) => true,
+            (0, _) or (_, 0) => false,
+            _ => Kind(a) is not { } x || Kind(b) is not { } y || x == y,
+        };
+
+    private static string? Kind(RoutePatternParameterPart part) => part.ParameterPolicies is [{ Content: { } only }]
+        ? only switch
+        {
+            "int" or "long" => "number",
+            "guid" => "guid",
+            "bool" => "bool",
+            _ => null,
+        }
+        : null;
 
     private static string Pattern(RouteEndpoint e) => e.RoutePattern.RawText ?? e.DisplayName ?? "";
 }

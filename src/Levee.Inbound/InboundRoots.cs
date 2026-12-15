@@ -11,12 +11,21 @@ using Npgsql;
 namespace Levee.Inbound;
 
 /// <summary>
+/// How each connection root's (and child's) table is isolated, proven once per model and target, the Host's own: a policy
+/// changes only with a migration, so it's proven afresh only where a read reaches every holder, holds its table, or is asked to.
+/// </summary>
+internal sealed class InboundRootProofs
+{
+    public System.Collections.Concurrent.ConcurrentDictionary<(IEntityType, IsolationTarget), RootIsolation> Proven { get; } = new();
+}
+
+/// <summary>
 /// A connection root read by Levee, in a read-only unit <see cref="InboundConnections.ConnectAsync"/> opens as the platform, one snapshot
 /// throughout: whether the app's <c>where</c> takes it, then its owner, its holder, its account and its keys' ciphertext straight from
 /// its row, by its key. The binding is the owner (and holder) its table's isolation names; the keys open only under that row's own
 /// slots, only where the unit may open the row's (never reaching every holder), and only their bytes leave.
 /// </summary>
-internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecked isolated, ILogger<PostgresInboundRoots> log,
+internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProofs isolated, ILogger<PostgresInboundRoots> log,
     CredentialOpeningsTold? openings = null) : IInboundRoots
 {
     public async Task<bool> HeldAsync(string source, InboundRoot root, bool fresh, CancellationToken ct) =>
@@ -111,11 +120,11 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         {
             await HoldTableAsync(relation, ct);
         }
-        if (fresh || locking || ((IUnitOfWork)sealing.Work).Scope.EveryHolder || !isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        if (fresh || locking || ((IUnitOfWork)sealing.Work).Scope.EveryHolder || !isolated.Proven.TryGetValue((type, sealing.Target), out var isolation))
         {
             var (proven, problem) = await TableIsolation.ProveAsync(db, relation, ct, held: true);
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.RootUnisolated.Format(source, root.Type.Name, relation, problem));
-            isolated.Roots[(type, sealing.Target)] = isolation;
+            isolated.Proven[(type, sealing.Target)] = isolation;
         }
         // A held caller acts in its own scope's key alone, so a partition's delivery held by one could write in none of its subscopes.
         if (isolation is { Holder: { } holder, Level: RootLevel.Partition })
@@ -176,13 +185,13 @@ internal sealed partial class PostgresInboundRoots(DbContext db, IsolationChecke
         {
             await HoldTableAsync(relation, ct);
         }
-        // Held, under a held root, or reaching every holder, proven here: a child table held since would otherwise be read across holders.
-        if (locking || ((IUnitOfWork)sealing.Work).Scope.EveryHolder || roots.Values.Any(b => b.Holder is not null)
-            || !isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        // Under a held root, or reaching every holder, proven here: a child table held since would otherwise be read across holders.
+        if (((IUnitOfWork)sealing.Work).Scope.EveryHolder || roots.Values.Any(b => b.Holder is not null)
+            || !isolated.Proven.TryGetValue((type, sealing.Target), out var isolation))
         {
             var (proven, problem) = await TableIsolation.ProveAsync(db, relation, ct, held: true);
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
-            isolated.Roots[(type, sealing.Target)] = isolation;
+            isolated.Proven[(type, sealing.Target)] = isolation;
         }
         IProperty PropertyOf(string property) => type.FindProperty(property)
             ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property));

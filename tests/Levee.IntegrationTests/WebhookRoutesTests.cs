@@ -79,6 +79,16 @@ public sealed class WebhookRoutesTests
                 app.MapGroup("/v{version:int}").MapLeveeOperations(Nobody);
                 app.MapGroup("/v{version:int}").MapLeveeWebhook<ProjectHooks>("/ops/{connection}");
             } },
+        { "/{tenant:long}/ops/{connection}", null, app =>
+            {
+                app.MapGroup("/{tenant:int}").MapLeveeOperations(Nobody);
+                app.MapGroup("/{tenant:long}/ops").MapLeveeWebhook<ProjectHooks>("/{connection}");
+            } },
+        { "/ops/{connection}", null, app =>
+            {
+                app.MapLeveeOperations(Nobody).RequireHost("a.example.com", "b.example.com");
+                app.MapLeveeWebhook<ProjectHooks>("/ops/{connection}").RequireHost("A.example.com");
+            } },
     };
 
     public static TheoryData<string, Action<WebApplication>> Apart => new()
@@ -97,6 +107,16 @@ public sealed class WebhookRoutesTests
         { "restricted to a host the operations aren't", app =>
             {
                 app.MapLeveeOperations(Nobody);
+                app.MapLeveeWebhook<ProjectHooks>("/ops/{connection}").RequireHost("hooks.example.com");
+            } },
+        { "under a parameter no value of the operations' can be", app =>
+            {
+                app.MapGroup("/{tenant:int}").MapLeveeOperations(Nobody);
+                app.MapGroup("/{tenant:guid}/ops").MapLeveeWebhook<ProjectHooks>("/{connection}");
+            } },
+        { "on hosts the operations aren't", app =>
+            {
+                app.MapLeveeOperations(Nobody).RequireHost("api.example.com");
                 app.MapLeveeWebhook<ProjectHooks>("/ops/{connection}").RequireHost("hooks.example.com");
             } },
         { "ordered ahead", app =>
