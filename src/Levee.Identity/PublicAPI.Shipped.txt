@@ -250,3 +250,64 @@ override Levee.Identity.FirstSignIn.GetHashCode() -> int
 override Levee.Identity.FirstSignIn.ToString() -> string!
 static Levee.Identity.FirstSignIn.operator !=(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool
 static Levee.Identity.FirstSignIn.operator ==(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool
+static Levee.Identity.LeveeIdentitySetup.CheckUpgradeAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.Identity.LeveeIdentityOptions.Paths.get -> Levee.Identity.LeveeIdentityPaths!
+Levee.Identity.LeveeIdentityPaths
+Levee.Identity.LeveeIdentityPaths.Account.get -> string!
+Levee.Identity.LeveeIdentityPaths.Account.set -> void
+Levee.Identity.LeveeIdentityPaths.Authorize.get -> string!
+Levee.Identity.LeveeIdentityPaths.Authorize.set -> void
+Levee.Identity.LeveeIdentityPaths.Device.get -> string!
+Levee.Identity.LeveeIdentityPaths.Device.set -> void
+Levee.Identity.LeveeIdentityPaths.EndSession.get -> string!
+Levee.Identity.LeveeIdentityPaths.EndSession.set -> void
+Levee.Identity.LeveeIdentityPaths.External.get -> string!
+Levee.Identity.LeveeIdentityPaths.External.set -> void
+Levee.Identity.LeveeIdentityPaths.GuestEnd.get -> string!
+Levee.Identity.LeveeIdentityPaths.GuestEnd.set -> void
+Levee.Identity.LeveeIdentityPaths.GuestMerge.get -> string!
+Levee.Identity.LeveeIdentityPaths.GuestMerge.set -> void
+Levee.Identity.LeveeIdentityPaths.Introspect.get -> string!
+Levee.Identity.LeveeIdentityPaths.Introspect.set -> void
+Levee.Identity.LeveeIdentityPaths.Keys.get -> string!
+Levee.Identity.LeveeIdentityPaths.Keys.set -> void
+Levee.Identity.LeveeIdentityPaths.Register.get -> string!
+Levee.Identity.LeveeIdentityPaths.Register.set -> void
+Levee.Identity.LeveeIdentityPaths.Revoke.get -> string!
+Levee.Identity.LeveeIdentityPaths.Revoke.set -> void
+Levee.Identity.LeveeIdentityPaths.Token.get -> string!
+Levee.Identity.LeveeIdentityPaths.Token.set -> void
+Levee.Identity.LeveeIdentityPaths.WebSession.get -> string!
+Levee.Identity.LeveeIdentityPaths.WebSession.set -> void
+Levee.Identity.LeveeIdentityPaths.WebSessionWrite.get -> string!
+Levee.Identity.LeveeIdentityPaths.WebSessionWrite.set -> void
+Levee.Identity.LeveeIdentityPages
+Levee.Identity.LeveeIdentityPages.AccessDenied.get -> string?
+Levee.Identity.LeveeIdentityPages.AccessDenied.set -> void
+Levee.Identity.LeveeIdentityPages.Code.get -> string?
+Levee.Identity.LeveeIdentityPages.Code.set -> void
+Levee.Identity.LeveeIdentityPages.Consent.get -> string?
+Levee.Identity.LeveeIdentityPages.Consent.set -> void
+Levee.Identity.LeveeIdentityPages.Consents.get -> string?
+Levee.Identity.LeveeIdentityPages.Consents.set -> void
+Levee.Identity.LeveeIdentityPages.Device.get -> string?
+Levee.Identity.LeveeIdentityPages.Device.set -> void
+Levee.Identity.LeveeIdentityPages.ExternalLogin.get -> string?
+Levee.Identity.LeveeIdentityPages.ExternalLogin.set -> void
+Levee.Identity.LeveeIdentityPages.Lockout.get -> string?
+Levee.Identity.LeveeIdentityPages.Lockout.set -> void
+Levee.Identity.LeveeIdentityPages.Login.get -> string?
+Levee.Identity.LeveeIdentityPages.Login.set -> void
+Levee.Identity.LeveeIdentityPages.Logins.get -> string?
+Levee.Identity.LeveeIdentityPages.Logins.set -> void
+Levee.Identity.LeveeIdentityPages.Logout.get -> string?
+Levee.Identity.LeveeIdentityPages.Logout.set -> void
+Levee.Identity.LeveeIdentityPages.Passkeys.get -> string?
+Levee.Identity.LeveeIdentityPages.Passkeys.set -> void
+Levee.Identity.LeveeIdentityPages.Password.get -> string?
+Levee.Identity.LeveeIdentityPages.Password.set -> void
+Levee.Identity.LeveeIdentityPages.Register.get -> string?
+Levee.Identity.LeveeIdentityPages.Register.set -> void
+Levee.Identity.LeveeIdentityPages.SignedOut.get -> string?
+Levee.Identity.LeveeIdentityPages.SignedOut.set -> void
+Levee.Identity.LeveeIdentityPaths.Pages.get -> Levee.Identity.LeveeIdentityPages!

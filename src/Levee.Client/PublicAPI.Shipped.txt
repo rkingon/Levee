@@ -49,7 +49,6 @@ Levee.Client.DeviceTokens.Expires.init -> void
 Levee.Client.DeviceTokens.RefreshToken.get -> string?
 Levee.Client.DeviceTokens.RefreshToken.init -> void
 Levee.Client.LeveeDeviceSignIn
-Levee.Client.LeveeDeviceSignIn.LeveeDeviceSignIn(System.Net.Http.HttpClient! http, string! clientId) -> void
 Levee.Client.LeveeDeviceSignIn.RefreshAsync(string! refreshToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!
 Levee.Client.LeveeDeviceSignIn.StartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceAuthorization!>>!
 Levee.Client.LeveeDeviceSignIn.WaitAsync(Levee.Client.DeviceAuthorization! authorization, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!
@@ -65,3 +64,5 @@ static Levee.Client.DeviceAuthorization.operator ==(Levee.Client.DeviceAuthoriza
 static Levee.Client.DeviceTokens.operator !=(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool
 static Levee.Client.DeviceTokens.operator ==(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool
 Levee.Client.LeveeClient.SendAsync<TResult>(Levee.IOperation<TResult>! operation, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
+Levee.Client.LeveeDeviceSignIn.LeveeDeviceSignIn(System.Uri! provider, string! clientId, System.Net.IWebProxy? proxy = null) -> void
+Levee.Client.LeveeDeviceSignIn.Dispose() -> void

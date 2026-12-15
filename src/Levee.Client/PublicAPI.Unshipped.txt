@@ -1,4 +1,1 @@
 #nullable enable
-*REMOVED*Levee.Client.LeveeDeviceSignIn.LeveeDeviceSignIn(System.Net.Http.HttpClient! http, string! clientId) -> void
-Levee.Client.LeveeDeviceSignIn.LeveeDeviceSignIn(System.Uri! provider, string! clientId, System.Net.IWebProxy? proxy = null) -> void
-Levee.Client.LeveeDeviceSignIn.Dispose() -> void
