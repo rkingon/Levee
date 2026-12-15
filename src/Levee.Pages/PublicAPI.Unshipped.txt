@@ -12,3 +12,14 @@ Levee.Web.PostForm.PostForm() -> void
 Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
 Levee.Web.PostForm.To.set -> void
 Levee.Web.PostTarget
+Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.FormExpired = 1 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotBegun = 2 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotFinished = 4 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotThisBrowsers = 3 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.SignInRequired = 0 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusedState
+Levee.Web.ConsentRefusedState.Back.get -> string!
+Levee.Web.ConsentRefusedState.Refusal.get -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusedState.Retryable.get -> bool
+Levee.Web.ConsentRefusedState.TraceId.get -> string!

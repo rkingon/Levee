@@ -2423,6 +2423,14 @@ there to write it with.
 
 - `static MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {Live}` runs no check: it answers while the process does, so a database that's down never restarts every replica. `GET {Ready}` runs every check ASP.NET's health checks hold: Levee's (each role the Host connects as, the queue it works, sign-in's store and sweep) and the app's own. Each answers its status alone (`Healthy`, `Degraded`, both 200; `Unhealthy`, 503), never cached and naming no check: what failed, and why, is logged. It sets no authorization: an orchestrator's probe carries no credential, so the Host says `.AllowAnonymous()`.
 
+**`Levee.AspNetCore.LeveeHostPages`**: The pages a person reads that a Host part answers with, each the app's own component, rendered in its own layout: Levee gives it what to say (`LeveePage.State`). Each is named where the Host composes (`services.AddLeveeHostPages(o => o.ConsentRefused<ConsentRefused>())`); a page not named is Levee's plain text.
+
+- `ConsentRefused<TPage>() -> void`
+
+**`Levee.AspNetCore.LeveeHostPagesServiceCollectionExtensions`**: Names the pages a Host part answers with.
+
+- `static AddLeveeHostPages(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.AspNetCore.LeveeHostPages!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: The pages the Host renders itself, each its own component; one it doesn't name is answered as Levee's plain text.
+
 **`Levee.AspNetCore.LeveeHttpRequestExtensions`**
 
 - `static LeveeRawBodyAsync(this Microsoft.AspNetCore.Http.HttpRequest! request, int maxBytes, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>`: The request's body, read once and kept for the request, so a caller delegate verifies a signature over the bytes the route's `LeveeBody` then binds. A body over `maxBytes`, by its `Content-Length` or as it's read (chunked), throws `BadHttpRequestException` 413: a `MapLeveeApi` route answers it as a problem, a hand-written route answers it itself. A later call holds the kept bytes to its own cap.
@@ -2792,6 +2800,21 @@ there to write it with.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
 
 ## Levee.Pages
+
+**`Levee.Web.ConsentRefusal`**: Why a consent's begin or callback refused the browser, nothing sent to the vendor or the attempt left as it was.
+
+- `FormExpired = 1 -> Levee.Web.ConsentRefusal`: The begin's form no longer holds (rendered before a sign-in, or for someone else), 400: the page again renders one that does.
+- `NotBegun = 2 -> Levee.Web.ConsentRefusal`: The app's begin operation refused it, with its own status.
+- `NotFinished = 4 -> Levee.Web.ConsentRefusal`: The app's finish operation refused it, with its own status.
+- `NotThisBrowsers = 3 -> Levee.Web.ConsentRefusal`: The vendor sent back a browser that began no such consent, or whose consent ended or was begun again since, 400: begin again.
+- `SignInRequired = 0 -> Levee.Web.ConsentRefusal`: No one is signed in for the consent to act for, 401: they sign in, and begin again.
+
+**`Levee.Web.ConsentRefusedState`**: A consent that refused the browser, and the way back from it: a page of links alone.
+
+- `Back { get; } -> string!`: Where the browser goes on from here: the return the app gave the consent's begin (its query and fragment as given, so a return carries nothing the page mayn't show), held beneath its mount as the way back from a finished consent is; else the mount's root, as where the browser began no such consent.
+- `Refusal { get; } -> Levee.Web.ConsentRefusal`: Why it refused.
+- `Retryable { get; } -> bool`: A callback whose finish didn't answer just now, nothing spent and its attempt kept: the same address again in a moment (a reload) may finish it. Otherwise `ConsentRefusedState.Back` begins again.
+- `TraceId { get; } -> string!`: The request's trace id, as the log has it.
 
 **`Levee.Web.LeveePage<TState>`**: A page of the app's that Levee answers with: `@inherits LeveePage<SignOutState>`, in the app's own layout, saying what `LeveePage.State` holds.
 
@@ -3189,9 +3212,9 @@ there to write it with.
 
 **`Levee.Web.LeveeConsent`**: A user's consent at a vendor, the browser's side: begun by a form's POST that sends the app's begin operation, and finished at the callback `LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent` maps. The authorization request, the attempt and its PKCE verifier are the platform's; this web only binds the browser to the attempt.
 
-- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as the signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, a path beneath the web's mount as the browser reads it, else the mount's root.
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent (its route marked `.DisableAntiforgery()`, so a form that no longer holds reaches the app's page rather than the web's own refusal): its antiforgery token checked, `begin` sent as the signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, a path beneath the web's mount as the browser reads it, else the mount's root.
 
-**`Levee.Web.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a web.
+**`Levee.Web.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a web, refused as it starts unless the web names its refusal's page.
 
 - `static MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`: The vendor's return to `callback`, the redirect URI's path: its state checked against this browser's cookie in constant time before anything is sent, then `finish`'s operation sent as the signed-in caller with the callback, and the browser sent back to where it began, a local address alone. One per provider.
 
@@ -3284,6 +3307,7 @@ there to write it with.
 
 **`Levee.Web.LeveeWebPages`**: The pages a person reads that Levee.Web answers with, each the app's own component, rendered in its own layout: Levee gives it what to say (`LeveePage.State`), where its form posts and the form's antiforgery token. Each is named where the web composes (`AddLeveeWeb(o => o.Pages.SignOut<SignOut>())`), and the call that maps what answers with it refuses to start without it.
 
+- `ConsentRefused<TPage>() -> void`
 - `DevelopmentSignIn<TPage>() -> void`
 - `SessionUnavailable<TPage>() -> void`
 - `SignInFailed<TPage>() -> void`

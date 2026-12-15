@@ -24,6 +24,8 @@ public sealed class LeveeWebPages
 
     internal Type? DevelopmentSignInPage { get; private set; }
 
+    internal Type? ConsentRefusedPage { get; private set; }
+
     /// <summary>The page whose form signs the browser out, at <see cref="LeveeWebPaths.SignOut"/>: a link elsewhere reaches it, never the sign-out itself.</summary>
     public void SignOut<TPage>() where TPage : LeveePage<SignOutState> => SignOutPage = typeof(TPage);
 
@@ -35,6 +37,12 @@ public sealed class LeveeWebPages
 
     /// <summary>Development's sign-in form, at <see cref="LeveeWebPaths.SignIn"/>: who you are, by the fields the app names, no password.</summary>
     public void DevelopmentSignIn<TPage>() where TPage : LeveePage<DevelopmentSignInState> => DevelopmentSignInPage = typeof(TPage);
+
+    /// <summary>
+    /// The page a consent's begin or callback that refused the browser answers with, at the refusal's status: why, and the way
+    /// back (<see cref="ConsentRefusedState"/>).
+    /// </summary>
+    public void ConsentRefused<TPage>() where TPage : LeveePage<ConsentRefusedState> => ConsentRefusedPage = typeof(TPage);
 
     internal static LeveeWebPages Of(IServiceProvider services) => services.GetRequiredService<IOptions<LeveeWebOptions>>().Value.Pages;
 

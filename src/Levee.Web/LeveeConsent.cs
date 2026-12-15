@@ -15,7 +15,8 @@ namespace Levee.Web;
 public static class LeveeConsent
 {
     /// <summary>
-    /// The answer to a form's POST that begins a consent: its antiforgery token checked, <paramref name="begin"/> sent as the
+    /// The answer to a form's POST that begins a consent (its route marked <c>.DisableAntiforgery()</c>, so a form that no longer
+    /// holds reaches the app's page rather than the web's own refusal): its antiforgery token checked, <paramref name="begin"/> sent as the
     /// signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it
     /// comes back to <paramref name="returnUrl"/>, a path beneath the web's mount as the browser reads it, else the mount's root.
     /// </summary>
@@ -36,7 +37,7 @@ public static class LeveeConsent
     }
 }
 
-/// <summary>Maps a consent's callback in a web.</summary>
+/// <summary>Maps a consent's callback in a web, refused as it starts unless the web names its refusal's page.</summary>
 public static class LeveeConsentEndpointRouteBuilderExtensions
 {
     /// <summary>
@@ -50,6 +51,8 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrWhiteSpace(callback);
         ArgumentNullException.ThrowIfNull(finish);
+        LeveeWebPages.Require(endpoints.ServiceProvider, nameof(MapLeveeConsent),
+            (nameof(LeveeWebPages.ConsentRefused), p => p.ConsentRefusedPage, nameof(ConsentRefusedState)));
         return endpoints.MapGet(callback, (HttpContext http, LeveeClient client) =>
             ConsentRoutes.CallbackAsync(http, received => client.SendAsync(finish(received), http.RequestAborted)));
     }

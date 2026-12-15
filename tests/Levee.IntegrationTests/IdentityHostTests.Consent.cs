@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
+using Levee.Fixtures;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Identity;
@@ -47,7 +48,8 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    private async Task<ConsentHost> ConsentHostAsync()
+    /// <summary>The Host, its consent's refusal answered with the app's page where <paramref name="page"/>, else Levee's plain text.</summary>
+    private async Task<ConsentHost> ConsentHostAsync(bool page = false)
     {
         var db = await DatabaseAsync();
         await OwnerScalarAsync(db, VendorLinksDb.Sql + PostgresFixture.Held<VendorLinksDb>());
@@ -80,6 +82,10 @@ public sealed partial class IdentityHostTests
                 s.AddSingleton<IAccessPolicy, ConsentOrIdentityAccess>();
                 s.AddSingleton<ILoggerProvider>(logs);
                 s.AddAntiforgery();
+                if (page)
+                {
+                    s.AddLeveeHostPages(o => o.ConsentRefused<AppConsentRefused>());
+                }
                 s.AddDataProtection().SetApplicationName("levee-identity-consent-tests").PersistKeysToFileSystem(ring);
                 s.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("consent_drive_authorization_code"), tokens);
                 s.AddSingleton(new ConsentDriveSettings(new Uri("https://auth.drive.test/oauth/authorize"), new Uri("https://auth.drive.test/oauth/token")));
@@ -235,6 +241,36 @@ public sealed partial class IdentityHostTests
         var (_, fresh) = await ConsentFormAsync(browser, host, link);
         using var begun = await PostConsentAsync(browser, action, fresh);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_Hosts_consent_refused_to_a_browser_is_the_apps_page_beneath_the_mount()
+    {
+        await using var host = await ConsentHostAsync(page: true);
+        var browser = Client(host.App);
+        browser.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        var link = Guid.CreateVersion7();
+        var anonymous = await FormTokenAsync(browser, $"{Mount.TrimStart('/')}/Identity/Account/Login");
+
+        using var signedOut = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", anonymous);
+        await ConsentSignedInAsync(host, browser);
+        using var expired = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", anonymous);
+        using var unknown = await browser.GetAsync($"{Mount.TrimStart('/')}/drive/callback?code=code-1&state=not-begun", Ct);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (signedOut.StatusCode, expired.StatusCode, unknown.StatusCode));
+        Assert.Equal(("SignInRequired", $"{Mount}/{host.Tenant}/links/{link}"), await ConsentPageAsync(signedOut));
+        Assert.Equal(("FormExpired", $"{Mount}/{host.Tenant}/links/{link}"), await ConsentPageAsync(expired));
+        Assert.Equal(("NotThisBrowsers", $"{Mount}/"), await ConsentPageAsync(unknown));
+        Assert.Equal(0, await host.AttemptsAsync());
+    }
+
+    /// <summary>The app's page for a consent's refusal, as its markup says it: why, and the way back.</summary>
+    private static async Task<(string Refusal, string Back)> ConsentPageAsync(HttpResponseMessage refused)
+    {
+        Assert.Equal("text/html", refused.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("no-referrer", refused.Headers.GetValues("Referrer-Policy").Single());
+        var page = await refused.Content.ReadAsStringAsync(Ct);
+        return (Regex.Match(page, "<p id=\"refusal\">([^<]*)</p>").Groups[1].Value, WebUtility.HtmlDecode(Regex.Match(page, "<a id=\"back\" href=\"([^\"]*)\"").Groups[1].Value));
     }
 
     [Fact]

@@ -1,0 +1,21 @@
+@* begin-snippet: web-consent-refused-page *@
+@* A consent that refused the browser, at its status: why, and links alone, so the layout is Plain, its forms left out. *@
+@inherits LeveePage<ConsentRefusedState>
+<Shell Plain="true">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Not connected</h1>
+        <p>
+            @(State.Refusal switch
+            {
+                ConsentRefusal.SignInRequired => "Sign in to connect it.",
+                ConsentRefusal.FormExpired => "This form expired. Go back to its page and connect again.",
+                ConsentRefusal.NotThisBrowsers => "This browser didn't begin that connection, or it ended. Begin again.",
+                _ when State.Retryable => "The connection may not have finished. Try this page again in a moment.",
+                _ => "The connection couldn't be made. Begin again.",
+            })
+        </p>
+        <p><a href="@State.Back" data-no-prefetch class="underline">Back</a></p>
+        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+    </main>
+</Shell>
+@* end-snippet *@

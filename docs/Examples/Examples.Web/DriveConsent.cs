@@ -10,10 +10,11 @@ internal static class DriveConsentEndpoints
     // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
     public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
     {
-        // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme, and back to the
-        // page as the browser reads it, under the web's mount.
+        // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
+        // under the web's mount. The begin checks the form's token itself, so a form that expired is the app's page.
         app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-            LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"));
+            LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"))
+            .DisableAntiforgery();
 
         // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
         app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));

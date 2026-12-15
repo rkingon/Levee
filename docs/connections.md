@@ -436,11 +436,12 @@ disconnect is either before it (no attempt) or fences it. Its verifier is sealed
 and never leaves the platform: not to the web, not to the browser.
 
 The web binds the browser to the attempt. A form POSTs to the route that answers `LeveeConsent.Begin` (its antiforgery token
-checked), which sends the connect operation, sets a cookie of the attempt's own (named by a digest of its `state`, so a
+checked by the begin itself, so the route is marked `.DisableAntiforgery()`, else the web's own check answers an expired form
+first), which sends the connect operation, sets a cookie of the attempt's own (named by a digest of its `state`, so a
 second consent begun in another tab leaves the first's) carrying the `state`, its scope and where to come back to,
 protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor. A token that
-doesn't hold (a form rendered before its person signed in, or for someone else) begins nothing: it answers 400, `This form
-expired. Go back to the page it was on, reload it, and connect again.`, and logs why (`Levee.Consent`, `ConsentFormRefused`).
+doesn't hold (a form rendered before its person signed in, or for someone else) begins nothing: it answers 400 and logs why
+(`Levee.Consent`, `ConsentFormRefused`).
 `MapLeveeConsent` maps the callback: it answers 400 and sends nothing unless the callback carries one `state` and one code or
 error, arrives on the path the attempt named, and its `state` is this browser's, compared in constant time; then it sends the
 finish and sends the browser back to where it began: a local address as the browser reads it, beneath the app's mount
@@ -449,7 +450,43 @@ else the mount's root. A vendor's
 `error` (a member who said no) sends the browser back with nothing sent. A key ring or a store that didn't answer
 (`provider.credential_unavailable`, `store.unavailable`) leaves the cookie for the same link to be tried again, which is
 safe whatever was spent: the store takes an attempt once, and a retry of one taken says to begin again. Anything else says
-to begin again, and forgets that attempt's cookie alone. The finish reads the attempt under its caller's cancellation and
+to begin again, and forgets that attempt's cookie alone.
+
+Each refusal a person reads is the app's page, at the refusal's status: `o.Pages.ConsentRefused<T>()` where the web
+composes (`T : LeveePage<ConsentRefusedState>`), which `MapLeveeConsent` refuses to start without. Its state says why
+(`Refusal`: `SignInRequired` 401, `FormExpired` 400, `NotBegun` and `NotFinished` at the operation's status,
+`NotThisBrowsers` 400), where to go on (`Back`: the return the begin was given, else the mount's root, so a return carries
+nothing the page mayn't show), whether the same address may finish yet (`Retryable`, a callback whose attempt was kept),
+and the trace; never the callback's code or state, nor what the operation said. It's sent `no-store` and
+`Referrer-Policy: no-referrer` (the callback's address carries its code), and leaves the browser's antiforgery cookie as
+it was. A request that doesn't ask for HTML (a script's) gets the same status as plain text, such as `This form expired. Go
+back to the page it was on, reload it, and connect again.`
+
+<!-- snippet: web-consent-refused-page -->
+```razor
+@* A consent that refused the browser, at its status: why, and links alone, so the layout is Plain, its forms left out. *@
+@inherits LeveePage<ConsentRefusedState>
+<Shell Plain="true">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Not connected</h1>
+        <p>
+            @(State.Refusal switch
+            {
+                ConsentRefusal.SignInRequired => "Sign in to connect it.",
+                ConsentRefusal.FormExpired => "This form expired. Go back to its page and connect again.",
+                ConsentRefusal.NotThisBrowsers => "This browser didn't begin that connection, or it ended. Begin again.",
+                _ when State.Retryable => "The connection may not have finished. Try this page again in a moment.",
+                _ => "The connection couldn't be made. Begin again.",
+            })
+        </p>
+        <p><a href="@State.Back" data-no-prefetch class="underline">Back</a></p>
+        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+    </main>
+</Shell>
+```
+<!-- end-snippet -->
+
+The finish reads the attempt under its caller's cancellation and
 its job's deadline: one that leaves, or runs out, before the attempt is taken spends nothing, and a lookup the store didn't
 answer in time is `store.unavailable` with nothing spent. Once the attempt is being taken, the spend and the exchange run
 whatever the caller does.
@@ -459,10 +496,11 @@ whatever the caller does.
 // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme, and back to the
-    // page as the browser reads it, under the web's mount.
+    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
+    // under the web's mount. The begin checks the form's token itself, so a form that expired is the app's page.
     app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"));
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"))
+        .DisableAntiforgery();
 
     // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
@@ -517,6 +555,16 @@ begun or finished. The app's sign-in decision (`o.SignIn.Decides`) isn't asked: 
 Host's own route is none. The cookie proves the account; the connect operation's access policy decides whether it may connect.
 A Host whose browsers sign in some other way passes a delegate of its own instead
 (`Func<HttpContext, ValueTask<Principal?>>`), whose token is checked for the request's user.
+
+A Host part names its refusal's page where it composes, the same page and state as a web's; one that names none answers
+every refusal as Levee's plain text, since a Host with no web may render no components at all:
+
+<!-- snippet: consent-host-page -->
+```csharp
+// A consent that refused the browser is the app's page, at the refusal's status; not named, it's Levee's plain text.
+builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefused>());
+```
+<!-- end-snippet -->
 
 A connection that's the tenant's (a workspace's install) is begun the same way, by whoever its connect operation's access
 word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by that holder alone;
