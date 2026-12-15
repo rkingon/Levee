@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>None</LeveeTestLane>
     <OutputType>Exe</OutputType>
     <!--
       A harness, as Levee.IntegrationTests is: it owns its transactions (the by-hand reads, the isolation proof), composes

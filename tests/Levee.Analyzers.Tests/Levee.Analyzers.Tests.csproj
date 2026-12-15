@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
     <ProjectReference Include="../../src/Levee/Levee.csproj" />

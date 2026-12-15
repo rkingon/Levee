@@ -49,25 +49,42 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build
+      # Each test project whose <LeveeTestLane> is Build; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests build
+      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build
-      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build
-      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test tests/Levee.Modules.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet test tests/Levee.Plans.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
-      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      # end-generated
       - run: dotnet pack Levee.slnx -c Release --no-build -o artifacts
       # Packed as a release is, at a stable version: a prerelease dependency fails it (NU5104), which the local default,
       # itself a prerelease, never shows.
@@ -103,7 +120,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
+      # Each test project whose <LeveeTestLane> is Cli; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests cli
       - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --filter "${{ matrix.shard.filter }}"
+      # end-generated
 
   web:
     needs: playwright
@@ -127,8 +147,11 @@ jobs:
         with:
           node-version: 24
       - run: dotnet build Levee.slnx -c Release
+      # Each test project whose <LeveeTestLane> is Web; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests web
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
         env:
           LEVEE_BROWSERS: required
           # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
           HOME: /root
+      # end-generated
