@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
     <!-- A store served on Kestrel per test, and an app of its own draining into it through Levee's events module. -->
     <LeveeRole>PipelineTest</LeveeRole>
     <LeveeSecondaryTests>true</LeveeSecondaryTests>

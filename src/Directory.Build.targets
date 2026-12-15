@@ -8,4 +8,10 @@
       <_LeveeRoleOf Include="$(MSBuildProjectFullPath)" Role="Framework" />
     </ItemGroup>
   </Target>
+  <!-- A package's assembly, which the CLI ships to read its brief from; the tool itself and what isn't packed answer nothing. -->
+  <Target Name="LeveeBriefAssembly" Returns="@(_LeveeBriefAssembly)">
+    <ItemGroup Condition="'$(IsPackable)' == 'true' and '$(PackAsTool)' != 'true'">
+      <_LeveeBriefAssembly Include="$(TargetPath)" />
+    </ItemGroup>
+  </Target>
 </Project>
