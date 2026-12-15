@@ -22,6 +22,12 @@ internal sealed record HeldConnection(object Identity, string Name, Func<IServic
     }
 }
 
+/// <summary>
+/// Where a connection goes, as one pooler tells its pools apart: the address (a host's case is the DNS's to ignore), the
+/// port, the database and the user, each as the provider reads its connection string, its defaults filled in.
+/// </summary>
+internal sealed record DatabaseRoute(string Host, int Port, string Database, string Username);
+
 /// <param name="Source">The data source its connections come from; for a context, only one Levee made, null otherwise.</param>
 /// <param name="ConnectionString">What it connects with, without its password.</param>
 internal sealed record HeldDatabase(System.Data.Common.DbDataSource? Source, string ConnectionString);
@@ -36,22 +42,16 @@ internal static class TransactionPools
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, Pool> Pooled = new();
 
-    private sealed record Pool(string Login, Route Route);
+    // RouteOf: how the provider that declared the pool reads a connection string's route, so Levee's core reads none.
+    private sealed record Pool(string Login, DatabaseRoute? Route, Func<string, DatabaseRoute?> RouteOf);
 
-    private sealed record Route(string Host, int Port, string Database, string Username);
-
-    public static void Add(System.Data.Common.DbDataSource source, string login)
+    /// <summary>
+    /// <paramref name="source"/>, <paramref name="login"/>'s, as a declared transaction pool; <paramref name="routeOf"/> the
+    /// route a connection string of its provider takes, its aliases and defaults as it reads them, null where it can't be read.
+    /// </summary>
+    public static void Add(System.Data.Common.DbDataSource source, string login, Func<string, DatabaseRoute?> routeOf)
     {
-        Pooled.AddOrUpdate(source, new Pool(login, RouteOf(source.ConnectionString)));
-    }
-
-    // Levee's core reads no provider's settings: Npgsql writes these under its canonical keys. A host's case is the DNS's to ignore.
-    private static Route RouteOf(string connectionString)
-    {
-        var settings = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
-        string Text(string key) => settings.TryGetValue(key, out var value) ? value?.ToString() ?? "" : "";
-        var port = int.TryParse(Text("Port"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 5432;
-        return new Route(Text("Host").ToLowerInvariant(), port, Text("Database"), Text("Username"));
+        Pooled.AddOrUpdate(source, new Pool(login, routeOf(source.ConnectionString), routeOf));
     }
 
     /// <summary>Whether <paramref name="source"/> is a declared transaction pool, and the login that declared it.</summary>
@@ -89,8 +89,6 @@ internal static class TransactionPools
         {
             return false;
         }
-        var source = held.Source;
-        var route = RouteOf(held.ConnectionString);
         foreach (var connection in services.GetServices<HeldConnection>())
         {
             System.Data.Common.DbDataSource? other;
@@ -103,7 +101,7 @@ internal static class TransactionPools
             {
                 continue;
             }
-            if (other is not null && other != source && Pooled.TryGetValue(other, out var pool) && pool.Route == route)
+            if (other is not null && other != held.Source && Pooled.TryGetValue(other, out var pool) && pool.Route is { } route && pool.RouteOf(held.ConnectionString) == route)
             {
                 login = pool.Login;
                 return true;
