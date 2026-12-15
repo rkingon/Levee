@@ -83,6 +83,12 @@ internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("token", Acts.Reads)]
     public Task<Result<Token>> TokenAsync(CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.Get("token"), ct);
 
+    [ProviderAction("search", Acts.Reads)]
+    public Task<Result<Quote>> SearchAsync(Search search, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Post("search", search), ct);
+
+    [ProviderAction("usage", Acts.Reads)]
+    public Task<Result<Usage>> UsageAsync(CancellationToken ct) => vendor.SendAsync<Usage>(ProviderRequest.Get("usage"), ct);
+
     [ProviderAction("fetch", Acts.Reads)]
     public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
 
@@ -339,6 +345,12 @@ internal sealed record Order(string Id, string Email, int? Eta);
 internal sealed record Refusal(string Message);
 
 internal sealed record Prices(Dictionary<string, decimal> ByEmail);
+
+/// <summary>A read's body whose members only sound like a credential, or are a person's: a request of its own per value.</summary>
+internal sealed record Search(string ProductKey, [property: Personal] string Owner);
+
+/// <summary>An answer whose member only sounds like a credential, and holds a number.</summary>
+internal sealed record Usage(int TokenCount);
 
 /// <summary>A record whose constructor quotes what it refuses, as an exception's message carries it wherever it goes.</summary>
 internal sealed record Token

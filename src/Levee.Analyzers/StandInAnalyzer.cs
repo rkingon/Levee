@@ -20,11 +20,6 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
     private const string StandInAttribute = "Levee.Http.StandInAttribute";
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
 
-    // Levee.Http.DevUses: 0 is undeclared.
-    private const int StandIn = 1;
-    private const int Real = 4;
-    private const int Drop = 6;
-
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.DevUndeclared, Descriptors.DropAnswers, Descriptors.RealUnexplained);
 
@@ -51,19 +46,21 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
                     {
                         case ProviderAttribute:
                             var dev = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Dev").Value.Value is int declared ? declared : 0;
-                            if (dev is 0 or StandIn)
+                            if (!StandInRule.Declarable(dev))
                             {
-                                // A provider whose every action is a declared delivery is answered by its captures: that's its declaration.
-                                if (!AllDelivered(type))
-                                {
-                                    standing[type] = (attribute, dev);
-                                }
+                                c.ReportDiagnostic(Diagnostic.Create(Descriptors.DevUndeclared, Where(attribute, type, c.CancellationToken), type.Name, Named(attribute),
+                                    $"declares (DevUses){dev}, which isn't one of the six ways"));
                             }
-                            else if (dev == Real && string.IsNullOrWhiteSpace(attribute.NamedArguments.FirstOrDefault(a => a.Key == "Because").Value.Value as string))
+                            // A test's project returned above: what's held here ships.
+                            else if (StandInRule.NeedsStandIn(ships: true, dev, AllDelivered(type)))
+                            {
+                                standing[type] = (attribute, dev);
+                            }
+                            else if (dev == StandInRule.Real && string.IsNullOrWhiteSpace(attribute.NamedArguments.FirstOrDefault(a => a.Key == "Because").Value.Value as string))
                             {
                                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.RealUnexplained, Where(attribute, type, c.CancellationToken), type.Name, Named(attribute)));
                             }
-                            else if (dev == Drop)
+                            else if (dev == StandInRule.Drop)
                             {
                                 Dropped(c, type, attribute);
                             }
@@ -85,7 +82,7 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
                 {
                     var (declared, dev) = pair.Value;
                     end.ReportDiagnostic(Diagnostic.Create(Descriptors.DevUndeclared, Where(declared, pair.Key, end.CancellationToken), pair.Key.Name, Named(declared),
-                        dev == 0 ? "declares nothing for Development" : "declares a stand-in (Dev = DevUses.StandIn)"));
+                        (dev == 0 ? "declares nothing for Development" : "declares a stand-in (Dev = DevUses.StandIn)") + ", and no stand-in in this project answers it"));
                 }
             });
         });
@@ -124,7 +121,7 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
             || context.ContainingSymbol is not IMethodSymbol { ContainingType: { } type } method
             || !method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)
             || type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute) is not { } declared
-            || (declared.NamedArguments.FirstOrDefault(a => a.Key == "Dev").Value.Value is int dev ? dev : 0) != Drop
+            || (declared.NamedArguments.FirstOrDefault(a => a.Key == "Dev").Value.Value is int dev ? dev : 0) != StandInRule.Drop
             || Answer(method.ReturnType)?.ToDisplayString() != "Levee.Unit")
         {
             return;

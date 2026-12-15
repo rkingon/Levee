@@ -1090,7 +1090,7 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 ## LEVEE205: A provider declares what it uses in dev
 
 ```text wrap
-… ([Provider("…")]) …, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
+… ([Provider("…")]) …: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
 ```
 
 ## LEVEE206: Drop is for a provider that answers nothing

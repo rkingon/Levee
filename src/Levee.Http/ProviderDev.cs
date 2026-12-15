@@ -30,7 +30,7 @@ internal interface IProviderDevWire
 }
 
 /// <summary>One attempt at the edge, as an <see cref="IProviderDevWire"/> sees it.</summary>
-internal sealed class DevWireCall(ProviderCall call, HttpRequestMessage request, DevUses uses)
+internal sealed class DevWireCall(ProviderCall call, HttpRequestMessage request)
 {
     public ProviderCall Call => call;
 
@@ -40,8 +40,6 @@ internal sealed class DevWireCall(ProviderCall call, HttpRequestMessage request,
     public object? Body => call.Request.Typed;
 
     public Type? BodyType => call.Request.TypedType;
-
-    public DevUses Uses => uses;
 
     /// <summary><paramref name="value"/>, one of the vendor's records, as the vendor's answer on the provider's wire: the action's own read takes it.</summary>
     public HttpResponseMessage Answer<T>(T value, HttpStatusCode status = HttpStatusCode.OK)
@@ -58,6 +56,21 @@ internal sealed record FakedWire(string Provider);
 internal sealed record DevProviderVariables(Func<string, string?> Read);
 
 /// <summary>
+/// What Development does with a provider's sends at the transport's edge: answers them itself (its stand-in, as the vendor
+/// down, or as sent), sends them through and saves each answer (a run's <c>--record</c>, which no provider declares), or
+/// leaves them to the vendor its settings name (<see cref="DevUses.Sandbox"/>, <see cref="DevUses.Local"/>,
+/// <see cref="DevUses.Real"/>, or a test's provider that declares nothing).
+/// </summary>
+internal enum DevWay
+{
+    Vendor,
+    StandIn,
+    Off,
+    Drop,
+    Recorded,
+}
+
+/// <summary>
 /// What a provider's sends reach in Development: the run's choice (<see cref="DevProviders"/>) or the provider's
 /// declaration (<see cref="ProviderAttribute.Dev"/>), answered at the transport's edge, after every hold of Levee's, so the
 /// pipeline above it runs as it does for the vendor. Active only where the container's host environment is Development:
@@ -65,10 +78,6 @@ internal sealed record DevProviderVariables(Func<string, string?> Read);
 /// </summary>
 internal sealed partial class ProviderDev
 {
-    private const string Captured = "captured";
-    private const string PassedThrough = "passedThrough";
-    private const string Refused = "refused";
-
     private readonly IServiceProvider _services;
     private readonly Dictionary<string, ProviderRegistration> _providers;
     private readonly HashSet<string> _faked;
@@ -104,39 +113,35 @@ internal sealed partial class ProviderDev
 
     public string? Recordings { get; }
 
-    /// <summary>The way <paramref name="provider"/> is answered: the run's choice, else its declaration, else (declared nothing) the stand-in where it has one; null for the vendor's path.</summary>
-    public DevUses? Way(ProviderRegistration provider)
+    /// <summary>The way <paramref name="provider"/> is answered: the run's choice, else its declaration, else (declared nothing) the stand-in where it has one.</summary>
+    public DevWay Way(ProviderRegistration provider)
     {
         if (Run?.Ways.TryGetValue(provider.Name, out var chosen) == true)
         {
-            return chosen switch { "real" => DevUses.Real, "off" => DevUses.Off, _ => Records };
+            return chosen switch
+            {
+                "real" => DevWay.Vendor,
+                "off" => DevWay.Off,
+                "record" => DevWay.Recorded,
+                _ => throw new System.Diagnostics.UnreachableException($"{DevProviders.Variable} chose '{chosen}', which its parser refuses."),
+            };
         }
         if (Run?.Scenarios.ContainsKey(provider.Name) == true)
         {
-            return DevUses.StandIn;
+            return DevWay.StandIn;
         }
-        if (provider.Dev != 0)
+        return provider.Dev switch
         {
-            return provider.Dev;
-        }
-        // Declared nothing: an app's build refuses that (LEVEE205), and its Host composed no stand-in, so it's refused rather
-        // than sent live. A test's provider, or Levee's own, is sent as it always was unless it has a stand-in.
-        return _standIns.Any(s => s.Client == provider.Client) || Shipped(provider) ? DevUses.StandIn : null;
+            DevUses.StandIn => DevWay.StandIn,
+            DevUses.Sandbox or DevUses.Local or DevUses.Real => DevWay.Vendor,
+            DevUses.Off => DevWay.Off,
+            DevUses.Drop => DevWay.Drop,
+            // Declared nothing: an app's build refuses that (LEVEE205), and its Host composed no stand-in, so it's refused rather
+            // than sent live. A test's provider, or Levee's own, is sent as it always was unless it has a stand-in.
+            (DevUses)0 => _standIns.Any(s => s.Client == provider.Client) || provider.Ships ? DevWay.StandIn : DevWay.Vendor,
+            _ => throw new System.Diagnostics.UnreachableException($"{provider.Name} declares (DevUses){(int)provider.Dev}, which its registration refuses."),
+        };
     }
-
-    /// <summary>Whether every action of <paramref name="provider"/>'s is a declared delivery (dev-inbox's <c>[Delivers]</c>), its captures its answer in Development.</summary>
-    public static bool AllDelivered(ProviderRegistration provider) =>
-        provider.Client.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Where(m => m.IsDefined(typeof(ProviderActionAttribute), inherit: false)).ToList() is { Count: > 0 } actions
-        && actions.All(m => m.GetCustomAttributes(inherit: false).Any(a => a.GetType().FullName == "Levee.Http.DeliversAttribute"));
-
-    /// <summary>Whether <paramref name="provider"/> is declared in a project that ships (its assembly's role, as generated, isn't a test's).</summary>
-    public static bool Shipped(ProviderRegistration provider) =>
-        provider.Client.Assembly.GetCustomAttributes(typeof(LeveeRoleAttribute), inherit: false) is [LeveeRoleAttribute { Role: var role }]
-        && role is not ("Test" or "TestSupport");
-
-    /// <summary>A way of Levee's own beside the six an app declares: through to the vendor, its answers saved.</summary>
-    private const DevUses Records = (DevUses)100;
 
     /// <summary>Whether Development meets <paramref name="provider"/>'s sends at the edge.</summary>
     public bool Answers(ProviderRegistration provider)
@@ -149,22 +154,22 @@ internal sealed partial class ProviderDev
         {
             return _providers.TryGetValue(owner, out var owning) && InProcess(owning);
         }
-        return Way(provider) is DevUses.StandIn or DevUses.Off or DevUses.Drop or Records;
+        return Way(provider) != DevWay.Vendor;
     }
 
     /// <summary>Whether Development answers <paramref name="provider"/> itself, sending nothing to the vendor.</summary>
     public bool InProcess(ProviderRegistration provider) =>
-        Active && !_faked.Contains(provider.Name) && Way(provider) is DevUses.StandIn or DevUses.Off or DevUses.Drop;
+        Active && !_faked.Contains(provider.Name) && Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop;
 
     /// <summary>Asked once per call before anything is claimed, recorded or sent: what answers a delivery may refuse it here.</summary>
     public void Hold(ProviderRegistration provider, ProviderAction action, object? body, bool sdk)
     {
-        if (!Answers(provider) || provider.Owner is not null || Way(provider) is not (DevUses.StandIn or DevUses.Drop))
+        if (!Answers(provider) || provider.Owner is not null || Way(provider) is not (DevWay.StandIn or DevWay.Drop))
         {
             return;
         }
         // An SDK reads its answer itself: an empty 200 is no answer it can be held to read as sent.
-        if (sdk && Way(provider) == DevUses.Drop)
+        if (sdk && Way(provider) == DevWay.Drop)
         {
             throw new InvalidOperationException(ProviderDevChecks.DropSdk.Format(provider.Name, action.Name));
         }
@@ -181,7 +186,7 @@ internal sealed partial class ProviderDev
     /// </summary>
     public async Task<DevAttempt> BeginAsync(ProviderCall call, HttpRequestMessage request, CancellationToken ct)
     {
-        if (call.Provider.Owner is null && Way(call.Provider) == Records && RecordingFile(call) is { } file)
+        if (call.Provider.Owner is null && Way(call.Provider) == DevWay.Recorded && RecordingFile(call) is { } file)
         {
             var reservation = await ReserveAsync(file, ct);
             try
@@ -206,41 +211,41 @@ internal sealed partial class ProviderDev
         var (call, request) = (attempt.Call, attempt.Request);
         if (call.Provider.Owner is not null)
         {
-            call.DevDisposition = Captured;
+            call.DevDisposition = DevDisposition.Captured;
             // The token a stood-in vendor never checks, answered as the token endpoint would, so its holder keeps it as one.
             return Answered(HttpStatusCode.OK, """{"access_token":"levee-dev","token_type":"Bearer","expires_in":3600}"""u8.ToArray(), "application/json", null, request);
         }
         var way = Way(call.Provider);
-        if (way == Records)
+        if (way == DevWay.Recorded)
         {
-            call.DevDisposition = PassedThrough;
             if (attempt.Replayed is { } replayed)
             {
+                call.DevDisposition = DevDisposition.Captured;
                 return replayed;
             }
+            call.DevDisposition = DevDisposition.PassedThrough;
             if (attempt.File is null)
             {
                 ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"{DevProviders.RecordingsVariable} isn't set: run it under dotnet levee dev --record {call.Provider.Name}");
             }
             return await wire(ct);
         }
-        if (way == DevUses.Off)
+        if (way == DevWay.Off)
         {
-            call.DevDisposition = Refused;
+            call.DevDisposition = DevDisposition.Refused;
             return Answered(HttpStatusCode.ServiceUnavailable, null, null, null, request);
         }
-        var uses = way ?? DevUses.StandIn;
         foreach (var answerer in _answerers.Value)
         {
-            if (await answerer.AnswerAsync(new DevWireCall(call, request, uses), ct) is { } delivered)
+            if (await answerer.AnswerAsync(new DevWireCall(call, request), ct) is { } delivered)
             {
-                call.DevDisposition = Captured;
+                call.DevDisposition = DevDisposition.Captured;
                 return delivered;
             }
         }
-        if (uses == DevUses.Drop)
+        if (way == DevWay.Drop)
         {
-            call.DevDisposition = Captured;
+            call.DevDisposition = DevDisposition.Captured;
 
             if (_log.IsEnabled(LogLevel.Information))
             {
@@ -263,17 +268,17 @@ internal sealed partial class ProviderDev
         {
             if (RecordingFile(call) is { } file && await ReplayAsync(file, request, ct) is { } recorded)
             {
-                call.DevDisposition = Captured;
+                call.DevDisposition = DevDisposition.Captured;
                 return recorded;
             }
-            call.DevDisposition = Refused;
+            call.DevDisposition = DevDisposition.Refused;
             throw new InvalidOperationException(standIn is null
                 ? ProviderDevChecks.NoStandIn.Format(call.Provider.Name, call.Provider.Client.Name, scenario is null ? "" : $" for the scenario '{scenario}'")
                 : answer is null
                     ? ProviderDevChecks.NoAnswer.Format(call.Provider.Name, call.Action.Name, standIn.StandIn.Name)
                     : ProviderDevChecks.NothingRecorded.Format(call.Provider.Name, call.Action.Name));
         }
-        call.DevDisposition = Captured;
+        call.DevDisposition = DevDisposition.Captured;
         if (answer.Failure is { Kind: VendorFailureKind.Timeout })
         {
             // Never answered: the attempt's own timeout ends it, as the vendor's silence would.
@@ -307,12 +312,8 @@ internal sealed partial class ProviderDev
             await SavedAsync(call, file, new Recording((int)response.StatusCode, null, retryAfter?.TotalSeconds, ""), ct);
             return response;
         }
-        var body = await call.Answer.ReadAsync(response.Content, ct);
-        if (body is null)
-        {
-            // Over the provider's cap: handed on unread, for the read to refuse as the wire's own.
-            return response;
-        }
+        // Read once, as the edge's own hold reads it: past the cap what was read is gone from the wire, so it fails here as it would there.
+        var body = await call.Answer.ReadAsync(response.Content, ct) ?? throw new AnswerTooLargeException(call.Answer.WholeCap);
         var kept = Answered(response.StatusCode, body, response.Content.Headers.ContentType?.ToString(), retryAfter, attempt.Request);
         foreach (var (name, values) in response.Headers.Where(h => !h.Key.Equals("Retry-After", StringComparison.OrdinalIgnoreCase)))
         {
@@ -373,7 +374,26 @@ internal sealed partial class ProviderDev
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"its body isn't {type.Name}");
             return null;
         }
-        return Redacted(Encoding.UTF8.GetBytes(LeveeJson.Redact(value, type, call.Provider.Wire)));
+        var saved = Redacted(Encoding.UTF8.GetBytes(LeveeJson.Redact(value, type, call.Provider.Wire)))!;
+        // A replay is read by the action's strict read: a secret replaced where the record holds a number, say, would refuse it.
+        if (!ReadsAs(saved, type, call.Provider.Wire))
+        {
+            ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"with its secrets replaced it's no longer {type.Name}, which its replay would be read as");
+            return null;
+        }
+        return saved;
+    }
+
+    private static bool ReadsAs(byte[] json, Type type, JsonSerializerOptions wire)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(json, type, wire) is not null;
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -519,13 +539,17 @@ internal sealed partial class ProviderDev
         }
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         // The key as the vendor is sent it (scoped to the operation's tenant), and a marker's scope, so two tenants' sends under one
-        // send id are two fixtures; a body's credential-like members (an assertion that rotates) left out, so a new one finds the old.
+        // send id are two fixtures.
         var scope = call.Action.Acts == Acts.Once ? AmbientOperation.Current?.Scope.Key : null;
         hash.AppendData(Encoding.UTF8.GetBytes($"{call.Provider.Name}\n{call.Action.Name}\n{call.Request.Method.Method}\n{Shown(call)}\n{call.Request.Connection}\n"
             + $"{call.Request.Key?.Value ?? call.Request.Handed}\n{scope}\n"));
         if (call.Request.Body is { } body)
         {
-            hash.AppendData(Redacted(body.Bytes) ?? FormRedacted(body) ?? body.Bytes);
+            // Every member of the request names it but the secrets its record marks (an assertion that rotates), so a new one
+            // finds the old; never a guess by a member's name, which would make two requests one.
+            hash.AppendData(call.Request.Typed is { } typed && call.Request.TypedType is { } type && LeveeJson.WithoutSecrets(typed, type) is { } unsecret
+                ? Encoding.UTF8.GetBytes(unsecret.GetRawText())
+                : body.Bytes);
         }
         return Path.Combine(Recordings, Safe(call.Provider.Name), Safe(call.Action.Name), Convert.ToHexStringLower(hash.GetHashAndReset()) + ".json");
     }
@@ -563,18 +587,6 @@ internal sealed partial class ProviderDev
         }
         Scrub(node);
         return Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null");
-    }
-
-    /// <summary>A form's fields with every one whose name says it may hold a credential left out (an assertion that rotates); null for a body that isn't a form.</summary>
-    private static byte[]? FormRedacted(ProviderBody body)
-    {
-        if (!body.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-        var kept = Encoding.UTF8.GetString(body.Bytes).Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Where(pair => !CredentialLike().IsMatch(Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' '))));
-        return Encoding.UTF8.GetBytes(string.Join('&', kept));
     }
 
     private static void Scrub(JsonNode? node)
@@ -727,8 +739,7 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             {
                 problems.Add(ProviderDevChecks.GrantStoodIn.Format(provider.Name, "(every action)", $"DevUses.{dev.Way(provider)}"));
             }
-            if (dev.Way(provider) == DevUses.StandIn && (provider.Dev == DevUses.StandIn || (provider.Dev == 0 && ProviderDev.Shipped(provider) && !ProviderDev.AllDelivered(provider)))
-                && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
+            if (dev.Way(provider) == DevWay.StandIn && provider.NeedsStandIn && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
             {
                 problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));
             }

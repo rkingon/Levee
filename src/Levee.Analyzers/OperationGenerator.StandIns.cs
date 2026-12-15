@@ -29,7 +29,8 @@ public sealed partial class OperationGenerator
             var members = StandInMembers(compilation, provider);
             var type = provider.ToDisplayString(Global);
             var name = StandInName(provider);
-            var access = provider.DeclaredAccessibility == Accessibility.Public && provider.ContainingType is null ? "public" : "internal";
+            // Public only where every type it names is: a public provider's internal record would make it inconsistent (CS0050).
+            var access = Public(provider) && members.All(m => m.Typed is null || Public(m.Typed)) ? "public" : "internal";
             var ns = provider.ContainingNamespace.IsGlobalNamespace ? null : provider.ContainingNamespace.ToDisplayString();
             if (ns is not null)
             {
@@ -84,6 +85,17 @@ public sealed partial class OperationGenerator
     }
 
     private static string StandInName(INamedTypeSymbol provider) => $"I{provider.Name}StandIn";
+
+    /// <summary>Whether <paramref name="type"/> is seen outside its assembly: it, each type it's nested in, and each it's made of.</summary>
+    private static bool Public(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => Public(array.ElementType),
+        ITypeParameterSymbol => true,
+        INamedTypeSymbol named => named.DeclaredAccessibility == Accessibility.Public
+            && (named.ContainingType is null || Public(named.ContainingType))
+            && named.TypeArguments.All(Public),
+        _ => true,
+    };
 
     private static string Xml(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 

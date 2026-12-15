@@ -238,7 +238,8 @@ internal static class DevProviderSteps
         {
             sends.Recorded = true;
         }
-        capture.Provider(since, new DevProviderCall(call.Provider.Name, call.Action.Name, Disposition(call.DevDisposition), call.WireStatus));
+        // None: no dev wire met the send, so the vendor's transport answered it.
+        capture.Provider(since, new DevProviderCall(call.Provider.Name, call.Action.Name, call.DevDisposition ?? DevDisposition.PassedThrough, call.WireStatus));
     }
 
     /// <summary>A refusal before the call claimed or sent anything.</summary>
@@ -264,12 +265,4 @@ internal static class DevProviderSteps
         }
         return result;
     }
-
-    // Null: no dev wire met the send, so the vendor's transport answered it.
-    private static DevDisposition Disposition(string? disposition) => disposition switch
-    {
-        "captured" => DevDisposition.Captured,
-        "refused" => DevDisposition.Refused,
-        _ => DevDisposition.PassedThrough,
-    };
 }

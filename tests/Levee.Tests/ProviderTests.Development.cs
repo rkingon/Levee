@@ -33,8 +33,8 @@ public sealed partial class ProviderTests
     /// <param name="environment">The host environment, or null for a container with none (a unit test's).</param>
     /// <param name="variables">What the process's environment hands the Host.</param>
     private Vendor Developing(string? environment = "Development", Action<IServiceCollection>? more = null, Action<ProviderOptions>? options = null,
-        IReadOnlyDictionary<string, string>? variables = null) =>
-        Services(options, more: services =>
+        IReadOnlyDictionary<string, string>? variables = null, Action<IHttpClientBuilder>? client = null) =>
+        Services(options, client, more: services =>
         {
             if (environment is not null)
             {
@@ -244,6 +244,152 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task Reads_that_differ_only_in_a_member_named_like_a_credential_or_a_persons_are_recordings_of_their_own()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"a","price":1}""").Then(HttpStatusCode.OK, """{"part_number":"b","price":2}""")
+                .Then(HttpStatusCode.OK, """{"part_number":"c","price":3}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            var a = await vendor.SearchAsync(new Search("a", "ada"), Ct);
+            var b = await vendor.SearchAsync(new Search("b", "ada"), Ct);
+            var c = await vendor.SearchAsync(new Search("a", "bob"), Ct);
+
+            Assert.Equal(("a", "b", "c"), (a.Value.PartNumber, b.Value.PartNumber, c.Value.PartNumber));
+            Assert.Equal(3, _transport.Sent.Count);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_its_secrets_replaced_couldnt_be_read_as_is_passed_through_and_not_kept()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"token_count":12}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.Equal(12, (await vendor.UsageAsync(Ct)).Value.TokenCount);
+            Assert.Empty(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            Assert.Contains(_logs.Written, w => w.Contains("no longer Usage", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recorded_answer_past_the_cap_that_names_no_length_fails_as_it_would_unrecorded()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            // Whitespace before the record, past the cap: what a read stopped at leaves a remainder that's a record on its own.
+            var body = System.Text.Encoding.UTF8.GetBytes(new string(' ', 100 * 1024) + """{"part_number":"p","price":2}""");
+            _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Unsized(body)) }));
+            var vendor = Developing(options: o => o.MaxAnswerBytes = 64 * 1024,
+                variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            var quote = await vendor.LookupAsync("p", Ct);
+
+            Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, quote.Error!.Code);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recording_that_fails_before_the_send_leaves_no_credential_on_the_request()
+    {
+        // Recordings where a directory can't be made: the fixture's reservation fails.
+        var recordings = Path.GetTempFileName();
+        try
+        {
+            var seen = new Seen();
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings },
+                options: o => o.Retries = 0, client: c => c.AddHttpMessageHandler(() => seen));
+
+            // Failed, as a result or thrown: what matters is what the handler above saw as it failed.
+            await Record.ExceptionAsync(() => vendor.PathedAsync("{credential}/info.json", ProviderCredential.Path("conn-zip", "path-mark"), Ct));
+
+            Assert.Equal("https://vendor.test/v1/%7Bcredential%7D/info.json", seen.Failed?.AbsoluteUri);
+        }
+        finally
+        {
+            File.Delete(recordings);
+        }
+    }
+
+    [Fact]
+    public async Task A_test_projects_provider_that_declares_nothing_is_sent_to_its_vendor()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Developing().LookupAsync("p", Ct);
+
+        Assert.Equal(2m, quote.Value.Price);
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public void A_way_none_of_the_six_name_stops_the_registration()
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Undeclarable>(http => http.BaseAddress = new Uri("https://undeclarable.test/")));
+
+        Assert.Contains("declares (DevUses)42, which isn't one of the six ways", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shipped_provider_declaring_a_stand_in_whose_every_action_is_a_delivery_starts_as_it_builds()
+    {
+        var services = Services(more: s =>
+        {
+            s.AddSingleton<IHostEnvironment>(new HostIn("Development"));
+            s.AddSingleton(new DevProviderVariables(_ => null));
+            s.AddLeveeProvider<Letters>(http => http.BaseAddress = new Uri("https://letters.test/"));
+            var registered = s.Single(d => d.ImplementationInstance is ProviderRegistration { Client: var client } && client == typeof(Letters));
+            s.Remove(registered);
+            s.AddSingleton(((ProviderRegistration)registered.ImplementationInstance!) with { Ships = true });
+        });
+
+        Assert.Empty(await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct));
+    }
+
+    /// <summary>What a handler above the edge sees of a request whose send failed.</summary>
+    private sealed class Seen : DelegatingHandler
+    {
+        public Uri? Failed { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
+            catch
+            {
+                Failed = request.RequestUri;
+                throw;
+            }
+        }
+    }
+
+    /// <summary>A body that can't say its length.</summary>
+    private sealed class Unsized(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
     public async Task A_run_choosing_its_providers_outside_development_refuses_the_start()
     {
         var services = Services(more: s =>
@@ -308,6 +454,23 @@ public sealed partial class ProviderTests
     }
 }
 
+/// <summary>A provider declaring a way none of the six name.</summary>
+[Provider("undeclarable", Dev = (DevUses)42)]
+internal sealed class Undeclarable(ProviderClient<Undeclarable> undeclarable)
+{
+    [ProviderAction("ping", Acts.Reads)]
+    public Task<Result<Unit>> PingAsync(CancellationToken ct) => undeclarable.SendAsync<Unit>(ProviderRequest.Get("ping"), ct);
+}
+
+/// <summary>A provider whose every action is a delivery, declaring a stand-in: its deliveries' capture is what answers it.</summary>
+[Provider("letters", Dev = DevUses.StandIn)]
+internal sealed class Letters(ProviderClient<Letters> letters)
+{
+    [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
+        letters.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
+}
+
 /// <summary>A pixel's beacon, dropped in Development: a Unit action whose read takes only a 204, which a drop answers as sent all the same.</summary>
 [Provider("beacon", Dev = DevUses.Drop)]
 internal sealed class Beacon(ProviderClient<Beacon> beacon)
@@ -348,11 +511,59 @@ public sealed class DroppedProviderTests
         Assert.DoesNotContain("visitor-42", dropped, StringComparison.Ordinal);
     }
 
-    private sealed class Development : IHostEnvironment
+    internal sealed class Development : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = Environments.Development;
         public string ApplicationName { get; set; } = "Levee.Tests";
         public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+}
+
+/// <summary>A recorded provider's sends as a call's trace shows them: through to the vendor once, answered by the recording after.</summary>
+[Collection(nameof(DevCaptureAlone))]
+public sealed class RecordedProviderTraceTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_recordings_replay_is_traced_as_captured_and_the_send_it_saved_as_passed_through()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        using var sink = new RecordingSink();
+        try
+        {
+            var transport = new Transport();
+            transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+            var services = new ServiceCollection().AddLogging();
+            services.AddSingleton<IHostEnvironment>(new DroppedProviderTests.Development());
+            services.AddSingleton(new DevProviderVariables(name => name switch
+            {
+                DevProviders.Variable => "vendor=record",
+                DevProviders.RecordingsVariable => recordings,
+                _ => null,
+            }));
+            services.AddSingleton<IBilledSendLedger>(new Ledger(transport));
+            services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
+            services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/")).ConfigurePrimaryHttpMessageHandler(() => transport);
+            await using var built = services.BuildServiceProvider();
+            var vendor = built.GetRequiredService<Vendor>();
+
+            var capture = DevCapture.Run(sink, DevCallKind.Operation, "probe.recorded", "app", null, null, DateTimeOffset.UnixEpoch)!;
+            using (DevCapture.Enter(capture))
+            {
+                await vendor.LookupAsync("p", Ct);
+                await vendor.LookupAsync("p", Ct);
+            }
+            capture.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
+
+            var trace = Assert.Single(sink.Traces);
+            Assert.Equal([DevDisposition.PassedThrough, DevDisposition.Captured], trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => s.Call!.Disposition));
+            Assert.Single(transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
     }
 }

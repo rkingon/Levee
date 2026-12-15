@@ -99,7 +99,7 @@ internal static class Roles
         Allowed.Keys.OrderBy(r => r).Select(r => (r, (IEnumerable<Role>)Allowed.Keys.Where(Allowed[r].Contains).OrderBy(x => x)));
 
     /// <summary>Tests and what they share: the code rules don't hold them, and nothing that ships references them.</summary>
-    public static bool IsTest(Role role) => RunsTests(role) || role == Role.TestSupport;
+    public static bool IsTest(Role role) => TestRoles.Includes(role.ToString());
 
     /// <summary>A test project: what runs tests, each of the three a test is split into by what it needs.</summary>
     public static bool RunsTests(Role role) => role is Role.UnitTest or Role.PipelineTest or Role.BrowserTest;
