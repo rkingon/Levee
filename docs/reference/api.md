@@ -986,7 +986,6 @@ there to write it with.
 
 **`Levee.LeveePaths`**: Where a Host maps what Levee serves over HTTP, each a path of its own under the Host's mount (its request's path base, a proxy's `X-Forwarded-Prefix`), read by the call that maps it.
 
-- `LeveePaths() -> void`
 - `Live { get; set; } -> string!`: Whether the process answers (`MapLeveeHealth`): an orchestrator's liveness probe.
 - `Operations { get; set; } -> string!`: The operations (`MapLeveeOperations`): the catalog at the path, each operation beneath it. A client's `LeveeClientOptions.Prefix` names the same.
 - `Ready { get; set; } -> string!`: Whether the Host is ready for traffic (`MapLeveeHealth`): an orchestrator's readiness probe, a load balancer's check.
@@ -1848,7 +1847,6 @@ there to write it with.
 - `Consents { get; set; } -> string?`
 - `Device { get; set; } -> string?`: A device's approval, OpenIddict's end-user verification endpoint.
 - `ExternalLogin { get; set; } -> string?`
-- `LeveeIdentityPages() -> void`
 - `Lockout { get; set; } -> string?`
 - `Login { get; set; } -> string?`
 - `Logins { get; set; } -> string?`
@@ -1869,7 +1867,6 @@ there to write it with.
 - `GuestMerge { get; set; } -> string!`: Where a web merges the guest it holds into whoever signed in on its session, server to server.
 - `Introspect { get; set; } -> string!`: The introspection endpoint, where a resource server checks a token.
 - `Keys { get; set; } -> string!`: The signing keys a token is checked with, named in discovery as its `jwks_uri`.
-- `LeveeIdentityPaths() -> void`
 - `Pages { get; } -> Levee.Identity.LeveeIdentityPages!`: A page moved out from under `LeveeIdentityPaths.Account`, each by its name: unset, it's `{Account}/{name}`.
 - `Register { get; set; } -> string!`: Dynamic client registration (RFC 7591), mapped only where third-party clients may register.
 - `Revoke { get; set; } -> string!`: The revocation endpoint.

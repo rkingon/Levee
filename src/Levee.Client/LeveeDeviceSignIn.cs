@@ -155,21 +155,21 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             throw new HttpRequestException($"answered {(int)response.StatusCode}");
         }
         var body = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
-        // The issuer the client was pointed at, and endpoints of its own origin: another issuer's document on the same origin
-        // (a sibling mount) is never sent a device's refresh token.
+        // The issuer the client was pointed at, and endpoints beneath it: another issuer's document, or endpoints of another
+        // mount on the same origin, is never sent a device's refresh token.
         return body.ValueKind == JsonValueKind.Object && Text(body, "issuer", out var issuer) && Same(issuer)
-            && Text(body, "device_authorization_endpoint", out var device) && Origin(device) && Text(body, "token_endpoint", out var token) && Origin(token)
+            && Text(body, "device_authorization_endpoint", out var device) && Beneath(device) && Text(body, "token_endpoint", out var token) && Beneath(token)
             ? (device, token)
             : null;
     }
 
     // The issuer is the address its discovery was asked under, as written, with or without the slash that asking added.
     private bool Same(string issuer) =>
-        http.BaseAddress is not null && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.At(http, "").AbsoluteUri, StringComparison.Ordinal);
+        http.BaseAddress is { } address && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.Directory(address).AbsoluteUri, StringComparison.Ordinal);
 
-    private bool Origin(string endpoint) =>
-        http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at)
-        && string.Equals(at.GetLeftPart(UriPartial.Authority), address.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+    // Beneath the provider's own mount: a sibling's endpoint on the same origin is never sent a device's tokens.
+    private bool Beneath(string endpoint) =>
+        http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at) && Mount.Beneath(at, Mount.Directory(address));
 
     private static Error? Refusal(JsonElement body) =>
         Text(body, "error", out var error)

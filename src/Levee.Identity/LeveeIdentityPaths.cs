@@ -8,6 +8,10 @@ namespace Levee.Identity;
 /// </summary>
 public sealed class LeveeIdentityPaths
 {
+    internal LeveeIdentityPaths()
+    {
+    }
+
     /// <summary>The authorization endpoint, where a browser is sent to sign in.</summary>
     public string Authorize { get; set; } = "/connect/authorize";
 
@@ -63,6 +67,10 @@ public sealed class LeveeIdentityPaths
 /// </summary>
 public sealed class LeveeIdentityPages
 {
+    internal LeveeIdentityPages()
+    {
+    }
+
     public string? Login { get; set; }
     public string? Code { get; set; }
     public string? Register { get; set; }
@@ -92,8 +100,8 @@ public sealed class LeveeIdentityPages
 
 internal static class IdentityPathChecks
 {
-    /// <summary>Where the specifications put the documents a client finds the provider by, under its mount.</summary>
-    private static readonly string[] Fixed = ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server", ThirdParty.ProtectedResource];
+    /// <summary>Where the specifications put the documents a client finds the provider by, under its mount: one route each.</summary>
+    private static readonly string[] Discovery = ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"];
 
     public static readonly StartupCheck NotAPath = new("Sign-in",
         "AddLeveeIdentity's o.Paths.{0} is {1}, and {2}: each of the provider's paths is its own route, written from the root of wherever the Host is "
@@ -112,8 +120,9 @@ internal static class IdentityPathChecks
     /// <summary>A route the provider answers: one path, or every path beneath it (<see cref="Subtree"/>); a page is one beneath the pages' own.</summary>
     private sealed record Route(string Name, string Path, bool Subtree, bool Page = false);
 
-    public static void Check(LeveeIdentityPaths paths)
+    public static void Check(LeveeIdentityOptions options)
     {
+        var paths = options.Paths;
         var defaults = new LeveeIdentityPaths();
         foreach (var (name, path) in Named(paths))
         {
@@ -129,7 +138,7 @@ internal static class IdentityPathChecks
                 throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format("Pages." + page, $"\"{path}\"", problem, $"unset, {paths.Account}/{page}"));
             }
         }
-        var routes = Routes(paths);
+        var routes = Routes(options);
         foreach (var route in routes)
         {
             if (routes.FirstOrDefault(other => !ReferenceEquals(other, route) && Meet(route, other)) is { } met)
@@ -140,9 +149,9 @@ internal static class IdentityPathChecks
     }
 
     /// <summary>The Host's own paths (its operations, its probes) against the provider's on the same Host.</summary>
-    public static void Beside(LeveeIdentityPaths paths, LeveePaths host)
+    public static void Beside(LeveeIdentityOptions options, LeveePaths host)
     {
-        var provider = Routes(paths);
+        var provider = Routes(options);
         foreach (var own in new Route[] { new(nameof(host.Operations), host.Operations, Subtree: true), new(nameof(host.Live), host.Live, false), new(nameof(host.Ready), host.Ready, false) })
         {
             if (provider.FirstOrDefault(route => Meet(own, route)) is { } met)
@@ -152,17 +161,24 @@ internal static class IdentityPathChecks
         }
     }
 
-    // Every path the provider answers: its endpoints, the pages' own and each page where it is, the callbacks', the documents'.
-    private static List<Route> Routes(LeveeIdentityPaths paths)
+    // Every path the provider answers, as it's composed: its endpoints (registration only where clients register), the pages'
+    // own and each page where it is, the callbacks', and the documents', RFC 8414's for an issuer with a path and the protected
+    // resources' (every resource's beneath them) only where third parties are taken.
+    private static List<Route> Routes(LeveeIdentityOptions options)
     {
+        var paths = options.Paths;
         var pages = new SignInPages(paths);
+        var unmapped = options.ThirdParty is { Registers: true } ? null : nameof(paths.Register);
         return
         [
-            .. Named(paths).Where(n => n.Name is not (nameof(paths.Account) or nameof(paths.External))).Select(n => new Route("Paths." + n.Name, n.Path!, false)),
+            .. Named(paths).Where(n => n.Name is not (nameof(paths.Account) or nameof(paths.External)) && n.Name != unmapped)
+                .Select(n => new Route("Paths." + n.Name, n.Path!, false)),
             new("Paths." + nameof(paths.Account), paths.Account, Subtree: true),
             new("Paths." + nameof(paths.External), paths.External, Subtree: true),
             .. paths.Pages.All.Select(p => new Route("Paths.Pages." + p.Name, pages.Page(p.Name), false, Page: true)),
-            .. Fixed.Select(f => new Route("", f, Subtree: true)),
+            .. Discovery.Select(d => new Route("", d, false)),
+            .. options.Issuer?.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount ? [new Route("", Discovery[1] + mount, false)] : Array.Empty<Route>(),
+            .. options.ThirdParty is not null ? [new Route("", ThirdParty.ProtectedResource, Subtree: true)] : Array.Empty<Route>(),
         ];
     }
 

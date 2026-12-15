@@ -204,7 +204,11 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         return input.IsSuccess ? (descriptor, input.Value.Wire) : input.Error;
     }
 
-    private Uri Path(string name, string? query = null) => Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
+    private Uri Path(string name, string? query = null) =>
+        AppPaths.Problem(_options.Prefix) is { } problem
+            ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
+                + "a path beneath the client's BaseAddress. Fix: AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>, o => o.Prefix = \"/<your-path>\").")
+            : Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
 
     /// <summary>Sends, and sends again after a transient failure, never past <see cref="LeveeClientOptions.RetryWindow"/> from the first send.</summary>
     private async Task<Result<T>> WithRetriesAsync<T>(int retries, Func<Task<Result<T>>> send, CancellationToken ct)

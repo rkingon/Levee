@@ -20,7 +20,6 @@ Levee.Identity.LeveeIdentityPaths.Introspect.get -> string!
 Levee.Identity.LeveeIdentityPaths.Introspect.set -> void
 Levee.Identity.LeveeIdentityPaths.Keys.get -> string!
 Levee.Identity.LeveeIdentityPaths.Keys.set -> void
-Levee.Identity.LeveeIdentityPaths.LeveeIdentityPaths() -> void
 Levee.Identity.LeveeIdentityPaths.Register.get -> string!
 Levee.Identity.LeveeIdentityPaths.Register.set -> void
 Levee.Identity.LeveeIdentityPaths.Revoke.get -> string!
@@ -44,7 +43,6 @@ Levee.Identity.LeveeIdentityPages.Device.get -> string?
 Levee.Identity.LeveeIdentityPages.Device.set -> void
 Levee.Identity.LeveeIdentityPages.ExternalLogin.get -> string?
 Levee.Identity.LeveeIdentityPages.ExternalLogin.set -> void
-Levee.Identity.LeveeIdentityPages.LeveeIdentityPages() -> void
 Levee.Identity.LeveeIdentityPages.Lockout.get -> string?
 Levee.Identity.LeveeIdentityPages.Lockout.set -> void
 Levee.Identity.LeveeIdentityPages.Login.get -> string?

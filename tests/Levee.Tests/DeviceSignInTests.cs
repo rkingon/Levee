@@ -64,6 +64,17 @@ public sealed class DeviceSignInTests
     }
 
     [Fact]
+    public async Task An_endpoint_of_another_mount_on_the_same_origin_is_sent_nothing()
+    {
+        var discovery = """{"issuer":"https://example.test/auth/","device_authorization_endpoint":"https://example.test/auth/connect/device","token_endpoint":"https://example.test/other/connect/token"}""";
+
+        var refreshed = await Device("https://example.test/auth/", discovery).RefreshAsync("refresh-secret", Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, refreshed.Error!.Code);
+        Assert.Empty(_polls);
+    }
+
+    [Fact]
     public async Task Another_issuers_discovery_on_the_same_origin_is_sent_nothing()
     {
         var refreshed = await Device("https://example.test/auth/", Discovery("https://example.test/other/")).RefreshAsync("refresh-secret", Ct);

@@ -120,4 +120,20 @@ public sealed class HostPathsTests
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(new Uri("/health", UriKind.Relative), Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(new Uri("/health/ready", UriKind.Relative), Ct)).StatusCode);
     }
+
+    [Theory]
+    [InlineData("http://elsewhere.test/ops")]
+    [InlineData("/../ops")]
+    public async Task A_client_prefix_that_would_leave_its_platforms_address_sends_nothing(string prefix)
+    {
+        await using var app = await HostAsync();
+        var proxy = new Mounted(app.GetTestServer().CreateHandler());
+        var client = new LeveeClient(new HttpClient(proxy) { BaseAddress = new Uri("http://platform/app/") }, LeveeComposition.Catalog,
+            new LeveeClientOptions { Prefix = prefix });
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SendAsync(new Echo("hi"), Ct));
+
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(proxy.Reached);
+    }
 }

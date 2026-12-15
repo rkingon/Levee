@@ -41,8 +41,8 @@ public sealed partial class IdentityHostTests
 
         public HttpMessageInvoker? Web { get; set; }
 
-        /// <summary>Whether the web's mount is left in the path it's sent, for the web to take off itself (its UsePathBase), and not named.</summary>
-        public bool KeepsWebMount { get; init; }
+        /// <summary>Whether each app's mount is left in the path it's sent, for the app to take off itself (its UsePathBase), and not named.</summary>
+        public bool KeepsMounts { get; init; }
 
         /// <summary>What reached neither app: an address outside both mounts.</summary>
         public System.Collections.Concurrent.ConcurrentQueue<string> Escaped { get; } = new();
@@ -70,11 +70,8 @@ public sealed partial class IdentityHostTests
                 Escaped.Enqueue(at.ToString());
                 return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request };
             }
-            if (KeepsWebMount && mount == "/app")
-            {
-                mount = "";
-            }
-            var rest = path[mount.Length..];
+            var strip = KeepsMounts ? "" : mount;
+            var rest = path[strip.Length..];
             using var forwarded = new HttpRequestMessage(request.Method, $"http://{inside}{(rest.Length == 0 ? "/" : rest)}{at.Query}") { Content = request.Content };
             foreach (var header in request.Headers.Where(h => !h.Key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
             {
@@ -83,9 +80,9 @@ public sealed partial class IdentityHostTests
             forwarded.Headers.Add("X-Forwarded-For", Visitor);
             forwarded.Headers.Add("X-Forwarded-Proto", "https");
             forwarded.Headers.Add("X-Forwarded-Host", "site.test");
-            if (mount.Length > 0)
+            if (strip.Length > 0)
             {
-                forwarded.Headers.Add("X-Forwarded-Prefix", mount);
+                forwarded.Headers.Add("X-Forwarded-Prefix", strip);
             }
             var response = await app.SendAsync(forwarded, cancellationToken);
             response.RequestMessage = request;
@@ -142,7 +139,7 @@ public sealed partial class IdentityHostTests
         o.Paths.Pages.Login = "/sign-in";
     }
 
-    private async Task<(WebApplication Host, WebApplication Web, Proxy Proxy, HttpClient Browser, Counter Refreshes)> MountedAsync()
+    private async Task<(WebApplication Host, WebApplication Web, Proxy Proxy, HttpClient Browser, Counter Refreshes)> MountedAsync(bool keeps)
     {
         var db = await DatabaseAsync();
         await using (var owner = NpgsqlDataSource.Create(db.Owner))
@@ -152,15 +149,23 @@ public sealed partial class IdentityHostTests
         }
         var refreshes = new Counter();
         var host = await HostAsync(db, m => Guests(m.Passwords()), identity: MovedPaths, levee: o => (o.Paths.Operations, o.Paths.Live, o.Paths.Ready) = ("/api", "/probes/live", "/probes/ready"),
-            services: s => { s.AddHealthChecks(); CountRefreshes(refreshes)(s); }, front: BehindTheProxy,
+            services: s => { s.AddHealthChecks(); CountRefreshes(refreshes)(s); }, front: BehindTheProxy, pathBase: keeps ? "/auth" : null,
             map: app =>
             {
                 app.MapLeveeHealth().AllowAnonymous();
                 app.MapGet("/seen", (HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase} {http.Connection.RemoteIpAddress}").AllowAnonymous();
             });
-        var proxy = new Proxy(host);
-        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero, client: "mounted", authority: Site + "/auth/", backchannel: _ => new Proxy(host),
-            front: BehindTheProxy, map: web => web.MapGet("/seen", (HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase} {http.Connection.RemoteIpAddress}"));
+        var proxy = new Proxy(host) { KeepsMounts = keeps };
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero, client: "mounted", authority: Site + "/auth/", backchannel: _ => new Proxy(host) { KeepsMounts = keeps },
+            front: web =>
+            {
+                BehindTheProxy(web);
+                if (keeps)
+                {
+                    web.UsePathBase("/app");
+                    web.UseRouting();
+                }
+            }, map: web => web.MapGet("/seen", (HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase} {http.Connection.RemoteIpAddress}"));
         proxy.Web = new HttpMessageInvoker(web.GetTestServer().CreateHandler());
         var browser = new HttpClient(new TwoSites(proxy)) { BaseAddress = new Uri(Site + "/") };
         return (host, web, proxy, browser, refreshes);
@@ -206,10 +211,12 @@ public sealed partial class IdentityHostTests
         return (await who.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("subject").GetString()!;
     }
 
-    [Fact]
-    public async Task Mounted_under_a_proxy_the_provider_and_a_web_keep_every_url_beneath_their_own_mount()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mounted_under_a_proxy_the_provider_and_a_web_keep_every_url_beneath_their_own_mount(bool keeps)
     {
-        var (host, web, proxy, browser, refreshes) = await MountedAsync();
+        var (host, web, proxy, browser, refreshes) = await MountedAsync(keeps);
         await using var _host = host;
         await using var _web = web;
         using var _browser = browser;
@@ -273,7 +280,8 @@ public sealed partial class IdentityHostTests
         }
         Assert.Empty(proxy.Escaped);
         Assert.All(proxy.Locations, l => Assert.True(Beneath(l.Location), $"{l.Mount} sent {l.Location}"));
-        Assert.All(proxy.Cookies, c => Assert.True(c.Path is { } path && path.StartsWith(c.Mount, StringComparison.Ordinal), $"{c.Mount} scoped {c.Cookie} to {c.Path}"));
+        Assert.All(proxy.Cookies, c => Assert.True(c.Path is { } path && (path == c.Mount || path.StartsWith(c.Mount + "/", StringComparison.Ordinal)),
+            $"{c.Mount} scoped {c.Cookie} to {c.Path}"));
 
         // A return the browser would read as outside the web's mount lands at its root.
         foreach (var away in new[] { "/auth/account/Logout", "/app/../auth/x", "/other" })
@@ -290,7 +298,11 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         await using var app = await ThirdPartyHostAsync(db, registration: true, issuer: issuer, front: BehindTheProxy,
-            map: app => app.MapPost("/auth/mcp", () => "beside").LeveeResource("Beside", "integration"));
+            map: app =>
+            {
+                app.MapPost("/auth/mcp", () => "beside").LeveeResource("Beside", "integration");
+                app.MapPost("/", () => "root").LeveeResource("Root", "integration");
+            });
         using var http = new HttpClient(new Proxy(app)) { BaseAddress = new Uri(Site + "/") };
         var directory = Site + "/auth/";
 
@@ -300,12 +312,16 @@ public sealed partial class IdentityHostTests
         var beside = await http.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/auth/auth/mcp", Ct);
         var server = await http.GetFromJsonAsync<JsonElement>("/.well-known/oauth-authorization-server/auth", Ct);
         var oidc = await http.GetFromJsonAsync<JsonElement>("/auth/.well-known/openid-configuration", Ct);
+        using var rootChallenged = await http.PostAsync("/auth/", JsonContent.Create(new { }), Ct);
+        var root = await http.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/auth/", Ct);
 
         Assert.Equal(HttpStatusCode.Unauthorized, challenged.StatusCode);
         Assert.Contains($"resource_metadata=\"{Site}/.well-known/oauth-protected-resource/auth/mcp\"", challenged.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
         Assert.Equal(directory + "mcp", canonical.GetProperty("resource").GetString());
         Assert.Equal(directory + "mcp", mounted.GetProperty("resource").GetString());
         Assert.Equal(directory + "auth/mcp", beside.GetProperty("resource").GetString());
+        Assert.Contains($"resource_metadata=\"{Site}/.well-known/oauth-protected-resource/auth/\"", rootChallenged.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
+        Assert.Equal(directory, root.GetProperty("resource").GetString());
         Assert.Equal(issuer, canonical.GetProperty("authorization_servers")[0].GetString());
         foreach (var document in new[] { server, oidc })
         {
@@ -392,7 +408,7 @@ public sealed partial class IdentityHostTests
         web.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<Levee.Web.ViteAssets>()).AllowAnonymous();
         web.MapLeveeWeb<MountedApp>();
         await web.StartAsync(Ct);
-        using var proxy = new Proxy(null) { Web = new HttpMessageInvoker(web.GetTestServer().CreateHandler()), KeepsWebMount = keeps };
+        using var proxy = new Proxy(null) { Web = new HttpMessageInvoker(web.GetTestServer().CreateHandler()), KeepsMounts = keeps };
         using var browser = new HttpClient(proxy, disposeHandler: false) { BaseAddress = new Uri(Site + "/") };
 
         var head = await browser.GetStringAsync("/app/head", Ct);
@@ -409,6 +425,83 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, background.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
         Assert.Empty(proxy.Escaped);
+    }
+
+    [Theory]
+    [InlineData(false, "Register", "/connect/register")]
+    [InlineData(false, "Keys", "/.well-known/openid-configuration/keys")]
+    public async Task A_provider_path_beside_a_route_it_doesnt_map_is_its_own(bool registers, string name, string path)
+    {
+        var db = await DatabaseAsync();
+
+        await using var app = await HostAsync(db, m => m.Passwords(), identity: o =>
+        {
+            if (registers)
+            {
+                o.ThirdPartyClients(t => t.DynamicRegistration());
+            }
+            if (name == "Register")
+            {
+                o.Paths.Pages.Register = path;
+            }
+            else
+            {
+                typeof(LeveeIdentityPaths).GetProperty(name)!.SetValue(o.Paths, path);
+            }
+        });
+
+        Assert.NotNull(app);
+    }
+
+    [Theory]
+    [InlineData("/%61uth/x?y=1", "/auth/x?y=1")]
+    [InlineData("/auth/../app/x", "/auth/")]
+    [InlineData("/auth/%2e%2e/app", "/auth/")]
+    [InlineData("/app/x", "/auth/")]
+    [InlineData("/Auth/x", "/auth/")]
+    [InlineData("/auth", "/auth")]
+    [InlineData(null, "/auth/")]
+    public void A_return_under_a_mount_is_the_path_the_browser_reaches_or_the_mounts_root(string? returnUrl, string local)
+    {
+        var http = new DefaultHttpContext { Request = { PathBase = "/auth" } };
+
+        Assert.Equal(local, Levee.Identity.Addresses.Local(http, returnUrl));
+    }
+
+    [Theory]
+    [InlineData("/pw")]
+    [InlineData("/pw/")]
+    [InlineData("/account/Login")]
+    public void A_moved_page_is_read_by_its_cookie_however_routing_takes_its_spelling(string path)
+    {
+        var paths = new LeveeIdentityOptions().Paths;
+        paths.Account = "/account";
+        paths.Pages.Password = "/pw";
+
+        Assert.True(IdentityEndpoints.Pages(new PathString(path), paths));
+        Assert.False(IdentityEndpoints.Pages(new PathString("/pwx"), paths));
+    }
+
+    [Fact]
+    public async Task A_device_is_sent_to_approve_it_beneath_the_mount_at_the_page_the_Host_moved()
+    {
+        var db = await DatabaseAsync();
+        await using (var owner = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(owner, "mounted-cli", "Mounted CLI", Ct);
+        }
+        await using var app = await HostAsync(db, m => m.Passwords(), identity: o =>
+        {
+            o.Issuer = new Uri(Site + "/auth");
+            o.Paths.Pages.Device = "/approve";
+        }, front: BehindTheProxy);
+        using var http = new HttpClient(new Proxy(app)) { BaseAddress = new Uri(Site + "/auth") };
+
+        var started = await new Levee.Client.LeveeDeviceSignIn(http, "mounted-cli").StartAsync(Ct);
+
+        Assert.True(started.IsSuccess, started.Error?.Message);
+        Assert.Equal(Site + "/auth/approve", started.Value.VerificationUri.GetLeftPart(UriPartial.Path));
+        Assert.StartsWith(Site + "/auth/approve?", started.Value.VerificationUriComplete!.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>Whether an address an app sent the browser to is on the site beneath one of its mounts, never its root's or an internal host's.</summary>

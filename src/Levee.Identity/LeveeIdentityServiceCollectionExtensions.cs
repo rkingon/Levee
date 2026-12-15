@@ -55,7 +55,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         var options = new LeveeIdentityOptions();
         configure?.Invoke(options);
         var paths = options.Paths;
-        IdentityPathChecks.Check(paths);
+        IdentityPathChecks.Check(options);
         var (signing, encryption) = Certificates(configuration, environment);
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));

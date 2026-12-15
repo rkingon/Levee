@@ -1043,7 +1043,6 @@ internal sealed partial class Provider
         }
     }
 
-    /// <summary>The endpoint the discovery document names, null when it names none, or one the web's credentials may not go to.</summary>
     /// <summary>
     /// One of Levee.Identity's own endpoints, named in its discovery wherever the provider put it and under whatever it's mounted
     /// at; null from a provider that names none (one that isn't Levee.Identity, or one from before 0.15).
@@ -1056,6 +1055,7 @@ internal sealed partial class Provider
             _ => null,
         } : null;
 
+    /// <summary>The endpoint the discovery document names, null when it names none, or one the web's credentials may not go to.</summary>
     private Uri? Endpoint(OpenIdConnectConfiguration configuration, Func<OpenIdConnectConfiguration, string?> named)
     {
         if (!Uri.TryCreate(named(configuration), UriKind.Absolute, out var uri))

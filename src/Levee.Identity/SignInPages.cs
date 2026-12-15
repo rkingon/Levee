@@ -34,7 +34,11 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
     /// <summary>Whether <paramref name="path"/> is one of the pages: beneath <see cref="LeveeIdentityPaths.Account"/>, or a page moved out of it.</summary>
     public bool Holds(PathString path) =>
         path.StartsWithSegments(paths.Account, StringComparison.OrdinalIgnoreCase)
-        || paths.Pages.All.Any(p => p.Path is not null && path.Equals(p.Path, StringComparison.OrdinalIgnoreCase));
+        || paths.Pages.All.Any(p => p.Path is not null && Route(path).Equals(p.Path, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary><paramref name="path"/> as routing matches it: one trailing slash is the same page.</summary>
+    public static PathString Route(PathString path) =>
+        path.Value is { Length: > 1 } value && value.EndsWith('/') ? new PathString(value[..^1]) : path;
 
     /// <summary>
     /// Where a cookie of the pages' own is sent, under the provider's mount: the segments every page shares, as a browser
@@ -61,7 +65,8 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
 
     public static SignInPages Of(HttpContext http) => new(IdentityEndpoints.Paths(http));
 
-    public static string CookiePath(HttpContext http) => http.Request.PathBase.Add(Of(http).Scope) is { HasValue: true } scoped ? scoped.Value! : "/";
+    /// <summary>The cookie's path as the browser compares it, escaped as the request's own path is sent.</summary>
+    public static string CookiePath(HttpContext http) => http.Request.PathBase.Add(Of(http).Scope) is { HasValue: true } scoped ? scoped.ToUriComponent() : "/";
 
     /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
@@ -91,8 +96,8 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
             // An app's own page at the same path in the area (a restyled Login) is moved with Levee's.
             options.Conventions.AddAreaFolderRouteModelConvention(Area, "/Account", model =>
             {
-                var name = model.ViewEnginePath[(model.ViewEnginePath.LastIndexOf('/') + 1)..];
-                var page = paths.Pages.All.FirstOrDefault(p => p.Name == name).Path;
+                // A page of the folder's own (Account/Login), not one of the same name beneath it (Account/Admin/Login).
+                var page = paths.Pages.All.FirstOrDefault(p => model.ViewEnginePath == "/Account/" + p.Name).Path;
                 foreach (var route in model.Selectors.Select(s => s.AttributeRouteModel).OfType<Microsoft.AspNetCore.Mvc.ApplicationModels.AttributeRouteModel>())
                 {
                     if (route.Template is { } template && template.StartsWith(Routed, StringComparison.OrdinalIgnoreCase)

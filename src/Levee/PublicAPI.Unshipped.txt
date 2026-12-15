@@ -16,7 +16,6 @@ const Levee.LeveeErrors.SessionUnavailable = "session.unavailable" -> string!
 const Levee.LeveeErrors.GuestKeyMissing = "guest.key_missing" -> string!
 Levee.LeveeOptions.Paths.get -> Levee.LeveePaths!
 Levee.LeveePaths
-Levee.LeveePaths.LeveePaths() -> void
 Levee.LeveePaths.Live.get -> string!
 Levee.LeveePaths.Live.set -> void
 Levee.LeveePaths.Operations.get -> string!

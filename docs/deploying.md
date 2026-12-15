@@ -371,15 +371,21 @@ public static void IdentityPaths(LeveeIdentityOptions o)
   `/.well-known/oauth-authorization-server/auth`, `/.well-known/oauth-protected-resource/auth/mcp`, which a resource's
   `401` names. The proxy forwards those to the Host as they are, the mount left in; the Host answers them with `o.Issuer`
   set (the first needs it: without one, the Host learns its mount only from a request, so the proxy rewrites it to
-  `/auth/.well-known/oauth-authorization-server` instead). In nginx:
+  `/auth/.well-known/oauth-authorization-server` instead). In nginx, where a location's own `proxy_set_header` drops
+  every one it would inherit, so each location sets them all, and a prefix a client sent is never passed on:
 
   ```nginx
-  location /auth/ { proxy_pass http://identity/; proxy_set_header X-Forwarded-Prefix /auth; }
-  location /app/  { proxy_pass http://web/;      proxy_set_header X-Forwarded-Prefix /app; }
-  location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)/auth(/|$) { proxy_pass http://identity; }
-  ```
+  # forwarded.conf
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Host $host;
 
-  with `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` set as the proxy sets them for any app.
+  location /auth/ { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /auth; proxy_pass http://identity/; }
+  location /app/  { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /app;  proxy_pass http://web/; }
+  location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)/auth(/|$) {
+    include forwarded.conf; proxy_set_header X-Forwarded-Prefix ""; proxy_pass http://identity;
+  }
+  ```
 - **A proxy may take the mount off or leave it in.** Taken off and named (`X-Forwarded-Prefix`), as above; left in the
   path, the app takes it off itself, `app.UsePathBase("/app")` then `app.UseRouting()`, first after the forwarded headers.
   Either way a web's built assets answer beneath the mount (`/app/dist/...`) before any page, sign-in or middleware of

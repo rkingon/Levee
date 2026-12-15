@@ -6,6 +6,10 @@ namespace Levee;
 /// </summary>
 public sealed class LeveePaths
 {
+    internal LeveePaths()
+    {
+    }
+
     /// <summary>
     /// The operations (<c>MapLeveeOperations</c>): the catalog at the path, each operation beneath it. A client's
     /// <c>LeveeClientOptions.Prefix</c> names the same.

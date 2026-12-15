@@ -16,6 +16,7 @@ internal static class AppPaths
         _ when path.IndexOfAny(['?', '#']) >= 0 => "it carries a query or a fragment",
         _ when path.Contains('%', StringComparison.Ordinal) => "it's escaped, which routing and a browser read apart",
         _ when path.Contains(':', StringComparison.Ordinal) => "a : makes it read as a scheme",
+        _ when path.IndexOfAny([';', ',']) >= 0 => "a ; or , ends it in a cookie's path",
         _ when path.EndsWith('/') => "it ends in /",
         _ when path.IndexOfAny(['{', '}', '*']) >= 0 => "it's a route template, not a path",
         _ when path[1..].Split('/').Any(s => s is "" or "." or "..") => "it has an empty, . or .. segment",

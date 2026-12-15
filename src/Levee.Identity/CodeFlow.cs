@@ -134,7 +134,7 @@ internal static class Addresses
     public static string Local(HttpContext http, string? returnUrl)
     {
         var mount = http.Request.PathBase;
-        var root = mount.HasValue ? mount.Value + "/" : "/";
+        var root = mount.HasValue ? mount.ToUriComponent() + "/" : "/";
         var local = Local(returnUrl);
         if (!mount.HasValue)
         {
@@ -143,8 +143,9 @@ internal static class Addresses
         var end = local.IndexOfAny(['?', '#']);
         var path = PathString.FromUriComponent(end < 0 ? local : local[..end]);
         // A browser resolves a dot segment, and reads \ as /, before it asks: /auth/../app and /auth\..\app are /app. The mount is
-        // compared as the proxy forwarded it, exactly, since the proxy's own match may be case-sensitive.
+        // compared as the proxy forwarded it, exactly, since the proxy's own match may be case-sensitive; and the path goes on
+        // written from what it decodes to, so a spelling the browser keeps (%61uth) and a proxy matches literally can't leave it.
         return path.StartsWithSegments(mount, StringComparison.Ordinal) && !path.Value!.Contains('\\', StringComparison.Ordinal)
-            && !path.Value.Split('/').Any(s => s is "." or "..") ? local : root;
+            && !path.Value.Split('/').Any(s => s is "." or "..") ? path.ToUriComponent() + (end < 0 ? "" : local[end..]) : root;
     }
 }

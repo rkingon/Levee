@@ -49,8 +49,8 @@ public static class IdentityEndpoints
     /// <summary>Whether a request is for Identity's own pages, or the endpoints that hand a browser to them: authenticated by Identity's cookie.</summary>
     internal static bool Pages(PathString path, LeveeIdentityPaths paths) =>
         new SignInPages(paths).Holds(path)
-        || path.Equals(paths.Authorize, StringComparison.OrdinalIgnoreCase)
-        || path.Equals(paths.EndSession, StringComparison.OrdinalIgnoreCase);
+        || SignInPages.Route(path).Equals(paths.Authorize, StringComparison.OrdinalIgnoreCase)
+        || SignInPages.Route(path).Equals(paths.EndSession, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where the Host composing this request put the provider's endpoints and pages.</summary>
     internal static LeveeIdentityPaths Paths(HttpContext http) => http.RequestServices.GetRequiredService<LeveeIdentityOptions>().Paths;
@@ -67,7 +67,7 @@ public static class IdentityEndpoints
         var paths = options.Paths;
         if (endpoints.ServiceProvider.GetService<LeveeOptions>()?.Paths is { } host)
         {
-            IdentityPathChecks.Beside(paths, host);
+            IdentityPathChecks.Beside(options, host);
         }
         endpoints.MapRazorPages();
         endpoints.MapMethods(paths.Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);

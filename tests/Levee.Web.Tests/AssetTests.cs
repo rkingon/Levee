@@ -164,6 +164,17 @@ public sealed class AssetTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_web_mounted_at_dist_keeps_its_own_pages_and_its_build_beneath_its_mount()
+    {
+        Built();
+        using var client = await WebAsync("Production", pathBase: "/dist");
+
+        var linked = await client.GetStringAsync("/dist/head", Ct);
+        Assert.Contains("src=\"/dist/dist/assets/main-1.js\"", linked, StringComparison.Ordinal);
+        Assert.Equal("built", await AssetAsync(client, "/dist/dist/assets/main-1.js"));
+    }
+
+    [Fact]
     public async Task Under_a_mount_left_in_the_path_the_build_answers_beneath_it_before_any_page_or_middleware_of_the_apps()
     {
         Built();

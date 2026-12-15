@@ -81,7 +81,7 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
     /// (<paramref name="atOrigin"/>, RFC 9728's form a proxy forwards as it is), its URL's whole path.
     /// </summary>
     public Resource? AtPath(string path, bool atOrigin) =>
-        All.FirstOrDefault(r => string.Equals(atOrigin ? r.Uri.AbsolutePath : r.Path, path, StringComparison.OrdinalIgnoreCase));
+        All.FirstOrDefault(r => string.Equals(atOrigin ? Uri.UnescapeDataString(r.Uri.AbsolutePath) : r.Path, path, StringComparison.OrdinalIgnoreCase));
 
     public IEnumerable<string> Words => All.SelectMany(r => r.Mark.Access).Distinct(StringComparer.Ordinal);
 
@@ -191,7 +191,9 @@ internal static class ResourceMetadata
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet(ThirdParty.ProtectedResource + "/{**path}", (string path, HttpContext http, ThirdPartyResources resources) =>
-            resources.AtPath("/" + path.Trim('/'), atOrigin: !http.Request.PathBase.HasValue) is { } resource ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
+            // At the origin, the resource's whole path as its URL has it, a significant slash kept (a resource at the mount's root).
+            resources.AtPath(http.Request.PathBase.HasValue ? "/" + path.Trim('/') : "/" + path, atOrigin: !http.Request.PathBase.HasValue) is { } resource
+                ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
         // A client that tries the root first finds the one resource there, when there's one.
         endpoints.MapGet(ThirdParty.ProtectedResource, (ThirdPartyResources resources) =>
             resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();
