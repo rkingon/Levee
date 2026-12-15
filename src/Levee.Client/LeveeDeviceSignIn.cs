@@ -16,17 +16,64 @@ public sealed record DeviceTokens(string AccessToken, string? RefreshToken, Date
 /// <summary>
 /// A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider:
 /// <see cref="StartAsync"/> asks for a code to show, <see cref="WaitAsync"/> polls until the person answers it, and
-/// <see cref="RefreshAsync"/> keeps the token going. <c>http.BaseAddress</c> is the Host, under the path it's mounted at if it
-/// is, where its discovery names the endpoints it asks; <c>clientId</c> the device client
-/// the Tool registered (<c>DeviceClientAsync</c>). It asks for <see cref="Scope"/>, a refresh token; the access token is the
-/// person's, sent as the bearer of a <see cref="LeveeClient"/>.
+/// <see cref="RefreshAsync"/> keeps the token going. Its provider is the Host's address, under the path it's mounted at if it
+/// is, where its discovery names the endpoints it asks; <c>clientId</c> the device client the Tool registered
+/// (<c>DeviceClientAsync</c>). It asks for <see cref="Scope"/>, a refresh token; the access token is the person's, sent as
+/// the bearer of a <see cref="LeveeClient"/>. It follows no redirect: what it sends carries the person's refresh token, and
+/// goes to the provider's own endpoints alone.
 /// </summary>
 [Brief("Another service, a CLI or a web calling the platform",
-    Shape = "new LeveeDeviceSignIn(http, \"<your-device-client>\") (http.BaseAddress the Host): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire.",
+    Shape = "using var device = new LeveeDeviceSignIn(new Uri(\"https://<your-host>/\"), \"<your-device-client>\"): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire.",
     Index = "`LeveeDeviceSignIn` on a device",
     Doc = "docs/sign-in.md#A device")]
-public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
+public sealed class LeveeDeviceSignIn : IDisposable
 {
+    private readonly HttpClient _http;
+    private readonly string _clientId;
+    private readonly HttpMessageHandler? _own;
+
+    /// <summary>
+    /// The device's side against the provider at <paramref name="provider"/> (its mount included), as
+    /// <paramref name="clientId"/>; over <paramref name="transport"/> where the device has a handler of its own (a proxy's,
+    /// a test's), which may follow no redirect, else over one of its own that follows none.
+    /// </summary>
+    public LeveeDeviceSignIn(Uri provider, string clientId, HttpMessageHandler? transport = null)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        if (transport is not null && Follows(transport))
+        {
+            throw new ArgumentException("The transport follows redirects, and a device's refresh token would go wherever one sent it. "
+                + "Fix: a handler that follows none, new SocketsHttpHandler { AllowAutoRedirect = false } (or HttpClientHandler's), or none and the device makes its own.",
+                nameof(transport));
+        }
+        _own = transport is null ? new SocketsHttpHandler { AllowAutoRedirect = false } : null;
+        _http = new HttpClient(transport ?? _own!, disposeHandler: false) { BaseAddress = provider };
+        _clientId = clientId;
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _own?.Dispose();
+    }
+
+    // The handler that sends, under any that only pass a request on: one of .NET's own says whether it follows redirects.
+    private static bool Follows(HttpMessageHandler transport)
+    {
+        var handler = transport;
+        while (handler is DelegatingHandler { InnerHandler: { } inner })
+        {
+            handler = inner;
+        }
+        return handler switch
+        {
+            SocketsHttpHandler sockets => sockets.AllowAutoRedirect,
+            HttpClientHandler client => client.AllowAutoRedirect,
+            _ => false,
+        };
+    }
+
     /// <summary>What a device asks for: <c>offline_access</c>, a refresh token, so it stays signed in until it's revoked.</summary>
     public const string Scope = "offline_access";
 
@@ -42,7 +89,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     /// <summary>A code for the person to approve, from the provider's device authorization endpoint.</summary>
     public async Task<Result<DeviceAuthorization>> StartAsync(CancellationToken ct = default)
     {
-        var (answer, failure) = await PostAsync(e => e.Device, [new("client_id", clientId), new("scope", Scope)], ct);
+        var (answer, failure) = await PostAsync(e => e.Device, [new("client_id", _clientId), new("scope", Scope)], ct);
         if (answer is not { } body)
         {
             return failure!;
@@ -80,7 +127,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
                 return Error.Of(ErrorKind.Unauthenticated, LeveeErrors.DeviceExpired, "The code expired before the person answered it; start again.");
             }
             var (answer, _) = await PostAsync(e => e.Token,
-                [new("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), new("device_code", authorization.DeviceCode), new("client_id", clientId)], ct);
+                [new("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), new("device_code", authorization.DeviceCode), new("client_id", _clientId)], ct);
             if (answer is not { } body)
             {
                 interval *= 2;
@@ -110,7 +157,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(refreshToken);
         var (answer, failure) = await PostAsync(e => e.Token,
-            [new("grant_type", "refresh_token"), new("refresh_token", refreshToken), new("client_id", clientId)], ct);
+            [new("grant_type", "refresh_token"), new("refresh_token", refreshToken), new("client_id", _clientId)], ct);
         return answer is not { } body ? failure! : Text(body, "error", out _) ? Refusal(body)! : Tokens(body);
     }
 
@@ -132,7 +179,11 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
                 return (null, Unreachable("The provider's discovery names another issuer than the client's address, or no device authorization or token endpoint of its own."));
             }
             endpoint = which(endpoints);
-            using var response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form), ct);
+            using var response = await _http.PostAsync(endpoint, new FormUrlEncodedContent(form), ct);
+            if ((int)response.StatusCode is >= 300 and < 400)
+            {
+                return (null, Unreachable($"{endpoint} answered a redirect, which a device follows nowhere."));
+            }
             if ((int)response.StatusCode >= 500)
             {
                 return (null, Unreachable($"{endpoint} answered {(int)response.StatusCode}."));
@@ -149,7 +200,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     // Wherever the Host put them (its o.Paths) and under whatever it's mounted at, as its discovery names them.
     private async Task<(string Device, string Token)?> DiscoverAsync(CancellationToken ct)
     {
-        using var response = await http.GetAsync(Mount.At(http, ".well-known/openid-configuration"), ct);
+        using var response = await _http.GetAsync(Mount.At(_http, ".well-known/openid-configuration"), ct);
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException($"answered {(int)response.StatusCode}");
@@ -166,12 +217,12 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     // The client is given the provider's address, not its issuer: the issuer is that address as discovery was asked under it,
     // with or without the slash asking added, and nothing else.
     private bool Same(string issuer) =>
-        http.BaseAddress is { } address && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.Directory(address).AbsoluteUri, StringComparison.Ordinal);
+        _http.BaseAddress is { } address && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.Directory(address).AbsoluteUri, StringComparison.Ordinal);
 
     // Beneath the provider's own mount: a sibling's endpoint on the same origin is never asked. Where a request goes after a
     // redirect is the caller's HttpClient's to follow or not.
     private bool Beneath(string endpoint) =>
-        http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at) && Mount.Beneath(at, Mount.Directory(address));
+        _http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at) && Mount.Beneath(at, Mount.Directory(address));
 
     private static Error? Refusal(JsonElement body) =>
         Text(body, "error", out var error)

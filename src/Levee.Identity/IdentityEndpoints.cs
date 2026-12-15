@@ -47,10 +47,10 @@ public static class IdentityEndpoints
     internal const string ResourceServerProperty = "levee_resource_server";
 
     /// <summary>Whether a request is for Identity's own pages, or the endpoints that hand a browser to them: authenticated by Identity's cookie.</summary>
-    internal static bool Pages(PathString path, LeveeIdentityPaths paths) =>
-        new SignInPages(paths).Holds(path)
-        || SignInPages.Route(path).Equals(paths.Authorize, StringComparison.OrdinalIgnoreCase)
-        || SignInPages.Route(path).Equals(paths.EndSession, StringComparison.OrdinalIgnoreCase);
+    internal static bool Pages(PathString path, LeveeIdentityOptions options) =>
+        new SignInPages(options.Paths).Holds(path, options.SignIn, options.ThirdParty is not null)
+        || SignInPages.Route(path).Equals(options.Paths.Authorize, StringComparison.OrdinalIgnoreCase)
+        || SignInPages.Route(path).Equals(options.Paths.EndSession, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where the Host composing this request put the provider's endpoints and pages.</summary>
     internal static LeveeIdentityPaths Paths(HttpContext http) => http.RequestServices.GetRequiredService<LeveeIdentityOptions>().Paths;

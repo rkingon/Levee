@@ -200,7 +200,20 @@ public sealed class AssetTests : IAsyncDisposable
         Assert.DoesNotContain(_seen, s => s.Contains("/dist", StringComparison.Ordinal));
     }
 
-    private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null, bool mounted = false, string? pathBase = null)
+    [Fact]
+    public async Task A_route_of_the_apps_own_beneath_the_builds_prefix_never_takes_a_file_of_the_build()
+    {
+        Built();
+        using var client = await WebAsync("Production", map: app => app.MapGet("/dist/version", () => "the app's").RequireAuthorization());
+        using var signedOut = SignedOut(client);
+
+        using var version = await signedOut.GetAsync("/dist/version", Ct);
+
+        Assert.Equal((HttpStatusCode.OK, "v1"), (version.StatusCode, await version.Content.ReadAsStringAsync(Ct)));
+    }
+
+    private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null, bool mounted = false, string? pathBase = null,
+        Action<WebApplication>? map = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ContentRootPath = _root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -245,6 +258,7 @@ public sealed class AssetTests : IAsyncDisposable
             await http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], CookieAuthenticationDefaults.AuthenticationScheme)));
             return Results.NoContent();
         });
+        map?.Invoke(app);
         app.MapLeveeWeb<AssetsApp>();
         await app.StartAsync(Ct);
         return new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(Address(app)) };

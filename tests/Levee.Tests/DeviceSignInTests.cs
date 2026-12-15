@@ -34,7 +34,7 @@ public sealed class DeviceSignInTests
     private LeveeDeviceSignIn Device(string address = "https://identity.test/", string? discovery = null)
     {
         var start = _time.GetUtcNow();
-        var http = new HttpClient(new Provider(async request =>
+        var provider = new Provider(async request =>
         {
             _asked.Add(request.RequestUri!);
             if (request.Method == HttpMethod.Get)
@@ -46,8 +46,8 @@ public sealed class DeviceSignInTests
             var form = await request.Content!.ReadAsStringAsync(Ct);
             _polls.Add((_time.GetUtcNow() - start, form));
             return _answers.Dequeue()();
-        })) { BaseAddress = new Uri(address) };
-        return new LeveeDeviceSignIn(http, "cli") { Time = _time };
+        });
+        return new LeveeDeviceSignIn(new Uri(address), "cli", provider) { Time = _time };
     }
 
     [Theory]
@@ -62,6 +62,35 @@ public sealed class DeviceSignInTests
         Assert.True(started.IsSuccess);
         Assert.Equal(["https://example.test/auth/.well-known/openid-configuration", "https://example.test/auth/oauth/device"], _asked.Select(u => u.AbsoluteUri));
     }
+
+    [Fact]
+    public async Task A_redirect_from_the_provider_is_followed_nowhere()
+    {
+        _answers.Enqueue(() => new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { Headers = { Location = new Uri("https://example.test/other/connect/token") } });
+
+        var refreshed = await Device("https://example.test/auth/").RefreshAsync("refresh-secret", Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, refreshed.Error!.Code);
+        Assert.Single(_polls);
+        Assert.DoesNotContain(_asked, u => u.AbsolutePath.StartsWith("/other", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_transport_that_follows_redirects_is_refused_with_its_fix()
+    {
+        var follows = new HttpClientHandler { AllowAutoRedirect = true };
+        using var wrapped = new Wrapped { InnerHandler = new SocketsHttpHandler() };
+        using var stays = new SocketsHttpHandler { AllowAutoRedirect = false };
+
+        var refused = Assert.Throws<ArgumentException>(() => new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", follows));
+        Assert.Throws<ArgumentException>(() => new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", wrapped));
+        using var kept = new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", stays);
+
+        Assert.Contains("Fix: a handler that follows none", refused.Message, StringComparison.Ordinal);
+        follows.Dispose();
+    }
+
+    private sealed class Wrapped : DelegatingHandler;
 
     [Fact]
     public async Task An_endpoint_of_another_mount_on_the_same_origin_is_sent_nothing()

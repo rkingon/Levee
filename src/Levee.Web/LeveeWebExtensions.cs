@@ -96,8 +96,8 @@ public static class LeveeWebApplicationExtensions
         if (!environment.IsDevelopment())
         {
             // The build, beneath whatever mount the app takes off itself (a proxy's X-Forwarded-Prefix, its own UsePathBase),
-            // which only the pipeline knows: answered at once as routing finds it, its literal prefix outranking any page's
-            // parameters, so no sign-in, authorization or middleware of the app's reads it as a page.
+            // which only the pipeline knows: answered at once as routing finds it, ahead of any route of the app's beneath it
+            // (its order first), so no sign-in, authorization or middleware of the app's after routing reads it as a page.
             var build = ((IEndpointRouteBuilder)app).CreateApplicationBuilder();
             ViteAssetsFirst.Build(build, environment);
             var served = build.Build();
@@ -110,7 +110,7 @@ public static class LeveeWebApplicationExtensions
                 // Static files serves nothing to a request an endpoint answers, as this one is.
                 http.SetEndpoint(null);
                 return served(http);
-            }).ShortCircuit().ExcludeFromDescription();
+            }).WithOrder(int.MinValue).ShortCircuit().ExcludeFromDescription();
         }
         FragmentEndpoints.Map(app, typeof(TApp).Assembly);
         // A live page's browser answering who it's signed in as now; open to anyone, so one signed out can say so.

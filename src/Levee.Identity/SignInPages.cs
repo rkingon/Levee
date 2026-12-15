@@ -31,16 +31,23 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
     /// <summary>Where the page named <paramref name="name"/> (its file's, <c>Login</c>) is routed.</summary>
     public string Page(string name) => paths.Pages.All.FirstOrDefault(p => p.Name == name).Path ?? paths.Account + "/" + name;
 
-    /// <summary>Whether <paramref name="path"/> is one of the pages: beneath <see cref="LeveeIdentityPaths.Account"/>, or a page moved out of it.</summary>
-    public bool Holds(PathString path) =>
+    /// <summary>
+    /// Whether <paramref name="path"/> is one of the pages: beneath <see cref="LeveeIdentityPaths.Account"/>, or a page moved out
+    /// of it that's routed (<see cref="IsRouted"/>); a page's path the methods leave unrouted is whatever else the Host maps there.
+    /// </summary>
+    public bool Holds(PathString path, SignInMethods methods, bool thirdParty) =>
         path.StartsWithSegments(paths.Account, StringComparison.OrdinalIgnoreCase)
-        || paths.Pages.All.Any(p => p.Path is not null && Route(path).Equals(p.Path, StringComparison.OrdinalIgnoreCase));
+        || paths.Pages.All.Any(p => p.Path is not null && IsRouted(p.Name, methods, thirdParty) && Route(path).Equals(p.Path, StringComparison.OrdinalIgnoreCase));
 
     /// <summary><paramref name="path"/> as routing matches it: one trailing slash is the same page.</summary>
     public static PathString Route(PathString path) => path.HasValue ? new PathString(Route(path.Value!)) : path;
 
     /// <summary>As <see cref="Route(PathString)"/>, for a path written in an address.</summary>
     public static string Route(string path) => path.Length > 1 && path.EndsWith('/') ? path[..^1] : path;
+
+    /// <summary>Whether <paramref name="written"/>, a path as an address writes it (escaped), is <paramref name="route"/> as routing matches it.</summary>
+    public static bool Is(string written, PathString route) =>
+        written.StartsWith('/') && Route(PathString.FromUriComponent(written)).Equals(route, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Where a cookie of the pages' own is sent, under the provider's mount: the segments every page shares, as a browser

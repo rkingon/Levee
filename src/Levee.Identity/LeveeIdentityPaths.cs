@@ -131,9 +131,14 @@ internal static class IdentityPathChecks
                 throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format(name, path is null ? "unset" : $"\"{path}\"", problem, Named(defaults).First(d => d.Name == name).Path));
             }
         }
+        // The pages' cookies are scoped to the path they share, which a ; would end.
+        if (paths.Account.Contains(';', StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format(nameof(paths.Account), $"\"{paths.Account}\"", "a ; ends it in a cookie's path", defaults.Account));
+        }
         foreach (var (page, path) in paths.Pages.All.Where(p => p.Path is not null))
         {
-            if (AppPaths.Problem(path) is { } problem)
+            if ((AppPaths.Problem(path) ?? (path!.Contains(';', StringComparison.Ordinal) ? "a ; ends it in a cookie's path" : null)) is { } problem)
             {
                 throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format("Pages." + page, $"\"{path}\"", problem, $"unset, {paths.Account}/{page}"));
             }

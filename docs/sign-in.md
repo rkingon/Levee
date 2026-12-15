@@ -1939,16 +1939,19 @@ and who may send it, the words it's issued, `AdmitsParentClients`' read, and whi
 
 A CLI or a TV signs a person in by the device authorization grant: it asks `connect/device` for a code, shows the person
 the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. `Levee.Client`'s
-`LeveeDeviceSignIn` is the device's side: it asks for `offline_access` (a refresh token; no `openid`, since the device
-needs no identity token), waits at the interval the provider gives, slower when it's asked to and after a poll that
-didn't arrive, and answers the person's tokens, `device.denied` or `device.expired`:
+`LeveeDeviceSignIn` is the device's side, given the provider's address (its mount included): it finds the endpoints in the
+provider's discovery there, asks for `offline_access` (a refresh token; no `openid`, since the device needs no identity
+token), waits at the interval the provider gives, slower when it's asked to and after a poll that didn't arrive, and
+answers the person's tokens, `device.denied` or `device.expired`. It follows no redirect and sends nothing outside the
+provider's mount, so a refresh token reaches the provider alone; a handler of the device's own (a proxy's) is its third
+argument, refused if it follows redirects:
 
 <!-- snippet: device-sign-in -->
 ```csharp
 // A CLI signing its person in: the code shown, the person's answer waited for, their token the client's bearer from then on.
-public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, TextWriter screen, CancellationToken ct)
+public static async Task<Result<DeviceTokens>> SignInAsync(Uri host, TextWriter screen, CancellationToken ct)
 {
-    var device = new LeveeDeviceSignIn(host, "notes-cli");
+    using var device = new LeveeDeviceSignIn(host, "notes-cli"); // the provider's address, its mount included
     var code = await device.StartAsync(ct);
     if (!code.IsSuccess)
     {

@@ -202,9 +202,9 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>Who <paramref name="token"/> is, asked of the operations at the Host's path, through the proxy.</summary>
-    private static async Task<string> MountedSubjectAsync(HttpClient browser, string token)
+    private static async Task<string> MountedSubjectAsync(HttpClient browser, string token, string operations = "/auth/api")
     {
-        using var whoami = new HttpRequestMessage(HttpMethod.Post, "/auth/api/identity.whoami") { Content = JsonContent.Create(new { }) };
+        using var whoami = new HttpRequestMessage(HttpMethod.Post, operations + "/identity.whoami") { Content = JsonContent.Create(new { }) };
         whoami.Headers.Authorization = new("Bearer", token);
         using var who = await browser.SendAsync(whoami, Ct);
         Assert.Equal(HttpStatusCode.OK, who.StatusCode);
@@ -475,42 +475,73 @@ public sealed partial class IdentityHostTests
     [InlineData("/account/Login")]
     public void A_moved_page_is_read_by_its_cookie_however_routing_takes_its_spelling(string path)
     {
-        var paths = new LeveeIdentityOptions().Paths;
-        paths.Account = "/account";
-        paths.Pages.Password = "/pw";
+        var options = new LeveeIdentityOptions();
+        options.SignIn.Passwords();
+        options.Paths.Account = "/account";
+        options.Paths.Pages.Password = "/pw";
+        // A page the declared methods leave unrouted: its path is whatever else the Host maps there, its bearer's.
+        options.Paths.Pages.Passkeys = "/reports";
 
-        Assert.True(IdentityEndpoints.Pages(new PathString(path), paths));
-        Assert.False(IdentityEndpoints.Pages(new PathString("/pwx"), paths));
+        Assert.True(IdentityEndpoints.Pages(new PathString(path), options));
+        Assert.False(IdentityEndpoints.Pages(new PathString("/pwx"), options));
+        Assert.False(IdentityEndpoints.Pages(new PathString("/reports"), options));
     }
 
     [Fact]
-    public async Task A_device_is_sent_to_approve_it_beneath_the_mount_at_the_page_the_Host_moved()
+    public async Task A_device_is_approved_beneath_the_mount_at_the_page_the_Host_moved_and_its_token_is_the_issuers()
     {
         var db = await DatabaseAsync();
         await using (var owner = NpgsqlDataSource.Create(db.Owner))
         {
-            await LeveeIdentitySetup.DeviceClientAsync(owner, "mounted-cli", "Mounted CLI", Ct);
+            await LeveeIdentitySetup.DeviceClientAsync(owner, "mounted-cli", "Acme CLI", Ct);
         }
         await using var app = await HostAsync(db, m => m.Passwords(), identity: o =>
         {
             o.Issuer = new Uri(Site + "/auth");
             o.Paths.Pages.Device = "/approve";
         }, front: BehindTheProxy);
-        using var http = new HttpClient(new Proxy(app)) { BaseAddress = new Uri(Site + "/auth") };
+        var id = await UserAsync(app, "dee@example.test", "Correct-horse-61");
+        using var proxy = new Proxy(app);
+        using var device = new Levee.Client.LeveeDeviceSignIn(new Uri(Site + "/auth"), "mounted-cli", proxy);
+        using var browser = new HttpClient(new Cookies(proxy), disposeHandler: false) { BaseAddress = new Uri(Site + "/auth/") };
 
-        var started = await new Levee.Client.LeveeDeviceSignIn(http, "mounted-cli").StartAsync(Ct);
+        var code = (await device.StartAsync(Ct)).Value;
+        var waiting = device.WaitAsync(code, Ct);
+        var login = await browser.GetStringAsync("Identity/Account/Login", Ct);
+        using (var signedIn = await browser.PostAsync("Identity/Account/Login?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "dee@example.test", ["Password"] = "Correct-horse-61", ["ReturnUrl"] = "/auth/approve",
+            ["__RequestVerificationToken"] = Antiforgery().Match(login).Groups[1].Value,
+        }), Ct))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+        var page = await browser.GetStringAsync($"approve?user_code={Uri.EscapeDataString(code.UserCode)}", Ct);
+        using (var approved = await browser.PostAsync("approve", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["user_code"] = code.UserCode, ["approve"] = "yes", ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+        }), Ct))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, approved.StatusCode);
+            Assert.StartsWith("/auth/approve", approved.Headers.Location!.ToString(), StringComparison.Ordinal);
+        }
+        var tokens = (await waiting).Value;
+        var refreshed = (await device.RefreshAsync(tokens.RefreshToken!, Ct)).Value;
 
-        Assert.True(started.IsSuccess, started.Error?.Message);
-        Assert.Equal(Site + "/auth/approve", started.Value.VerificationUri.GetLeftPart(UriPartial.Path));
-        Assert.StartsWith(Site + "/auth/approve?", started.Value.VerificationUriComplete!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(Site + "/auth/approve", code.VerificationUri.GetLeftPart(UriPartial.Path));
+        Assert.StartsWith(Site + "/auth/approve?", code.VerificationUriComplete!.ToString(), StringComparison.Ordinal);
+        // The Host takes a token only under its own issuer, exactly: one issued under another is refused there.
+        Assert.Equal(id, await MountedSubjectAsync(new HttpClient(proxy, disposeHandler: false) { BaseAddress = new Uri(Site + "/") }, refreshed.AccessToken, "/auth/ops"));
     }
 
     [Theory]
-    [InlineData("/auth/oauth/authorize?client_id=web")]
-    [InlineData("/auth/oauth/authorize/?client_id=web")]
-    public void A_fresh_sign_in_binds_its_proof_to_the_authorization_however_routing_takes_its_spelling(string returnUrl)
+    [InlineData("/oauth/authorize", "/auth/oauth/authorize?client_id=web")]
+    [InlineData("/oauth/authorize", "/auth/oauth/authorize/?client_id=web")]
+    [InlineData("/autorisé", "/auth/autoris%C3%A9?client_id=web")]
+    [InlineData("/autorisé", "/auth/autoris%C3%A9/?client_id=web")]
+    public void A_fresh_sign_in_binds_its_proof_to_the_authorization_however_routing_takes_its_spelling(string authorize, string returnUrl)
     {
-        using var services = new ServiceCollection().AddSingleton(new LeveeIdentityOptions { Paths = { Authorize = "/oauth/authorize" } })
+        using var services = new ServiceCollection().AddSingleton(new LeveeIdentityOptions { Paths = { Authorize = authorize } })
             .AddDataProtection().Services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services, Request = { PathBase = "/auth" } };
 
