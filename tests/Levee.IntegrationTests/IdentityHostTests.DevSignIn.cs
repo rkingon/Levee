@@ -89,36 +89,12 @@ public sealed partial class IdentityHostTests
             before(s);
         });
 
-    /// <summary>What an app's own authentication service and options factory were asked for.</summary>
-    private sealed class AppSaw
+    private static Action<IServiceCollection> GoogleOfTheApps(AppSaw saw, Action<IServiceCollection>? after = null) => services =>
     {
-        public int Challenges;
-
-        public System.Collections.Concurrent.ConcurrentDictionary<Type, bool> Built { get; } = new();
-    }
-
-    private sealed class AppAuthentication(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
-        Microsoft.Extensions.Options.IOptions<AuthenticationOptions> options, AppSaw saw) : AuthenticationService(schemes, handlers, transform, options)
-    {
-        public override Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
-        {
-            Interlocked.Increment(ref saw.Challenges);
-            return base.ChallengeAsync(context, scheme, properties);
-        }
-    }
-
-    private sealed class AppOptionsFactory<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
-        IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<TOptions>> setups, IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<TOptions>> posts,
-        IEnumerable<Microsoft.Extensions.Options.IValidateOptions<TOptions>> validations, AppSaw saw)
-        : Microsoft.Extensions.Options.OptionsFactory<TOptions>(setups, posts, validations)
-        where TOptions : class
-    {
-        protected override TOptions CreateInstance(string name)
-        {
-            saw.Built[typeof(TOptions)] = true;
-            return base.CreateInstance(name);
-        }
-    }
+        services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+        services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("app-client", "app-secret"));
+        after?.Invoke(services);
+    };
 
     /// <summary>The picker's handle a challenge's redirect names, or fails.</summary>
     private static string Picker(HttpResponseMessage challenged, string root = "", string path = PickerPath)
@@ -333,28 +309,47 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_apps_own_authentication_service_and_options_factory_still_answer_under_dev_and_its_scheme_is_stood_in()
+    public async Task An_apps_own_authentication_service_and_options_factories_still_answer_under_dev_as_registered_and_its_scheme_is_stood_in()
     {
         var db = await DatabaseAsync();
         var saw = new AppSaw();
-        await using var app = await DevHostAsync(db, services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
-            services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("app-client", "app-secret"));
-        }, before: services =>
+        await using (var app = await DevHostAsync(db, GoogleOfTheApps(saw), before: services =>
         {
             services.AddSingleton(saw);
-            services.AddScoped<IAuthenticationService, AppAuthentication>();
+            services.AddSingleton<IAuthenticationService, AppAuthentication>();
             services.AddTransient(typeof(Microsoft.Extensions.Options.IOptionsFactory<>), typeof(AppOptionsFactory<>));
-        });
-        using var http = Client(app);
+            services.AddTransient<Microsoft.Extensions.Options.IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>();
+        }))
+        {
+            using var http = Client(app);
 
-        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            using var first = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            using var second = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
 
-        Picker(challenged);
-        Assert.Equal(1, saw.Challenges);
-        Assert.True(saw.Built.ContainsKey(typeof(AuthenticationOptions)));
-        Assert.True(saw.Built.ContainsKey(typeof(GoogleOptions)));
+            Picker(first);
+            Picker(second);
+            Assert.Equal((2, 1, 0), (saw.Challenges, saw.Made, saw.Disposed));
+            Assert.True(saw.Built.ContainsKey(typeof(AuthenticationOptions)));
+            Assert.True(saw.ClosedGoogle);
+        }
+        Assert.Equal(1, saw.Disposed);
+    }
+
+    [Fact]
+    public async Task An_options_factory_registered_after_sign_in_that_answers_for_a_stood_in_scheme_refuses_the_start()
+    {
+        var db = await DatabaseAsync();
+        var saw = new AppSaw();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, GoogleOfTheApps(saw, services =>
+        {
+            services.AddSingleton(saw);
+            services.AddTransient<Microsoft.Extensions.Options.IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>();
+        })));
+
+        Assert.True(saw.ClosedGoogle);
+        Assert.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed still reach its real provider", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: register it before AddLeveeIdentity", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -509,5 +504,77 @@ public sealed class DevSignInJudgments
     {
         Assert.Equal(("ada@example.com", "Ada@Example.com"), (DevIdentity.Of("Ada@Example.com").Subject, DevIdentity.Of("Ada@Example.com").Email));
         Assert.Equal(("00u-kim", null), (DevIdentity.Of("00u-kim").Subject, DevIdentity.Of("00u-kim").Email));
+    }
+}
+
+/// <summary>What an app's own authentication service and options factories were asked for.</summary>
+internal sealed class AppSaw
+{
+    public int Challenges;
+
+    public int Made;
+
+    public int Disposed;
+
+    public bool ClosedGoogle;
+
+    public System.Collections.Concurrent.ConcurrentDictionary<Type, bool> Built { get; } = new();
+}
+
+/// <summary>An app's own authentication service, one for the process: each call made by the framework's, from the request's services.</summary>
+internal sealed class AppAuthentication : IAuthenticationService, IDisposable
+{
+    private readonly AppSaw _saw;
+
+    public AppAuthentication(AppSaw saw)
+    {
+        _saw = saw;
+        Interlocked.Increment(ref saw.Made);
+    }
+
+    private static AuthenticationService Framework(HttpContext context) => new(context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>(),
+        context.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>(), context.RequestServices.GetRequiredService<IClaimsTransformation>(),
+        context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>());
+
+    public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => Framework(context).AuthenticateAsync(context, scheme);
+
+    public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    {
+        Interlocked.Increment(ref _saw.Challenges);
+        return Framework(context).ChallengeAsync(context, scheme, properties);
+    }
+
+    public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Framework(context).ForbidAsync(context, scheme, properties);
+
+    public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+        Framework(context).SignInAsync(context, scheme, principal, properties);
+
+    public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Framework(context).SignOutAsync(context, scheme, properties);
+
+    public void Dispose() => Interlocked.Increment(ref _saw.Disposed);
+}
+
+internal sealed class AppOptionsFactory<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
+    IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<TOptions>> setups, IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<TOptions>> posts,
+    IEnumerable<Microsoft.Extensions.Options.IValidateOptions<TOptions>> validations, AppSaw saw)
+    : Microsoft.Extensions.Options.OptionsFactory<TOptions>(setups, posts, validations)
+    where TOptions : class
+{
+    protected override TOptions CreateInstance(string name)
+    {
+        saw.Built[typeof(TOptions)] = true;
+        return base.CreateInstance(name);
+    }
+}
+
+/// <summary>An app's factory for Google's options alone: registered closed, it answers for them over any open one.</summary>
+internal sealed class GoogleOptionsFactory(IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<GoogleOptions>> setups,
+    IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<GoogleOptions>> posts, IEnumerable<Microsoft.Extensions.Options.IValidateOptions<GoogleOptions>> validations,
+    AppSaw saw) : Microsoft.Extensions.Options.OptionsFactory<GoogleOptions>(setups, posts, validations)
+{
+    protected override GoogleOptions CreateInstance(string name)
+    {
+        saw.ClosedGoogle = true;
+        return base.CreateInstance(name);
     }
 }

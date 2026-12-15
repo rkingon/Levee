@@ -100,16 +100,19 @@ public sealed class DevDatabaseTests : IDisposable
     public void A_Host_whose_login_is_reached_at_its_own_host_or_port_keeps_its_database_as_LeveeDataSource_reads_it()
     {
         var pooled = Host(name: "Server", development: """{ "Postgres": { "Logins": { "app": { "Host": "pooler.internal" } } } }""");
-        var ported = Host(name: "Jobs", listens: false, development: """{ "Postgres": { "Logins": { "jobs": { "Port": "6432" } } } }""");
+        // A number, as the Host's configuration reads any scalar.
+        var ported = Host(name: "Jobs", listens: false, development: """{ "Postgres": { "Logins": { "jobs": { "Port": 6432 } } } }""");
+        // A login of the app's own naming, which dev neither gives nor knows.
+        var inventory = Host(name: "Stock", listens: false, appsettings: """{ "Postgres:Logins:Inventory:Host": "inventory.internal" }""");
         var worker = Host(name: "Worker", listens: false);
         string? None(string _) => null;
 
-        var unset = DevDatabase.Unset([pooled, ported, worker], jobs: true, None);
+        var unset = DevDatabase.Unset([pooled, ported, inventory, worker], jobs: true, None);
 
         Assert.Equal([worker], unset.Keys);
-        var split = DevDatabase.Split([pooled, ported, worker], [.. unset.Keys], None);
-        Assert.Contains("Server (Postgres:Logins:app:Host in appsettings.Development.json) and Jobs (Postgres:Logins:jobs:Port in appsettings.Development.json) name a server of their own",
-            split, StringComparison.Ordinal);
+        var split = DevDatabase.Split([pooled, ported, inventory, worker], [.. unset.Keys], None);
+        Assert.Contains("Server (Postgres:Logins:app:Host in appsettings.Development.json) and Jobs (Postgres:Logins:jobs:Port in appsettings.Development.json) "
+            + "and Stock (Postgres:Logins:Inventory:Host in appsettings.json) name a server of their own", split, StringComparison.Ordinal);
     }
 
     [Fact]
