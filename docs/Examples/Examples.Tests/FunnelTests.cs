@@ -2,7 +2,6 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
-using Examples.Tool;
 using Levee.Web;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
@@ -54,13 +53,7 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
     [Fact]
     public async Task The_funnels_form_starts_a_guest_under_the_tools_registration_sent_again_writes_its_note_once_and_its_person_reads_it_as_a_member()
     {
-        var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        await using (var owner = NpgsqlDataSource.Create(pipeline.Owner))
-        {
-            await OwnerWork.RunAsync(owner, "app", "jobs", "identity",
-                new Examples.Tool.WebClient("portal", secret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")), null, [], Ct);
-        }
-        using var browser = Web(secret).CreateClient(new WebApplicationFactoryClientOptions
+        using var browser = Web(pipeline.PortalSecret).CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://web.test/"), AllowAutoRedirect = false, HandleCookies = false,
         });

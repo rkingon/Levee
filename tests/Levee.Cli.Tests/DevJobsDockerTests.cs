@@ -27,7 +27,7 @@ public sealed class DevJobsDockerTests : IAsyncLifetime
         _root = DevDatabase.Root(_dir);
         _names = DevDatabase.For(_root);
         var started = await DevDatabase.StartAsync(new DevDatabase.Cli(), _names, DevDatabase.DefaultImage, reset: false,
-            moved => DevDatabase.Port(moved, [], DevPorts.Free), Ct);
+            refused => DevDatabase.Port(null, refused, DevPorts.Free), Ct);
         _owner = DevDatabase.Connection(_names, started.Port);
         await new DevDatabase.Npgsql(_owner).ReadyAsync(Ct);
         // As dev's provisioning runs it as the owner: the roles, Levee's schema, Oxbow's tables, then the grants.

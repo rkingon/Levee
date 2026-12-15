@@ -30,6 +30,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
 
+    /// <summary>The secret of the web's client the Tool registered, as the deployment's secrets would hold it.</summary>
+    public string PortalSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
@@ -87,8 +90,15 @@ public sealed class PipelineFixture : IAsyncLifetime
                 await role.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             }
             await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);
-            await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
-            await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            await using (var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity")))
+            {
+                await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            // The Tool's whole deploy, its web's client registered, before the Host starts: run once a test is writing, its
+            // locks would be taken under that test's writes.
+            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity",
+                new Examples.Tool.WebClient("portal", PortalSecret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")),
+                null, [], TestContext.Current.CancellationToken);
         }
         // Listening before the Host is built, so the adapter's setting names where it is.
         Chat = await VendorSocket.StartAsync(TestContext.Current.CancellationToken);

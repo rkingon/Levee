@@ -361,14 +361,27 @@ public sealed partial class SignInTests : IAsyncDisposable
         };
         await WebAsync(recheck: TimeSpan.Zero);
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        // Each read of the session held until five have read it, so the requests ask to refresh one generation at once.
+        var (arrived, read) = (0, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        _sessions!.AfterRead = _ =>
+        {
+            var at = Interlocked.Increment(ref arrived);
+            if (at == 5)
+            {
+                read.SetResult();
+            }
+            return at <= 5 ? read.Task : Task.CompletedTask;
+        };
 
         var sent = Enumerable.Range(0, 5).Select(_ => SendAsync("/anyone", cookie, htmx: true)).ToArray();
-        await Task.Delay(100, Ct);
+        await read.Task.WaitAsync(Ct);
         gate.SetResult();
         var answers = await Task.WhenAll(sent);
 
         Assert.All(await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct))), t => Assert.Equal("next-access", t));
-        Assert.Single(Asked);
+        // Its refresh token presented once. A request that read the session only after the refresh published it has the next
+        // generation, which a Recheck of zero rightly refreshes in turn.
+        Assert.Single(Asked, a => a.Contains("refresh_token=first-refresh", StringComparison.Ordinal));
     }
 
     [Fact]
