@@ -105,6 +105,73 @@ public sealed partial class InboundHeldTests
     }
 
     /// <summary>
+    /// A held line's holder moved to another column while a poll's page is being kept: the root's table is held against the
+    /// change before it's proven, so the poll reads the line as agent 8's once the change commits, and keeps nothing for agent 7.
+    /// </summary>
+    [Fact]
+    public async Task A_held_roots_holder_moved_to_another_column_while_a_page_is_kept_is_proven_as_it_is_read()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        AgentPoll.Tenant = Tenant;
+        var (line, _) = await LineAsync(host, Seven, number: "swapped");
+        var gate = (At: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), Go: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        AgentPoll.Gates["swapped"] = gate;
+        var polling = host.PollAsync(line, "swapped");
+        await gate.At.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        var (connection, holding, pid) = await OpenOwnerAsync(db, $"""
+            alter table agent_lines add column assignee text;
+            update agent_lines set assignee = 'agent:8' where id = '{line}';
+            {LeveeSchema.HolderIsolation("agent_lines", "assignee")}
+            """);
+        await using (connection)
+        {
+            try
+            {
+                gate.Go.SetResult();
+                await BlockedByAsync(db, pid);
+                await holding.CommitAsync(Ct);
+            }
+            finally
+            {
+                gate.Go.TrySetResult();
+            }
+        }
+
+        Assert.Equal(PollEnd.Lost, await polling);
+        Assert.Equal(0L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound where event_key = 'evt-swapped'"));
+        Assert.Equal("none", await OwnerAsync(db.Owner, "select coalesce(cursor, 'none') from levee_inbound_cursor where source = 'agent-numbers' and child = 'swapped'"));
+    }
+
+    /// <summary>
+    /// A held socket's line whose holder moved to another column, none in it, after the Host proved the table: the line is the
+    /// scope's now, which agent 7's own transaction still reads, so its credential's fence proves the table again as it holds the
+    /// row, and agent 7's adapter is handed nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_held_sockets_line_whose_holder_moved_to_another_column_hands_its_adapter_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        AgentPoll.Tenant = Tenant;
+        var (line, _) = await LineAsync(host, Seven);
+        var gate = (At: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), Go: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        AgentSockets.Gates[line] = gate;
+        var holding = host.HoldAsync(line);
+        await gate.At.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        await OwnerAsync(db.Owner, $"""
+            alter table agent_lines add column assignee text;
+            {LeveeSchema.HolderIsolation("agent_lines", "assignee")}
+            """);
+        gate.Go.SetResult();
+
+        Assert.Equal(HoldEnd.Superseded, await holding);
+        Assert.False(AgentSockets.Opened.ContainsKey(line));
+    }
+
+    /// <summary>
     /// A child named as agent 7's under its line but another's (a sibling's, or another scope's), held by another transaction past
     /// the role's lock timeout: agent 7's poll never waits for it.
     /// </summary>

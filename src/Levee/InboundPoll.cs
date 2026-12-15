@@ -107,8 +107,6 @@ public sealed record InboundPolled<TRecord>(string EventId, TRecord Record)
 internal sealed class InboundPollsHeld(Func<bool> held)
 {
     public bool Held => held();
-
-    public static bool Holds(IEnumerable<InboundPollsHeld> wires) => wires.ToList() is { Count: > 0 } all && all.All(w => w.Held);
 }
 
 /// <summary>How a poll of a connection ended.</summary>

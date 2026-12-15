@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Inbound;
 using Microsoft.EntityFrameworkCore;
 
 namespace Levee.IntegrationTests;

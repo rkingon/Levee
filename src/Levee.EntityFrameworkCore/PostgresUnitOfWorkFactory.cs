@@ -273,7 +273,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var (inexact, unkeyed) = (new List<string>(), new List<string>());
         foreach (var relation in keyed.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
-            var (loose, untyped) = await InboundRootIsolation.KeysUnheldAsync(db, relation.Oid, relation.Name, ct);
+            var (loose, untyped) = await TableIsolation.KeysUnheldAsync(db, relation.Oid, relation.Name, ct);
             inexact.AddRange(loose.Select(p => $"{relation.Name.Replace("\"", "", StringComparison.Ordinal)} ({p})"));
             unkeyed.AddRange(untyped);
         }
@@ -815,7 +815,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await command.ExecuteNonQueryAsync(ct);
             }
             if (await ResolvedAsync(candidate.Mapped, ct) == candidate.Schema
-                && (await InboundRootIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
+                && (await TableIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
                     is { Level: RootLevel.Platform })
             {
                 (!pinned || await HeldByAnyAsync(enclosing, candidate.Mapped, ct) ? platform : withheld).UnionWith(candidate.Columns);
@@ -955,7 +955,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
             var relation = string.Join(".", table.Split('.').Select(Quote));
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
+            var (isolation, problem) = await TableIsolation.ProveAsync(db, relation, ct, held: true);
             // A Guid's column is a uuid, whose text is the one spelling Guid.ToString() gives its key; as text it could hold another.
             if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && isolation.Type != "uuid"))
             {
@@ -987,7 +987,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var proven = new Dictionary<long, RootIsolation>();
         foreach (var table in tables.OrderBy(t => t.Name, StringComparer.Ordinal))
         {
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, "", ct, held: true, oid: table.Oid);
+            var (isolation, problem) = await TableIsolation.ProveAsync(db, "", ct, held: true, oid: table.Oid);
             if (isolation is null)
             {
                 problems.Add($"{table.Name.Replace("\"", "", StringComparison.Ordinal)} ({problem})");

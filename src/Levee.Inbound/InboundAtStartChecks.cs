@@ -53,7 +53,7 @@ internal sealed class InboundAtStartChecks(IEnumerable<InboundSource> registered
                     problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
                 }
                 relations[oid] = root.Type.Name;
-                var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
+                var (isolation, problem) = await TableIsolation.ProveAsync(db, relation, ct, held: true);
                 if (isolation is null)
                 {
                     problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
@@ -104,7 +104,7 @@ internal sealed class InboundAtStartChecks(IEnumerable<InboundSource> registered
                 part.Parent.Properties[0].Name));
         }
         var relation = AuditedAggregate.RelationOf(type);
-        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, held: true);
+        var (isolation, problem) = await TableIsolation.ProveAsync(db, relation, ct, held: true);
         if (isolation is null)
         {
             problems.Add(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));

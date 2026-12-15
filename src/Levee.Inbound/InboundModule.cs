@@ -4,9 +4,11 @@ using Levee.Oxbow;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Oxbow;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Inbound.InboundModule), Levee.Inbound.InboundSchema.Name, Levee.Inbound.InboundSchema.Version)]
+[assembly: Levee.LeveeModule(typeof(Levee.Inbound.InboundModule), Levee.Inbound.InboundSchema.Name, Levee.Inbound.InboundSchema.Version,
+    Provides = [typeof(Levee.IInboundDeliveries)])]
 
 namespace Levee.Inbound;
 
@@ -37,6 +39,8 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<InboundPoller>();
         services.TryAddSingleton<InboundSocketHolder>();
         services.TryAddSingleton<IInboundDriver, InboundDriver>();
+        services.TryAddSingleton<WebhookRoutesAtStart>();
+        services.AddHostedService<WebhookRoutesChecked>();
         StartChecks.Add(services, InboundAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InboundAtStartChecks>());
     }
@@ -60,7 +64,8 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
         oxbow.AddWorker<SuperviseInboundSockets, SuperviseInboundSocketsWorker>();
         oxbow.AddWorker<HoldInboundSocket, HoldInboundSocketWorker>();
         services.AddSingleton<IInboundQueue, OxbowInboundQueue>();
-        services.PostConfigure<OxbowOptions>(o =>
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHeldQueues, InboundHeldQueues>());
+        services.AddOptions<OxbowOptions>().PostConfigure<IEnumerable<IHeldQueues>>((o, heldQueues) =>
         {
             if (o.Queues.Count == 0)
             {
@@ -68,7 +73,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
             }
             var sources = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().ToList();
             // Only where a vendor's source is registered: an installation without one runs none of the inbox's functions.
-            if (sources.Count > 0 && JobsUpkeep.Queue(o, sources) is { } upkeep)
+            if (sources.Count > 0 && JobsUpkeep.Queue(o, heldQueues) is { } upkeep)
             {
                 o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
                     new InsertOptions { Queue = upkeep });
@@ -77,7 +82,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
             // test's wire holds them, for the test to drive. Unique within an every only: a dead node's fan-out stays running
             // until Oxbow rescues it (an hour by default), and would block every later one as long. Two at once are safe:
             // levee_inbound_poll_due runs one per source at a time.
-            var held = InboundPollsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundPollsHeld>());
+            var held = InboundFakes.HoldPolls(services.Select(d => d.ImplementationInstance).OfType<InboundPollsHeld>());
             foreach (var polled in sources.Where(s => !held && s.Options.Poll is not null))
             {
                 var name = polled.Name;
@@ -93,7 +98,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
             // Unique within a lease, not while one runs: a dead node's supervisor stays running until Oxbow rescues it (an hour by
             // default), and would hold back every dead holder's replacement that long. Two at once are safe:
             // levee_inbound_socket_due runs one per source at a time.
-            var sockets = InboundSocketsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());
+            var sockets = InboundFakes.HoldSockets(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());
             foreach (var heldOpen in sources.Where(s => !sockets && s.Options.Socket is not null))
             {
                 var name = heldOpen.Name;
@@ -106,6 +111,30 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
             }
         });
     }
+}
+
+/// <summary>The checks the Host side added as it mapped its webhooks, run once the Host has started and every endpoint is mapped.</summary>
+internal sealed class WebhookRoutesChecked(WebhookRoutesAtStart routes) : IHostedLifecycleService
+{
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) =>
+        routes.Problems() is { Count: > 0 } problems ? throw new InvalidOperationException(string.Join(" ", problems)) : Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Each held source's holders' queue, each holder taking a worker for its term, and its deliveries' queue, which some process works.</summary>
+internal sealed class InboundHeldQueues(IEnumerable<InboundSource> sources) : IHeldQueues
+{
+    public IEnumerable<(string Held, string Worked)> Queues =>
+        sources.Where(s => s.Options.Socket is not null).Select(s => (s.Options.Socket!.Queue, s.Options.Queue));
 }
 
 /// <summary>A poll or a hold run now, as its job runs it, for a test's faked vendor (<see cref="IInboundDriver"/>).</summary>

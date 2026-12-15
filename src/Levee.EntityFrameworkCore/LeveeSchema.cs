@@ -334,7 +334,7 @@ public static partial class LeveeSchema
     /// <paramref name="column"/> owns the rows <paramref name="key"/> names: the column's own text compared with the key, byte
     /// for byte. Cast to the column's type, or compared under its collation, two spellings of one key ('01' and '1', a
     /// uuid's case or braces, text a case-insensitive collation takes as one) would reach the same rows. Postgres prints it
-    /// as <see cref="InboundRootIsolation"/> reads it back.
+    /// as <see cref="TableIsolation"/> reads it back.
     /// </summary>
     internal static string Keyed(string column, string key) =>
         $"({column})::text operator(pg_catalog.=) nullif({key}, '') collate pg_catalog.\"C\"";

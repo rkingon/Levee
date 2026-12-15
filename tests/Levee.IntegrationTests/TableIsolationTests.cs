@@ -9,7 +9,7 @@ namespace Levee.IntegrationTests;
 /// policies pass, and a table that only looks like one of them (a predicate changed under Levee's name, a same-named function
 /// earlier on the search path, row-level security not forced) doesn't.
 /// </summary>
-public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class TableIsolationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -29,7 +29,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         {
             await db.Database.ExecuteSqlAsync($"select set_config({setting}, {value}, false)", Ct);
         }
-        return await InboundRootIsolation.ProveAsync(db, $"\"{table}\"", Ct);
+        return await TableIsolation.ProveAsync(db, $"\"{table}\"", Ct);
     }
 
     public static TheoryData<string, string, string?> Installed() => new()

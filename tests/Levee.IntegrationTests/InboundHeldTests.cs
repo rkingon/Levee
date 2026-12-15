@@ -286,7 +286,7 @@ public sealed partial class InboundHeldTests(OwnPostgresFixture postgres) : ICla
         Assert.Equal("", (await host.Dispatcher.SendAsync(new AgentDeliveries(Tenant, "agents"), Project, Ct)).Value);
         Assert.Equal(nameof(InboundReplay.NotFound), (await host.Dispatcher.SendAsync(new ReplayAgentDelivery(Tenant, refused), Eight, Ct)).Value);
         // Its own, eligible, and still not replayed by an operation declaring only a vendor's effect: replay is a write.
-        Assert.Equal(InboundChecks.ReplayFromRead.Format("probe.agent_replay_outside"),
+        Assert.Equal(InboxChecks.ReplayFromRead.Format("probe.agent_replay_outside"),
             (await host.Dispatcher.SendAsync(new ReplayAgentDeliveryOutside(Tenant, refused), Seven, Ct)).Value);
         Assert.Equal(nameof(InboundReplay.Replayed), (await host.Dispatcher.SendAsync(new ReplayAgentDelivery(Tenant, refused), Seven, Ct)).Value);
         Assert.Equal("agent:7=refused|probe.unseen", await SettledAsync(db, "r7"));

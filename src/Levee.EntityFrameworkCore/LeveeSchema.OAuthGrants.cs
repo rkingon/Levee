@@ -138,7 +138,7 @@ public static partial class LeveeSchema
                 end if;
                 return p_scope;
               end $$;
-            -- How the row's table is isolated, proven from its policy as Levee's installers write it (InboundRootIsolation's proof):
+            -- How the row's table is isolated, proven from its policy as Levee's installers write it (TableIsolation's proof):
             -- forced row-level security, one policy alone (and Levee's restrictive holder policy), levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
             -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column. Never as a caller says:

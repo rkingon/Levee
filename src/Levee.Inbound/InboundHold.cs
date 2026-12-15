@@ -48,12 +48,12 @@ internal sealed partial class InboundSocketHolder
         if (binding.Parent is not null)
         {
             await ReleaseQuietlyAsync(hold);
-            throw new InvalidOperationException(InboundChecks.HeldUnderParent.Format(source.Name, source.Options.Root!.Type.Name));
+            throw new InvalidOperationException(InboxChecks.HeldUnderParent.Format(source.Name, source.Options.Root!.Type.Name));
         }
         WorkScope? scope = (binding.Scope ?? binding.Partition) is { } key ? new WorkScope(key, ReadOnly: false) { Holder = binding.Holder } : null;
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ending.CancelAfter(term - Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } left ? left : TimeSpan.Zero);
-        var socket = new InboundSocket(this, hold, source.Options.MaxBytes, ending, log);
+        var socket = new InboundSocket(hold, source.Options.MaxBytes, ending, log);
         await using var spent = ending.Token.Register(() => socket.End(superseded: false));
         var renewing = RenewAsync(source, hold, lease, socket, ending.Token);
         // A copy of its own, held where its deliveries are bound: what the long step runs as, and its credential is read as.
@@ -169,7 +169,7 @@ internal sealed partial class InboundSocketHolder
     public async Task<IReadOnlyList<Guid>> SuperviseAsync(InboundSource source, CancellationToken ct)
     {
         var holding = source.Options.Socket ?? throw new ArgumentException($"The inbound source {source.Name} holds no socket.", nameof(source));
-        var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
+        var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         // The roots and the claims in one snapshot: a claim this sees no root name is swept only as it was then.
         var (listed, rows) = await InboundPoller.Listing(dispatcher, source, Inbox, "a vendor's held sockets", async (unit, token) =>
         {

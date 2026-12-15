@@ -348,9 +348,9 @@ internal sealed class PostgresInboundDeliveries(DbContext db, CurrentOperation c
         var context = Running("replayed");
         if (!context.DeclaresWrite)
         {
-            throw new InvalidOperationException(InboundChecks.ReplayFromRead.Format(context.Descriptor.Name));
+            throw new InvalidOperationException(InboxChecks.ReplayFromRead.Format(context.Descriptor.Name));
         }
-        var queue = queues.FirstOrDefault() ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format("any"));
+        var queue = queues.FirstOrDefault() ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format("any"));
         var routes = JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.Queue, StringComparer.Ordinal));
         var replayed = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_inbound_replay({{0}}, {{1}}::regclass, {{2}}::jsonb) as \"Value\"", delivery, queue.Table, routes)).SingleAsync(ct);
@@ -368,7 +368,7 @@ internal sealed class PostgresInboundDeliveries(DbContext db, CurrentOperation c
     private OperationContext Running(string what) =>
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
-            : throw new InvalidOperationException(InboundChecks.OutsideHandler.Format(what));
+            : throw new InvalidOperationException(InboxChecks.OutsideHandler.Format(what));
 
     private static InboundDeliveryView View(string json)
     {

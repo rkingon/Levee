@@ -17,7 +17,7 @@ internal sealed record SocketHolder(string Namespace, string Connection, Guid? C
 /// claim, and releases it at its end. A successor takes over the claim it was started for, once the accepts in flight under
 /// it commit; from then the superseded holder's accepts keep nothing and are answered nothing it could acknowledge.
 /// </summary>
-internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, Dispatcher dispatcher, IServiceProvider root, ILogger<InboundSocketHolder> log) : ISocketInbox
+internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, Dispatcher dispatcher, IServiceProvider root, ILogger<InboundSocketHolder> log)
 {
     private static readonly SystemPrincipal Inbox = new("levee.inbound");
 
@@ -49,7 +49,7 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
             await inbox.OwnAsync(token);
             return await inbox.SocketTakeAsync(source.Name, held.Binding.Namespace, named, over, lease, term, token);
         }, ct);
-        return claim is null ? null : new SocketHold(source, connection, held, claim);
+        return claim is null ? null : new SocketHold(this, source, connection, held, claim);
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
         var source = hold.Source;
         var (jobs, seal) = root.GetService<IInboundQueue>() is { Seal: { } sealing } queue
             ? (queue.Table, sealing)
-            : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
+            : throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         try
         {
             await hold.Gate.WaitAsync(ct);

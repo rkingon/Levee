@@ -181,7 +181,7 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
     private readonly Dictionary<Type, InboundSource> _sources = sources.ToDictionary(s => s.Type);
 
     public InboundSource Find(Type source) =>
-        _sources.TryGetValue(source, out var found) ? found : throw new InvalidOperationException(InboundChecks.NotRegistered.Format(source.Name));
+        _sources.TryGetValue(source, out var found) ? found : throw new InvalidOperationException(InboxChecks.NotRegistered.Format(source.Name));
 
     public async Task<InboundAnswer> AcceptAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct, string? rootName = null)
     {
@@ -192,7 +192,7 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
 
     private async Task<InboundAnswer> AnswerAsync(InboundSource source, string connection, string? rootName, InboundEnvelope envelope, CancellationToken ct)
     {
-        var queue = root.GetService<IInboundQueue>() is { Seal: { } seal } held ? (held.Table, seal) : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
+        var queue = root.GetService<IInboundQueue>() is { Seal: { } seal } held ? (held.Table, seal) : throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         Connected? found;
         try
@@ -259,16 +259,16 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
     {
         if (binding.Parent is { } parent && (caller is not IParentScopedPrincipal held || held.ParentKey != parent))
         {
-            throw new InvalidOperationException(InboundChecks.ParentUnheld.Format(source.Name, caller.GetType().Name, parent));
+            throw new InvalidOperationException(InboxChecks.ParentUnheld.Format(source.Name, caller.GetType().Name, parent));
         }
         if (binding.AtPlatform && caller is not SystemPrincipal)
         {
-            throw new InvalidOperationException(InboundChecks.PlatformNotSystem.Format(source.Name, caller.GetType().Name));
+            throw new InvalidOperationException(InboxChecks.PlatformNotSystem.Format(source.Name, caller.GetType().Name));
         }
         // Both ways: a held caller on an unheld binding would run held while its receipt reads as the scope's.
         if (Dispatcher.HeldBy(caller) is var holding && (holding != binding.Holder || (holding is not null && (caller as IScopedPrincipal)?.ScopeKey != binding.Scope)))
         {
-            throw new InvalidOperationException(InboundChecks.HolderUnbound.Format(source.Name, caller.GetType().Name, holding ?? "none",
+            throw new InvalidOperationException(InboxChecks.HolderUnbound.Format(source.Name, caller.GetType().Name, holding ?? "none",
                 binding.Holder is { } holder ? $"{holder} in {binding.Scope}" : "no holder"));
         }
     }
@@ -304,7 +304,7 @@ internal sealed class InboundAtStart : ILeveeStartCheck
         var problems = new List<string>();
         if (names.Count > 0 && services.GetService<IInboundQueue>() is not { Seal: not null })
         {
-            problems.Add(InboundChecks.UnsealedAtStart.Format(string.Join(", ", names)));
+            problems.Add(InboxChecks.UnsealedAtStart.Format(string.Join(", ", names)));
         }
         if (services.GetServices<InboundSource>().Where(s => s.Options.Roots.Count > 0)
                 .Select(s => $"{s.Name} ({string.Join(", ", s.Options.Roots.Select(r => r.Type.Name))})").ToList() is { Count: > 0 } rooted)
@@ -312,14 +312,14 @@ internal sealed class InboundAtStart : ILeveeStartCheck
             // The roots are read through the operation's own context, which only Levee's Postgres store registers.
             if (services.GetService<IServiceProviderIsService>()?.IsService(typeof(DbContext)) != true)
             {
-                problems.Add(InboundChecks.RootUnstoredAtStart.Format(string.Join(", ", rooted)));
+                problems.Add(InboxChecks.RootUnstoredAtStart.Format(string.Join(", ", rooted)));
             }
         }
         // Resolved as each holder's long step starts: unbound, every holder would fail, each supervised start after the last.
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var held in services.GetServices<InboundSource>().Where(s => s.Options.Socket is { } socket && known?.IsService(socket.Port) == false))
         {
-            problems.Add(InboundChecks.HeldPortUnbound.Format(held.Name, held.Options.Socket!.Port.Name));
+            problems.Add(InboxChecks.HeldPortUnbound.Format(held.Name, held.Options.Socket!.Port.Name));
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }

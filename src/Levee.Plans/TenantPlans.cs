@@ -203,7 +203,7 @@ internal sealed class PlansCheck(PlanDeclarations declared) : IModuleCheck
         foreach (var table in PlansSchema.Tables)
         {
             var relation = $"{db.LeveeSchemaName()}.{table}";
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            var (isolation, problem) = await TableIsolation.ProveAsync(db, relation, ct);
             if (isolation is not { Level: RootLevel.Partition, Column: "partition", OnlyPlatformWrites: true })
             {
                 problems.Add(PlansChecks.Unisolated.Format(relation, isolation is null ? problem : "it isn't read by its partition alone and written by the platform alone"));

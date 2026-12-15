@@ -62,6 +62,17 @@ public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(["levee_inbound_poll:crews", "levee_inbound_settle"], Scheduled(before));
     }
 
+    /// <summary>A poll job names its root by its name, or, unnamed, the source's only one; a name it doesn't give a root is none.</summary>
+    [Fact]
+    public void A_poll_job_finds_its_root_by_name_or_as_the_only_one()
+    {
+        using var provider = Polled(new ServiceCollection()).BuildServiceProvider();
+        var crews = Assert.Single(provider.GetServices<InboundSource>());
+
+        Assert.Equal(typeof(Crew), crews.PolledRoot(null)?.Type);
+        Assert.Null(crews.PolledRoot("others"));
+    }
+
     /// <summary>A process that works no queue enqueues alone: it keeps what a webhook brings, and schedules none of the inbox's work.</summary>
     [Fact]
     public void A_process_that_works_no_queue_accepts_and_schedules_nothing()

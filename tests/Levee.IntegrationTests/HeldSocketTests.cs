@@ -213,6 +213,64 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(["default", "default", "default"], Upkeep("sockets", "default").Select(j => j.Options?.Queue));
     }
 
+    /// <summary>
+    /// Levee's upkeep, the inbox's settling and the webhooks' sending each go on the first queue worked that no holder occupies,
+    /// whether the sources register before the jobs or after; a process working only holders' queues takes the first of their
+    /// sources' delivery queues by name, whichever its holders' sort; one that works none schedules none.
+    /// </summary>
+    [Fact]
+    public void Upkeep_and_webhook_sends_are_scheduled_apart_from_every_held_sockets_holders()
+    {
+        static Dictionary<string, string?> Upkeep(bool sourcesFirst, params string[] queues)
+        {
+            var services = new ServiceCollection();
+            void Sources()
+            {
+                services.AddLeveeInbound<SocketHooks, HookBody>("sockets", o =>
+                {
+                    o.HoldFrom<ProjectLine>(where: l => l.Enabled);
+                    o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "a-holders");
+                    o.Queue = "z-deliveries";
+                });
+                services.AddLeveeInbound<ProjectHooks, HookBody>("projects", o =>
+                {
+                    o.HoldFrom<ProjectLine>(where: l => l.Enabled);
+                    o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "z-holders");
+                    o.Queue = "a-deliveries";
+                });
+            }
+            if (sourcesFirst)
+            {
+                Sources();
+            }
+            services.AddLogging();
+            services.AddLeveeOperations(new ConfigurationBuilder().Build(), o => o.Webhooks(w => w.Deliver(due => new DeliverHookEvent(due.Delivery, due.Scope))));
+            services.AddLeveeOxbow(_ => null!, o =>
+            {
+                foreach (var queue in queues)
+                {
+                    o.Queues[queue] = new QueueOptions { MaxWorkers = 1 };
+                }
+            }).AddLeveeJobs();
+            if (!sourcesFirst)
+            {
+                Sources();
+            }
+            using var provider = services.BuildServiceProvider();
+            return provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value.PeriodicJobs
+                .Where(j => j.Name is "levee_process_keys" or "levee_job_ends" or "levee_inbound_settle" or "levee_webhooks_send")
+                .ToDictionary(j => j.Name!, j => j.Options?.Queue);
+        }
+
+        foreach (var sourcesFirst in new[] { true, false })
+        {
+            Assert.All(Upkeep(sourcesFirst, "a-holders", "default").Values, q => Assert.Equal("default", q));
+            Assert.Equal(4, Upkeep(sourcesFirst, "a-holders", "default").Count);
+            Assert.All(Upkeep(sourcesFirst, "z-holders", "a-holders").Values, q => Assert.Equal("a-deliveries", q));
+            Assert.Empty(Upkeep(sourcesFirst));
+        }
+    }
+
     [Fact]
     public async Task A_superseded_holders_envelope_is_refused_and_never_acknowledged_and_its_successors_is()
     {

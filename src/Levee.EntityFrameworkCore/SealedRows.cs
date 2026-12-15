@@ -34,7 +34,7 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
             throw new RepeatedBugException(SealedChecks.HandedTableUnisolated.Format(root.Name, relation, "the name resolves elsewhere than where its slots were sealed"));
         }
         // A held table's row only for a reader that opens it as its holder (a long step's, its process's holder).
-        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, platformOnly: true, held: held);
+        var (isolation, problem) = await TableIsolation.ProveAsync(db, relation, ct, platformOnly: true, held: held);
         if (isolation is null)
         {
             throw new RepeatedBugException(SealedChecks.HandedTableUnisolated.Format(root.Name, relation, problem));
