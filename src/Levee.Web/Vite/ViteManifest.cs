@@ -17,21 +17,18 @@ internal static class ViteLayout
     /// <summary>The stylesheet every page links in its head, relative to the Vite project.</summary>
     public const string Styles = "src/main.css";
 
-    /// <summary>Where the build is served from, and where it's written under the web root.</summary>
-    public const string BuildBase = "/dist/";
-
-    /// <summary>Where pages reach Vite's dev server, proxied on the host's own origin: Vite's base in development.</summary>
-    public const string DevBase = "/_vite/";
+    /// <summary>Where the build is written under the web root; it's served at <see cref="LeveeWebPaths.Assets"/>.</summary>
+    public const string Build = "dist";
 
     /// <summary>The hashed files Vite writes under the build, served with an immutable cache header.</summary>
     public const string Assets = "assets";
 
-    public static string BuildDirectory(IWebHostEnvironment environment) => Path.Combine(environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot"), BuildBase.Trim('/'));
+    public static string BuildDirectory(IWebHostEnvironment environment) => Path.Combine(environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot"), Build);
 
     public static string ManifestPath(IWebHostEnvironment environment) => Path.Combine(BuildDirectory(environment), ".vite", "manifest.json");
 }
 
-/// <summary>An entry's files as a page links them: its script, the stylesheets it pulls in, and the chunks it imports statically.</summary>
+/// <summary>An entry's files, each relative to the build: its script, the stylesheets it pulls in, and the chunks it imports statically.</summary>
 internal sealed record ViteEntry(string File, IReadOnlyList<string> Styles, IReadOnlyList<string> Preloads);
 
 /// <summary>
@@ -59,14 +56,14 @@ internal sealed class ViteManifest(IWebHostEnvironment environment)
         {
             foreach (var css in chunk.Css ?? [])
             {
-                if (!styles.Contains(ViteLayout.BuildBase + css))
+                if (!styles.Contains(css))
                 {
-                    styles.Add(ViteLayout.BuildBase + css);
+                    styles.Add(css);
                 }
             }
             if (!isRoot)
             {
-                preloads.Add(ViteLayout.BuildBase + chunk.File);
+                preloads.Add(chunk.File);
             }
             foreach (var import in chunk.Imports ?? [])
             {
@@ -77,7 +74,7 @@ internal sealed class ViteManifest(IWebHostEnvironment environment)
             }
         }
         Walk(root, isRoot: true);
-        return new ViteEntry(ViteLayout.BuildBase + root.File, styles, preloads);
+        return new ViteEntry(root.File, styles, preloads);
     }
 
     /// <summary>What's wrong with the build a production web starts with: the manifest, the entries every page links, and their files.</summary>

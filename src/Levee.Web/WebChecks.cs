@@ -24,6 +24,10 @@ internal static class WebChecks
         "LeveeWebPaths.{0} is {1}, which {2} answers already, so one of them would never run. Fix: move it to a path of its own "
         + "where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
 
+    public static readonly StartupCheck CallbackTaken = new(Area,
+        "OpenID Connect's {0} is {1}, which the sign-in's handler answers before any endpoint, so {2} never runs. Fix: map the app's at a "
+        + "path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.");
+
     public static readonly StartupCheck SignInUnmapped = new(Area,
         "This web registers its sign-in ({0}) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, "
         + "its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.{1}();");

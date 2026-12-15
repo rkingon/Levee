@@ -3,7 +3,10 @@ using Levee.AspNetCore;
 using Levee.Client;
 using Levee.Generated;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Tests;
@@ -13,10 +16,13 @@ public sealed class HostPathsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null)
+    private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null, Action<WebApplication>? apps = null, bool grouped = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.WebHost.CaptureStartupErrors(true);
+        // What the unit of work's package (Levee.EntityFrameworkCore's) runs as a Host starts, in place of its fake here.
+        builder.Services.AddHostedService<Started>();
         builder.Configuration["Probe:Greeter"] = "en";
         builder.Services.AddSingleton(new Store())
             .AddSingleton<IAccessPolicy, TestAccess>()
@@ -25,9 +31,60 @@ public sealed class HostPathsTests
         builder.Services.AddHealthChecks();
         var app = builder.Build();
         app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null);
-        app.MapLeveeHealth().AllowAnonymous();
+        (grouped ? app.MapGroup("/api") : (IEndpointRouteBuilder)app).MapLeveeHealth().AllowAnonymous();
+        apps?.Invoke(app);
         await app.StartAsync(Ct);
         return app;
+    }
+
+    private sealed class Started(IServiceProvider services) : IHostedLifecycleService
+    {
+        public Task StartedAsync(CancellationToken cancellationToken) => StartedChecks.RunAsync(services);
+
+        public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(false, "/health/live")]
+    [InlineData(true, "/api/health/live")]
+    public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(bool grouped, string at)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, apps: app => app.MapGet(at, () => "the app's")));
+
+        Assert.Contains($"AddLeveeOperations' o.Paths.Live is {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_that_would_take_an_operation_is_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost("/ops/{id}", (string id) => id)));
+
+        Assert.Contains("o.Paths.Operations is /ops/{name}, which the app's own endpoint 'HTTP: POST /ops/{id}' answers too", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_no_request_of_levees_reaches_starts_beside_them()
+    {
+        await using var app = await HostAsync(apps: app =>
+        {
+            app.MapGet("/ops/{id}", (string id) => id);
+            app.MapPost("/ops/{id:int}", (int id) => id);
+            app.MapGet("/health/live/{probe}", (string probe) => probe);
+            app.MapFallback("/health/ready", () => "the app's");
+        });
+        using var http = app.GetTestClient();
+
+        Assert.Equal("7", await http.GetStringAsync(new Uri("/ops/7", UriKind.Relative), Ct));
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(new Uri("/health/ready", UriKind.Relative), Ct)).StatusCode);
     }
 
     /// <summary>A proxy mounting the Host at <c>/app</c>: what's under it reaches the Host without it, anything else is answered 404 here.</summary>
@@ -85,6 +142,26 @@ public sealed class HostPathsTests
     }
 
     [Theory]
+    [InlineData("ops")]
+    [InlineData("ops/")]
+    public async Task A_014_client_prefix_relative_to_its_base_address_still_sends_beneath_it(string prefix)
+    {
+        await using var app = await HostAsync();
+        var proxy = new Mounted(app.GetTestServer().CreateHandler());
+        var client = new LeveeClient(new HttpClient(proxy) { BaseAddress = new Uri("http://platform/app/") }, LeveeComposition.Catalog,
+            new LeveeClientOptions { Prefix = prefix });
+
+        var echoed = await client.SendAsync(new Echo("hi"), Ct);
+        var opened = await client.SubscribeAsync(new Ticks(1), Ct);
+        await foreach (var _ in opened.Value.WithCancellation(Ct))
+        {
+        }
+
+        Assert.Equal("hi", echoed.Value.Said);
+        Assert.Equal(["/app/ops/probe.echo", "/app/ops/probe.ticks/events"], proxy.Reached);
+    }
+
+    [Theory]
     [InlineData("Operations", "ops", "isn't written from the root")]
     [InlineData("Live", "/health/live/", "ends in /")]
     [InlineData("Ready", "/health/{ready}", "a route template")]
@@ -124,6 +201,8 @@ public sealed class HostPathsTests
     [Theory]
     [InlineData("http://elsewhere.test/ops")]
     [InlineData("/../ops")]
+    [InlineData("../ops")]
+    [InlineData("//elsewhere.test/ops")]
     public async Task A_client_prefix_that_would_leave_its_platforms_address_sends_nothing(string prefix)
     {
         await using var app = await HostAsync();

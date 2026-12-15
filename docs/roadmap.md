@@ -36,3 +36,9 @@ everywhere, what 0.14's trials and review left, and an agent's way in that grows
   every page a person reads on the way the web's own component, in its own layout ([its decision](decisions/an-apps-routes-are-its-own.md)).
 - **A 0.14 session, or a sign-in 0.14 had under way, signs in again:** a web's 0.14 session and a code's flow 0.14 began
   aren't carried; the database's upgrade keeps everything a 0.14 Host finished ([its decision](decisions/a-0-14-session-signs-in-again.md)).
+
+## 0.17.0
+
+- **Levee.Identity's pages, the app's own components:** Login, Consent and every page the provider renders named where
+  the Host composes sign-in, in its own layout, Levee keeping the handlers
+  ([its decision](decisions/an-identity-page-the-apps-own-component.md)).

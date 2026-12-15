@@ -328,7 +328,8 @@ From then on every redirect, cookie path, form action, fragment and stream URL, 
 token issuer is beneath the mount, and a return address outside it (the site's root, the other app's mount, a `..` that
 leaves it) goes to the mount's root instead. Every path Levee maps is the app's to move, its default kept unless it does;
 each is refused as the Host composes when it isn't a path of its own (a template, a query, a trailing `/`, `..`) or when
-it would answer another's requests, its message naming the override:
+it would answer another's requests, and as it starts when an endpoint of the app's own answers one too (a `GET /health/live`
+of its own beside `MapLeveeHealth()`, a route at OpenIddict's `/connect/token`), its message naming the override:
 
 <!-- snippet: host-paths -->
 ```csharp

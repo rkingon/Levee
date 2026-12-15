@@ -188,17 +188,19 @@ internal static class ResourceMetadata
 {
     private static readonly string[] Header = ["header"];
 
+    private static readonly LeveeRoute Route = IdentityPathChecks.Document("RFC 9728");
+
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet(ThirdParty.ProtectedResource + "/{**path}", (string path, HttpContext http, ThirdPartyResources resources) =>
             // At the origin, the resource's whole path as its URL has it, a significant slash kept (a resource at the mount's root).
             resources.AtPath(http.Request.PathBase.HasValue ? "/" + path.Trim('/') : "/" + path, atOrigin: !http.Request.PathBase.HasValue) is { } resource
-                ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
+                ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous().WithMetadata(Route);
         // At the origin, the resource at its root (RFC 9728 inserts nothing for it); and a client that tries the root first
         // finds the one resource there, when there's one.
         endpoints.MapGet(ThirdParty.ProtectedResource, (HttpContext http, ThirdPartyResources resources) =>
             (!http.Request.PathBase.HasValue ? resources.AtPath("/", atOrigin: true) : null) is { } root ? Answer(root, resources)
-            : resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();
+            : resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous().WithMetadata(Route);
     }
 
     private static IResult Answer(Resource resource, ThirdPartyResources resources) => Results.Json(new Dictionary<string, object>

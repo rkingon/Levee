@@ -43,6 +43,8 @@ public static class LeveeEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
         var group = endpoints.MapGroup(HostPaths.Checked(endpoints).Operations);
+        HostPaths.CheckedOnceStarted(endpoints);
+        var route = HostPaths.Route(nameof(LeveePaths.Operations));
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
@@ -59,7 +61,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             // What the policy lists is this caller's: a shared cache mustn't answer it to another.
             CallersOwn(http);
             return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
-        });
+        }).WithMetadata(route);
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -85,7 +87,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
-        });
+        }).WithMetadata(route);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -137,7 +139,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
             return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, http.RequestAborted));
-        });
+        }).WithMetadata(route);
         return group;
     }
 

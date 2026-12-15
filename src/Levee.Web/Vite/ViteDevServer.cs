@@ -84,6 +84,7 @@ internal sealed partial class ViteDevServer(IOptions<LeveeWebOptions> options, I
         {
             ["LEVEE_VITE_PORT"] = endpoint.Port.ToString(CultureInfo.InvariantCulture),
             ["LEVEE_HOST_PID"] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
+            ["LEVEE_VITE_BASE"] = settings.Paths.DevelopmentAssets + "/",
         });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(settings.ViteStartTimeout);

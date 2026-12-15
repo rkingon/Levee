@@ -2,6 +2,10 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using Levee.Client;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
@@ -76,21 +80,38 @@ public sealed class DeviceSignInTests
     }
 
     [Fact]
-    public void A_transport_that_follows_redirects_is_refused_with_its_fix()
+    public void A_device_takes_no_transport_of_the_callers_only_a_proxy()
     {
-        var follows = new HttpClientHandler { AllowAutoRedirect = true };
-        using var wrapped = new Wrapped { InnerHandler = new SocketsHttpHandler() };
-        using var stays = new SocketsHttpHandler { AllowAutoRedirect = false };
+        var taken = typeof(LeveeDeviceSignIn).GetConstructors().SelectMany(c => c.GetParameters()).Select(p => p.ParameterType).ToList();
 
-        var refused = Assert.Throws<ArgumentException>(() => new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", follows));
-        Assert.Throws<ArgumentException>(() => new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", wrapped));
-        using var kept = new LeveeDeviceSignIn(new Uri("https://example.test/"), "cli", stays);
-
-        Assert.Contains("Fix: a handler that follows none", refused.Message, StringComparison.Ordinal);
-        follows.Dispose();
+        Assert.DoesNotContain(taken, t => typeof(HttpMessageHandler).IsAssignableFrom(t) || typeof(Delegate).IsAssignableFrom(t));
+        Assert.Contains(typeof(IWebProxy), taken);
     }
 
-    private sealed class Wrapped : DelegatingHandler;
+    [Fact]
+    public async Task A_redirect_is_followed_nowhere_by_the_devices_own_transport()
+    {
+        var other = 0;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var provider = builder.Build();
+        provider.MapGet("/auth/.well-known/openid-configuration", (HttpContext http) =>
+            Results.Content(Discovery($"http://{http.Request.Host}/auth/"), "application/json"));
+        provider.MapPost("/auth/connect/token", () => Results.Redirect("/auth/other", permanent: false, preserveMethod: true));
+        provider.MapPost("/auth/other", () =>
+        {
+            other++;
+            return Results.Json(new { access_token = "a", expires_in = 60 });
+        });
+        await provider.StartAsync(Ct);
+        using var device = new LeveeDeviceSignIn(new Uri(provider.Urls.Single() + "/auth/"), "cli");
+
+        var refreshed = await device.RefreshAsync("refresh-secret", Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, refreshed.Error!.Code);
+        Assert.Equal(0, other);
+    }
 
     [Fact]
     public async Task An_endpoint_of_another_mount_on_the_same_origin_is_sent_nothing()

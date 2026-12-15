@@ -18,10 +18,12 @@ namespace Levee.Web.Tests;
 public sealed partial class SignInTests
 {
     /// <summary>A web of the sign-in's alone, its paths and pages as <paramref name="name"/> names them, mapped unless <paramref name="map"/> is false.</summary>
-    private static async Task<WebApplication> ComposedAsync(Action<LeveeWebOptions> name, bool map = true)
+    private static async Task<WebApplication> ComposedAsync(Action<LeveeWebOptions> name, bool map = true, Action<WebApplication>? apps = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
+        // As IIS's in-process hosting has it: a pipeline that fails to build is a page of the error, the host started.
+        builder.WebHost.CaptureStartupErrors(true);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Identity:Authority"] = "https://identity.test/", ["Identity:ClientId"] = "web", ["Identity:ClientSecret"] = "web-secret",
@@ -34,8 +36,47 @@ public sealed partial class SignInTests
         {
             web.MapLeveeSignIn();
         }
+        apps?.Invoke(web);
         await web.StartAsync(Ct);
         return web;
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_at_the_sign_in_is_refused_as_the_web_starts_with_where_to_move_it()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), apps: web => web.MapGet("/sign-in", () => "the app's")));
+
+        Assert.Contains("LeveeWebPaths.SignIn is /sign-in, which the app's own endpoint 'HTTP: GET /sign-in' answers", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o => o.Paths.SignIn = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_in_a_group_at_the_sign_out_is_refused_and_so_is_one_at_a_callback()
+    {
+        var grouped = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapGroup("/sign-out").MapPost("", () => "the app's")));
+        var callback = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapGet("/signin-oidc", () => "the app's")));
+
+        Assert.Contains("LeveeWebPaths.SignOut is /sign-out", grouped.Message, StringComparison.Ordinal);
+        Assert.Contains("OpenID Connect's CallbackPath is /signin-oidc", callback.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_the_sign_ins_never_takes_starts_beside_it()
+    {
+        await using var web = await ComposedAsync(o => AppSignIn.Use(o), apps: web =>
+        {
+            web.MapPost("/sign-in", () => "the app's");
+            web.MapFallback("/sign-in", () => "the app's");
+            web.MapGet("/sign-in/{step}", (string step) => step);
+            web.MapGet("/signin-oidc/{rest}", (string rest) => rest);
+        });
+        using var client = web.GetTestClient();
+
+        using var posted = await client.PostAsync("/sign-in", null, Ct);
+
+        Assert.Equal("the app's", await posted.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]
@@ -160,6 +201,7 @@ public sealed partial class SignInTests
     [InlineData("https://web.test/other/form", "/app/sign-in?returnUrl=%2Fapp%2F")]
     [InlineData("https://web.test/application/form", "/app/sign-in?returnUrl=%2Fapp%2F")]
     [InlineData("https://web.test/app/%2E%2E/other/form", "/app/sign-in?returnUrl=%2Fapp%2F")]
+    [InlineData("https://web.test/App/form", "/app/sign-in?returnUrl=%2Fapp%2F")]
     public async Task A_form_page_its_referer_names_is_tried_again_only_under_the_webs_path_base(string referer, string again)
     {
         await WebAsync(pathBase: "/app");
@@ -174,6 +216,8 @@ public sealed partial class SignInTests
     [InlineData("https://web.test/app/notes?tab=2", "/app/sign-in?returnUrl=%2Fapp%2Fnotes%3Ftab%3D2")]
     [InlineData("https://web.test/other/notes", "/app/sign-in?returnUrl=%2Fapp%2F")]
     [InlineData("https://web.test/application/notes", "/app/sign-in?returnUrl=%2Fapp%2F")]
+    [InlineData("https://web.test/App/notes", "/app/sign-in?returnUrl=%2Fapp%2F")]
+    [InlineData("https://web.test/%61pp/notes", "/app/sign-in?returnUrl=%2Fapp%2Fnotes")]
     public async Task An_htmx_page_is_signed_in_again_back_to_itself_only_under_the_webs_path_base(string current, string signIn)
     {
         await WebAsync(pathBase: "/app");
@@ -195,6 +239,9 @@ public sealed partial class SignInTests
     [InlineData("/app/%2e%2e/other", "/app/")]
     [InlineData("/app/..\\other", "/app/")]
     [InlineData("/app/%5C..%5Cother", "/app/")]
+    [InlineData("/App/orders", "/app/")]
+    [InlineData("/%61pp/orders?tab=2", "/app/orders?tab=2")]
+    [InlineData("/app/%2561/orders", "/app/")]
     public async Task A_return_address_outside_the_webs_path_base_is_its_root(string returnUrl, string back)
     {
         await WebAsync(pathBase: "/app");

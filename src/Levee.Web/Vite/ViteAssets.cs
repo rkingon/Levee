@@ -51,27 +51,29 @@ public sealed class ViteAssets : IComponent
         var head = new StringBuilder();
         ViewTransitions(head, Options.Value);
         head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-antiforgery\" content=\"{Encoded(Antiforgery.GetAntiforgeryToken()?.Value ?? "")}\" data-header=\"{LeveeAntiforgery.Header}\" />");
+        var paths = Options.Value.Paths;
         if (Environment.IsDevelopment())
         {
-            Link(head, "stylesheet", Mounted(ViteLayout.DevBase + ViteLayout.Styles));
+            Link(head, "stylesheet", Mounted($"{paths.DevelopmentAssets}/{ViteLayout.Styles}"));
             Prefetching(head, Options.Value);
-            Script(head, Mounted(ViteLayout.DevBase + "@vite/client"));
-            Script(head, Mounted(ViteLayout.DevBase + ViteLayout.Script));
+            Script(head, Mounted($"{paths.DevelopmentAssets}/@vite/client"));
+            Script(head, Mounted($"{paths.DevelopmentAssets}/{ViteLayout.Script}"));
             return head.ToString();
         }
         var manifest = Services.GetRequiredService<ViteManifest>();
         var script = manifest.Entry(ViteLayout.Script);
-        Link(head, "stylesheet", Mounted(manifest.Entry(ViteLayout.Styles).File));
+        string Built(string file) => Mounted($"{paths.Assets}/{file}");
+        Link(head, "stylesheet", Built(manifest.Entry(ViteLayout.Styles).File));
         foreach (var href in script.Styles)
         {
-            Link(head, "stylesheet", Mounted(href));
+            Link(head, "stylesheet", Built(href));
         }
         Prefetching(head, Options.Value);
         foreach (var href in script.Preloads)
         {
-            Link(head, "modulepreload", Mounted(href));
+            Link(head, "modulepreload", Built(href));
         }
-        Script(head, Mounted(script.File));
+        Script(head, Built(script.File));
         return head.ToString();
     }
 

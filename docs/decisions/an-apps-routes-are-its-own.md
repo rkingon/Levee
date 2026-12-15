@@ -13,7 +13,9 @@ refuses to start with one that isn't a literal path of the web's own or that ano
 sign-out, a sign-in that didn't finish, a session that couldn't be checked, Development's sign-in) is the web's own
 component, named in the same block (`o.Pages.SignOut<T>()`, `T : LeveePage<SignOutState>`) and rendered in its own layout,
 Levee giving it its links, trace id and each form's action and token (`<PostForm>`); Levee keeps only the same-site
-steps with nothing to read. Return addresses are held to the web's path base. `LeveeSignIn.SignInPath`, `SignOutPath`,
+steps with nothing to read. An endpoint of the app's own at one of those paths (`GET /sign-in` beside `MapLeveeSignIn()`), at
+OpenID Connect's callback, or beneath the built assets' prefix (`o.Paths.Assets`, `/dist`, which the app moves when it
+serves `/dist` itself) refuses the web's start with where to move it. Return addresses are held to the web's path base. `LeveeSignIn.SignInPath`, `SignOutPath`,
 `GuestPath`, `LeveeDevelopmentSignIn.Path` and `LeveeSignInOptions.SignInPath` are gone
 ([Webs](../web.md#a-page-levees-sign-in-answers-with)).
 
@@ -22,5 +24,6 @@ the middle of a sign-in were Levee's, in the app's name; a plain path the app mo
 that's the web's own component, leave nothing of Levee's to see. Levee's defaults are plain and overridable: the paths
 every web would choose cost an app nothing to keep, and one that conflicts with the app's own is moved in the same
 block. A page has no default: what a person reads is the app's to say, in its own layout, and Levee owns only a step
-with nothing to read (a meta refresh). No rule refuses a hand-written `/_levee/...`: nothing answers it, so the first
+with nothing to read (a meta refresh). Levee.Identity's pages, the provider Host's, are still its defaults, replaced at
+their path, until they're the app's components too ([that decision](an-identity-page-the-apps-own-component.md)). No rule refuses a hand-written `/_levee/...`: nothing answers it, so the first
 test or click shows it, and an app's link to its own path can't be judged against options the build doesn't see.

@@ -11,7 +11,8 @@ namespace Levee.EntityFrameworkCore;
 /// <summary>
 /// Levee's start checks in <see cref="Microsoft.Extensions.Hosting.IHostedLifecycleService.StartingAsync"/>: after start's
 /// options validation and before any hosted service starts, so a Host that would refuse its first operation neither serves
-/// a request nor works a queue, and its start fails with the fix.
+/// a request nor works a queue, and its start fails with the fix. What only its built endpoints show, once it has started
+/// (<see cref="StartedChecks"/>).
 /// </summary>
 internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedLifecycleService
 {
@@ -19,7 +20,7 @@ internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Ext
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => StartedChecks.RunAsync(services);
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

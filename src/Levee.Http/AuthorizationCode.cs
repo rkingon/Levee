@@ -761,8 +761,8 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
 internal sealed record AuthorizationCodeRegistration(string ClientName, string Provider);
 
 /// <summary>
-/// Levee's start checks run where a provider keeps its users' grants, whether or not the unit of work's package runs them
-/// too: whichever runner starts first runs them, once.
+/// Levee's start checks (and <see cref="StartedChecks"/>) run where a provider keeps its users' grants, whether or not the
+/// unit of work's package runs them too: whichever runner starts first runs them, once.
 /// </summary>
 internal sealed class ProviderStartChecks(IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedLifecycleService
 {
@@ -770,7 +770,7 @@ internal sealed class ProviderStartChecks(IServiceProvider services) : Microsoft
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => StartedChecks.RunAsync(services);
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

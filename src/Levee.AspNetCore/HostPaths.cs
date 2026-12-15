@@ -14,6 +14,21 @@ internal static class HostPaths
         "AddLeveeOperations' o.Paths.{0} ({1}) is o.Paths.{2} ({3}) or beneath it, so one would answer the other's requests. "
         + "Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
 
+    public static readonly StartupCheck Taken = new("Operations",
+        "AddLeveeOperations' o.Paths.{0} is {1}, which {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
+        + "Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\"), or move the app's.");
+
+    /// <summary>An endpoint the Host maps at <c>o.Paths.</c><paramref name="name"/>, as its metadata.</summary>
+    public static LeveeRoute Route(string name) => new((path, theirs) => HostPaths.Taken.Format(name, path, theirs));
+
+    /// <summary>
+    /// The app's endpoints, once the Host has built them, held apart from those Levee maps: where the Host composes its
+    /// operations (AddLevee), run by its unit of work's package; one mapping its probes alone, with no Levee composition,
+    /// checks nothing.
+    /// </summary>
+    public static void CheckedOnceStarted(IEndpointRouteBuilder endpoints) =>
+        endpoints.ServiceProvider.GetService<StartedChecks>()?.Add("Levee.AspNetCore", services => RouteClashes.Problems(services, []));
+
     /// <summary>The Host's paths, as the app composed them, each refused unless it's a path of the Host's own.</summary>
     public static LeveePaths Checked(IEndpointRouteBuilder endpoints)
     {

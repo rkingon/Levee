@@ -56,6 +56,7 @@ public static class LeveeDevelopmentSignIn
         authentication.Services.AddHostedService<OnlyInDevelopment>();
         authentication.Services.TryAddSingleton<Mapped>();
         authentication.Services.AddHostedService<SignInMapped>();
+        RouteClashes.Register(authentication.Services);
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
         authentication.AddCookie(Scheme);
         authentication.Services.AddOptions<CookieAuthenticationOptions>(Scheme).Configure<IHostEnvironment, IOptions<LeveeWebOptions>>((o, environment, web) =>
@@ -86,7 +87,8 @@ public static class LeveeDevelopmentSignIn
             mapped.Done = true;
         }
         var paths = LeveeWebPaths.Of(endpoints.ServiceProvider);
-        endpoints.MapGet(paths.SignIn, (HttpContext http, string? returnUrl) => Form(http, fields, returnUrl, error: null));
+        endpoints.MapGet(paths.SignIn, (HttpContext http, string? returnUrl) => Form(http, fields, returnUrl, error: null))
+            .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignIn)));
         endpoints.MapPost(paths.SignIn, async (HttpContext http) =>
         {
             var form = await http.Request.ReadFormAsync(http.RequestAborted);
@@ -101,12 +103,13 @@ public static class LeveeDevelopmentSignIn
             properties.StoreTokens([new AuthenticationToken { Name = AccessToken, Value = DevelopmentToken.Make(given) }]);
             await http.SignInAsync(Scheme, user, properties);
             return Results.LocalRedirect(LeveeSignIn.Local(returnUrl, http.Request));
-        });
+        }).WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignIn)));
         endpoints.MapPost(paths.SignOut, async (HttpContext http) =>
         {
             await http.SignOutAsync(Scheme);
             return Results.LocalRedirect(LeveeSignIn.Local(null, http.Request));
-        });
+        }).WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignOut)));
+        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeDevelopmentSignIn), _ => []);
         return endpoints;
     }
 

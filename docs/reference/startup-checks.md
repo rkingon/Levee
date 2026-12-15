@@ -597,6 +597,12 @@ AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its
 AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
 ```
 
+### Taken
+
+```text wrap
+AddLeveeOperations' o.Paths.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+```
+
 ### Unfit
 
 ```text wrap
@@ -1160,6 +1166,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
+### Document taken
+
+```text wrap
+… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
 ### Not a path
 
 ```text wrap
@@ -1176,6 +1188,12 @@ AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the
 
 ```text wrap
 AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ## Vendor calls
@@ -1378,6 +1396,12 @@ AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the sa
 
 ```text wrap
 The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
+```
+
+### Callback taken
+
+```text wrap
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
 ```
 
 ### Entry missing
