@@ -67,6 +67,7 @@ Levee.EntityFrameworkCore.LeveeSchema.EventRejectedTable
 Levee.EntityFrameworkCore.LeveeSchema.EventReplayRequests(string)
 Levee.EntityFrameworkCore.LeveeSchema.EventReplayTable
 Levee.EntityFrameworkCore.LeveeSchema.EventsVersion
+Levee.EntityFrameworkCore.LeveeSchema.Identifier(string, string)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
 Levee.EntityFrameworkCore.ModuleFunction.Role

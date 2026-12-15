@@ -52,7 +52,9 @@ internal sealed class DrainGrantedAtStart : ILeveeStartCheck
     {
         await using var connection = await source.OpenConnectionAsync(ct);
         string role;
-        // The runtime role alone writes the audit; the jobs role is the one Oxbow's worker policy, under Levee's guard, names.
+        // The runtime role is the one Levee's grants name (levee_runtime(), as DrainGrants reads it); the jobs role the one
+        // Oxbow's worker policy, under Levee's guard, names.
+        bool exists, usage, callable, jobs;
         await using (var who = new NpgsqlCommand("""
             select current_user::text, to_regnamespace($1) is not null, coalesce(has_schema_privilege(to_regnamespace($1), 'USAGE'), false),
               case when has_schema_privilege(to_regnamespace($1), 'USAGE') then coalesce(has_function_privilege(to_regprocedure($2), 'EXECUTE'), false) else false end,
@@ -61,23 +63,29 @@ internal sealed class DrainGrantedAtStart : ILeveeStartCheck
             """, connection))
         {
             who.Parameters.AddWithValue(schema);
-            who.Parameters.AddWithValue($"{schema}.levee_audit_write(uuid, text, text, text, jsonb)");
+            who.Parameters.AddWithValue($"{schema}.levee_runtime()");
             await using var read = await who.ExecuteReaderAsync(ct);
             await read.ReadAsync(ct);
-            bool exists, usage, runtime, jobs;
-            (role, exists, usage, runtime, jobs) = (read.GetString(0), read.GetBoolean(1), read.GetBoolean(2), read.GetBoolean(3), read.GetBoolean(4));
-            if (runtime || jobs)
-            {
-                return DrainChecks.NotItsOwn.Format(drain, role, runtime ? "the app's runtime role" : "the jobs role");
-            }
-            if (!exists)
-            {
-                return DrainChecks.Uninstalled.Format(drain, schema, $"the schema {schema}");
-            }
-            if (!usage)
-            {
-                return DrainChecks.Ungranted.Format(drain, role, $"usage on schema {schema}", schema);
-            }
+            (role, exists, usage, callable, jobs) = (read.GetString(0), read.GetBoolean(1), read.GetBoolean(2), read.GetBoolean(3), read.GetBoolean(4));
+        }
+        var runtime = false;
+        // Called by name only once it's there and the schema is a plain identifier, as every grant of Levee's names it.
+        if (callable && Plain(schema))
+        {
+            await using var named = new NpgsqlCommand($"select {schema}.levee_runtime() = current_user::text", connection);
+            runtime = (bool)(await named.ExecuteScalarAsync(ct))!;
+        }
+        if (runtime || jobs)
+        {
+            return DrainChecks.NotItsOwn.Format(drain, role, runtime ? "the app's runtime role" : "the jobs role");
+        }
+        if (!exists)
+        {
+            return DrainChecks.Uninstalled.Format(drain, schema, $"the schema {schema}");
+        }
+        if (!usage)
+        {
+            return DrainChecks.Ungranted.Format(drain, role, $"usage on schema {schema}", schema);
         }
         // Asked once the schema is the role's to use: naming an object in one it can't is refused, not answered.
         var events = new EventsSchema();
@@ -119,6 +127,19 @@ internal sealed class DrainGrantedAtStart : ILeveeStartCheck
         }
         var lacked = needed.Where((_, i) => !answers.GetBoolean(2 * i + 1)).Select(n => string.Format(System.Globalization.CultureInfo.InvariantCulture, n.What, role)).ToList();
         return lacked.Count == 0 ? null : DrainChecks.Ungranted.Format(drain, role, string.Join(", ", lacked), schema);
+    }
+
+    private static bool Plain(string schema)
+    {
+        try
+        {
+            LeveeSchema.Identifier(schema, nameof(schema));
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>An object a drain reads, how it's found, and what the role must hold of it.</summary>
