@@ -415,7 +415,31 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
 
         Assert.True((await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-15", HookSigning.Bearer), ada, Ct)).IsSuccess);
 
-        Assert.True(Assert.Single(_wire.Sent).Carries("Authorization", $"Bearer {Secret}"));
+        var sent = Assert.Single(_wire.Sent);
+        Assert.True(sent.Carries("Authorization", $"Bearer {Secret}"));
+        Assert.Contains("Fix: compare it, Assert.True(sent.Carries(\"Authorization\", expected))",
+            Assert.Throws<InvalidOperationException>(() => sent.Header("Authorization")).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_signed_send_is_verified_by_hand_from_the_headers_and_bytes_it_was_sent_with()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.Answers(HttpStatusCode.NoContent);
+
+        Assert.True((await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-by-hand"), ada, Ct)).IsSuccess);
+
+        var sent = Assert.Single(_wire.Sent);
+        var (webhookId, timestamp, signatures) = (sent.Header("webhook-id")!, sent.Header("webhook-timestamp")!, sent.Header("webhook-signature")!);
+        Assert.InRange(long.Parse(timestamp, System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds(), DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(sent.Body), sent.Bytes.ToArray());
+        byte[] content = [.. System.Text.Encoding.UTF8.GetBytes($"{webhookId}.{timestamp}."), .. sent.Bytes.Span];
+        string Signed(string secret) => "v1," + Convert.ToBase64String(System.Security.Cryptography.HMACSHA256.HashData(Convert.FromBase64String(secret["whsec_".Length..]), content));
+        Assert.Contains(Signed(Secret), signatures.Split(' '));
+        Assert.DoesNotContain(Signed(Rotated), signatures.Split(' '));
     }
 
     [Theory]

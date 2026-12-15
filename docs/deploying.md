@@ -270,9 +270,11 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    the roles; the modules the app composes, `LeveeSchema.Modules(LeveeComposition.Modules)`, which a Tool from before
    0.17 adds (`dotnet levee dev` refuses one that doesn't); the credential leads, with API access
    (`LeveeSchema.CredentialLeads`); then Levee's grants, Oxbow's after them with jobs (`LeveeJobsSchema.Grants`), and a
-   drain's (`LeveeSchema.DrainGrants`) with drains; then sign-in's store, with Levee.Identity.Host
-   ([the Tool, whole](postgres.md#the-tool-whole)). A pipeline test's database installs the same:
-   `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`, and `CredentialLeads` where the app declares them.
+   drain's (`LeveeSchema.DrainGrants`) with drains, its role made with the others; then sign-in's store, with
+   Levee.Identity.Host ([the Tool, whole](postgres.md#the-tool-whole)). A drain's role from 0.16 holds the same grants, so
+   it's granted again as it was; a Host whose drain's role lacks them doesn't start, naming the step. A pipeline test's
+   database installs the same: `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`, which makes and grants the
+   drains' role with the events module, and `CredentialLeads` where the app declares them.
 6. **Then the Hosts, the queue's workers first:** a worker from before reads no holder, so every process that works the
    queue runs 0.17 before a producer enqueues a held job. A Host from before runs beside the new ones, with two limits:
    a tenant's webhook endpoints are subscribed only once every process that writes runs 0.17, since an earlier writer

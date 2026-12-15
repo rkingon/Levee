@@ -61,15 +61,20 @@ Levee.UiFacts.Read(string)
 [Levee.EntityFrameworkCore]
 Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.AuditAggregateTable
 Levee.EntityFrameworkCore.LeveeSchema.EventCursorTable
 Levee.EntityFrameworkCore.LeveeSchema.EventRejectedTable
 Levee.EntityFrameworkCore.LeveeSchema.EventReplayRequests(string)
 Levee.EntityFrameworkCore.LeveeSchema.EventReplayTable
 Levee.EntityFrameworkCore.LeveeSchema.EventsVersion
+Levee.EntityFrameworkCore.LeveeSchema.Identifier(string, string)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleFunction.Role
+Levee.EntityFrameworkCore.ModuleFunction.Signature
 Levee.EntityFrameworkCore.ModuleRole
 Levee.EntityFrameworkCore.ModuleRole.Drain
+Levee.EntityFrameworkCore.ModuleRole.operator ==(Levee.EntityFrameworkCore.ModuleRole, Levee.EntityFrameworkCore.ModuleRole)
 Levee.EntityFrameworkCore.ModuleSchema
 Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
 Levee.EntityFrameworkCore.ModuleSchema.GrantedTables(string)
@@ -77,7 +82,11 @@ Levee.EntityFrameworkCore.ModuleSchema.Install(string)
 Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
 Levee.EntityFrameworkCore.ModuleTable
 Levee.EntityFrameworkCore.ModuleTable.ModuleTable(Levee.EntityFrameworkCore.ModuleRole, string, Levee.EntityFrameworkCore.TablePrivileges)
+Levee.EntityFrameworkCore.ModuleTable.Privileges
+Levee.EntityFrameworkCore.ModuleTable.Role
+Levee.EntityFrameworkCore.ModuleTable.Table
 Levee.EntityFrameworkCore.TablePrivileges
+Levee.EntityFrameworkCore.TablePrivileges.Delete
 Levee.EntityFrameworkCore.TablePrivileges.Insert
 Levee.EntityFrameworkCore.TablePrivileges.Select
 Levee.EntityFrameworkCore.TablePrivileges.Update

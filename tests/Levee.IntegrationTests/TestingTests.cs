@@ -248,6 +248,37 @@ public sealed class TestingTests
         Assert.Equal("billing", await database.ExecuteScalarAsync(Ct));
     }
 
+    [Fact]
+    public async Task A_fixture_composing_a_module_a_drain_reads_makes_the_drains_role_and_grants_it_and_one_composing_none_makes_none()
+    {
+        var events = SharedOptions() with { DrainRole = null, Modules = Levee.Generated.LeveeComposition.Modules };
+        await using var composed = await LeveePostgres.StartAsync(events, Ct);
+        await using var named = await LeveePostgres.StartAsync(events with { DrainRole = "warehouse" }, Ct);
+        await using var none = await LeveePostgres.StartAsync(SharedOptions() with { DrainRole = null }, Ct);
+
+        Assert.Equal(("drain", "warehouse"), (composed.Settings["Postgres:Logins:drain:Username"], named.Settings["Postgres:Logins:drain:Username"]));
+        foreach (var drain in new[] { composed.Drain!, named.Drain! })
+        {
+            Assert.Equal(0L, await ScalarAsync<long>(drain, "select count(*) from levee_audit"));
+            Assert.Equal(0L, await ScalarAsync<long>(drain, "select count(*) from levee_event_cursor"));
+        }
+        Assert.Null(none.Drain);
+        Assert.False(none.Settings.ContainsKey("Postgres:Logins:drain:Username"));
+    }
+
+    [Fact]
+    public async Task A_drains_role_named_as_the_apps_is_refused_before_anything_starts()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Modules = Levee.Generated.LeveeComposition.Modules,
+            Role = "drain",
+        }, Ct));
+
+        Assert.Equal("The drains' role would be drain, which LeveePostgresOptions.Role names too, and a drain reads every scope's audit, which no other "
+            + "connection of the app's may. Fix: a role of its own for the drains, LeveePostgresOptions.DrainRole = \"<yourDrainRole>\".", refused.Message);
+    }
+
     private static LeveePostgresOptions SharedOptions(string sql = "") => new()
     {
         Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",

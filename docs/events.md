@@ -22,6 +22,14 @@ declares the app's context, its tables installed by the owner's `LeveeSchema.Mod
 every other module's ([A module of Levee's own](modules.md#a-module-of-levees-own)). The company's own staff are left out
 by what their principal declares (`SubjectKind.Operator`), never a flag the app keeps on its own records.
 
+A drain reads every scope's audit, so it connects as a role of its own, `Postgres:Logins:drain`, whose name is the app's.
+Beside the module, that role is what composing drains asks: the Tool makes it with the app's roles
+(`LeveeSchema.Roles(app, jobs, ..., drain)`) and grants it after Levee's grants, `LeveeSchema.DrainGrants(drain)`, every
+deploy ([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` does both where the Tool doesn't, and a
+pipeline test's database makes and grants it with the modules (`Modules = LeveeComposition.Modules`), its login in
+`LeveePostgres.Settings` ([Testing](testing.md#what-the-database-holds)). A Host whose drain's login is unset, or whose
+role lacks what `DrainGrants` gives it, doesn't start, naming the step.
+
 <!-- snippet: event-drains -->
 ```csharp
 internal static class EventDrains
@@ -35,7 +43,7 @@ internal static class EventDrains
         }
         // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
         // the company's own operators left out as their principal declares them.
-        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), d =>
+        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(configuration["Events:Directory"] ?? "events"), d =>
         {
             d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
             d.Filter.WithoutSubjects(SubjectKind.Operator);
@@ -99,8 +107,8 @@ public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperati
 
 [Product events](reference/product-events.md) lists every field a drain is sent.
 
-**Held:** a drain with no connection to the database (or two), two of one name, one scheduled under a second or reading
-batches under one, and a filter naming what's never an event stop the Host as it starts
+**Held:** a drain with no connection to the database (or two), one whose role lacks the drains' grants, two of one name,
+one scheduled under a second or reading batches under one, and a filter naming what's never an event stop the Host as it starts
 ([startup checks](reference/startup-checks.md#product-events)); a caller's kind compared as text fails the build
 ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)); a committed event is read from the audit its
 write's transaction wrote, by a drain's role of its own. **You decide:** each drain (`IEventDrain`), where it starts, its
@@ -472,7 +480,7 @@ subject's does.
 - **The build:** an event is a declared record, tracked as one, and never named by a string ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)): no
   `Track("x", new { ... })`, no anonymous type, no `e.Operation == "..."`. `dotnet levee diff` holds a declared event's
   name and shape, and an operation's event name, as it holds an operation's result.
-- **Startup and run time:** a drain with no connection to the database (or two), one scheduled under a second, one reading batches under one, two drains of one name, and a
+- **Startup and run time:** a drain with no connection to the database (or two), one whose role lacks the drains' grants, one scheduled under a second, one reading batches under one, two drains of one name, and a
   filter naming what's never an event are refused as the app starts ([startup checks](reference/startup-checks.md#product-events));
   tracking what isn't a declared event, and a record a filtered drain can't place, are refused or recorded as it runs
   ([run-time checks](reference/run-time-checks.md#product-events)).
