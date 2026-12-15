@@ -850,7 +850,8 @@ public sealed partial class SignInTests : IAsyncDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(signInPath: path));
 
         Assert.StartsWith($"LeveeWebPaths.SignIn is '{path}', which isn't a literal path of the web's own: ", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: name a path of the app's, o => o.Paths.SignIn = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.SignIn = \"/<your-path>\").",
+            refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

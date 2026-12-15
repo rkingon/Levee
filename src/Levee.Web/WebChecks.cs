@@ -15,21 +15,14 @@ internal static class WebChecks
         + "family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => "
         + "o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.");
 
-    private const string Paths = "builder.Services.AddLeveeWeb(o => {{ o.Paths.SignIn = \"/sign-in\"; o.Paths.SignOut = \"/sign-out\"; "
-        + "o.Paths.Continue = \"/sign-in/continue\"; o.Paths.Guest = \"/guest\"; o.Paths.LiveRecheck = \"/live/recheck\"; }})";
-
-    public static readonly StartupCheck PathMissing = new(Area,
-        "{0} maps LeveeWebPaths.{1}, which the web doesn't name: Levee has no path of its own, so every one it maps is the app's, "
-        + "named where the web composes. Fix: name each path the web's mappings answer at, beside the rest: " + Paths + ".");
-
     public static readonly StartupCheck PathNotLocal = new(Area,
         "LeveeWebPaths.{0} is '{1}', which isn't a literal path of the web's own: {2}. Routing, the browser and Levee each read the "
         + "address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or "
-        + "trailing slash. Fix: name a path of the app's, o => o.Paths.{0} = \"/<your-path>\", as in " + Paths + ".");
+        + "trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck PathTaken = new(Area,
-        "LeveeWebPaths.{0} is {1}, which {2} answers already, so one of them would never run. Fix: name a path of its own for each, "
-        + "o => o.Paths.{0} = \"/<your-path>\".");
+        "LeveeWebPaths.{0} is {1}, which {2} answers already, so one of them would never run. Fix: move it to a path of its own "
+        + "where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck SignInUnmapped = new(Area,
         "This web registers its sign-in ({0}) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, "

@@ -116,11 +116,11 @@ What of a web's sign-in is the app's to choose; the rest is composed by `AddLeve
 
 ### LeveeWebOptions
 
-A web's settings. Its `Paths` and `Pages` are the app's to name; every other has the conventional default, which a web sets only to move away from it.
+A web's settings. Its `Pages` are the app's to name; every other has the conventional default, a path a plain one of the web's, which a web sets only to move away from it.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Paths` | `LeveeWebPaths` | `new()` | Where the web answers what Levee.Web maps for it, each the app's to name: none has a default. |
+| `Paths` | `LeveeWebPaths` | `new()` | Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move. |
 | `Pages` | `LeveeWebPages` | `new()` | The pages a person reads that Levee.Web answers with, each the app's own component: none has a default. |
 | `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
 | `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |

@@ -54,7 +54,7 @@ public sealed class LeveeSignInOptions
 /// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() at the web's own paths and pages, AddLeveeWeb(o => { o.Paths.SignIn = \"/sign-in\"; o.Paths.SignOut = \"/sign-out\"; o.Paths.Continue = \"/sign-in/continue\"; o.Paths.Guest = \"/guest\"; o.Pages.SignOut<<YourSignOutPage>>(); o.Pages.SignInFailed<<YourSignInFailedPage>>(); o.Pages.SessionUnavailable<<YourSessionUnavailablePage>>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout; User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() with the web's own pages, AddLeveeWeb(o => { o.Pages.SignOut<<YourSignOutPage>>(); o.Pages.SignInFailed<<YourSignInFailedPage>>(); o.Pages.SessionUnavailable<<YourSessionUnavailablePage>>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout, at /sign-in, /sign-out, /sign-in/continue and /guest unless o.Paths moves them; User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
@@ -245,14 +245,15 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// The web's sign-in, at the paths the app names (<see cref="LeveeWebOptions.Paths"/>), under its path base. <c>POST</c> at
+    /// The web's sign-in, at the web's paths (<see cref="LeveeWebOptions.Paths"/>, each the app's to move), under its path base. <c>POST</c> at
     /// <see cref="LeveeWebPaths.SignOut"/>, its antiforgery token checked: the refresh token revoked at the provider (ending the
     /// session's every token there), the session ended, and the browser sent to end the provider's own session, then back to
     /// <c>returnUrl</c>; <c>GET</c> there, the app's sign-out page (<see cref="LeveeWebPages.SignOut{TPage}"/>). <c>GET</c> at
     /// <see cref="LeveeWebPaths.SignIn"/> signs in, and back; at <see cref="LeveeWebPaths.Guest"/> starts a guest by a link
     /// (<see cref="SignInAsGuest"/>); at <see cref="LeveeWebPaths.Continue"/> goes on with a sign-in's same-site step. A
     /// <c>returnUrl</c> that isn't a path of this web's is its root, never refused: it's the caller's input, and a link that
-    /// carries a bad one still signs in. Refuses to start without each path and page it answers with.
+    /// carries a bad one still signs in. Refuses to start without each page it answers with, or with a path that isn't a literal
+    /// one of the web's own, or that another answers.
     /// </summary>
     public static IEndpointRouteBuilder MapLeveeSignIn(this IEndpointRouteBuilder endpoints)
     {
@@ -270,11 +271,11 @@ public static partial class LeveeSignIn
         }
         var paths = LeveeWebPaths.Of(services);
         // A browser that's no one signs out too: one whose last sign-in's answer was lost is how it lets another person sign in.
-        endpoints.MapPost(paths.SignOut!, SignOutAsync).AllowAnonymous();
-        endpoints.MapGet(paths.SignOut!, (string? returnUrl, string? step, HttpContext http) => SignOutPageAsync(http, returnUrl, step)).AllowAnonymous();
-        endpoints.MapGet(paths.SignIn!, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
-        endpoints.MapGet(paths.Continue!, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous();
-        endpoints.MapGet(paths.Guest!, (string? returnUrl) => new GuestResult(returnUrl)).AllowAnonymous();
+        endpoints.MapPost(paths.SignOut, SignOutAsync).AllowAnonymous();
+        endpoints.MapGet(paths.SignOut, (string? returnUrl, string? step, HttpContext http) => SignOutPageAsync(http, returnUrl, step)).AllowAnonymous();
+        endpoints.MapGet(paths.SignIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
+        endpoints.MapGet(paths.Continue, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous();
+        endpoints.MapGet(paths.Guest, (string? returnUrl) => new GuestResult(returnUrl)).AllowAnonymous();
         return endpoints;
     }
 
@@ -364,7 +365,7 @@ public static partial class LeveeSignIn
         var held = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && request.Cookies.ContainsKey(name);
         var stepCookie = LeveeCookies.Name(LeveeCookies.SignOutStep, http.RequestServices.GetRequiredService<IHostEnvironment>().ApplicationName);
         var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
-        var signOut = LeveeWebPaths.Of(http.RequestServices).SignOut!;
+        var signOut = LeveeWebPaths.Of(http.RequestServices).SignOut;
         if (!held)
         {
             var taken = step is not null && request.Cookies.TryGetValue(stepCookie, out var nonce) && nonce is not null
@@ -1207,12 +1208,13 @@ public static partial class LeveeSignIn
     /// <summary>
     /// Whether a path (a return address, a <c>Referer</c>'s, htmx's <c>HX-Current-URL</c>'s) is under this web's path base, on a
     /// segment's boundary: one of the host's other apps (<c>/other</c>, <c>/application</c> beside <c>/app</c>) is never this web's.
-    /// Read decoded, and never with a dot segment, which the browser resolves away (<c>/app/../other</c> is <c>/other</c>).
+    /// Read decoded, and never with a dot segment or a backslash, which the browser resolves away or reads as a slash
+    /// (<c>/app/../other</c> and <c>/app/..\other</c> are <c>/other</c>).
     /// </summary>
     internal static bool Mounted(string path, HttpRequest request)
     {
         var decoded = PathString.FromUriComponent(path);
-        return decoded.Value?.Split('/').Any(s => s is "." or "..") != true
+        return decoded.Value?.Contains('\\', StringComparison.Ordinal) != true && decoded.Value?.Split('/').Any(s => s is "." or "..") != true
             && (!request.PathBase.HasValue || decoded.StartsWithSegments(request.PathBase, StringComparison.OrdinalIgnoreCase));
     }
 

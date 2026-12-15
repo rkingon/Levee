@@ -875,20 +875,12 @@ internal static partial class GenerateWeb
                 }
                 """;
             var web = Public
-                ? """
-                    // Where the web answers what Levee maps for it: a path of its own.
-                    builder.Services.AddLeveeWeb(o => o.Paths.LiveRecheck = "/live/recheck");
-                    """
+                ? "builder.Services.AddLeveeWeb();"
                 : $$"""
-                    // Where the web answers what Levee maps for it, each a path of its own, and the pages its sign-in answers with,
-                    // each its own component in its own layout.
+                    // The pages its sign-in answers with, each the web's own component in its own layout. It answers at /sign-in,
+                    // /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one (o.Paths.SignIn = "/login").
                     builder.Services.AddLeveeWeb(o =>
                     {
-                        o.Paths.SignIn = "/sign-in";
-                        o.Paths.SignOut = "/sign-out";
-                        o.Paths.Continue = "/sign-in/continue";
-                        o.Paths.Guest = "/guest";
-                        o.Paths.LiveRecheck = "/live/recheck";
                         o.Pages.SignOut<SignOut>();
                         o.Pages.SignInFailed<SignInFailed>();
                         o.Pages.SessionUnavailable<SessionUnavailable>();{{(SignsIn ? "" : "\n    o.Pages.DevelopmentSignIn<DevelopmentSignIn>();")}}

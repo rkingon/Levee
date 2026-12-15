@@ -5,9 +5,9 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 /// <summary>
-/// Where the web answers what Levee.Web maps for it, each a path of the app's own, under the web's path base: Levee has
-/// none of its own. Each is named where the web composes (<c>AddLeveeWeb(o => o.Paths.SignIn = "/sign-in")</c>), and the
-/// call that maps it refuses to start without it.
+/// Where the web answers what Levee.Web maps for it, under the web's path base: each a plain path of the web's, never one
+/// branded Levee's, and each the app's to move where the web composes (<c>AddLeveeWeb(o => o.Paths.SignIn = "/login")</c>).
+/// The call that maps one refuses to start with it where it isn't a literal path of the web's own, or another answers it.
 /// </summary>
 public sealed class LeveeWebPaths
 {
@@ -17,34 +17,34 @@ public sealed class LeveeWebPaths
 
     /// <summary>
     /// Where a browser signs in (<c>?returnUrl=</c> a path of the web's, back to it once signed in), and where Levee sends one
-    /// whose session ended, a live page's included: the provider's sign-in, or Development's form. Conventionally <c>/sign-in</c>.
+    /// whose session ended, a live page's included: the provider's sign-in, or Development's form. <c>/sign-in</c> unless the app moves it.
     /// </summary>
-    public string? SignIn { get; set; }
+    public string SignIn { get; set; } = "/sign-in";
 
     /// <summary>
     /// Where a web's sign-out posts (the session ended, its tokens revoked, the provider's session ended), and the page whose
-    /// form posts it, the app's <see cref="LeveeWebPages.SignOut{TPage}"/>, for a link to reach. Conventionally <c>/sign-out</c>.
+    /// form posts it, the app's <see cref="LeveeWebPages.SignOut{TPage}"/>, for a link to reach. <c>/sign-out</c> unless the app moves it.
     /// </summary>
-    public string? SignOut { get; set; }
+    public string SignOut { get; set; } = "/sign-out";
 
     /// <summary>
     /// Where a sign-in begun from another site takes its one same-site step on, its challenge protected in the address.
-    /// Conventionally <c>/sign-in/continue</c>.
+    /// <c>/sign-in/continue</c> unless the app moves it.
     /// </summary>
-    public string? Continue { get; set; }
+    public string Continue { get; set; } = "/sign-in/continue";
 
     /// <summary>
     /// Where a page links to start a guest (<c>?returnUrl=</c> a path of the web's): the provider makes one, with no page.
-    /// Conventionally <c>/guest</c>.
+    /// <c>/guest</c> unless the app moves it.
     /// </summary>
-    public string? Guest { get; set; }
+    public string Guest { get; set; } = "/guest";
 
-    /// <summary>Where a live page's browser answers who it's signed in as now. Conventionally <c>/live/recheck</c>.</summary>
-    public string? LiveRecheck { get; set; }
+    /// <summary>Where a live page's browser answers who it's signed in as now. <c>/live/recheck</c> unless the app moves it.</summary>
+    public string LiveRecheck { get; set; } = "/live/recheck";
 
     internal static LeveeWebPaths Of(IServiceProvider services) => services.GetRequiredService<IOptions<LeveeWebOptions>>().Value.Paths;
 
-    /// <summary>The paths <paramref name="mapping"/> maps, each refused as it starts unless it's set and a path of the web's own, no two alike.</summary>
+    /// <summary>The paths <paramref name="mapping"/> maps, each refused as it starts unless it's a literal path of the web's own, no two alike.</summary>
     internal static void Require(IServiceProvider services, string mapping, params string[] names)
     {
         var paths = Of(services);
@@ -52,10 +52,6 @@ public sealed class LeveeWebPaths
         foreach (var name in names)
         {
             var path = all.Single(p => p.Name == name).Path;
-            if (path is null)
-            {
-                throw new InvalidOperationException(WebChecks.PathMissing.Format(mapping, name));
-            }
             if (Problem(path) is { } problem)
             {
                 throw new InvalidOperationException(WebChecks.PathNotLocal.Format(name, path, problem));

@@ -1,8 +1,8 @@
 @* begin-snippet: web-sign-out-page *@
 @* The sign-out's page, in the web's own layout: Levee gives it the form's action and token, or, for a browser carried here
-   from another site, the one same-site step it takes first. *@
+   from another site, the one same-site step it takes first, a link alone, so the layout leaves its forms out then. *@
 @inherits LeveePage<SignOutState>
-<Shell>
+<Shell Plain="@(State.Continue is not null)">
     <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
         <h1 class="font-heading text-2xl font-semibold">Sign out</h1>
         @if (State.SignOut is { } signOut)

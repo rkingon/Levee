@@ -199,11 +199,12 @@ await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
    its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
    0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
    through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
-   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web names every path Levee
-   maps for it and every page its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Paths.SignIn`, `SignOut`,
-   `Continue`, `Guest`, `LiveRecheck`; `o.Pages.SignOut<...>()`, `SignInFailed`, `SessionUnavailable`, and
-   `DevelopmentSignIn` beside Development's sign-in), or it doesn't start: `/_levee/...` answers nothing from 0.15, and
-   a provider's client registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
+   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web that signs in names
+   the pages its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Pages.SignOut<...>()`, `SignInFailed`,
+   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), or it doesn't start; it answers at
+   `/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest` and `/live/recheck` unless `o.Paths` moves one, and
+   `/_levee/...` answers nothing from 0.15, so a link or test naming it names the web's own path. A provider's client
+   registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
    the OpenID Connect handler's, not Levee's) ([Webs](web.md#a-page-levees-sign-in-answers-with)). A guest's link and a native app's
    handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
    ([Sign-in](sign-in.md#guests)).

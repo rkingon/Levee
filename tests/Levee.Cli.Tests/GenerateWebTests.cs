@@ -145,15 +145,10 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);
         Assert.Contains("<PageWide />", Read("src", "Acme.Billing.Site", "Components", "Shell.razor"), StringComparison.Ordinal);
         Assert.Equal("<Shell><Routes /></Shell>\n", Read("src", "Acme.Billing.Site", "Components", "App.razor"));
-        // Every path Levee maps and every page a person reads is the web's own, named where it composes.
+        // Every page a person reads is the web's own, named where it composes; its paths are Levee's plain defaults.
         Assert.Contains("""
             builder.Services.AddLeveeWeb(o =>
             {
-                o.Paths.SignIn = "/sign-in";
-                o.Paths.SignOut = "/sign-out";
-                o.Paths.Continue = "/sign-in/continue";
-                o.Paths.Guest = "/guest";
-                o.Paths.LiveRecheck = "/live/recheck";
                 o.Pages.SignOut<SignOut>();
                 o.Pages.SignInFailed<SignInFailed>();
                 o.Pages.SessionUnavailable<SessionUnavailable>();
@@ -296,7 +291,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.DoesNotContain("AddLeveeDevelopmentSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
-        Assert.Contains("builder.Services.AddLeveeWeb(o => o.Paths.LiveRecheck = \"/live/recheck\");", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeWeb();", program, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "Components", "SignOut.razor")));
         Assert.DoesNotContain("/sign-in", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }

@@ -1408,22 +1408,16 @@ This web runs its Vite with Node.js …, older than Vite supports. Fix: install 
 … answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
 ```
 
-### Path missing
-
-```text wrap
-… maps LeveeWebPaths.…, which the web doesn't name: Levee has no path of its own, so every one it maps is the app's, named where the web composes. Fix: name each path the web's mappings answer at, beside the rest: builder.Services.AddLeveeWeb(o => { o.Paths.SignIn = "/sign-in"; o.Paths.SignOut = "/sign-out"; o.Paths.Continue = "/sign-in/continue"; o.Paths.Guest = "/guest"; o.Paths.LiveRecheck = "/live/recheck"; }).
-```
-
 ### Path not local
 
 ```text wrap
-LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Routing, the browser and Levee each read the address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or trailing slash. Fix: name a path of the app's, o => o.Paths.… = "/<your-path>", as in builder.Services.AddLeveeWeb(o => { o.Paths.SignIn = "/sign-in"; o.Paths.SignOut = "/sign-out"; o.Paths.Continue = "/sign-in/continue"; o.Paths.Guest = "/guest"; o.Paths.LiveRecheck = "/live/recheck"; }).
+LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Routing, the browser and Levee each read the address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
 ```
 
 ### Path taken
 
 ```text wrap
-LeveeWebPaths.… is …, which … answers already, so one of them would never run. Fix: name a path of its own for each, o => o.Paths.… = "/<your-path>".
+LeveeWebPaths.… is …, which … answers already, so one of them would never run. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
 ```
 
 ### Pnpm missing

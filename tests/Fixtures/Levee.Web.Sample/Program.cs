@@ -9,7 +9,7 @@ using WebSample.Components;
 using WebSample.Contracts;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddLeveeWeb(o => o.Paths.LiveRecheck = "/live/recheck");
+builder.Services.AddLeveeWeb();
 builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"] ?? "http://platform"))
     .AddHttpMessageHandler<ForwardCaller>();
 builder.Services.AddTransient<ForwardCaller>().AddHttpContextAccessor();

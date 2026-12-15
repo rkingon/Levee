@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,7 +54,7 @@ public sealed partial class SignInTests
     [InlineData(nameof(LeveeWebPaths.SignOut))]
     [InlineData(nameof(LeveeWebPaths.Continue))]
     [InlineData(nameof(LeveeWebPaths.Guest))]
-    public async Task A_path_the_sign_in_answers_at_that_the_app_doesnt_name_is_refused_with_the_whole_block(string path)
+    public async Task A_path_the_app_unsets_is_refused_with_where_to_move_it(string path)
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o =>
         {
@@ -61,10 +62,52 @@ public sealed partial class SignInTests
             typeof(LeveeWebPaths).GetProperty(path)!.SetValue(o.Paths, null);
         }));
 
-        Assert.StartsWith($"MapLeveeSignIn maps LeveeWebPaths.{path}, which the web doesn't name: Levee has no path of its own", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: name each path the web's mappings answer at, beside the rest: builder.Services.AddLeveeWeb(o => { o.Paths.SignIn = \"/sign-in\"; "
-            + "o.Paths.SignOut = \"/sign-out\"; o.Paths.Continue = \"/sign-in/continue\"; o.Paths.Guest = \"/guest\"; o.Paths.LiveRecheck = \"/live/recheck\"; })",
+        Assert.StartsWith($"LeveeWebPaths.{path} is '', which isn't a literal path of the web's own: it's unset.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{path} = \"/<your-path>\").",
             refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Developments_sign_in_without_its_page_or_never_mapped_doesnt_start()
+    {
+        var noPage = await Assert.ThrowsAsync<InvalidOperationException>(() => DevelopmentAsync(o => AppSignIn.Name(o.Pages, nameof(LeveeWebPages.SignOut)), map: true));
+        var unmapped = await Assert.ThrowsAsync<InvalidOperationException>(() => DevelopmentAsync(o => AppSignIn.Use(o), map: false));
+
+        Assert.StartsWith("MapLeveeDevelopmentSignIn answers with the DevelopmentSignIn page, which the web doesn't name", noPage.Message, StringComparison.Ordinal);
+        Assert.Contains("@inherits LeveePage<DevelopmentSignInState>", noPage.Message, StringComparison.Ordinal);
+        Assert.StartsWith("This web registers its sign-in (AddLeveeDevelopmentSignIn) and never maps it", unmapped.Message, StringComparison.Ordinal);
+        Assert.EndsWith("app.MapLeveeDevelopmentSignIn();", unmapped.Message, StringComparison.Ordinal);
+    }
+
+    private static async Task<WebApplication> DevelopmentAsync(Action<LeveeWebOptions> name, bool map)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddAntiforgery();
+        builder.Services.Configure(name);
+        builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject"));
+        var web = builder.Build();
+        if (map)
+        {
+            web.MapLeveeDevelopmentSignIn();
+        }
+        await web.StartAsync(Ct);
+        return web;
+    }
+
+    [Fact]
+    public async Task A_web_that_moves_no_path_answers_at_levees_plain_defaults_and_never_at_a_levee_branded_one()
+    {
+        await using var web = await ComposedAsync(o => (new[] { "SignOut", "SignInFailed", "SessionUnavailable" }).ToList().ForEach(p => AppSignIn.Name(o.Pages, p)));
+        using var client = web.GetTestClient();
+        var mapped = web.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText).ToHashSet();
+
+        using var levees = await client.GetAsync("/_levee/sign-in", Ct);
+
+        Assert.Superset(new HashSet<string?> { "/sign-in", "/sign-out", "/sign-in/continue", "/guest" }, mapped);
+        Assert.DoesNotContain(mapped, p => p?.Contains("_levee", StringComparison.Ordinal) == true);
+        Assert.Equal(HttpStatusCode.NotFound, levees.StatusCode);
     }
 
     [Theory]
@@ -150,6 +193,8 @@ public sealed partial class SignInTests
     [InlineData("/application", "/app/")]
     [InlineData("/app/../other", "/app/")]
     [InlineData("/app/%2e%2e/other", "/app/")]
+    [InlineData("/app/..\\other", "/app/")]
+    [InlineData("/app/%5C..%5Cother", "/app/")]
     public async Task A_return_address_outside_the_webs_path_base_is_its_root(string returnUrl, string back)
     {
         await WebAsync(pathBase: "/app");
