@@ -33,31 +33,28 @@ internal static class ArchModelReader
         properties ??= [];
         var target = host is null ? null : Path.GetFullPath(host, workingDirectory);
         var project = Project(host, workingDirectory);
-        if (project is not null)
+        var build = project is not null ? await CatalogCommand.BuildAsync(project, noBuild, ct, properties, workingDirectory)
+            : File.Exists(target) ? new CatalogCommand.Build(target!, null, RoleOf(target!))
+            : Directory.Exists(target) ? OneHost(target!)
+            : throw new CliException($"{target} isn't a project, an assembly or a directory.");
+        // However it's named, what's read is one Host's build: another role's catalog would be read as if it were served.
+        if (build.Role is not "Host")
         {
-            var built = await CatalogCommand.BuildAsync(project, noBuild, ct, properties, workingDirectory);
-            if (built.Role is not "Host")
-            {
-                throw new CliException($"{Path.GetFileName(project)} is a {built.Role ?? "project of no role"}, and the diagram is a Host's: what it serves, "
-                    + "references and migrates. Fix: name a Host's .csproj (<LeveeRole>Host</LeveeRole>).");
-            }
-            return await ReadAsync(built, SolutionOf(project), noBuild, properties, ct, workingDirectory);
+            throw new CliException($"{Path.GetFileName(project ?? build.Target)} is {(build.Role is { } role ? $"a {role}" : "of no role")}, and the diagram is a Host's: "
+                + "what it serves, references and migrates. Fix: name a Host's .csproj or its assembly (<LeveeRole>Host</LeveeRole>).");
         }
-        if (File.Exists(target))
-        {
-            return await ReadAsync(new CatalogCommand.Build(target!, null), null, noBuild, properties, ct);
-        }
-        if (!Directory.Exists(target))
-        {
-            throw new CliException($"{target} isn't a project, an assembly or a directory.");
-        }
-        // A build's directory may hold several roots, whose catalogs would read as one; the model is one Host's.
-        var hosts = Directory.GetFiles(target, "*.dll").Where(p => RoleOf(p) == "Host").Order(StringComparer.Ordinal).ToList();
+        return await ReadAsync(build, project is null ? null : SolutionOf(project), noBuild, properties, ct, project is null ? null : workingDirectory);
+    }
+
+    /// <summary>A build's directory may hold several roots, whose catalogs would read as one; the model is one Host's.</summary>
+    private static CatalogCommand.Build OneHost(string directory)
+    {
+        var hosts = Directory.GetFiles(directory, "*.dll").Where(p => RoleOf(p) == "Host").Order(StringComparer.Ordinal).ToList();
         return hosts switch
         {
-            [var one] => await ReadAsync(new CatalogCommand.Build(one, null), null, noBuild, properties, ct),
-            [] => throw new CliException($"{target} holds no Host's assembly. Fix: name the Host's project or its assembly."),
-            _ => throw new CliException($"{target} holds {hosts.Count} Hosts' assemblies ({string.Join(", ", hosts.Select(Path.GetFileName))}). Fix: name the one to draw: "
+            [var one] => new CatalogCommand.Build(one, null, "Host"),
+            [] => throw new CliException($"{directory} holds no Host's assembly. Fix: name the Host's project or its assembly."),
+            _ => throw new CliException($"{directory} holds {hosts.Count} Hosts' assemblies ({string.Join(", ", hosts.Select(Path.GetFileName))}). Fix: name the one to draw: "
                 + $"dotnet levee diagram {hosts[0]}"),
         };
     }
@@ -283,22 +280,23 @@ internal static class ArchModelReader
     }
 
     // Levee.Http.DevUses, by value: 0 is undeclared.
-    private static readonly string[] DevUsesNames = ["", "StandIn", "Sandbox", "Local", "Real", "Off", "Drop"];
+    private static readonly DevUse[] DevUsesByValue = [DevUse.StandIn, DevUse.Sandbox, DevUse.Local, DevUse.Real, DevUse.Off, DevUse.Drop];
 
     /// <summary>What a provider uses in development, as its <c>[Provider]</c> declares it, else as its project answers it.</summary>
     /// <param name="dev">Its <c>Dev</c>, as <c>Levee.Http.DevUses</c>' value.</param>
     internal static Evidence<DevChoice> DevChoiceOf(int dev, string? because, bool stoodIn, bool delivered)
     {
-        if (dev > 0 && dev < DevUsesNames.Length)
+        if (dev > 0 && dev <= DevUsesByValue.Length)
         {
-            return Evidence.Of(new DevChoice(DevUsesNames[dev].ToLowerInvariant(), dev == 4 ? because : null), $"[Provider(Dev = DevUses.{DevUsesNames[dev]})]");
+            var uses = DevUsesByValue[dev - 1];
+            return Evidence.Of(new DevChoice(uses, uses == DevUse.Real ? because : null), $"[Provider(Dev = DevUses.{uses})]");
         }
         if (dev != 0)
         {
             return Evidence.Unknown<DevChoice>($"it declares a dev choice this tool doesn't know (DevUses {dev})");
         }
-        return stoodIn ? Evidence.Of(new DevChoice("standin", null), "the [StandIn] its project declares for it")
-            : delivered ? Evidence.Of(new DevChoice("standin", null), "every action a delivery ([Delivers]), captured into the dev inbox")
+        return stoodIn ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "the [StandIn] its project declares for it")
+            : delivered ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "every action a delivery ([Delivers]), captured into the dev inbox")
             : Evidence.Unknown<DevChoice>(NoDevChoice);
     }
 

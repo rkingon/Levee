@@ -1,8 +1,16 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Cli.Tests;
 
@@ -97,10 +105,9 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_replay_goes_once_to_the_Host_that_proves_it_holds_the_token_with_a_mark_it_can_check()
     {
-        var host = new FakeHost(Token);
+        await using var host = await FakeHost.StartAsync(Token);
 
-        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", "http://127.0.0.1:5100/"))], Token, host,
-            TimeProvider.System, Ct);
+        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
 
         Assert.Equal(200, status);
         Assert.Null(message);
@@ -110,55 +117,71 @@ public sealed class DevInboxTests : IAsyncLifetime
         Assert.Equal("{}", post.Body);
         var mark = DevReplay.Parse(post.Mark)!.Value;
         Assert.False(mark.Fixture);
-        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, "127.0.0.1:5100", "/webhooks/acme/c1", "signed", "{}"u8, []));
+        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "signed", "{}"u8, []));
         Assert.Null(post.Authorization);
+        Assert.Equal(Assert.Single(host.Hellos).Connection, post.Connection);
+    }
+
+    [Fact]
+    public async Task A_replay_rides_the_connection_the_hello_proved_and_none_other()
+    {
+        await using var host = await FakeHost.StartAsync(Token, closesAfterHello: true);
+
+        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
+
+        Assert.Equal(502, status);
+        Assert.Null(replayed);
+        Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
+        Assert.Single(host.Hellos);
+        Assert.Empty(host.Posts);
     }
 
     [Fact]
     public async Task A_fixtures_headers_go_as_they_are_each_under_the_mark()
     {
-        var host = new FakeHost(Token);
+        await using var host = await FakeHost.StartAsync(Token);
 
-        await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header("Stripe-Signature", "t=1,v1=ab")), [Launch(("Api", "http://127.0.0.1:5100/"))], Token,
-            host, TimeProvider.System, Ct);
+        await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header("Stripe-Signature", "t=1,v1=ab")), [Launch(("Api", host.Url))], Token,
+            TimeProvider.System, Ct);
 
         var post = Assert.Single(host.Posts);
         var mark = DevReplay.Parse(post.Mark)!.Value;
         Assert.True(mark.Fixture);
         Assert.Equal("t=1,v1=ab", post.Signature);
-        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, "127.0.0.1:5100", "/webhooks/acme/c1", "fixture", "{}"u8,
+        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "fixture", "{}"u8,
             [KeyValuePair.Create("Stripe-Signature", "t=1,v1=ab")]));
     }
 
     [Fact]
     public async Task A_listener_that_cant_prove_the_token_is_sent_nothing()
     {
-        var impostor = new FakeHost("another-token");
+        await using var impostor = await FakeHost.StartAsync("another-token");
 
-        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", "http://127.0.0.1:5100/"))], Token, impostor,
-            TimeProvider.System, Ct);
+        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", impostor.Url))], Token, TimeProvider.System, Ct);
 
         Assert.Equal(502, status);
         Assert.Null(replayed);
         Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
         Assert.Empty(impostor.Posts);
         // Nothing of the route or its connection reaches a listener before it proves it's the Host.
-        Assert.StartsWith("/?c=", Assert.Single(impostor.Hellos), StringComparison.Ordinal);
+        Assert.StartsWith("/?c=", Assert.Single(impostor.Hellos).Path, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Several_Hosts_take_a_host_named_before_anything_is_sent()
     {
-        var host = new FakeHost(Token);
-        IReadOnlyList<DevLaunch> launches = [Launch(("Api", "http://127.0.0.1:5100/"), ("Partners", "http://127.0.0.1:5101/"))];
+        await using var api = await FakeHost.StartAsync(Token);
+        await using var partners = await FakeHost.StartAsync(Token);
+        IReadOnlyList<DevLaunch> launches = [Launch(("Api", api.Url), ("Partners", partners.Url))];
 
-        var ambiguous = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), launches, Token, host, TimeProvider.System, Ct);
-        var named = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1") with { Host = "partners" }, launches, Token, host, TimeProvider.System, Ct);
+        var ambiguous = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), launches, Token, TimeProvider.System, Ct);
+        var named = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1") with { Host = "partners" }, launches, Token, TimeProvider.System, Ct);
 
         Assert.Equal(409, ambiguous.Status);
         Assert.Contains("Fix: --host Api", ambiguous.Message, StringComparison.Ordinal);
         Assert.Equal("Partners", named.Replayed!.Host);
-        Assert.Equal(5101, Assert.Single(host.Posts).Port);
+        Assert.Single(partners.Posts);
+        Assert.Empty(api.Hellos);
     }
 
     [Theory]
@@ -169,9 +192,9 @@ public sealed class DevInboxTests : IAsyncLifetime
     [InlineData("/webhooks\\acme")]
     public async Task A_route_thats_not_a_path_on_the_Host_is_refused(string route)
     {
-        var host = new FakeHost(Token);
+        await using var host = await FakeHost.StartAsync(Token);
 
-        var (status, _, _) = await DevInbound.ReplayAsync(Replay(route), [Launch(("Api", "http://127.0.0.1:5100/"))], Token, host, TimeProvider.System, Ct);
+        var (status, _, _) = await DevInbound.ReplayAsync(Replay(route), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
 
         Assert.Equal(400, status);
         Assert.Empty(host.Hellos);
@@ -184,9 +207,9 @@ public sealed class DevInboxTests : IAsyncLifetime
     [InlineData("Bad Header")]
     public async Task A_fixture_header_that_frames_or_marks_the_request_is_refused(string name)
     {
-        var host = new FakeHost(Token);
+        await using var host = await FakeHost.StartAsync(Token);
 
-        var (status, _, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header(name, "x")), [Launch(("Api", "http://127.0.0.1:5100/"))], Token, host,
+        var (status, _, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header(name, "x")), [Launch(("Api", host.Url))], Token,
             TimeProvider.System, Ct);
 
         Assert.Equal(400, status);
@@ -196,12 +219,9 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_Host_listed_off_this_machine_is_sent_nothing()
     {
-        var host = new FakeHost(Token);
-
-        var (status, _, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", "http://10.0.0.5:5100/"))], Token, host, TimeProvider.System, Ct);
+        var (status, _, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", "http://10.0.0.5:5100/"))], Token, TimeProvider.System, Ct);
 
         Assert.Equal(400, status);
-        Assert.Empty(host.Hellos);
     }
 
     private static DevInbound.Replay Replay(string route, params DevInbound.Header[] headers) =>
@@ -210,33 +230,68 @@ public sealed class DevInboxTests : IAsyncLifetime
     private static DevLaunch Launch(params (string Name, string Url)[] hosts) =>
         new(DevShapes.NewId(), DevProcess.Current, [.. hosts.Select(h => new DevRunnable(h.Name, $"src/{h.Name}/{h.Name}.csproj", false, true, false, true, h.Url))]);
 
-    /// <summary>A Host's dev side as the collector meets it: a hello answered with its token, a replay taken by a webhook route.</summary>
-    private sealed class FakeHost(string token) : HttpMessageHandler
+    internal sealed record Hello(string Path, string Connection);
+
+    internal sealed record Post(string Path, string Connection, string Body, string? Mark, string? Signature, string? Authorization);
+
+    /// <summary>A Host's dev side on a real loopback port: a hello answered with its token, a replay taken by a webhook route.</summary>
+    private sealed class FakeHost : IAsyncDisposable
     {
-        public List<string> Hellos { get; } = [];
+        private readonly WebApplication _app;
 
-        public List<(int Port, string Path, string Body, string? Mark, string? Signature, string? Authorization)> Posts { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        private FakeHost(WebApplication app, string url)
         {
-            var uri = request.RequestUri!;
-            if (request.Method.Method == DevReplay.HelloMethod)
-            {
-                var challenge = uri.Query.TrimStart('?')[2..];
-                Hellos.Add(uri.PathAndQuery);
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(JsonSerializer.Serialize(new { proof = DevReplay.Hello(token, challenge, uri.Authority) }), Encoding.UTF8, "application/json"),
-                };
-            }
-            Posts.Add((uri.Port, uri.PathAndQuery, await request.Content!.ReadAsStringAsync(cancellationToken), One(request, DevReplay.Header), One(request, "Stripe-Signature"),
-                request.Headers.Authorization?.ToString()));
-            var answer = new HttpResponseMessage(HttpStatusCode.Accepted);
-            answer.Headers.Add(DevReplay.WebhookAnswer, "AcmeHooks");
-            answer.Headers.Add(DevReplay.SignedAnswer, One(request, DevReplay.FixtureHeaders) is null ? "Standard Webhooks" : "fixture");
-            return answer;
+            _app = app;
+            Url = url;
         }
 
-        private static string? One(HttpRequestMessage request, string name) => request.Headers.TryGetValues(name, out var values) ? string.Join(",", values) : null;
+        public string Url { get; }
+
+        public string Authority => new Uri(Url).Authority;
+
+        public ConcurrentQueue<Hello> Hellos { get; } = new();
+
+        public ConcurrentQueue<Post> Posts { get; } = new();
+
+        public static async Task<FakeHost> StartAsync(string token, bool closesAfterHello = false)
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
+            var app = builder.Build();
+            FakeHost? self = null;
+            app.Run(async http =>
+            {
+                var request = http.Request;
+                if (request.Method == DevReplay.HelloMethod)
+                {
+                    self!.Hellos.Enqueue(new Hello(request.Path + request.QueryString, http.Connection.Id));
+                    if (closesAfterHello)
+                    {
+                        http.Response.Headers.Connection = "close";
+                    }
+                    await http.Response.WriteAsJsonAsync(new { proof = DevReplay.Hello(token, request.Query["c"].ToString(), request.Host.Value!) });
+                    return;
+                }
+                using var reader = new StreamReader(request.Body);
+                self!.Posts.Enqueue(new Post(request.Path + request.QueryString, http.Connection.Id, await reader.ReadToEndAsync(http.RequestAborted),
+                    One(request, DevReplay.Header), One(request, "Stripe-Signature"), One(request, "Authorization")));
+                http.Response.StatusCode = StatusCodes.Status202Accepted;
+                http.Response.Headers[DevReplay.WebhookAnswer] = "AcmeHooks";
+                http.Response.Headers[DevReplay.SignedAnswer] = One(request, DevReplay.FixtureHeaders) is null ? "Standard Webhooks" : "fixture";
+            });
+            await app.StartAsync();
+            var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            self = new FakeHost(app, url);
+            return self;
+        }
+
+        private static string? One(HttpRequest request, string name) => request.Headers.TryGetValue(name, out var values) ? values.ToString() : null;
+
+        public async ValueTask DisposeAsync()
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
     }
 }
