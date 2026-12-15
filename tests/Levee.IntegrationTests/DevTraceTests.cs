@@ -67,6 +67,32 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task An_attempt_that_fails_after_its_call_succeeded_is_recorded_as_its_worker_told_the_queue()
+    {
+        var tenant = $"t{Guid.NewGuid():N}";
+        using var sink = new TraceSink();
+        using var host = Build(sink, work: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var enqueuer = DevShapes.NewId();
+        using var metadata = System.Text.Json.JsonDocument.Parse($$"""{"{{OxbowSql.Call}}":"{{enqueuer}}"}""");
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new CreateNote(Guid.CreateVersion7(), tenant, "after"), LeveeJson.Options);
+
+        // As a discard's path runs it: who it runs as told only to the call it dispatches, and a failure after that call.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run.TracedAsync(dispatcher, metadata.RootElement, "notes.create", process: false, tenant,
+            async (dev, _) =>
+            {
+                Assert.True((await dispatcher.SendJsonAsync(Entry.Job, "notes.create", input, new Member($"ada@{tenant}", tenant), tenant, default,
+                    new JobRun { Attempt = dev }, Ct)).IsSuccess);
+                throw new InvalidOperationException("Its end couldn't be kept.");
+            }, Ct));
+
+        var attempt = Assert.Single(sink.Traces, t => t.Operation == "notes.create");
+        Assert.Equal((DevCallKind.Job, enqueuer, DevStatus.Failed), (attempt.Kind, attempt.LinkedCallId, attempt.Outcome.Status));
+        Assert.Equal(new DevPrincipal($"ada@{tenant}", DevPrincipalKind.Member, tenant), attempt.Principal);
+        Assert.Contains(attempt.Steps, s => s.Name == DevStepName.Commit && s.Detail == "committed");
+    }
+
+    [Fact]
     public async Task A_duplicate_skipped_keeps_its_first_enqueuers_link_and_isnt_said_to_be_enqueued_again()
     {
         var tenant = $"t{Guid.NewGuid():N}";

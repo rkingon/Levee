@@ -146,23 +146,74 @@ public sealed class DevTraceTests
     public async Task A_jobs_attempt_is_one_record_from_its_worker_to_its_end_its_dispatch_in_it()
     {
         using var sink = new RecordingSink();
-        var traced = DevCapture.Run(sink, DevCallKind.Job, "probe.dev_outer", "job", principal: null, scope: null, DateTimeOffset.UtcNow, linked: "enqueuer")!;
-        var attempt = new DevAttempt(traced);
-        var input = JsonSerializer.SerializeToElement(new DevOuter("select 2", DevOuter.Plain), LeveeJson.Options);
+        var spans = new ConcurrentQueue<Activity>();
+        using var levee = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = spans.Enqueue,
+        };
+        ActivitySource.AddActivityListener(levee);
+        var (traced, attempt) = Attempt(sink);
 
         using (DevCapture.Enter(traced))
         {
             DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 1").Stop();
-            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+            // Who it runs as is never told the run here, as a discard's path never tells it: the call it dispatches says.
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
         }
-        traced.EndRun(new DevOutcome(DevStatus.Failed, null, null, null, null));
+        traced.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
 
         var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer");
         Assert.Equal((traced.CallId, "enqueuer", DevCallKind.Job), (record.CallId, record.LinkedCallId, record.Kind));
+        // Its scope the one the call ran in: a platform operation's, none.
+        Assert.Equal(new DevPrincipal("ada", DevPrincipalKind.Member, null), record.Principal);
+        Assert.Equal(Assert.Single(spans, s => s.DisplayName == "probe.dev_outer").SpanId.ToHexString(), record.SpanId);
         Assert.Equal(["select ?", "select ?"], record.Sql.Select(s => s.Text));
         Assert.Contains(record.Steps, s => s.Name == DevStepName.Handler);
         Assert.Equal(DevStatus.Ok, record.Outcome.Status);
     }
+
+    [Fact]
+    public async Task An_attempt_that_fails_after_its_call_ended_ok_ends_as_its_worker_told_the_queue()
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        traced.EndRun(new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null));
+
+        Assert.Equal(new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null), Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer").Outcome);
+    }
+
+    [Fact]
+    public async Task An_attempt_its_calls_refusal_ended_says_the_refusal()
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink, "probe.remember");
+        var input = JsonSerializer.SerializeToElement(new Remember("globex", "milk", Pin), LeveeJson.Options);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.remember", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        // Its discard delivered, the queue was told it's done.
+        traced.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
+
+        var outcome = Assert.Single(sink.Traces, t => t.Operation == "probe.remember").Outcome;
+        Assert.Equal((DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess"), (outcome.Status, outcome.ErrorCode, outcome.Rule));
+    }
+
+    private static (DevCapture Traced, DevAttempt Attempt) Attempt(RecordingSink sink, string operation = "probe.dev_outer")
+    {
+        var traced = DevCapture.Run(sink, DevCallKind.Job, operation, "job", principal: null, scope: "acme", DateTimeOffset.UtcNow, linked: "enqueuer")!;
+        return (traced, new DevAttempt(traced));
+    }
+
+    private static JsonElement Outer(string statement) => JsonSerializer.SerializeToElement(new DevOuter(statement, DevOuter.Plain), LeveeJson.Options);
 
     [Fact]
     public async Task A_statement_is_the_calls_it_started_in_wherever_it_stops()

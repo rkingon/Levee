@@ -33,8 +33,10 @@ internal sealed class DevCapture
     private string? _rule;
     private long? _transaction;
     private volatile bool _ended;
-    // A run's (Run) record is offered by its runner (EndRun), whatever it dispatched: a call it dispatches only says how it ended.
+    // A run's (Run) record is its runner's, which tells the queue how it ended (EndRun): a call dispatched into it (Joined)
+    // adds who it ran as, its span, its steps and how it ended, the detail of the runner's word where the two agree.
     private readonly bool _run;
+    private DevOutcome? _dispatched;
     private DevOutcome? _settled;
 
     private DevCapture(DevSink sink, bool run, string operation, DevCallKind kind, string entry, DevPrincipal principal, DateTimeOffset at,
@@ -142,9 +144,26 @@ internal sealed class DevCapture
 
     public DateTimeOffset StartedAt { get; }
 
-    public string? TraceId { get; }
+    public string? TraceId { get; private set; }
 
-    public string? SpanId { get; }
+    public string? SpanId { get; private set; }
+
+    /// <summary>
+    /// A job's attempt's run, the call it dispatches recorded into it from here: who that call runs as and its span, learned as
+    /// it's dispatched on whichever path, the run's id, start and scope kept.
+    /// </summary>
+    public DevCapture Joined(Principal? principal, Activity? activity)
+    {
+        if (principal is not null)
+        {
+            _principal = PrincipalOf(principal) with { Scope = _principal.Scope };
+        }
+        if (activity is not null)
+        {
+            (TraceId, SpanId) = (activity.TraceId.ToHexString(), activity.SpanId.ToHexString());
+        }
+        return this;
+    }
 
     /// <summary>What a run is of, once its worker has read it: an inbound delivery's source, and the partition it was accepted in.</summary>
     public void Of(string operation, string? scope)
@@ -267,7 +286,7 @@ internal sealed class DevCapture
         var outcome = () => DevOutcomes.Of(observed.Error, observed.Error is { } error ? code(error.Code) : null, _rule, _threw);
         if (_run)
         {
-            Settled(outcome());
+            _dispatched = outcome();
             return;
         }
         Offer(elapsed, outcome);
@@ -289,11 +308,27 @@ internal sealed class DevCapture
         }
     }
 
-    /// <summary>How a run ended, as its runner settled it or the call it dispatched ended: what <see cref="EndRun"/> offers.</summary>
+    /// <summary>How its runner settled a run, before it ended: what <see cref="EndRun"/> says over the outcome it's handed.</summary>
     public void Settled(DevOutcome outcome) => _settled = outcome;
 
-    /// <summary>A run (<see cref="Run"/>) ended: offered once, as it was settled, else as <paramref name="outcome"/> says.</summary>
-    public void EndRun(DevOutcome outcome) => Offer(Stopwatch.GetElapsedTime(_started), () => _settled ?? outcome);
+    /// <summary>
+    /// A run (<see cref="Run"/>) ended as its runner told the queue: offered once, as it was settled, else as
+    /// <paramref name="outcome"/> says.
+    /// </summary>
+    public void EndRun(DevOutcome outcome) => Offer(Stopwatch.GetElapsedTime(_started), () => Explained(_settled ?? outcome));
+
+    /// <summary>
+    /// The runner's word, in the dispatched call's where that's why: a run that finished (done, or ended for good) finished as
+    /// its call did; one that failed failed as its call did only where the call failed too, under the same code, if it named
+    /// one. A failure after the call (its discard not kept or delivered) is the runner's alone.
+    /// </summary>
+    private DevOutcome Explained(DevOutcome ended) => _dispatched switch
+    {
+        null => ended,
+        var dispatched when ended.Status != DevStatus.Failed => dispatched,
+        { Status: DevStatus.Failed } dispatched when ended.ErrorCode is null || ended.ErrorCode == dispatched.ErrorCode => dispatched,
+        _ => ended,
+    };
 
     private void Offer(TimeSpan elapsed, Func<DevOutcome> outcome)
     {

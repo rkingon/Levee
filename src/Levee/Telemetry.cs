@@ -78,7 +78,7 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         _started = time.GetTimestamp();
         At = time.GetUtcNow();
         TraceId = (activity ?? before)?.TraceId.ToHexString();
-        Dev = attempt ?? DevCapture.Start(dev, call, operation, principal, entry, At, TraceId, activity);
+        Dev = attempt?.Joined(principal, activity) ?? DevCapture.Start(dev, call, operation, principal, entry, At, TraceId, activity);
         // Entered even when there's none, so a call that isn't captured (a recheck) never records into the one that sent it.
         _captured = DevCapture.Enter(Dev);
     }
