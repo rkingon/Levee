@@ -61,8 +61,10 @@ internal static class DevSignInComposition
         // The options pipeline's own last step before validation, whichever factory honours it; one that doesn't, the start check refuses.
         services.AddTransient(typeof(IPostConfigureOptions<>), typeof(DevStandIn<>));
         // A challenge's properties are seen here whatever events the scheme's handler is given: the app's service, decorated where it answers.
-        var authentication = services.Last(d => d.ServiceType == typeof(IAuthenticationService) && !d.IsKeyedService);
-        services[services.IndexOf(authentication)] = new ServiceDescriptor(typeof(IAuthenticationService), provider => new DevChallenges(
+        // By its place, the last: the one registration may be in the collection more than once.
+        var at = Enumerable.Range(0, services.Count).Last(i => services[i].ServiceType == typeof(IAuthenticationService) && !services[i].IsKeyedService);
+        var authentication = services[at];
+        services[at] = new ServiceDescriptor(typeof(IAuthenticationService), provider => new DevChallenges(
             provider.GetRequiredKeyedService<IAuthenticationService>(Under), provider.GetRequiredService<DevSignIn>(), provider.GetRequiredService<LeveeIdentityOptions>()),
             authentication.Lifetime);
         services.Add(authentication.ImplementationInstance is { } instance ? new ServiceDescriptor(typeof(IAuthenticationService), Under, instance)
@@ -183,8 +185,13 @@ internal sealed partial class DevSignIn : IDisposable
 
     public void Expect(string scheme, string client, string callback, string issuer) => _expected[scheme] = new(client, callback, issuer);
 
-    /// <summary>What <see cref="StandIn(string?, RemoteAuthenticationOptions)"/> last gave each scheme's options, each its own instance.</summary>
-    private readonly ConcurrentDictionary<string, (HttpClient Backchannel, object? Discovery)> _installed = new(StringComparer.Ordinal);
+    /// <summary>
+    /// What <see cref="StandIn(string?, RemoteAuthenticationOptions)"/> gave each options instance it stood in, by the instance:
+    /// a monitor's and a snapshot's of one scheme are two, each given its own.
+    /// </summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RemoteAuthenticationOptions, Installed> _installed = new();
+
+    private sealed record Installed(HttpClient Backchannel, object? Discovery);
 
     public DevExpected? Expected(string scheme) => _expected.GetValueOrDefault(scheme);
 
@@ -222,7 +229,7 @@ internal sealed partial class DevSignIn : IDisposable
         o.UserInformationEndpoint = Marker(name, "userinfo");
         o.BackchannelHttpHandler = null;
         o.Backchannel = Backchannel(o.BackchannelTimeout);
-        _installed[name] = new(o.Backchannel, null);
+        _installed.AddOrUpdate(o, new(o.Backchannel, null));
         Expect(name, o.ClientId, o.CallbackPath, Marker(name, ""));
         Lax(o.CorrelationCookie);
     }
@@ -244,7 +251,7 @@ internal sealed partial class DevSignIn : IDisposable
         o.MetadataAddress = Marker(name, ".well-known/openid-configuration");
         o.RequireHttpsMetadata = false;
         o.ConfigurationManager = Discovery(o.MetadataAddress, client);
-        _installed[name] = new(client, o.ConfigurationManager);
+        _installed.AddOrUpdate(o, new(client, o.ConfigurationManager));
         Code(o);
         Lax(o.CorrelationCookie);
         Lax(o.NonceCookie);
@@ -252,9 +259,9 @@ internal sealed partial class DevSignIn : IDisposable
 
     /// <summary>
     /// Whether <paramref name="options"/>, a stood-in scheme's as its handler is handed them, reach this provider alone: its
-    /// endpoints, and the backchannel and discovery it installed for the scheme, none put in their place since.
+    /// endpoints, and the backchannel and discovery it installed in that instance, none put in their place since.
     /// </summary>
-    public bool StoodIn(string name, RemoteAuthenticationOptions options) => _installed.TryGetValue(name, out var installed)
+    public bool StoodIn(string name, RemoteAuthenticationOptions options) => _installed.TryGetValue(options, out var installed)
         && ReferenceEquals(options.Backchannel, installed.Backchannel) && options switch
         {
             OpenIdConnectOptions oidc => ReferenceEquals(oidc.ConfigurationManager, installed.Discovery) && oidc.Configuration is null
