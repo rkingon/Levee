@@ -339,9 +339,10 @@ Development: a Host deployed as it always is has no dev page, and nothing stands
 challenge Levee's own authentication service made for that scheme, asking for the scheme's own client and callback on
 this origin, reached at `localhost`, a name under it or a loopback address; a choice is taken once, from the page's own
 origin, in the browser the challenge began in. A scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect)
-refuses the start, rather than being guessed at. The app's own authentication service and options factories, registered
-before `AddLeveeIdentity`, still answer as registered, dev's built on them; one registered after that answers for a
-stood-in scheme's options so they'd still reach its real provider refuses the start.
+refuses the start, rather than being guessed at. A scheme is stood in by a post-configuration of its options, so
+whatever options factory the app registers builds them as it would; one whose options a scheme's handler is handed
+don't reach the dev provider alone (a factory or monitor that skips the post-configuration, or a post-configuration of
+the app's after `AddLeveeIdentity` that points them back) refuses the start.
 
 ## Your choice
 
