@@ -611,7 +611,7 @@ Hardening before a release candidate, and the docs written for who reads them. E
 - **An app owns every URL and every page its people see,** in the principles and AGENTS.md: a web's pages are its own
   components (the web guide's [A page Levee's sign-in answers with](docs/web.md#a-page-levees-sign-in-answers-with));
   Levee.Identity's are still the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0
-  makes them the app's components ([decision](docs/decisions/an-identity-page-the-apps-own-component.md)).
+  makes them the app's components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md)).
 - **[Sign-in](docs/sign-in.md#your-credentials-prefix):** the app's credential prefixes, and registering them with a
   secret scanner.
 - **Deploying: behind a proxy, in a sub-folder** — the forwarded headers, the paths, the documents a proxy forwards.
@@ -623,7 +623,7 @@ Hardening before a release candidate, and the docs written for who reads them. E
 - **The needs page** says each need's name for `brief --need`, and the quickstart shows reading an entry.
 - **The principles and AGENTS.md say whose pages are whose in 0.15:** a web's are its own components; Levee.Identity's are
   the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0 makes them the app's
-  components ([decision](docs/decisions/an-identity-page-the-apps-own-component.md), [roadmap](docs/roadmap.md)).
+  components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md), [roadmap](docs/roadmap.md)).
 - **The release's notes name the 0.15 paths** (`/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest`), and say that
   0.14's `/_levee/guest?resume=1` is mapped by nothing.
 - **[Its client secret](docs/sign-in.md#its-client-secret):** the example's `sign_on.configure` answers its declared
