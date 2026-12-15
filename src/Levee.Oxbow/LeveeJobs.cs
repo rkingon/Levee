@@ -815,20 +815,20 @@ internal static partial class Run
     /// <summary>
     /// A job's or a process's attempt, under a dev capture one call of its own: from the worker's first look at it to what Oxbow
     /// is told, a cancel's translation included, linked to the call that enqueued it. Who it runs as is told once it's restored,
-    /// so an envelope that can't be restored is recorded too. An operation's attempt that dispatches is that call's record.
+    /// so an envelope that can't be restored is recorded too. The call an operation's attempt dispatches is recorded into it.
     /// </summary>
     /// <param name="name">The operation's name, or a process's as its job stores it (<paramref name="process"/>), read only under a capture.</param>
     internal static async Task TracedAsync(Dispatcher dispatcher, JsonElement metadata, string name, bool process, string? scope,
         Func<DevAttempt?, DevCapture?, Task> run, CancellationToken ct)
     {
-        var dev = DevAttempts.Of(dispatcher, metadata);
-        var traced = dev is null ? null : DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
-            principal: null, scope, DateTimeOffset.UtcNow, dev.LinkedCall, dev.CallId);
-        if (dev is null || traced is null)
+        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
+            principal: null, scope, DateTimeOffset.UtcNow, JobCall.Read(metadata)) : null;
+        if (traced is null)
         {
             await run(null, null);
             return;
         }
+        var dev = new DevAttempt(traced);
         Exception? ending = null;
         try
         {
@@ -844,18 +844,12 @@ internal static partial class Run
         }
         finally
         {
-            if (dev.Dispatched)
-            {
-                traced.Invalidate();
-            }
-            else
-            {
-                // A cancel taking effect (its mark read, before the run or once its token stopped it) or the worker's token
-                // stopping it (a shutdown): failed with code cancelled, as a dispatched call its token stops ends. A snooze is ok.
-                traced.EndRun((ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)
-                    ? new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null)
-                    : DevAttempts.Outcome(ending, dev.Code));
-            }
+            // A cancel taking effect (its mark read, before the run or once its token stopped it) or the worker's token stopping
+            // it (a shutdown): failed with code cancelled, as a dispatched call its token stops ends. A snooze is ok. How the call
+            // it dispatched ended, where it got that far, says it first.
+            traced.EndRun((ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)
+                ? new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null)
+                : DevAttempts.Outcome(ending, dev.Code));
         }
     }
 

@@ -59,7 +59,7 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
         HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, AmbientOperation.Restore outside, Activity? before,
-        Activity? activity, DevSink? dev, string? callId)
+        Activity? activity, DevSink? dev, DevCapture? attempt)
     {
         Credential = credential;
         Http = http;
@@ -78,7 +78,7 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         _started = time.GetTimestamp();
         At = time.GetUtcNow();
         TraceId = (activity ?? before)?.TraceId.ToHexString();
-        Dev = DevCapture.Start(dev, call, operation, principal, entry, At, TraceId, activity, callId);
+        Dev = attempt ?? DevCapture.Start(dev, call, operation, principal, entry, At, TraceId, activity);
         // Entered even when there's none, so a call that isn't captured (a recheck) never records into the one that sent it.
         _captured = DevCapture.Enter(Dev);
     }
@@ -89,18 +89,19 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// after it stops, no operation is current but its own handler's: a call sent from inside another's handler (an admission,
     /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
     /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran. With
-    /// <paramref name="dev"/>, what it does is captured for <c>dotnet levee dev</c> (<see cref="Dev"/>).
+    /// <paramref name="dev"/>, what it does is captured for <c>dotnet levee dev</c> (<see cref="Dev"/>), into a job's
+    /// <paramref name="attempt"/> where it's that attempt's call.
     /// </summary>
     public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
         HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default, DevSink? dev = null,
-        string? callId = null)
+        DevCapture? attempt = null)
     {
         var outside = AmbientOperation.Suspend();
         var before = Activity.Current;
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
-        return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity, dev, callId);
+        return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity, dev, attempt);
     }
 
     /// <summary>What it does, kept for the dev sink; null in every Host <c>dotnet levee dev</c> doesn't run.</summary>

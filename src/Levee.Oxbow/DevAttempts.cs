@@ -22,9 +22,6 @@ internal static class JobCall
 /// </summary>
 internal static class DevAttempts
 {
-    public static DevAttempt? Of(Dispatcher dispatcher, JsonElement metadata) =>
-        DevCapture.On && dispatcher.Dev is not null ? new DevAttempt(DevShapes.NewId(), JobCall.Read(metadata)) : null;
-
     /// <summary>What a worker told Oxbow, as an attempt's outcome: a snooze is no failure; a cancel ends it refused; the rest failed.</summary>
     public static DevOutcome Outcome(Exception? ending, string? code = null) => ending switch
     {
