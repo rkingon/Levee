@@ -30,16 +30,14 @@ public interface IInboundSocket
 /// </summary>
 public sealed class InboundSocket
 {
-    private readonly ISocketInbox _inbox;
-    private readonly SocketHold _hold;
+    private readonly IHeldSocket _hold;
     private readonly int _maxBytes;
     private readonly CancellationTokenSource _ending;
     private readonly ILogger _log;
     private int _ended;
 
-    internal InboundSocket(ISocketInbox inbox, SocketHold hold, int maxBytes, CancellationTokenSource ending, ILogger log)
+    internal InboundSocket(IHeldSocket hold, int maxBytes, CancellationTokenSource ending, ILogger log)
     {
-        _inbox = inbox;
         _hold = hold;
         _maxBytes = maxBytes;
         _ending = ending;
@@ -87,11 +85,11 @@ public sealed class InboundSocket
             // An envelope that can't be kept ends the hold, whatever's wrong with it: one after it would move the cursor past it.
             if (Unkept(eventId, body) is { } why)
             {
-                InboundSocketLogs.Unkept(_log, _hold.Source.Name, why);
+                InboundSocketLogs.Unkept(_log, _hold.Source, why);
                 End(superseded: false);
                 return false;
             }
-            var answer = await _inbox.AcceptAsync(_hold, eventId, body, cursor, ct);
+            var answer = await _hold.AcceptAsync(eventId, body, cursor, ct);
             if (answer is not (SocketAnswer.Accepted or SocketAnswer.Duplicate))
             {
                 End(superseded: answer is SocketAnswer.Superseded or SocketAnswer.Changed);
@@ -141,6 +139,25 @@ public sealed class InboundSocket
     }
 }
 
+/// <summary>What an envelope a socket brought was answered: the vendor is acknowledged only once it's accepted or a duplicate.</summary>
+internal enum SocketAnswer
+{
+    /// <summary>Kept, with its processing job.</summary>
+    Accepted,
+
+    /// <summary>Kept already, whichever way it came first.</summary>
+    Duplicate,
+
+    /// <summary>Its hold holds no longer (taken over, lapsed, released, or spent by an earlier failure): nothing kept, and the holder ends.</summary>
+    Superseded,
+
+    /// <summary>Its connection's root changed (gone, moved, its caller, <c>where</c>) since it was taken: nothing kept, and the holder ends.</summary>
+    Changed,
+
+    /// <summary>The inbox couldn't keep it now: nothing kept that's known of, and the holder ends.</summary>
+    Unavailable,
+}
+
 /// <summary>How a holder's term ended.</summary>
 internal enum HoldEnd
 {
@@ -164,8 +181,6 @@ internal enum HoldEnd
 internal sealed class InboundSocketsHeld(Func<bool> background)
 {
     public bool Background => background();
-
-    public static bool Holds(IEnumerable<InboundSocketsHeld> fakes) => fakes.ToList() is { Count: > 0 } all && !all.Any(f => f.Background);
 }
 
 internal static partial class InboundSocketLogs

@@ -127,16 +127,13 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         var services = oxbow.Services;
         oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // A process's step's keys go once its job has completed, which Oxbow writes after the run returns: a sweep run by a
-        // process that works a queue, never the run's own. The queue is the first worked, by name, so some process works it.
-        oxbow.Services.PostConfigure<OxbowOptions>(o =>
+        // process that works a queue, never the run's own.
+        JobsUpkeep.OnQueue(oxbow.Services, (o, upkeep) =>
         {
-            if (JobsUpkeep.Queue(o, [.. services.Select(d => d.ImplementationInstance).OfType<InboundSource>()]) is { } upkeep)
-            {
-                o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
-                    new InsertOptions { Queue = upkeep });
-                o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
-                    new InsertOptions { Queue = upkeep });
-            }
+            o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
+                new InsertOptions { Queue = upkeep });
+            o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
+                new InsertOptions { Queue = upkeep });
         });
         // Read at first use, once the composition has registered every process.
         oxbow.Services.AddSingleton(_ => new ProcessInputs(services));
@@ -632,24 +629,47 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
+/// <summary>
+/// A module's queues each of whose workers one of its jobs takes for a long term (a held socket's holder), each with a queue some
+/// process works wherever that one is: Levee's upkeep is never enqueued on the first, and falls back to the second.
+/// </summary>
+internal interface IHeldQueues
+{
+    IEnumerable<(string Held, string Worked)> Queues { get; }
+}
+
 /// <summary>The queue Levee's own upkeep (and a module's) is enqueued on, where the process works one.</summary>
 internal static class JobsUpkeep
 {
     /// <summary>
-    /// The first queue worked, by name, so some process works it; never a held socket's holders' queue, each of whose workers a
-    /// holder takes for its term. A process that works only holders still has one, since Oxbow's leader enqueues what it
-    /// registers: a held source's delivery queue, which some process works, as its supervisor is. Null where it works none.
+    /// The first queue worked, by name, so some process works it; never a held queue, each of whose workers a job takes for its
+    /// term. A process that works only held queues still has one, since Oxbow's leader enqueues what it registers: the first, by
+    /// name, of the queues worked wherever they are, which some process works. Null where it works none.
     /// </summary>
-    public static string? Queue(OxbowOptions options, IReadOnlyList<InboundSource> sources)
+    public static string? Queue(OxbowOptions options, IEnumerable<IHeldQueues> modules)
     {
         if (options.Queues.Count == 0)
         {
             return null;
         }
-        var holders = sources.Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        return options.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault()
-            ?? sources.Where(s => s.Options.Socket is not null).Select(s => s.Options.Queue).Order(StringComparer.Ordinal).FirstOrDefault();
+        var held = modules.SelectMany(m => m.Queues).ToList();
+        var holding = held.Select(h => h.Held).ToHashSet(StringComparer.Ordinal);
+        return options.Queues.Keys.Where(q => !holding.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault()
+            ?? held.Select(h => h.Worked).Order(StringComparer.Ordinal).FirstOrDefault();
     }
+
+    /// <summary>
+    /// <paramref name="add"/> with the upkeep's queue, as Oxbow's options are made where the process works one: read then, so a
+    /// held queue a module learns of before or after is seen.
+    /// </summary>
+    public static void OnQueue(IServiceCollection services, Action<OxbowOptions, string> add) =>
+        services.AddOptions<OxbowOptions>().PostConfigure<IEnumerable<IHeldQueues>>((o, held) =>
+        {
+            if (Queue(o, held) is { } upkeep)
+            {
+                add(o, upkeep);
+            }
+        });
 }
 
 /// <summary>

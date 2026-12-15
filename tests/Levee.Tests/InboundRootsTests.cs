@@ -31,8 +31,6 @@ public sealed class InboundRootsTests
         Assert.Equal(["lines", "others"], one.Options.Roots.Select(r => r.Name));
         Assert.True(one.Webhook);
         Assert.Equal((typeof(HookLine), (InboundRoot?)null), (one.WebhookRoot(null)?.Type, one.WebhookRoot("others")));
-        Assert.Equal(typeof(OtherLine), one.PolledRoot("others")?.Type);
-        Assert.Null(one.PolledRoot(null));
         Assert.Null(two.WebhookRoot(null));
         Assert.Equal(typeof(OtherLine), two.WebhookRoot("others")?.Type);
     }

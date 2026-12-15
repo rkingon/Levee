@@ -62,6 +62,26 @@ public sealed class InboundModuleTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(["levee_inbound_poll:crews", "levee_inbound_settle"], Scheduled(before));
     }
 
+    /// <summary>A poll job names its root by its name, or, unnamed, the source's only one; a name it doesn't give a root is none.</summary>
+    [Fact]
+    public void A_poll_job_finds_its_root_by_name_or_as_the_only_one()
+    {
+        var services = Polled(new ServiceCollection());
+        services.AddLeveeInbound<MultiHooks, HookBody>("multi", o =>
+        {
+            o.ConnectFrom<ProjectLine, HookKey>("projects", [l => l.KeyA], k => k.Secret, InboundKeyText.StandardWebhooks);
+            o.ConnectFrom<SiteLine, HookKey>("sites", [l => l.KeyA], k => k.Secret, InboundKeyText.StandardWebhooks);
+            o.PolledBy<MultiPoll>(TimeSpan.FromHours(1));
+        });
+        using var provider = services.BuildServiceProvider();
+        var sources = provider.GetServices<InboundSource>().ToDictionary(s => s.Name);
+
+        Assert.Equal(typeof(Crew), sources["crews"].PolledRoot(null)?.Type);
+        Assert.Null(sources["crews"].PolledRoot("others"));
+        Assert.Equal(typeof(SiteLine), sources["multi"].PolledRoot("sites")?.Type);
+        Assert.Null(sources["multi"].PolledRoot(null));
+    }
+
     /// <summary>A process that works no queue enqueues alone: it keeps what a webhook brings, and schedules none of the inbox's work.</summary>
     [Fact]
     public void A_process_that_works_no_queue_accepts_and_schedules_nothing()

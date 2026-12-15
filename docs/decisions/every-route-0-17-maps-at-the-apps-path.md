@@ -45,11 +45,12 @@ Not taken:
   (a group, or no `MapLeveeOperations`), and the picker is mapped only under dev; a path the operations already answer is
   answered ambiguous at its first request.
 
+Built since: a webhook's route the operations' `POST {name}` ties with (`/ops/{connection}`) is refused as the Host
+starts, judged over the built endpoints by the inbound module
+([a vendor's deliveries held in their module](a-vendors-deliveries-held-in-their-module.md)).
+
 Not yet:
 
-- **A webhook's route meeting the operations' `POST {name}`** (`/ops/{connection}`) is answered ambiguous at its first
-  delivery, not refused at start: a check over the built endpoints needs a composition point Levee.Inbound.Host, which is
-  routing alone, doesn't have.
 - **The picker's page and a consent's refusal are Levee's own text**, not the app's component; which pages a person sees
   in development, or in a consent's failure, are the app's is a question of its own.
 

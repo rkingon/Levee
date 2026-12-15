@@ -2,9 +2,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 
-[assembly: Levee.LeveeModuleHost(Levee.InboundComposedAtStart.InboundModuleName)]
+[assembly: Levee.LeveeModuleHost("inbound")]
 
 namespace Levee.AspNetCore;
 
@@ -50,11 +51,11 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
             throw new ArgumentException(WebhookChecks.NoConnection.Format(pattern, typeof(TSource).Name), nameof(pattern));
         }
         var acceptor = endpoints.ServiceProvider.GetService<IWebhookAcceptor>()
-            ?? throw new InvalidOperationException(InboundChecks.WebhookUncomposed.Format(typeof(TSource).Name));
+            ?? throw new InvalidOperationException(WebhookChecks.WebhookUncomposed.Format(typeof(TSource).Name));
         var source = acceptor.Find(typeof(TSource));
         if (!source.Webhook)
         {
-            throw new InvalidOperationException(InboundChecks.NotAWebhook.Format(typeof(TSource).Name));
+            throw new InvalidOperationException(WebhookChecks.NotAWebhook.Format(typeof(TSource).Name));
         }
         var keyed = source.Options.Roots.Where(r => !r.Keyless).ToList();
         if ((keyed.Count > 0 || root is not null) && source.WebhookRoot(root) is null)
@@ -63,6 +64,9 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 ? WebhookChecks.RootUnnamed.Format(pattern, typeof(TSource).Name, string.Join(", ", keyed.Select(r => r.Name)))
                 : WebhookChecks.RootUnknown.Format(pattern, typeof(TSource).Name, root, string.Join(", ", keyed.Select(r => r.Name))));
         }
+        // Judged once every endpoint is mapped under its groups: a route the operations' POST ties with is ambiguous only then.
+        endpoints.ServiceProvider.GetService<WebhookRoutesAtStart>()?.Add(endpoints.ServiceProvider,
+            () => WebhookRoutes.Problem(endpoints.ServiceProvider.GetRequiredService<EndpointDataSource>()));
         DevWebhookReplay.Attach(endpoints);
         return endpoints.MapPost(pattern, async (string connection, HttpContext http) =>
         {
@@ -105,6 +109,80 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
     }
 }
 
+/// <summary>
+/// A webhook's route against the operations' <c>POST {name}</c>, as routing would choose between them: tied, a delivery's POST
+/// matches both and its request is refused as ambiguous.
+/// </summary>
+internal static class WebhookRoutes
+{
+    public static string? Problem(EndpointDataSource data)
+    {
+        var routes = data.Endpoints.OfType<RouteEndpoint>().Where(Matched).ToList();
+        var operations = routes.Where(e => e.Metadata.GetMetadata<OperationsSend>() is not null).ToList();
+        foreach (var webhook in routes)
+        {
+            if (webhook.Metadata.GetMetadata<WebhookRoute>() is { } route && operations.FirstOrDefault(o => Tie(webhook, o)) is { } met)
+            {
+                return WebhookChecks.OperationsTie.Format(Pattern(webhook), route.Source.Name, Pattern(met));
+            }
+        }
+        return null;
+    }
+
+    // A POST is what both take; an endpoint routing never matches ties with none.
+    private static bool Matched(RouteEndpoint e) =>
+        e.Metadata.GetMetadata<ISuppressMatchingMetadata>()?.SuppressMatching != true
+        && (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: > 0 } methods || methods.Contains(HttpMethods.Post, StringComparer.OrdinalIgnoreCase));
+
+    // Routing's own order: its order, then its hosts (one restricted is chosen before one that isn't), then each segment's
+    // precedence; tied where every one of them is, and some request matches both.
+    private static bool Tie(RouteEndpoint a, RouteEndpoint b) =>
+        a.Order == b.Order
+        && Hosts(a, b)
+        && a.RoutePattern.PathSegments.Count == b.RoutePattern.PathSegments.Count
+        && a.RoutePattern.PathSegments.Zip(b.RoutePattern.PathSegments).All(s => Same(s.First, s.Second));
+
+    // Both answer any host, or a host both name (a wildcard compared as written).
+    private static bool Hosts(Endpoint a, Endpoint b) =>
+        (a.Metadata.GetMetadata<IHostMetadata>()?.Hosts ?? [], b.Metadata.GetMetadata<IHostMetadata>()?.Hosts ?? []) switch
+        {
+            ({ Count: 0 }, { Count: 0 }) => true,
+            ({ Count: > 0 } x, { Count: > 0 } y) => x.Intersect(y, StringComparer.OrdinalIgnoreCase).Any(),
+            _ => false,
+        };
+
+    private static bool Same(RoutePatternPathSegment a, RoutePatternPathSegment b) =>
+        a.Parts.Count == b.Parts.Count && a.Parts.Zip(b.Parts).All(p => p switch
+        {
+            (RoutePatternLiteralPart x, RoutePatternLiteralPart y) => string.Equals(x.Content, y.Content, StringComparison.OrdinalIgnoreCase),
+            (RoutePatternSeparatorPart x, RoutePatternSeparatorPart y) => x.Content == y.Content,
+            (RoutePatternParameterPart x, RoutePatternParameterPart y) => x.IsOptional == y.IsOptional && x.IsCatchAll == y.IsCatchAll && Overlap(x, y),
+            _ => false,
+        });
+
+    // Precedence counts a parameter as constrained or not, never by which constraint: two constrained ones tie unless their
+    // values can't meet, as a number, a Guid and a bool can't.
+    private static bool Overlap(RoutePatternParameterPart a, RoutePatternParameterPart b) =>
+        (a.ParameterPolicies.Count, b.ParameterPolicies.Count) switch
+        {
+            (0, 0) => true,
+            (0, _) or (_, 0) => false,
+            _ => Kind(a) is not { } x || Kind(b) is not { } y || x == y,
+        };
+
+    private static string? Kind(RoutePatternParameterPart part) => part.ParameterPolicies is [{ Content: { } only }]
+        ? only switch
+        {
+            "int" or "long" => "number",
+            "guid" => "guid",
+            "bool" => "bool",
+            _ => null,
+        }
+        : null;
+
+    private static string Pattern(RouteEndpoint e) => e.RoutePattern.RawText ?? e.DisplayName ?? "";
+}
+
 internal static class WebhookChecks
 {
     public static readonly RunTimeCheck NoConnection = new("Inbound",
@@ -118,4 +196,19 @@ internal static class WebhookChecks
     public static readonly RunTimeCheck RootUnknown = new("Inbound",
         "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
         + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
+
+    public static readonly StartupCheck OperationsTie = new("Inbound",
+        "The webhook {0} for {1} ties with the operations' {2}: a POST matches both alike (the same segments, order and hosts), so routing "
+        + "would refuse a delivery as ambiguous. Fix: map the webhook apart from the operations, "
+        + "app.MapLeveeWebhook<{1}>(\"/webhooks/<vendor>/{{connection}}\"), or move the operations, "
+        + "builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.Operations = \"/<your-path>\").");
+
+    public static readonly RunTimeCheck NotAWebhook = new("Inbound",
+        "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "
+        + "Fix: drop MapLeveeWebhook<{0}>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).");
+
+    public static readonly RunTimeCheck WebhookUncomposed = new("Inbound",
+        "{0} is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. "
+        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
 }

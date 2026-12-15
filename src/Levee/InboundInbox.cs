@@ -31,89 +31,12 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         ? Options.Roots.Where(r => !r.Keyless).ToList() is [var only] ? only : null
         : Options.Roots.FirstOrDefault(r => r.Name == name && !r.Keyless);
 
-    /// <summary>The root a poll job names: by its name, or, unnamed, the source's only root; null when there's no such root.</summary>
-    public InboundRoot? PolledRoot(string? name) => name is null ? Options.Root : Options.Roots.FirstOrDefault(r => r.Name == name);
-
     public bool Verify(IServiceProvider services, InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => verify!(services, envelope, material, now);
 
     public string? EventId(IServiceProvider services, InboundEnvelope envelope) => eventId!(services, envelope);
 
     /// <summary>One poll of a connection, its records written as a webhook's body would be.</summary>
     public Task<Result<PolledPage>> PollAsync(IServiceProvider services, InboundPoll polled, CancellationToken ct) => poll!(services, polled, ct);
-
-    private static readonly SystemPrincipal Reader = new("levee.inbound");
-
-    /// <summary>
-    /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the row of <paramref name="root"/>
-    /// Levee reads, in a read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when
-    /// <paramref name="accepting"/>, and required only when <paramref name="keyed"/> (a webhook's). A root held by holder is read in
-    /// two: found reaching every holder, its keys never opened there, then read again and opened holding only its row's holder,
-    /// bound as it was found or no connection. Null when there's none; a throw when it can't be read now.
-    /// </summary>
-    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, InboundRoot? root, bool accepting, bool keyed,
-        CancellationToken ct)
-    {
-        if (Options.Connect is { } connect)
-        {
-            return await connect(services, connection, ct) is { } found ? new Connected(found.Caller, found.Binding, found.Material, Owned: false) : null;
-        }
-        // Its key, as the seal and the namespace are bound to it: any other spelling of the route is no connection.
-        if (root is null || !Guid.TryParseExact(connection, "D", out var key))
-        {
-            return null;
-        }
-        var (held, read) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
-            await Roots(unit, root).HeldAsync(Name, root, fresh: false, token)
-                ? (true, null)
-                : (false, await Roots(unit, root).ReadAsync(Name, root, key, accepting, keyed, locking: false, token)), ct);
-        if (held)
-        {
-            read = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = true }, Reader, "a vendor's connection", (unit, token) =>
-                Roots(unit, root).ReadAsync(Name, root, key, accepting: false, keyed, locking: false, token), ct);
-            if (accepting && read is { Binding: var found })
-            {
-                var opening = found.Holder is { } holder ? new WorkScope(found.Scope!, ReadOnly: true) { Holder = holder } : new WorkScope(null, ReadOnly: true);
-                // Moved, reassigned or given a holder since it was found: not the connection that was, and nothing of it opened.
-                read = await dispatcher.InUnitAsync(opening, Reader, "a vendor's connection", (unit, token) =>
-                    Roots(unit, root).ReadAsync(Name, root, key, accepting: true, keyed, locking: false, token, expected: found), ct);
-            }
-        }
-        return read is null ? null : read with { Root = root, Key = key };
-    }
-
-    /// <summary>
-    /// The connection a kept delivery was accepted for, read as it's processed: from settings, or the row of the root its kept
-    /// namespace begins with, so a Guid two roots' tables hold is never read from the other; found reaching every holder where
-    /// <paramref name="kept"/> binds one, as it was accepted. A namespace no root here begins with (a Host whose configuration
-    /// hasn't the root yet) is unrooted, so its attempt is left for one that has.
-    /// </summary>
-    public async Task<(Connected? Connected, bool Unrooted)> ConnectKeptAsync(IServiceProvider services, Dispatcher dispatcher, string connection, InboundBinding kept,
-        bool keyed, CancellationToken ct)
-    {
-        if (Options.Connect is not null)
-        {
-            return (await ConnectAsync(services, dispatcher, connection, null, accepting: false, keyed, ct), false);
-        }
-        if (!Guid.TryParseExact(connection, "D", out var key))
-        {
-            return (null, false);
-        }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { EveryHolder = kept.Holder is not null }, Reader, "a vendor's connection", async (unit, token) =>
-        {
-            foreach (var root in Options.Roots)
-            {
-                if (kept.Namespace.StartsWith($"{await Roots(unit, root).RowAsync(Name, root, token)}/{key:D}@", StringComparison.Ordinal))
-                {
-                    return (await Roots(unit, root).ReadAsync(Name, root, key, accepting: false, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null,
-                        false);
-                }
-            }
-            return ((Connected?)null, true);
-        }, ct);
-    }
-
-    private IInboundRoots Roots(IServiceProvider unit, InboundRoot root) =>
-        unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(Name, root.Type.Name));
 
     /// <summary>
     /// The hook, its record read from <paramref name="body"/>; or, when the body doesn't read as the record, why, in words that
@@ -217,16 +140,6 @@ internal static class InboundChecks
 {
     private const string Area = "Inbound";
 
-    public static readonly StartupCheck Uncomposed = new(Area,
-        "The inbound sources {0} are registered, and the app doesn't compose Levee's inbound module, so nothing would keep, poll or process their deliveries. "
-        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
-        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
-
-    public static readonly RunTimeCheck DeliveriesUncomposed = new(Area,
-        "A vendor's deliveries were {0}, and the app doesn't compose Levee's inbound module, so there are none to reach. "
-        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
-        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
-
     public static readonly RunTimeCheck NoConnect = new(Area,
         "The inbound source {0} has no Connect: nothing reads the connection a delivery names. "
         + "Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; "
@@ -281,11 +194,6 @@ internal static class InboundChecks
         + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; "
         + "or o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\") beside HoldFrom, for a vendor that pushes over a socket.");
 
-    public static readonly RunTimeCheck HeldUnderParent = new(Area,
-        "The inbound source {0} holds its connections open from {1}, whose table is isolated under a parent: its holder's credential is read as the connection, "
-        + "and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, "
-        + "o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
-
     public static readonly RunTimeCheck HeldQueueShared = new(Area,
         "The inbound sources {0} and {1} share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, "
         + "so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
@@ -325,10 +233,6 @@ internal static class InboundChecks
         "{0} was sent from a vendor's poll, but it writes: a poll reads the vendor, and what it finds is kept and then processed. "
         + "Fix: send a read from PollAsync with poll.ReadAsync(...), and the write from the source's DeliverAsync with WriteAsync(step, ...).");
 
-    public static readonly RunTimeCheck NotAWebhook = new(Area,
-        "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "
-        + "Fix: drop MapLeveeWebhook<{0}>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).");
-
     public static readonly RunTimeCheck RootKeyNotASlot = new(Area,
         "The inbound source {0}'s ConnectFrom names {1} as a webhook key, which isn't one of {3}'s own Sealed<{2}> properties, each once: Levee opens "
         + "the keys from the row's own columns, never a value computed from them. Fix: name each property itself, [r => r.<YourKeySlot>, r => r.<YourOtherKeySlot>].");
@@ -345,28 +249,6 @@ internal static class InboundChecks
         "The inbound source {0}'s ConnectFrom reads the vendor's account as {1}, which isn't one of {2}'s own properties: it's read from the "
         + "row's column, as the database holds it. Fix: name the property itself, account: r => r.<YourVendorAccount>.");
 
-    public static readonly RunTimeCheck RootUnstored = new(Area,
-        "The inbound source {0} connects from {1}, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host "
-        + "that accepts or processes its deliveries, its context mapping {1}.");
-
-    public static readonly RunTimeCheck KeptUnrooted = new(Area,
-        "The inbound source {0} kept a delivery for a root none of its roots here ({1}) is: this Host's configuration hasn't it yet, or it was removed. "
-        + "It's tried again, its attempts counting, so a Host that has the root processes it. Fix: run every Host with the source's same roots; "
-        + "a delivery whose attempts this spends is replayed once they do.");
-
-    public static readonly RunTimeCheck KeyUnreachable = new(Area,
-        "The inbound source {0}'s connection {1} couldn't open its webhook key: the key ring couldn't reach its key (its store, or what protects it, "
-        + "didn't answer). The vendor is answered 503, so it tries again. Fix: keep the ring's key store and its protection (the KMS key, Key Vault) "
-        + "reachable from every node that accepts deliveries.");
-
-    public static readonly StartupCheck RootUnstoredAtStart = new(Area,
-        "The inbound sources {0} connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be "
-        + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
-
-    public static readonly StartupCheck HeldPortUnbound = new(Area,
-        "The inbound source {0} is held open by {1}, but no adapter of it is bound here, so no holder could run. Fix: reference the Adapter project whose "
-        + "[Adapter(TakesCredentials = true)] class implements {1} where this Host composes, so its generated registration binds it.");
-
     public static readonly RunTimeCheck OutOfBounds = new(Area,
         "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. "
         + "Fix: set each within them, or leave it at its default.");
@@ -374,32 +256,6 @@ internal static class InboundChecks
     public static readonly RunTimeCheck Twice = new(Area,
         "The inbound source {0} ({1}) is registered twice, by name or by type: a delivery would be kept under one and processed by the other. "
         + "Fix: register each source once, under a name of its own.");
-
-    public static readonly RunTimeCheck WebhookUncomposed = new(Area,
-        "{0} is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. "
-        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
-        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
-
-    public static readonly RunTimeCheck NotRegistered = new(Area,
-        "{0} is mapped as a webhook but isn't registered. Fix: AddLeveeInbound<{0}, TRecord>(name, o => o.Connect = ...) where the app composes.");
-
-    public static readonly RunTimeCheck Unsealed = new(Area,
-        "The inbound source {0} has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. "
-        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
-        + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
-
-    public static readonly RunTimeCheck ParentUnheld = new(Area,
-        "The inbound source {0}'s connection is bound under the parent {2}, but its caller, a {1}, isn't held to that parent: its writes would run where nothing holds them. "
-        + "Fix: make the connection's caller an IParentScopedPrincipal whose ParentKey is the binding's parent.");
-
-    public static readonly RunTimeCheck PlatformNotSystem = new(Area,
-        "The inbound source {0}'s connection is bound to the platform, but its caller, a {1}, isn't the system: a vendor account the platform holds acts for no tenant or member. "
-        + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"<vendor account>\")), where the app composes.");
-
-    public static readonly RunTimeCheck HolderUnbound = new(Area,
-        "The inbound source {0}'s connection makes its caller a {1} holding {2}, and binds its deliveries to {3}: a delivery runs as the holder its root's row is held by, "
-        + "and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by "
-        + "migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.");
 
     public static readonly RunTimeCheck HandedFromTenant = new(Area,
         "A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to {0}: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. "
@@ -422,19 +278,6 @@ internal static class InboundChecks
         "{0}, run for a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. "
         + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a poll with InboundPoll.ReadAsync(...), "
         + "from a handler, a stream, or a job or process the delivery enqueued or started with its context.Principal; or keep the write in its handler's own transaction.");
-
-    public static readonly RunTimeCheck OutsideHandler = new(Area,
-        "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
-        + "Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.");
-
-    public static readonly RunTimeCheck ReplayFromRead = new(Area,
-        "{0} replays a vendor's delivery, but declares no write: a replay queues the delivery's processing again. "
-        + "Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.");
-
-    public static readonly StartupCheck UnsealedAtStart = new(Area,
-        "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
-        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
-        + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
 }
 
 /// <summary>

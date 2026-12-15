@@ -425,6 +425,12 @@ The inbound source … holds its connections open from …, whose table … is i
 The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, after the app's migrations, install Levee's modules, LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
+### Operations tie
+
+```text wrap
+The webhook … for … ties with the operations' …: a POST matches both alike (the same segments, order and hosts), so routing would refuse a delivery as ambiguous. Fix: map the webhook apart from the operations, app.MapLeveeWebhook<…>("/webhooks/<vendor>/{connection}"), or move the operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.Operations = "/<your-path>").
+```
+
 ### Root column unmapped
 
 ```text wrap

@@ -30,12 +30,12 @@ internal static class Identifiers
 
 
 /// <summary>
-/// Proves how a root's table is isolated from its policies, as Levee's installers write them: forced row-level security, exactly
+/// Proves how a table is isolated from its policies, as Levee's installers write them: forced row-level security, exactly
 /// one of their sets of policies, each for the command, roles and permissiveness they're made with, its predicates the text
 /// Postgres prints for them, and its dependencies exactly Levee's own functions and the owner's column. Anything else is no
-/// isolation Levee can bind a delivery to.
+/// isolation Levee binds to: a delivery's connection root and its children, a sealed row's handover, a plan's tables.
 /// </summary>
-internal static class InboundRootIsolation
+internal static class TableIsolation
 {
     // Plain: the policy depends on nothing but Levee's functions and its own table: an operator, a cast, a type or a collation
     // of the app's, which can print as Postgres's own, makes it no isolation Levee wrote.
@@ -45,8 +45,8 @@ internal static class InboundRootIsolation
     /// <param name="platformOnly">Whether <c>EnablePlatformOnly</c>'s policy is an isolation too: a credential handed in a long step's own read is
     /// read as its caller, whom that policy shows no row unless it's the platform; no delivery is bound to such a table.</param>
     /// <param name="held">Whether a holder's policy (<c>EnableScopeHolderIsolation</c>) over a scope's or a partition's isolation is one
-    /// too: only where what reads the table reads it as its rows' holder, as a long step's handover does (its process's holder);
-    /// binding a vendor's delivery doesn't yet.</param>
+    /// too: only where what reads the table reads each row as its own holder's, as a long step's handover does (its process's
+    /// holder) and a delivery's binding does (the row's holder, read reaching every holder).</param>
     /// <param name="oid">The table by its oid, where the role reaches it only through a view in a schema it can't name.</param>
     public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct, bool platformOnly = false,
         bool held = false, long? oid = null)

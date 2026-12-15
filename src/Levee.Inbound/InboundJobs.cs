@@ -87,7 +87,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
     /// <param name="before">The code the attempt before this one ended with, if it told one.</param>
     private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, string? before, CancellationToken ct)
     {
-        var seal = queue.Seal ?? throw new OperationUnavailableException(InboundChecks.UnsealedAtStart.Format("here"));
+        var seal = queue.Seal ?? throw new OperationUnavailableException(InboxChecks.UnsealedAtStart.Format("here"));
         var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
         // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
         if (receipt is null || receipt.Id != named || receipt.State != "pending")
@@ -152,7 +152,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         var (connection, unrooted) = await source.ConnectKeptAsync(services.ServiceProvider, dispatcher, receipt.Connection, receipt.Binding, keyed: receipt.Keyed, ct);
         if (unrooted)
         {
-            throw new OperationUnavailableException(InboundChecks.KeptUnrooted.Format(source.Name, string.Join(", ", source.Options.Roots.Select(r => r.Name))));
+            throw new OperationUnavailableException(InboxChecks.KeptUnrooted.Format(source.Name, string.Join(", ", source.Options.Roots.Select(r => r.Name))));
         }
         if (connection is null || !receipt.Binds(connection.Caller, connection.Binding))
         {
@@ -323,7 +323,7 @@ internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, IEnu
     public async Task WorkAsync(Job<PollInbound> job, CancellationToken cancellationToken)
     {
         // A source removed since its periodic job ran last: nothing of it is polled here. Nor where a test drives its polls.
-        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        if (!InboundFakes.HoldPolls(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
         {
             await services.GetRequiredService<InboundPoller>().DueAsync(source, cancellationToken);
         }
@@ -336,7 +336,7 @@ internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sou
 {
     public async Task WorkAsync(Job<PollInboundConnection> job, CancellationToken cancellationToken)
     {
-        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        if (!InboundFakes.HoldPolls(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
         {
             await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, job.Args.Root, job.Args.Namespace, job.Args.Child, cancellationToken);
         }
@@ -349,7 +349,7 @@ internal sealed class SuperviseInboundSocketsWorker(IEnumerable<InboundSource> s
 {
     public async Task WorkAsync(Job<SuperviseInboundSockets> job, CancellationToken cancellationToken)
     {
-        if (!InboundSocketsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Socket is not null) is { } source)
+        if (!InboundFakes.HoldSockets(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Socket is not null) is { } source)
         {
             await services.GetRequiredService<InboundSocketHolder>().SuperviseAsync(source, cancellationToken);
         }
@@ -362,7 +362,7 @@ internal sealed class HoldInboundSocketWorker(IEnumerable<InboundSource> sources
 {
     public async Task WorkAsync(Job<HoldInboundSocket> job, CancellationToken cancellationToken)
     {
-        if (!InboundSocketsHeld.Holds(held) && Source(job) is { } source)
+        if (!InboundFakes.HoldSockets(held) && Source(job) is { } source)
         {
             await services.GetRequiredService<InboundSocketHolder>().HoldAsync(source, job.Args.Connection, job.Args.Over,
                 new SocketRun(table.Name, job.Id, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value)), cancellationToken);

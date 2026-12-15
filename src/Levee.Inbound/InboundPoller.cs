@@ -63,7 +63,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// <summary>The targets <paramref name="listing"/> names due a poll, each given a poll job; the cursors it names nothing for swept.</summary>
     internal async Task<IReadOnlyList<PollTarget>> DueAsync(InboundSource source, PollListing listing, CancellationToken ct)
     {
-        var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
+        var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         var targets = listing.Targets.ToDictionary(t => (t.Namespace, t.Child));
         var dead = listing.Cursors.Where(c => !targets.ContainsKey((c.Namespace, c.Child))).ToList();
         var due = await OwnAsync((inbox, token) => inbox.PollDueAsync(jobs, source.Name, source.Options.Queue, listing.Targets, dead, source.Options.PollLease, token), ct);
@@ -91,7 +91,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     {
         var (jobs, seal) = root.GetService<IInboundQueue>() is { Seal: { } sealing } held
             ? (held.Table, sealing)
-            : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
+            : throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         if (source.PolledRoot(rootName) is not { } polledRoot || (polledRoot.Children is null) != (child is null))
         {
             return PollEnd.Gone;
@@ -316,7 +316,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject;
 
     internal static IInboundRoots Roots(IServiceProvider unit, InboundSource source, InboundRoot root) =>
-        unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(source.Name, root.Type.Name));
+        unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboxChecks.RootUnstored.Format(source.Name, root.Type.Name));
 
     /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>
     private Task<T> OwnAsync<T>(Func<IInbox, CancellationToken, Task<T>> run, CancellationToken ct) =>

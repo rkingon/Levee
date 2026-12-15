@@ -42,14 +42,14 @@ public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
     void IJobsModule.Jobs(IOxbowBuilder oxbow)
     {
         oxbow.AddWorker<SendWebhooks, SendWebhooksWorker>();
-        // Only where the process works a queue, on the first, as Levee's own upkeep is, so some process works it; and only where a
-        // delivery is declared, without which nothing is subscribed.
-        oxbow.Services.PostConfigure<OxbowOptions>(o =>
+        // On the upkeep's queue, which some process works and no long holder occupies; only where a delivery is declared, without
+        // which nothing is subscribed.
+        JobsUpkeep.OnQueue(oxbow.Services, (o, upkeep) =>
         {
-            if (o.Queues.Count > 0 && oxbow.Services.Select(d => d.ImplementationInstance).OfType<WebhookOptions>().FirstOrDefault() is { Delivery: not null } webhooks)
+            if (oxbow.Services.Select(d => d.ImplementationInstance).OfType<WebhookOptions>().FirstOrDefault() is { Delivery: not null } webhooks)
             {
                 o.AddPeriodicJob("levee_webhooks_send", PeriodicSchedule.Every(webhooks.Every), () => new SendWebhooks(),
-                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First(), MaxAttempts = 1 });
+                    new InsertOptions { Queue = upkeep, MaxAttempts = 1 });
             }
         });
     }

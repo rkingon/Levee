@@ -52,6 +52,36 @@ public sealed class InboundUncomposedTests
         Assert.StartsWith("A vendor's deliveries were listed, and the app doesn't compose Levee's inbound module", listed.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A source needs a module that provides the deliveries, whatever it's named: one named otherwise that provides them starts,
+    /// and one named <c>inbound</c> that provides nothing doesn't.
+    /// </summary>
+    [Fact]
+    public async Task A_source_needs_the_module_that_provides_the_deliveries_not_one_named_inbound()
+    {
+        static async Task<IReadOnlyList<string>> Problems(LeveeModule module)
+        {
+            var services = new ServiceCollection();
+            services.AddLeveeInbound<Hooks, Hook>("hooks", o => o.Connect = (_, _, _) => ValueTask.FromResult<InboundConnection?>(null));
+            services.AddSingleton(new ComposedModules([module]));
+            await using var provider = services.BuildServiceProvider();
+            return await InboundComposedAtStart.Instance.ProblemsAsync(provider, Ct);
+        }
+
+        Assert.Empty(await Problems(new Declared("deliveries", typeof(IInboundDeliveries))));
+        Assert.StartsWith("The inbound sources hooks are registered, and the app doesn't compose Levee's inbound module", Assert.Single(await Problems(new Declared("inbound"))),
+            StringComparison.Ordinal);
+    }
+
+    private sealed class Declared(string name, params Type[] provides) : LeveeModule
+    {
+        internal override string Name => name;
+
+        internal override int SchemaVersion => 0;
+
+        internal override IReadOnlyList<Type> Provides => provides;
+    }
+
     [Fact]
     public async Task Nothing_of_the_inbox_is_installed_and_a_faked_wire_or_socket_drives_nothing()
     {
