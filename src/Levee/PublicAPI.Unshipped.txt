@@ -1,19 +1,4 @@
 #nullable enable
-Levee.CredentialLead
-Levee.CredentialLead.CredentialLead(string! current, params System.Collections.Generic.IReadOnlyList<string!>! retired) -> void
-Levee.CredentialLead.Current.get -> string!
-Levee.CredentialLead.Retired.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Levee.CredentialLeads
-Levee.CredentialLeads.CredentialLeads() -> void
-Levee.CredentialLeads.ApiKeys.get -> Levee.CredentialLead?
-Levee.CredentialLeads.ApiKeys.init -> void
-Levee.CredentialLeads.RegisteredClients.get -> Levee.CredentialLead?
-Levee.CredentialLeads.RegisteredClients.init -> void
-Levee.CredentialLeads.ThirdPartyClients.get -> Levee.CredentialLead?
-Levee.CredentialLeads.ThirdPartyClients.init -> void
-Levee.LeveeOptions.CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!
-const Levee.LeveeErrors.SessionUnavailable = "session.unavailable" -> string!
-const Levee.LeveeErrors.GuestKeyMissing = "guest.key_missing" -> string!
 Levee.LeveeComposedModuleAttribute
 Levee.LeveeComposedModuleAttribute.LeveeComposedModuleAttribute(string! name, int schema) -> void
 Levee.LeveeModule
@@ -209,13 +194,5 @@ static Levee.OAuthConsentCallback.operator ==(Levee.OAuthConsentCallback? left, 
 static Levee.OAuthConsentRequest.operator !=(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
 static Levee.OAuthConsentRequest.operator ==(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
 Levee.ConnectionInScope.Holder.get -> string!
-Levee.LeveeOptions.Paths.get -> Levee.LeveePaths!
-Levee.LeveePaths
-Levee.LeveePaths.Live.get -> string!
-Levee.LeveePaths.Live.set -> void
-Levee.LeveePaths.Operations.get -> string!
-Levee.LeveePaths.Operations.set -> void
-Levee.LeveePaths.Ready.get -> string!
-Levee.LeveePaths.Ready.set -> void
 Levee.LeveeTakesAttribute
 Levee.LeveeTakesAttribute.LeveeTakesAttribute(System.Type! port, string! type) -> void
