@@ -102,7 +102,7 @@ internal sealed class DrainGrantedAtStart : ILeveeStartCheck
         }
         foreach (var table in events.GrantedTables(schema).Where(t => t.Role == ModuleRole.Drain))
         {
-            foreach (var (flag, privilege) in Privileges.Where(p => table.Privileges.HasFlag(p.Flag)))
+            foreach (var (_, privilege) in Privileges.Where(p => table.Privileges.HasFlag(p.Flag)))
             {
                 needed.Add(new(table.Table, "to_regclass({0})", $"{privilege.ToLowerInvariant()} on {table.Table}", $"has_table_privilege(to_regclass({{0}}), '{privilege}')"));
             }
