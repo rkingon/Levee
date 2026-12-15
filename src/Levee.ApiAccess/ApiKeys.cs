@@ -79,10 +79,10 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(ApiKeyChecks.OutsideHandler.Format(what));
-        if (context.Scope.Key is null || (write && context.Scope.ReadOnly))
+        if (context.Scope.Key is null || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(ApiKeyChecks.OutsideScope.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null ? "in no scope" : "in a read, which commits nothing",
+                context.Scope.Key is null ? "in no scope" : "without declaring a write",
                 write ? "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)" : "list keys from an operation in the scope"));
         }
         return context;

@@ -190,6 +190,10 @@ public sealed record SettleEffect(Guid Marker, bool Landed) : IOperation<bool>;
 [Operation("probe.settle_effect_reading", "system", Platform = true)]
 public sealed record SettleEffectReading(Guid Marker) : IOperation<bool>;
 
+/// <summary>The platform's operation declaring only a vendor's effect, settling: refused, writable as it is, since it declares no write.</summary>
+[Operation("probe.settle_effect_outside", "system", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SettleEffectOutside(Guid Marker) : IOperation<bool>;
+
 /// <summary>An External operation in the marker's own scope, settling: refused, as it's the platform's operator's.</summary>
 [Operation("probe.settle_effect_as_tenant", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record SettleEffectAsTenant(string Tenant, Guid Marker) : IOperation<bool>, IScopedOperation
@@ -272,6 +276,12 @@ internal sealed class SettleEffectHandler(IExternalEffects effects) : IOperation
 internal sealed class SettleEffectReadingHandler(IExternalEffects effects) : IOperationHandler<SettleEffectReading, bool>
 {
     public async Task<Result<bool>> HandleAsync(SettleEffectReading operation, OperationContext context, CancellationToken ct) =>
+        await effects.SettleAsync(operation.Marker, true, ct);
+}
+
+internal sealed class SettleEffectOutsideHandler(IExternalEffects effects) : IOperationHandler<SettleEffectOutside, bool>
+{
+    public async Task<Result<bool>> HandleAsync(SettleEffectOutside operation, OperationContext context, CancellationToken ct) =>
         await effects.SettleAsync(operation.Marker, true, ct);
 }
 

@@ -346,7 +346,7 @@ internal sealed class PostgresInboundDeliveries(DbContext db, CurrentOperation c
     public async Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct)
     {
         var context = Running("replayed");
-        if (context.Scope.ReadOnly)
+        if (!context.DeclaresWrite)
         {
             throw new InvalidOperationException(InboundChecks.ReplayFromRead.Format(context.Descriptor.Name));
         }

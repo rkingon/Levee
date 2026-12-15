@@ -172,7 +172,11 @@ internal sealed class LeveeTransactionAccessor(IAmbientTransaction ambient, Curr
             {
                 return null;
             }
-            _ = OxbowJobs.Running(current, "A job is inserted");
+            var context = OxbowJobs.Running(current, "A job is inserted");
+            if (OxbowJobs.WritableUndeclared(context))
+            {
+                throw new InvalidOperationException(JobChecks.InsertedWithoutWrite.Format(context.Descriptor.Name));
+            }
             return (connection as NpgsqlConnection ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."),
                 transaction as NpgsqlTransaction ?? throw new InvalidOperationException("Oxbow needs the unit of work on Npgsql."));
         }
@@ -308,7 +312,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobChecks.NoProcess.Format(typeof(TInput).Name));
         }
-        if (context.Scope.ReadOnly)
+        if (!context.DeclaresWrite)
         {
             throw new InvalidOperationException(JobChecks.StartedFromRead.Format(context.Descriptor.Name));
         }
@@ -419,6 +423,12 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
                 ? $"{context.Descriptor.Name}'s handler isn't what's running (an access policy or an admission decides, and doesn't act; a task left running after it ended acts for no call)"
                 : "there's no operation in this scope"));
 
+    /// <summary>
+    /// A writable transaction whose operation declares no write (External alone): its insert would commit. A read's is refused by
+    /// its read-only transaction, answered as the undeclared write it is.
+    /// </summary>
+    internal static bool WritableUndeclared(OperationContext context) => !context.Scope.ReadOnly && !context.DeclaresWrite;
+
     private static void CheckTimeout(string what, JobOptions? options)
     {
         if (options?.Timeout is { } timeout && !JobOptions.Takes(timeout))
@@ -431,14 +441,18 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     private static readonly IReadOnlyList<JobState> LiveStates =
         [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
 
-    public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct) =>
-        EnqueueAsync(Running(current, "A job is enqueued").Principal, operation, options, ct);
+    public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
+    {
+        var context = Running(current, "A job is enqueued");
+        return EnqueueAsync(context, context.Principal, operation, options, ct);
+    }
 
     public async Task<Result<Enqueued>> EnqueueAsAsync(SystemPrincipal caller, IOperation operation, JobOptions? options, CancellationToken ct)
     {
         // Held by whoever enqueues it, not only by whom it runs as: the platform's job from a handed delivery runs nowhere it's held.
         ArgumentNullException.ThrowIfNull(operation);
-        if (Dispatcher.HandedOff(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, Running(current, "A job is enqueued").Principal) is { } handed)
+        var context = Running(current, "A job is enqueued");
+        if (Dispatcher.HandedOff(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, context.Principal) is { } handed)
         {
             return handed;
         }
@@ -450,7 +464,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         platform.As = caller;
         try
         {
-            return await EnqueueAsync(caller, operation, options, ct);
+            return await EnqueueAsync(context, caller, operation, options, ct);
         }
         finally
         {
@@ -458,7 +472,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         }
     }
 
-    private async Task<Result<Enqueued>> EnqueueAsync(Principal caller, IOperation operation, JobOptions? options, CancellationToken ct)
+    private async Task<Result<Enqueued>> EnqueueAsync(OperationContext enqueuing, Principal caller, IOperation operation, JobOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
@@ -498,6 +512,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var scope = descriptor.CallerScoped ? authorized.Value.Key
             : caller is IScopedPrincipal scoped && !string.IsNullOrWhiteSpace(scoped.ScopeKey) ? scoped.ScopeKey : null;
         var ending = Ending(descriptor, options, authorized.Value);
+        if (WritableUndeclared(enqueuing))
+        {
+            throw new InvalidOperationException(JobChecks.EnqueuedWithoutWrite.Format(enqueuing.Descriptor.Name, descriptor.Name));
+        }
         var insert = new InsertOptions
         {
             ScheduledAt = options?.RunAt,
@@ -526,7 +544,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     {
         var context = Running(current, "A job is cancelled");
         // Committed with a write, or not at all: an operation that declares none has nothing to commit it with.
-        if (!context.Descriptor.Effects.HasFlag(Effects.Write))
+        if (!context.DeclaresWrite)
         {
             throw new InvalidOperationException(JobChecks.CancelledWithoutWrite.Format(context.Descriptor.Name, jobId));
         }

@@ -67,7 +67,7 @@ internal static class ConsentChecks
         + "Fix: take [Cached] off the read.");
 
     public static readonly RunTimeCheck FromRead = new(Area,
-        "{0} revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
+        "{0} revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
 
     /// <summary>The handler's caller, a person's own, in no scope; refused otherwise.</summary>
     public static OperationContext Caller(OperationContext? running, string what, bool write)
@@ -86,7 +86,7 @@ internal static class ConsentChecks
         {
             throw new InvalidOperationException(ConsentChecks.Cached.Format(name));
         }
-        if (write && context.Scope.ReadOnly)
+        if (write && !context.DeclaresWrite)
         {
             throw new InvalidOperationException(ConsentChecks.FromRead.Format(name));
         }

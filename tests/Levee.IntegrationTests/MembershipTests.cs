@@ -106,7 +106,7 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
-    public async Task A_membership_commits_or_rolls_back_with_the_write_that_grants_it()
+    public async Task A_membership_commits_or_rolls_back_with_the_declared_write_that_grants_it()
     {
         var db = await DatabaseAsync();
         using var host = Build(db);
@@ -117,8 +117,12 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         var byReader = await dispatcher.SendAsync(new GrantMember(Acme, "fay", "owner"), new Person("bo"), Ct);
         var bySystem = await dispatcher.SendAsync(new GrantMember(Globex, "gus", "reader"), new SystemPrincipal("provisioning"), Ct);
         var writes = await dispatcher.SendAsync(new AddMemberNote(Acme, "by eve"), new Person("eve"), Ct);
+        var outside = await dispatcher.SendAsync(new GrantMemberOutside(Acme, "hal", "writer"), new Person("ada"), Ct);
 
         Assert.Equal("probe.failed", failed.Error?.Code);
+        Assert.Equal(MembershipChecks.OutsidePartition.Format("membership.grant_outside", "grant writer", "without declaring a write",
+            "change memberships in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"),
+            outside.Value);
         Assert.True(granted.IsSuccess, granted.Error?.Message);
         Assert.Equal(LeveeErrors.RoleRefused, byReader.Error?.Code);
         Assert.True(bySystem.IsSuccess, bySystem.Error?.Message);

@@ -90,7 +90,8 @@ internal sealed class DeliverEventHandler(IWebhooks webhooks) : IOperationHandle
 
 **Held:** a name the catalog doesn't publish to a tenant (an unknown one, a read's, an internal write's) is refused
 (`webhooks.event_unknown`), and a URL the platform doesn't send to (`provider.endpoint_refused`); `IWebhooks` is held to a
-handler of the scope's own operation that no holder sends, a write for a change and never a `[Cached]` read
+handler of the scope's own operation that no holder sends, a write (`Effects.Write`; the delivery operation's `Effects.External`
+alone changes no endpoint) for a change and never a `[Cached]` read
 ([run-time checks](reference/run-time-checks.md#webhooks)); a delivery operation that isn't internal, in its input's scope and
 `Effects.External`, or declared where no process adds Levee's jobs, refuses the start ([startup checks](reference/startup-checks.md#webhooks)); only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build

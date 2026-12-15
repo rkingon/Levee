@@ -90,6 +90,19 @@ internal sealed class InviteByAddressHandler(IInvitations invitations) : IOperat
     }
 }
 
+/// <summary>A partition's operation declaring only a vendor's effect that invites: writable, and declaring no write.</summary>
+[Operation("joining.invite_outside", "member.admin", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record InviteOutside(string Workspace, [property: Personal] string Address) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class InviteOutsideHandler(IInvitations invitations) : IOperationHandler<InviteOutside, string>
+{
+    public Task<Result<string>> HandleAsync(InviteOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Address, "reader", context.Now.AddDays(7), ct));
+}
+
 [Operation("joining.revoke_invitation", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeInvitation(string Workspace, Guid Id) : IOperation<bool>, IScopedOperation
 {
@@ -130,6 +143,16 @@ internal sealed class DeclineInvitationHandler(IInvitations invitations) : IOper
 {
     public async Task<Result<bool>> HandleAsync(DeclineInvitation operation, OperationContext context, CancellationToken ct) =>
         await invitations.DeclineAsync(operation.Id, ct);
+}
+
+/// <summary>The person's own operation declaring only a vendor's effect that declines: writable, and declaring no write.</summary>
+[Operation("joining.decline_outside", "member.mine", Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record DeclineOutside(Guid Id) : IOperation<string>;
+
+internal sealed class DeclineOutsideHandler(IInvitations invitations) : IOperationHandler<DeclineOutside, string>
+{
+    public Task<Result<string>> HandleAsync(DeclineOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => invitations.DeclineAsync(operation.Id, ct));
 }
 
 /// <summary>Accepting the invitation to a workspace: the person joins as it opens, then reads what's there as a member.</summary>

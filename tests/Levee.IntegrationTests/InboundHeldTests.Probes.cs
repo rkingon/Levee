@@ -313,6 +313,19 @@ internal sealed class ReplayAgentDeliveryHandler(IInboundDeliveries deliveries) 
         (await deliveries.ReplayAsync(operation.Delivery, ct)).ToString();
 }
 
+/// <summary>An agent's operation declaring only a vendor's effect that replays: writable, and declaring no write.</summary>
+[Operation("probe.agent_replay_outside", "agent.manage", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record ReplayAgentDeliveryOutside(string Tenant, Guid Delivery) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReplayAgentDeliveryOutsideHandler(IInboundDeliveries deliveries) : IOperationHandler<ReplayAgentDeliveryOutside, string>
+{
+    public Task<Result<string>> HandleAsync(ReplayAgentDeliveryOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => deliveries.ReplayAsync(operation.Delivery, ct));
+}
+
 /// <summary>An agent manages its own lines; a line's deliveries, and a job one enqueued, write as it.</summary>
 [Refuses("access.denied")]
 internal sealed class AgentLineAccess : IAccessPolicy

@@ -511,6 +511,31 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     [Fact]
+    public async Task An_invitation_is_made_and_declined_by_a_declared_write_never_by_an_operation_declaring_only_a_vendors_effect()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var ada = new Person("ada");
+        var dee = new Person(Unique("dee"));
+        ProbeAddresses.Confirmed[dee.Subject] = [$"{dee.Subject}@example.test"];
+
+        var inviteOutside = await dispatcher.SendAsync(new InviteOutside(Acme, $"{dee.Subject}@example.test"), ada, Ct);
+        var invited = await dispatcher.SendAsync(new InviteByAddress(Acme, $"{dee.Subject}@example.test", "reader"), ada, Ct);
+        var declineOutside = await dispatcher.SendAsync(new DeclineOutside(invited.Value.Id), dee, Ct);
+        var pending = (await dispatcher.SendAsync(new ListInvitations(Acme), ada, Ct)).Value;
+        var declined = await dispatcher.SendAsync(new DeclineInvitation(invited.Value.Id), dee, Ct);
+
+        Assert.Equal(InvitationChecks.InvitationOutsidePartition.Format("joining.invite_outside", "invite", "without declaring a write",
+            "invite and revoke in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"),
+            inviteOutside.Value);
+        Assert.Equal(InvitationChecks.InvitationNotThePersons.Format("joining.decline_outside", "decline an invitation", nameof(Person), "",
+            ", Effects = Effects.Write, Idempotency = Idempotency.Idempotent"), declineOutside.Value);
+        Assert.Equal([(invited.Value.Id, InviteState.Pending)], pending.Select(i => (i.Id, i.State)));
+        Assert.True(declined.Value);
+    }
+
+    [Fact]
     public async Task No_pending_invitation_naming_a_verified_address_is_uninvited()
     {
         var db = await DatabaseAsync();

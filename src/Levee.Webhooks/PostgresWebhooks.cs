@@ -179,11 +179,11 @@ internal sealed class PostgresWebhooks(DbContext db, CurrentOperation current, W
     {
         var context = Running(what);
         var held = context.Scope.Holder is not null || context.Scope.EveryHolder;
-        if (context.Scope.Key is null || context.Scope.Parent is not null || held || (write && context.Scope.ReadOnly))
+        if (context.Scope.Key is null || context.Scope.Parent is not null || held || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(WebhookChecks.WebhooksOutsideScope.Format(context.Descriptor.Name, what,
                 context.Scope.Key is null ? "in no tenant's scope" : context.Scope.Parent is not null ? "at a parent's level"
-                    : held ? "held to a holder, or reaching every holder's rows, where a tenant's endpoints are the whole scope's" : "in a read, which commits nothing",
+                    : held ? "held to a holder, or reaching every holder's rows, where a tenant's endpoints are the whole scope's" : "without declaring a write",
                 held ? "manage them from an operation of the scope that no holder sends and that declares no Holders = Holders.Any"
                     : write ? "change them from the scope's own write (IScopedOperation, Effects.Write)" : "read them from an operation in the scope (IScopedOperation)"));
         }

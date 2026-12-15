@@ -85,10 +85,10 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(RegisteredClientChecks.OutsideHandler.Format(what));
-        if ((context.Scope.Key is null && !MemberAtParent(context)) || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && !MemberAtParent(context)) || (write && !context.DeclaresWrite))
         {
             throw new InvalidOperationException(RegisteredClientChecks.OutsideScope.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null && !MemberAtParent(context) ? "in no scope" : "in a read, which commits nothing",
+                context.Scope.Key is null && !MemberAtParent(context) ? "in no scope" : "without declaring a write",
                 write ? "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
                     : "list clients from an operation in the scope, or at the organization's level by its member"));
         }

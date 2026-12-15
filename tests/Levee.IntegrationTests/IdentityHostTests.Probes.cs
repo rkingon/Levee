@@ -338,6 +338,19 @@ internal sealed class IssueKeyFromReadHandler(IApiKeys keys) : IOperationHandler
         Misuse.RefusalAsync(() => keys.IssueAsync(Guid.CreateVersion7(), ["keys"], null, ct));
 }
 
+/// <summary>A scope's operation declaring only a vendor's effect that tries to issue a key: writable, and declaring no write.</summary>
+[Operation("identity.keys_issue_outside", "keys", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record IssueKeyOutside(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class IssueKeyOutsideHandler(IApiKeys keys) : IOperationHandler<IssueKeyOutside, string>
+{
+    public Task<Result<string>> HandleAsync(IssueKeyOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => keys.IssueAsync(Guid.CreateVersion7(), ["keys"], null, ct));
+}
+
 /// <summary>A write in no scope that tries to issue a key, which is a scope's.</summary>
 [Operation("identity.keys_issue_unscoped", "keys", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record IssueKeyUnscoped : IOperation<string>;
@@ -527,6 +540,16 @@ internal sealed class RevokeConsentInReadHandler(IConsents consents) : IOperatio
 {
     public async Task<Result<bool>> HandleAsync(RevokeConsentInRead operation, OperationContext context, CancellationToken ct) =>
         await consents.RevokeAsync(operation.Id, ct);
+}
+
+/// <summary>The person's own operation declaring only a vendor's effect that tries to revoke: writable, and declaring no write.</summary>
+[Operation("identity.consents_revoke_outside", "signed-in", Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeConsentOutside(Guid Id) : IOperation<string>;
+
+internal sealed class RevokeConsentOutsideHandler(IConsents consents) : IOperationHandler<RevokeConsentOutside, string>
+{
+    public Task<Result<string>> HandleAsync(RevokeConsentOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => consents.RevokeAsync(operation.Id, ct));
 }
 
 /// <summary>Each session the app was told signed out, and sessions whose telling fails once.</summary>

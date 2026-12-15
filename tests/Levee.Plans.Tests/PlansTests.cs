@@ -174,6 +174,20 @@ public sealed class PlansTests
     }
 
     [Fact]
+    public async Task A_plan_is_set_by_the_platforms_declared_write_never_by_its_operation_declaring_only_a_vendors_effect()
+    {
+        await using var postgres = await StartAsync();
+        using var host = await HostAsync(postgres);
+        var tenant = Tenant();
+        await Send(host, new SetPlan(tenant, "team"), Operator);
+
+        var outside = await Send(host, new SetPlanOutside(tenant, "pro"), Operator);
+
+        Assert.Equal(PlansChecks.OutsidePlatformWrite.Format(nameof(IPlans.SetPlanAsync), "from plans.set_outside, which declares no write"), outside.Value);
+        Assert.Equal("team", (await Send(host, new MyPlan(tenant), new Member("ada", tenant))).Value);
+    }
+
+    [Fact]
     public async Task A_partition_reads_its_own_rows_in_every_subscope_and_none_of_another_partitions()
     {
         await using var postgres = await StartAsync();

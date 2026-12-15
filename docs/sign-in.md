@@ -1338,7 +1338,7 @@ nor a read that reaches it through others is ever kept (`[Cached]`). Undeclared,
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 
-**Held:** `IStaff` outside a handler or the platform's operations, changed from a read, undeclared, or listed by a
+**Held:** `IStaff` outside a handler or the platform's operations, changed from an operation declaring no write, undeclared, or listed by a
 `[Cached]` read throws ([run-time checks](reference/run-time-checks.md#security)); staff declared where the database
 keeps none doesn't start ([startup checks](reference/startup-checks.md#postgres)); a staff record that's a member or
 isn't an operator fails the build
@@ -1670,7 +1670,7 @@ the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Pr
 - **A stream** opened with a key is ended once the key no longer holds, as it's rechecked
   (`LeveeOptions.SubscriptionRecheck`).
 
-**Held:** `IApiKeys` outside a handler or a scope, changed from a read, or listed by a `[Cached]` read throws
+**Held:** `IApiKeys` outside a handler or a scope, changed from an operation declaring no write, or listed by a `[Cached]` read throws
 ([run-time checks](reference/run-time-checks.md#security)); the app's role reaches the key table through Levee's
 functions alone; the dispatcher holds a key's caller to its words and its scope key whatever the policy grants
 (`access.not_granted`, `scope.violation`), and a record that could widen them fails the build
@@ -1923,7 +1923,8 @@ the platform's own client is never asked. `false` is the client's `unauthorized_
 one that can't answer is `temporarily_unavailable`. It's never `[Cached]`. What each call may do once a token is issued is
 the operations' `IAdmission`, as for any caller.
 
-**Held:** `IRegisteredClients` outside a handler, a scope or an organization's level, changed from a read, or listed by
+**Held:** `IRegisteredClients` outside a handler, a scope or an organization's level, changed from an operation declaring
+no write, or listed by
 a `[Cached]` read throws, and so does the Tool registering a client a row holds ([run-time
 checks](reference/run-time-checks.md#security)); a client's admission that writes, isn't in the client's scope or is
 `[Cached]` doesn't start ([startup checks](reference/startup-checks.md#security)); the app's role reaches the clients'
@@ -2263,7 +2264,7 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
   wasn't consented to is 403 `insufficient_scope`, naming the word.
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
-  unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write): its tokens are
+  unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write, `Effects.Write`): its tokens are
   refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
   the write commits, and a second one answers false: the write is idempotent. A member removed from the partition is
   refused there at once, and their consent goes as its refresh token is next presented.
