@@ -314,9 +314,14 @@ public sealed partial class InboundHeldTests
             Assert.Equal(HoldEnd.Ended, await seeding.HoldAsync(line));
         }
 
-        await fanning.App.Services.GetRequiredService<InboundPoller>().DueAsync(fanning.Source("team-polls"), Ct);
+        // Their next poll due now, so the fan-out gives each its job.
+        await OwnerAsync(db.Owner, "update levee_inbound_cursor set next_at = null where source = 'team-polls'");
+
+        var polls = await fanning.App.Services.GetRequiredService<InboundPoller>().DueAsync(fanning.Source("team-polls"), Ct);
         var due = await supervising.App.Services.GetRequiredService<InboundSocketHolder>().SuperviseAsync(supervising.Source("agent-sockets"), Ct);
 
+        Assert.Equal([(line, "agent", held), (team, "team", $"public.team_lines/{team:D}@scope:acme")],
+            polls.Select(p => (p.Key, p.Root, p.Namespace)).OrderBy(p => p.Root, StringComparer.Ordinal));
         Assert.Equal($"{held}=page-1,public.team_lines/{team:D}@scope:acme=page-1", await OwnerAsync(db.Owner,
             "select string_agg(namespace || '=' || coalesce(cursor, 'none'), ',' order by namespace) from levee_inbound_cursor where source = 'team-polls'"));
         Assert.Equal([line], due);

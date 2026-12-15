@@ -146,7 +146,7 @@ public sealed partial class InboundHeldTests(OwnPostgresFixture postgres) : ICla
         // A connection from settings, its caller an agent: a holder its connection doesn't bind.
         builder.Services.AddLeveeInbound<AgentSettingsHooks, AgentBody>("agent-settings", o => o.Connect = (_, connection, _) =>
             ValueTask.FromResult<InboundConnection?>(new InboundConnection(Seven, InboundBinding.InScope(connection, Tenant), new InboundMaterial(SettingsKey))));
-        // An unheld table's root first, then a held one's.
+        // An unheld table's root before a held one's: a listing that stopped proving at the first would miss the held rows.
         builder.Services.AddLeveeInbound<TeamPollHooks, AgentBody>("team-polls", o =>
         {
             o.PollFrom<TeamLine>("team", where: t => t.Enabled);
@@ -218,8 +218,8 @@ public sealed partial class InboundHeldTests(OwnPostgresFixture postgres) : ICla
 
         Assert.Equal("agent:7=processed,agent:8=processed", await SettledAsync(db, "e1", count: 2));
         Assert.Equal("agents:e1@agent:7:to seven,agents:e1@agent:8:to eight", await HooksAsync(db));
-        // Each key opened as its own line's agent.
-        Assert.Contains(await _heard.AtLeastAsync(1), o => o.Key == seven && o.Outcome == CredentialOpened.Opened
+        // Each key opened as its own line's agent; told off the request's path, so all three webhooks' are waited for.
+        Assert.Contains(await _heard.AtLeastAsync(3), o => o.Key == seven && o.Outcome == CredentialOpened.Opened
             && o.Caller is ConnectionInScope { Holder: "agent:7", Scope: Tenant });
         Assert.Equal($"public.agent_lines/{seven:D}@holder:{PostgresInboundRoots.HolderDigest("agent:7")}@scope:acme", await OwnerAsync(db.Owner,
             "select namespace from levee_inbound where bound_holder = 'agent:7'"));
