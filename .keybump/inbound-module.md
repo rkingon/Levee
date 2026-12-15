@@ -11,7 +11,7 @@ bump: major
   ([A vendor's deliveries as a module](docs/decisions/a-vendors-deliveries-as-a-module.md)).
 - **The owner installs it, every deploy, in this order:** core's upgrade (a migration calling
   `migrationBuilder.UpgradeLeveeSchema()` of this release), then `LeveeSchema.Modules(LeveeComposition.Modules)`, then the
-  grants, as `dotnet levee new`'s Tool runs them. Its install takes over the inbox, its decisions, the polls' cursors and the
+  grants, as `dotnet levee new`'s Tool runs them ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). Its install takes over the inbox, its decisions, the polls' cursors and the
   sockets' claims with every row, and the jobs keep their kinds: a delivery in the middle of its processing is finished by
   its next attempt, a poll resumes at its cursor, a socket's next holder takes over its claim and its cursor.
 - **Until the module is installed and granted, a Host with a source doesn't start**, naming the fix; one that composes no
@@ -32,8 +32,9 @@ bump: major
 ## Levee
 - **A Host with an inbound source and no inbound module doesn't start;** `IInboundDeliveries` resolves without it, refused
   as it's called, with the reference.
-- **A root held by holder (`EnableScopeHolderIsolation`) is refused at start as such**, where it was refused as not
-  isolated: a delivery isn't bound to one holder's row yet.
+- **A root held by holder (`EnableScopeHolderIsolation`) binds its delivery to the holder of the row it names**
+  ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md)); one held on a
+  partition's table is refused at start.
 
 ## Levee.AspNetCore
 - **`MapLeveeWebhook<TSource>` moved to `Levee.Inbound.Host`.**

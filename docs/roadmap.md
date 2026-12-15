@@ -67,9 +67,12 @@ project held as the project is (its agents, its sources and destinations, each w
 
 - **A module from a package,** composed by one reference as an app's own module is: its schema installed by the owner
   after the app's migrations, its options its own on `LeveeOptions`, its Host side a package a Host references (or
-  a Tool, for its owner verbs), its hooks and its jobs registered beside Levee's own
+  a Tool, for its owner verbs), its hooks and its jobs registered beside Levee's own, found by the ports it provides,
+  and what it reaches of Levee's internals listed beside it
   ([its decision](decisions/a-module-from-a-package.md);
-  [its Host side, hooks and jobs](decisions/a-modules-host-side-its-hooks-and-its-jobs.md)).
+  [its Host side, hooks and jobs](decisions/a-modules-host-side-its-hooks-and-its-jobs.md);
+  [found by what it provides](decisions/a-module-is-found-by-what-it-provides.md);
+  [its reach listed](decisions/a-modules-reach-into-levee-is-listed.md)).
 - **Out of core, into modules:** product events' drains, their schema and their tooling (`IEventDrain`, capture and the
   audit's events stay core's); API access as one module (keys, registered clients, their prefixes); invitations, joins
   staying in core; a vendor's deliveries; and Levee.Identity, its staff and its third-party consents riding with it.
@@ -95,3 +98,10 @@ project held as the project is (its agents, its sources and destinations, each w
 - **Levee.Identity's pages, the app's own components:** Login, Consent and every page the provider renders named where
   the Host composes sign-in, in its own layout, Levee keeping the handlers
   ([its decision](decisions/sign-in-pages-are-the-apps-components.md)).
+- **Every route 0.17 maps at the app's path:** a module's, a consent's and a dev feature's, each a plain default the app
+  moves where it composes that part, under its mount, and nothing under `/_levee/`; every one held apart from the
+  others and from the app's own by one check as the Host starts
+  ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md);
+  [one check for every route](decisions/one-check-for-every-route-levee-maps.md)).
+- **Upgrading from 0.16:** every table, row and queued job kept, in the steps
+  [From 0.16 to 0.17](deploying.md#from-016-to-017) orders.

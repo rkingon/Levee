@@ -2632,7 +2632,7 @@ steps, in this order, each building and its tests passing:
    three, and the stand-in's sign-in test replaced by one signing in with `LeveeWebSession.CookieAsync`
    ([Webs](web.md#in-production), the steps under "Adding Levee.Identity to an app whose web already exists"). With
    `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the stand-in signs no one in to it.
-   A web `generate web` writes once the Host references Levee.Identity is written this way, its client's id and secret
+   A web `generate web` writes once the Host references Levee.Identity.Host is written this way, its client's id and secret
    still the app's to set.
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.

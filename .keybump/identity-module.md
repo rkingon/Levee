@@ -13,7 +13,7 @@ bump: major
   ([Sign-in as a module of Levee's own](docs/decisions/levee-identity-as-a-module.md))
 - **The owner installs it, every deploy:** after a migration calling `migrationBuilder.UpgradeLeveeSchema()` of this release,
   the Tool's `LeveeSchema.Modules(LeveeComposition.Modules)` before the grants, then `LeveeIdentitySetup.MigrateAsync` and
-  `LeveeIdentitySetup.Grants` as before. A Host composing the module doesn't start until it's installed and its functions
+  `LeveeIdentitySetup.Grants` as before ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A Host composing the module doesn't start until it's installed and its functions
   granted. Every user, passkey, external login, consent, OpenIddict application, authorization and token, and web session
   is kept: the store, its schema, its role and its migrations are the same. The platform's staff grants are kept too: the
   module's install takes over `levee_staff` and `levee_staff_link` as core's upgrade made them.

@@ -154,6 +154,7 @@ Each is rendered from the code it describes by `tests/Levee.Docs.Tests`, which f
 | `docs/reference/options.md` | each public `*Options` type in `src/`, read from its source |
 | `docs/reference/api.md` | each package's `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt`, with the summaries of its XML docs |
 | `docs/reference/architecture.md` | `docs/Examples`' build, as `dotnet levee diagram` draws it (`src/Levee.Cli/Diagram`); the solution's build first |
+| The module tables in `docs/modules.md` and `docs/module-capabilities.md` | each module package's `[assembly: LeveeModule]`, the `[assembly: LeveeModuleHost]` naming it and its Host side's public `Add…`/`Map…`, between `<!-- generated: modules -->` and `<!-- end-generated -->` |
 | The package tables in `README.md` and `docs/quickstart.md` | each packable csproj's `<Description>`, between `<!-- generated: packages -->` and `<!-- end-generated -->` |
 | `Levee.slnx` | every project in the repository git doesn't ignore, in the folder its path names |
 | The test steps in `.github/workflows/test.yml` | each test project's `<LeveeTestLane>`, between `# generated: tests <job>` and `# end-generated` |

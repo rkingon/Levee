@@ -33,9 +33,9 @@ that calls the feature's owner SQL keeps working, as that SQL stays in `Levee.En
 its removal.
 
 A module with a Host side (endpoints, middleware, authentication schemes) takes a second reference, in the Host: the 0.14
-Host part's contract. Only a Host references it, LEVEE196 holds that the Host maps it, LEVEE198 that its module is
-composed, and each process decides what it serves, so a worker sharing the Composition never runs a sign-in server it
-doesn't serve.
+Host part's contract. Only a Host references it, or the Tool for the module's owner verbs alone; LEVEE196 holds that the
+Host calls its activation and its mapping, each where it declares one, LEVEE198 that its module is composed, and each
+process decides what it serves, so a worker sharing the Composition never runs a sign-in server it doesn't serve.
 
 Not taken:
 - **A migration per module** (`migrationBuilder.Add<Module>Schema()`): the app would write one for each module and again for

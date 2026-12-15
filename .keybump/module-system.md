@@ -9,7 +9,7 @@ bump: minor
 - **The owner's Tool installs the modules the app composes, every deploy, after the migrations and before the grants:**
   `LeveeSchema.Modules(LeveeComposition.Modules)`, empty where the app composes none; `dotnet levee new`'s Tool runs it, and
   an app's own Tool adds the call before it composes its first module, as `docs/Examples` does in its grants' transaction
-  ([a module of Levee's own](docs/modules.md#a-module-of-levees-own)).
+  ([a module of Levee's own](docs/modules.md#a-module-of-levees-own); [from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **A module of Levee's own, composed by one reference to its package:** the package declares it,
