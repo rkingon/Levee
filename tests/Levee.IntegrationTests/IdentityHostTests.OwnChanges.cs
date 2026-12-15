@@ -44,6 +44,12 @@ public sealed partial class IdentityHostTests
         return http;
     }
 
+    private static async Task SignedInAsync(HttpClient http, string page)
+    {
+        using var shown = await http.GetAsync(page, Ct);
+        Assert.Equal(HttpStatusCode.OK, shown.StatusCode);
+    }
+
     /// <summary>
     /// <paramref name="changed"/>, the answer to <paramref name="http"/>'s change, wrote its sign-in again: the same one, every claim
     /// kept but the stamp, which is the account's now; it's still signed in to <paramref name="page"/>, and <paramref name="other"/>,
@@ -85,6 +91,7 @@ public sealed partial class IdentityHostTests
         {
         }
         using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Logins");
         var before = TicketOf(app, http);
 
         using var removed = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
@@ -102,6 +109,7 @@ public sealed partial class IdentityHostTests
         var address = Address();
         using var http = await CodeBrowserAsync(app, address);
         using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Logins");
         var stamp = await StampOfAsync(app, await AccountOfAsync(app, address));
 
         using var removed = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", Guid.NewGuid().ToString("N")));
@@ -156,6 +164,7 @@ public sealed partial class IdentityHostTests
         var address = Address();
         using var http = await CodeBrowserAsync(app, address);
         using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Password");
         var before = TicketOf(app, http);
 
         using var set = await PostAsync(http, "Identity/Account/Password", null, ("Password", "Correct-horse-71"));
@@ -175,6 +184,7 @@ public sealed partial class IdentityHostTests
         {
         }
         using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Password");
         var before = TicketOf(app, http);
 
         using var reset = await PostAsync(http, "Identity/Account/Password", null, ("Password", "Correct-horse-73"));
@@ -198,6 +208,7 @@ public sealed partial class IdentityHostTests
         {
         }
         using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Password");
         var before = TicketOf(app, http);
         // Past a code's ten minutes: the current password is asked for.
         time.Shift = TimeSpan.FromMinutes(11);
@@ -260,6 +271,76 @@ public sealed partial class IdentityHostTests
         using var scope = app.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
         Assert.True(await users.HasPasswordAsync((await users.FindByEmailAsync(address))!));
+    }
+
+    /// <summary>The app's refreshing hook changes the principal it's handed in place: the cookie written again is still the one the browser presented.</summary>
+    [Fact]
+    public async Task A_refreshing_hook_that_changes_the_principal_its_handed_changes_neither_the_check_nor_the_cookie_written_again()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords()), services: s => s.Configure<SecurityStampValidatorOptions>(o => o.OnRefreshingPrincipal = refreshing =>
+        {
+            foreach (var identity in refreshing.CurrentPrincipal!.Identities)
+            {
+                foreach (var claim in identity.Claims.Where(c => c.Type is System.Security.Claims.ClaimTypes.AuthenticationMethod or "AspNet.Identity.SecurityStamp").ToList())
+                {
+                    identity.RemoveClaim(claim);
+                }
+            }
+            return Task.CompletedTask;
+        }));
+        var address = Address();
+        using var http = await CodeBrowserAsync(app, address);
+        using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Password");
+        var before = TicketOf(app, http);
+        Assert.NotNull(before.Principal.FindFirst(System.Security.Claims.ClaimTypes.AuthenticationMethod));
+
+        using var set = await PostAsync(http, "Identity/Account/Password", null, ("Password", "Correct-horse-78"));
+
+        Assert.Contains("Your password is set.", await set.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        await AssertKeptAsync(app, http, before, set, other, await AccountOfAsync(app, address));
+    }
+
+    /// <summary>
+    /// Another browser moves the stamp after this removal's cookie was checked: the login, the account's only way in, stays,
+    /// and the page is shown again rather than saying it's the last way in.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_whose_cookie_another_browser_outdated_meanwhile_is_its_page_again_and_writes_no_cookie()
+    {
+        var db = await DatabaseAsync();
+        WebApplication? host = null;
+        var armed = 0;
+        await using var app = await HostAsync(db, m => m.ExternalLogins(), services: s =>
+        {
+            TestProviderAdded(s);
+            s.Configure<SecurityStampValidatorOptions>(o => o.OnRefreshingPrincipal = async refreshing =>
+            {
+                if (Interlocked.Exchange(ref armed, 0) == 1)
+                {
+                    using var scope = host!.Services.CreateScope();
+                    var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+                    await users.UpdateSecurityStampAsync((await users.FindByIdAsync(refreshing.NewPrincipal!.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value))!);
+                }
+            });
+        });
+        host = app;
+        var key = Guid.NewGuid().ToString("N");
+        using var http = ExternalClient(app, key, "Bo");
+        using (var asked = await ExternalAsync(http))
+        using (await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct)))))
+        {
+        }
+        var token = await FormTokenAsync(http, "Identity/Account/Logins");
+        Volatile.Write(ref armed, 1);
+
+        using var removed = await PostTokenAsync(http, token, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
+
+        Assert.Equal(HttpStatusCode.SeeOther, removed.StatusCode);
+        Assert.Equal("/Identity/Account/Logins?expired=1", removed.Headers.Location!.ToString());
+        Assert.False(WritesIdentitysCookie(removed));
+        Assert.NotNull(await HolderOfAsync(app, key));
     }
 
     /// <summary>A password validator that, once, ends a sign-in as the password it's asked about is being set: a sign-out in another tab meanwhile.</summary>

@@ -252,8 +252,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await using var admitted = await held.AdmitAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('levee_ways_in:' || {user.Id}, 0))", ct);
-        await db.Entry(user).ReloadAsync(ct);
-        if (db.Entry(user).State == EntityState.Detached)
+        if (await CurrentAsync(http, user, ct) is not { } stamp)
         {
             return Removal.Outdated;
         }
@@ -295,12 +294,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return Removal.Kept;
         }
-        // Locked only now, the router's reads done: a writer waiting on the row holds a connection the router could need.
-        var stamp = await HoldAsync(http, user, ct);
-        if (stamp is null)
-        {
-            return Removal.Outdated;
-        }
         var removed = way switch
         {
             Way.Passkey p => await users.RemovePasskeyAsync(user, p.CredentialId),
@@ -309,7 +302,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         };
         if (!removed.Succeeded)
         {
-            return Removal.Kept;
+            return Outdated(removed) ? Removal.Outdated : Removal.Kept;
         }
         await transaction.CommitAsync(ct);
         await KeepSignInAsync(http, user, stamp, ct);
@@ -324,42 +317,42 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     public async Task<IdentityResult?> ChangeAsync(HttpContext http, IdentityUser user, Func<IdentityUser, Task<IdentityResult>> change, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (await HoldAsync(http, user, ct) is not { } stamp)
+        if (await CurrentAsync(http, user, ct) is not { } stamp)
         {
             return null;
         }
         var result = await change(user);
-        if (!result.Succeeded)
+        if (Outdated(result))
         {
-            return result;
+            return null;
         }
-        await transaction.CommitAsync(ct);
-        await KeepSignInAsync(http, user, stamp, ct);
+        if (result.Succeeded)
+        {
+            await KeepSignInAsync(http, user, stamp, ct);
+        }
         return result;
     }
 
     /// <summary>
-    /// <paramref name="user"/>'s row locked to the end of the transaction while its stamp is the one the request's cookie carried,
-    /// then read again, so a change is made over the account as it is now; the stamp, or null when the cookie is outdated.
+    /// <paramref name="user"/> read again, as the account is now, while its stamp is the one the request's cookie carried: the
+    /// stamp, or null when the cookie is outdated. Identity's write of a change goes through only over the row as it was read
+    /// here (its concurrency stamp), so a stamp another browser moves after this read refuses the change
+    /// (<see cref="Outdated"/>), with no lock held while it's made: a password's validators may need a connection of their own.
     /// </summary>
-    private async Task<string?> HoldAsync(HttpContext http, IdentityUser user, CancellationToken ct)
+    private async Task<string?> CurrentAsync(HttpContext http, IdentityUser user, CancellationToken ct)
     {
         if (PresentedCookie.Of(http) is not { } cookie || users.GetUserId(cookie) != user.Id
             || cookie.FindFirst(signIn.Options.ClaimsIdentity.SecurityStampClaimType)?.Value is not { Length: > 0 } carried)
         {
             return null;
         }
-        var locked = await db.Database.SqlQuery<bool>($"""
-            select true as "Value" from identity."AspNetUsers" where "Id" = {user.Id} and "SecurityStamp" = {carried} for update
-            """).ToListAsync(ct);
-        if (locked.Count == 0)
-        {
-            return null;
-        }
         await db.Entry(user).ReloadAsync(ct);
-        return carried;
+        return db.Entry(user).State != EntityState.Detached && user.SecurityStamp == carried ? carried : null;
     }
+
+    /// <summary>Whether Identity refused a change because the account's row moved since it was read.</summary>
+    private bool Outdated(IdentityResult result) =>
+        result.Errors.Any(e => e.Code == users.ErrorDescriber.ConcurrencyFailure().Code);
 
     /// <summary>
     /// The request's own sign-in written again once its change moved the account's stamp past <paramref name="carried"/>: the
@@ -383,7 +376,12 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             foreach (var old in identity.FindAll(type).ToList())
             {
                 identity.RemoveClaim(old);
-                identity.AddClaim(new Claim(type, user.SecurityStamp!, old.ValueType, old.Issuer, old.OriginalIssuer));
+                var stamped = new Claim(type, user.SecurityStamp!, old.ValueType, old.Issuer, old.OriginalIssuer);
+                foreach (var (key, value) in old.Properties)
+                {
+                    stamped.Properties[key] = value;
+                }
+                identity.AddClaim(stamped);
             }
         }
         await http.SignInAsync(IdentityConstants.ApplicationScheme, principal, properties);
@@ -492,7 +490,8 @@ internal static class PresentedCookie
     {
         if (principal is not null)
         {
-            http.Items[Key] = principal.Clone();
+            // Each identity copied too: the app's refreshing hook is handed the request's own, and may change it.
+            http.Items[Key] = new ClaimsPrincipal(principal.Identities.Select(i => i.Clone()));
         }
     }
 
