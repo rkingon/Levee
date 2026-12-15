@@ -15,7 +15,7 @@ bump: minor
 
 ## Levee.Events
 - **A drain's role checked as the Host starts:** asked as itself for the drains' grants (the schema, the audit's reads and
-  its own policy on each, the events module's tables, privilege by privilege, and its replay's functions); refused with
+  its own policy on each, none restrictive narrowing it, the events module's tables, privilege by privilege, and its replay's functions); refused with
   the Tool's step (`LeveeSchema.Roles(..., drain)`, `LeveeSchema.DrainGrants(drain)` after Levee's grants) and the
   fixture's option ([decision](docs/decisions/a-drains-role-composed-by-the-fixture-and-checked-at-start.md)).
 

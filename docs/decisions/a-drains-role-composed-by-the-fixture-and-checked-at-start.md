@@ -11,7 +11,7 @@ test's database makes the drains' role and grants it wherever its `Modules` hold
 what its schema declares for a drain's role, never by name): `drain` unless `LeveePostgresOptions.DrainRole` names another,
 its login in `LeveePostgres.Settings`, refused before anything starts where it's the fixture's app or jobs role. A Host
 composing a drain asks, as each drain's role, for what `LeveeSchema.DrainGrants` gives it (usage on the schema, the audit's
-reads and the role's own policy on each, each privilege the events module declares on its tables, its replay's functions)
+reads and the role's own policy on each, with no restrictive one narrowing it, each privilege the events module declares on its tables, its replay's functions)
 and doesn't start without it, nor where the drain's login is unset or its role can't connect: each refusal names the
 Tool's step (`LeveeSchema.Roles(..., drain)`, `DrainGrants` after Levee's grants) and the fixture's option. The docs' Tool
 makes and grants the role where the Hosts name the login.

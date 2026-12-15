@@ -28,6 +28,11 @@ internal static class DrainChecks
         + "after LeveeSchema.Grants(<yourAppRole>) on every deploy (dotnet levee db drain {1} prints it), on the database the drain connects to; "
         + "the role is one of its own, never the app's runtime role or the jobs role, which DrainGrants refuses; " + Fixture + ".");
 
+    public static readonly StartupCheck Narrowed = new(Area,
+        "The drain {0} connects as {1}, and a restrictive policy applies to it on the audit ({2}): it narrows every read of the drain's, so the drain "
+        + "would pass events it can't see and never deliver them. Fix: as the owner, drop the policy, or name only the roles it's meant for, "
+        + "alter policy <yourPolicy> on <yourTable> to <yourRoles>, never {1} nor PUBLIC.");
+
     public static readonly StartupCheck NotItsOwn = new(Area,
         "The drain {0} connects as {1}, {2}, and a drain reads every scope's audit, which no other connection of the app's may: DrainGrants "
         + "refuses that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted "

@@ -245,25 +245,28 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
     /// <summary>
     /// A drain's start as its role: one the owner's deploy never granted, or granted but for its policy on one table, or a
     /// policy of that name that no longer reads every row, is refused naming the grants; one whose function the owner's
-    /// install didn't leave, the install; the app's own role, a role of the drain's own.
+    /// install didn't leave, the install; one another's restrictive policy narrows, that policy; the app's own role, a role
+    /// of the drain's own.
     /// </summary>
     [Theory]
     [InlineData("never granted")]
     [InlineData("a policy dropped")]
     [InlineData("a policy narrowed")]
     [InlineData("a function gone")]
+    [InlineData("a restrictive policy")]
     [InlineData("the app's role")]
     public async Task A_drain_whose_role_lacks_the_drains_grants_is_refused_at_start_naming_the_step_that_gives_them(string state)
     {
         var role = $"r_{Guid.CreateVersion7():N}"[..30];
-        var owner = state == "a function gone" ? await OwnerOfAsync("gone") : postgres.Owner;
+        var owner = state is "a function gone" or "a restrictive policy" ? await OwnerOfAsync("own") : postgres.Owner;
         await RunAsync(postgres.Owner, $"{LeveeSchema.Roles(role)}\nalter role {role} password 'drain';");
         await RunAsync(owner, state switch
         {
             "never granted" or "the app's role" => "select 1",
             "a policy dropped" => $"{LeveeSchema.DrainGrants(role)}\ndrop policy levee_drain_{role} on levee_audit_aggregate;",
             "a policy narrowed" => $"{LeveeSchema.DrainGrants(role)}\nalter policy levee_drain_{role} on levee_audit_aggregate using (false);",
-            _ => $"{LeveeSchema.DrainGrants(role)}\ndrop function levee_event_replay_take(text, text, integer);",
+            "a function gone" => $"{LeveeSchema.DrainGrants(role)}\ndrop function levee_event_replay_take(text, text, integer);",
+            _ => $"{LeveeSchema.DrainGrants(role)}\ncreate policy hidden on levee_audit as restrictive for select to {role} using (scope <> 'hidden');",
         });
         var connection = state == "the app's role" ? postgres.App
             : new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "drain" }.ConnectionString;
@@ -279,6 +282,7 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
             "a policy dropped" or "a policy narrowed" =>
                 $"The drain {name} connects as {role}, which lacks what the drains' grants give it (its policy levee_drain_{role} on public.levee_audit_aggregate)",
             "a function gone" => $"The drain {name} reads Levee's schema public, where public.levee_event_replay_take(text, text, integer) isn't there",
+            "a restrictive policy" => $"The drain {name} connects as {role}, and a restrictive policy applies to it on the audit (hidden on levee_audit)",
             _ => $"The drain {name} connects as {app}, the app's runtime role,",
         }, refused.Message, StringComparison.Ordinal);
         if (state is "never granted" or "a policy dropped" or "a policy narrowed")
@@ -286,8 +290,12 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
             Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{role}\"), and run "
                 + $"LeveeSchema.DrainGrants(\"{role}\", \"public\")", refused.Message, StringComparison.Ordinal);
         }
-        Assert.Contains(state == "a function gone" ? "run LeveeSchema.Modules(LeveeComposition.Modules) there" : "LeveePostgresOptions.Modules = LeveeComposition.Modules",
-            refused.Message, StringComparison.Ordinal);
+        Assert.Contains(state switch
+        {
+            "a function gone" => "run LeveeSchema.Modules(LeveeComposition.Modules) there",
+            "a restrictive policy" => "Fix: as the owner, drop the policy",
+            _ => "LeveePostgresOptions.Modules = LeveeComposition.Modules",
+        }, refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

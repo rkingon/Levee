@@ -1049,6 +1049,12 @@ The drain … runs every …, and Oxbow schedules at most once a second. Fix: se
 A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
 ```
 
+### Narrowed
+
+```text wrap
+The drain … connects as …, and a restrictive policy applies to it on the audit (…): it narrows every read of the drain's, so the drain would pass events it can't see and never deliver them. Fix: as the owner, drop the policy, or name only the roles it's meant for, alter policy <yourPolicy> on <yourTable> to <yourRoles>, never … nor PUBLIC.
+```
+
 ### No connection
 
 ```text wrap

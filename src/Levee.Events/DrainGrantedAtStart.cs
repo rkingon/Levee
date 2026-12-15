@@ -126,7 +126,23 @@ internal sealed class DrainGrantedAtStart : ILeveeStartCheck
             return DrainChecks.Uninstalled.Format(drain, schema, string.Join(", ", missing));
         }
         var lacked = needed.Where((_, i) => !answers.GetBoolean(2 * i + 1)).Select(n => string.Format(System.Globalization.CultureInfo.InvariantCulture, n.What, role)).ToList();
-        return lacked.Count == 0 ? null : DrainChecks.Ungranted.Format(drain, role, string.Join(", ", lacked), schema);
+        if (lacked.Count > 0)
+        {
+            return DrainChecks.Ungranted.Format(drain, role, string.Join(", ", lacked), schema);
+        }
+        await answers.DisposeAsync();
+        // A restrictive policy is ANDed with the drain's own, so one that applies to the role hides rows the drain would
+        // skip past unseen; DrainGrants takes back grants, never another's policy.
+        await using var narrowing = new NpgsqlCommand("""
+            select string_agg(format('%s on %s', p.polname, p.polrelid::regclass), ', ' order by p.polrelid::regclass::text, p.polname)
+            from pg_catalog.pg_policy p
+            where p.polrelid in (to_regclass($1), to_regclass($2)) and not p.polpermissive and p.polcmd in ('r', '*')
+              and pg_catalog.pg_get_expr(p.polqual, p.polrelid) is distinct from 'true'
+              and (0 = any(p.polroles) or exists (select from unnest(p.polroles) r where r <> 0 and pg_catalog.pg_has_role(current_user, r, 'MEMBER')))
+            """, connection);
+        narrowing.Parameters.AddWithValue($"{schema}.{LeveeSchema.AuditTable}");
+        narrowing.Parameters.AddWithValue($"{schema}.{LeveeSchema.AuditAggregateTable}");
+        return await narrowing.ExecuteScalarAsync(ct) is string narrowed ? DrainChecks.Narrowed.Format(drain, role, narrowed) : null;
     }
 
     private static bool Plain(string schema)
