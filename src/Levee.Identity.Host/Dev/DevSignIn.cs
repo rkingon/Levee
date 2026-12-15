@@ -763,7 +763,7 @@ internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(Dynami
 /// (Levee's or one an app put in its place), adding a login to an account or signing in, and for which web's sign-in.
 /// </summary>
 internal sealed class DevChallenges(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
-    IOptions<AuthenticationOptions> options, DevSignIn provider) : AuthenticationService(schemes, handlers, transform, options)
+    IOptions<AuthenticationOptions> options, DevSignIn provider, LeveeIdentityOptions identity) : AuthenticationService(schemes, handlers, transform, options)
 {
     // SignInManager's mark on the properties of a challenge that adds a login to the account signed in.
     private const string LinkItem = "XsrfId";
@@ -772,20 +772,20 @@ internal sealed class DevChallenges(IAuthenticationSchemeProvider schemes, IAuth
     {
         if (scheme is not null && provider.StandsIn(scheme))
         {
-            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri));
+            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri, identity.Paths.Authorize));
         }
         return base.ChallengeAsync(context, scheme, properties);
     }
 
     /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
-    internal static string? WebClient(string? redirect)
+    internal static string? WebClient(string? redirect, string authorize)
     {
         for (var (at, depth) = (redirect, 0); at is not null && depth < 3; depth++)
         {
             var mark = at.IndexOf('?', StringComparison.Ordinal);
             var query = mark >= 0 ? QueryHelpers.ParseQuery(at[mark..]) : [];
             var path = mark >= 0 ? at[..mark] : at;
-            if (path.TrimEnd('/').EndsWith("/" + IdentityEndpoints.Authorize, StringComparison.OrdinalIgnoreCase))
+            if (path.TrimEnd('/').EndsWith(authorize.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
             {
                 return query.TryGetValue("client_id", out var client) && client.Count == 1 ? client[0] : null;
             }

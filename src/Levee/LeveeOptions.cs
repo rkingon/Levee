@@ -101,6 +101,9 @@ public sealed class LeveeOptions
     }
 
     internal CredentialLeads Leads { get; private set; } = new();
+
+    /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
+    public LeveePaths Paths { get; } = new();
 }
 
 /// <summary>A platform job a write at a parent's level may enqueue: <paramref name="Operation"/>, sent as <paramref name="Sender"/> alone.</summary>

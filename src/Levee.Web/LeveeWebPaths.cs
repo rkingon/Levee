@@ -67,18 +67,8 @@ public sealed class LeveeWebPaths
         }
     }
 
-    /// <summary>
-    /// Why <paramref name="path"/> isn't a literal path of the web's own, null when it is: root-relative, not the root, no
-    /// query, fragment, trailing slash, escape, backslash, route template or dot segment, so routing, the browser and Levee's
-    /// own comparisons all read it as the same address.
-    /// </summary>
-    internal static string? Problem(string? path) =>
-        path is null ? "it's unset"
-        : path.Length < 2 || !LeveeSignIn.IsLocal(path) ? "it isn't root-relative, or it's the root"
-        : path.IndexOfAny(['?', '#', '%', '\\', '{', '}', '*']) >= 0 ? "it has a query, fragment, escape, backslash or route template"
-        : path.EndsWith('/') ? "it ends in a slash"
-        : path.Split('/').Skip(1).Any(s => s is "" or "." or "..") ? "it has an empty or dot segment"
-        : null;
+    /// <summary>Why <paramref name="path"/> isn't a literal path of the web's own, null when it is: as every path Levee maps (<see cref="AppPaths"/>).</summary>
+    internal static string? Problem(string? path) => AppPaths.Problem(path);
 
     private static (string Name, string? Path)[] All(LeveeWebPaths paths) =>
     [

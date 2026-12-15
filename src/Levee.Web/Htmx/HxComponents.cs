@@ -61,12 +61,16 @@ public sealed class HxRegion : ComponentBase
     /// <summary>The first paint of the <see cref="HxLive"/> it's in, told what its content loaded.</summary>
     [CascadingParameter] private FirstPaint? Page { get; set; }
 
+    [CascadingParameter] private HttpContext? Http { get; set; }
+
+    [Inject] private IServiceProvider Services { get; set; } = null!;
+
     private FragmentLoad? _load;
 
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var url = Hx.Url(Get, FragmentMethod.Get, nameof(HxRegion), nameof(Get));
+        var url = Hx.Mounted(Http, Services, Hx.Url(Get, FragmentMethod.Get, nameof(HxRegion), nameof(Get)));
         if (Push is not null && Live is not null)
         {
             throw new InvalidOperationException("<HxRegion> is given Push and Live: it follows its stream one way, the HTML the stream pushes (Push) or a signal it fetches again on (Live).");
@@ -143,6 +147,8 @@ public sealed class HxLive : ComponentBase
     /// <summary>The page's request, whose caller the stream is held to.</summary>
     [CascadingParameter] private Microsoft.AspNetCore.Http.HttpContext? Request { get; set; }
 
+    [Inject] private IServiceProvider Services { get; set; } = null!;
+
     private FirstPaint? _page;
 
     // A region's fragment loads after this renders, so the URL is written again once it has.
@@ -158,7 +164,7 @@ public sealed class HxLive : ComponentBase
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLive), extends: true));
         builder.AddAttribute(2, "hx-ext", Hx.Extensions(AdditionalAttributes, "sse"));
-        builder.AddAttribute(3, "sse-connect", _page!.Url(Stream, LiveCaller.Of(Request?.User)));
+        builder.AddAttribute(3, "sse-connect", _page!.Url(Hx.Mounted(Request, Services, Stream), LiveCaller.Of(Request?.User)));
         builder.OpenComponent<CascadingValue<FirstPaint>>(4);
         builder.AddComponentParameter(5, nameof(CascadingValue<FirstPaint>.Value), _page);
         builder.AddComponentParameter(6, nameof(CascadingValue<FirstPaint>.IsFixed), true);
@@ -208,6 +214,8 @@ public sealed class HxForm : ComponentBase
 {
     [CascadingParameter] private HttpContext? Http { get; set; }
 
+    [Inject] private IServiceProvider Services { get; set; } = null!;
+
     // Once per form: rendered again (a parent rendering twice), it keeps the key it took, the one its refusal kept included.
     private string? _key;
 
@@ -227,7 +235,7 @@ public sealed class HxForm : ComponentBase
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var url = Hx.Url(Post, FragmentMethod.Post, nameof(HxForm), nameof(Post));
+        var url = Hx.Mounted(Http, Services, Hx.Url(Post, FragmentMethod.Post, nameof(HxForm), nameof(Post)));
         builder.OpenElement(0, "form");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxForm), extends: false));
         builder.AddAttribute(2, "hx-post", url);
@@ -285,6 +293,10 @@ public sealed class GuestKey : ComponentBase
 /// </summary>
 public sealed class HxButton : ComponentBase
 {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+
+    [Inject] private IServiceProvider Services { get; set; } = null!;
+
     /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@ArchiveNote.For(Tenant, note.Id)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
 
@@ -299,7 +311,7 @@ public sealed class HxButton : ComponentBase
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var url = Hx.Url(Post, FragmentMethod.Post, nameof(HxButton), nameof(Post));
+        var url = Hx.Mounted(Http, Services, Hx.Url(Post, FragmentMethod.Post, nameof(HxButton), nameof(Post)));
         builder.OpenElement(0, "button");
         builder.AddAttribute(1, "type", "button");
         builder.AddMultipleAttributes(2, Hx.Passed(AdditionalAttributes, nameof(HxButton), extends: true));
@@ -324,6 +336,16 @@ internal static class Hx
     {
         "hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete", "hx-target", "hx-trigger", "hx-select", "hx-swap", "sse-connect", "sse-swap",
     };
+
+    /// <summary>
+    /// <paramref name="path"/>, a route of the web's own, under the web's mount (its request's path base): the page's request,
+    /// or, rendered outside one (a live page's stream), the request the render runs in.
+    /// </summary>
+    public static string Mounted(HttpContext? http, IServiceProvider services, string path)
+    {
+        var request = http ?? (services.GetService(typeof(IHttpContextAccessor)) as IHttpContextAccessor)?.HttpContext;
+        return request is { Request.PathBase: { HasValue: true } mount } ? mount + path : path;
+    }
 
     public static string Url(FragmentUrl url, FragmentMethod method, string component, string parameter)
     {

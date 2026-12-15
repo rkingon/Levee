@@ -56,6 +56,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(environment);
         var options = new LeveeIdentityOptions();
         configure?.Invoke(options);
+        var paths = options.Paths;
+        IdentityPathChecks.Check(options);
         var (signing, encryption) = Certificates(configuration, environment);
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
@@ -67,7 +69,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         StartChecks.Add(services, IdentityPoolAtStart.Instance);
         if (options.ThirdParty is { Registers: true })
         {
-            CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), "registers clients at connect/register (DynamicRegistration())"));
+            CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), $"registers clients at {paths.Register} (DynamicRegistration())"));
         }
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
@@ -136,7 +138,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
-        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
+        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null, paths)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
@@ -161,12 +163,14 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             })
             .AddServer(o =>
             {
-                o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)
-                    .SetTokenEndpointUris(IdentityEndpoints.Token)
-                    .SetEndSessionEndpointUris(IdentityEndpoints.EndSession)
-                    .SetRevocationEndpointUris(IdentityEndpoints.Revoke)
-                    .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
-                    .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
+                // Relative, so each is under the issuer, or the mount the request came through.
+                o.SetAuthorizationEndpointUris(paths.Authorize[1..])
+                    .SetTokenEndpointUris(paths.Token[1..])
+                    .SetEndSessionEndpointUris(paths.EndSession[1..])
+                    .SetRevocationEndpointUris(paths.Revoke[1..])
+                    .SetDeviceAuthorizationEndpointUris(paths.Device[1..])
+                    .SetEndUserVerificationEndpointUris(new SignInPages(paths).Device[1..])
+                    .SetJsonWebKeySetEndpointUris(paths.Keys[1..]);
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
                 if (methods.Guest is not null)
                 {
@@ -174,7 +178,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     o.AllowCustomFlow(IdentityEndpoints.GuestGrant);
                     o.AddEventHandler(GuestsTooMany.Descriptor);
                 }
-                LeveeIntrospection.Compose(o);
+                LeveeIntrospection.Compose(o, paths.Introspect[1..]);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
@@ -185,6 +189,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(HeldTokens.Introspected);
                 o.AddEventHandler(ClientScopesUnlisted.Descriptor);
+                o.AddEventHandler(IdentityDiscovery.Descriptor);
+                o.AddEventHandler(IssuersDiscovery.Descriptor);
                 o.AddEventHandler(LeveesOwnRefusal.Descriptor);
                 o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyAuthorizationResponseContext>.Descriptor);
                 o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyEndSessionResponseContext>.Descriptor);
@@ -196,6 +202,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 if (options.Issuer is { } issuer)
                 {
                     o.SetIssuer(issuer);
+                    if (issuer.AbsolutePath.TrimEnd('/') is { Length: > 0 } mount)
+                    {
+                        // RFC 8414's form for an issuer with a path, asked at the origin's root, which a proxy forwards here as it is.
+                        o.SetConfigurationEndpointUris(".well-known/openid-configuration", ".well-known/oauth-authorization-server",
+                            ".well-known/oauth-authorization-server" + mount);
+                    }
                 }
                 // Every one validates (and decrypts); OpenIddict signs (and encrypts) with the valid one that expires last.
                 foreach (var certificate in signing)
@@ -259,9 +271,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         {
             cookies.ApplicationCookie?.Configure(o =>
             {
-                o.LoginPath = SignInPages.Login;
-                o.LogoutPath = SignInPages.Logout;
-                o.AccessDeniedPath = SignInPages.AccessDenied;
+                var pages = new SignInPages(paths);
+                o.LoginPath = pages.Login;
+                o.LogoutPath = pages.Logout;
+                o.AccessDeniedPath = pages.AccessDenied;
                 // Never renewed: a renewal is written whatever the browser holds when its answer arrives, so one answered after another
                 // tab's sign-in (a person's, or someone else's) would write this cookie back over it. A sign-in lasts its own lifetime.
                 o.SlidingExpiration = false;
@@ -304,7 +317,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             });
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
-            IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
+            IdentityEndpoints.Pages(http.Request.Path, options) ? IdentityConstants.ApplicationScheme
             // A scheme the Host activates beside this one (an API key's, AddLeveeApiKeys) takes the bearer tokens it says are its own;
             // every other is OpenIddict's.
             : http.RequestServices.GetServices<BearerScheme>().FirstOrDefault(b => b.Takes(http.RequestServices, http.Request.Headers.Authorization))?.Scheme

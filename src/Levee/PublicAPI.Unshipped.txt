@@ -207,3 +207,11 @@ static Levee.OAuthConsentCallback.operator ==(Levee.OAuthConsentCallback? left, 
 static Levee.OAuthConsentRequest.operator !=(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
 static Levee.OAuthConsentRequest.operator ==(Levee.OAuthConsentRequest? left, Levee.OAuthConsentRequest? right) -> bool
 Levee.ConnectionInScope.Holder.get -> string!
+Levee.LeveeOptions.Paths.get -> Levee.LeveePaths!
+Levee.LeveePaths
+Levee.LeveePaths.Live.get -> string!
+Levee.LeveePaths.Live.set -> void
+Levee.LeveePaths.Operations.get -> string!
+Levee.LeveePaths.Operations.set -> void
+Levee.LeveePaths.Ready.get -> string!
+Levee.LeveePaths.Ready.set -> void

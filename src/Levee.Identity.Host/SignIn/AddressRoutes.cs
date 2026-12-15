@@ -85,7 +85,7 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
     {
         var challenge = Guid.NewGuid().ToString("N");
         var properties = signIn.ConfigureExternalAuthenticationProperties(scheme.Name,
-            url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = Addresses.Local(returnUrl), challenge }));
+            url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = Addresses.Local(url.ActionContext.HttpContext, returnUrl), challenge }));
         properties.Items[ChallengeItem] = challenge;
         return new ChallengeResult(scheme.Name, properties);
     }

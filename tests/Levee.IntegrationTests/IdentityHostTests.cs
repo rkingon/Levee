@@ -122,7 +122,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
-        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true)
+        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true,
+        Action<WebApplication>? front = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -182,6 +183,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         }
         services?.Invoke(builder.Services);
         var app = builder.Build();
+        front?.Invoke(app);
         if (pathBase is not null)
         {
             // Routed after the base is taken off, as a Host mounted under one routes.

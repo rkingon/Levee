@@ -53,7 +53,7 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         {
             return await ShowAsync("The passkey wasn't added. Try again.");
         }
-        return Add && Addresses.Local(ReturnUrl) is var back and not "/" ? LocalRedirect(back) : RedirectToPage();
+        return Add && Addresses.Local(HttpContext, ReturnUrl) is var back && back != Addresses.Local(HttpContext, null) ? LocalRedirect(back) : RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostRemoveAsync()
@@ -89,7 +89,7 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
             return Challenge();
         }
         Error = error;
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         Passkeys = [.. await users.GetPasskeysAsync(user)];
         return Page();
     }

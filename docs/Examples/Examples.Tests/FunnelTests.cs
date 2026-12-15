@@ -38,7 +38,7 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         _keys.Delete(recursive: true);
     }
 
-    [GeneratedRegex("""<form method="post" action="/try">(.*?)</form>""", RegexOptions.Singleline)]
+    [GeneratedRegex("""<form method="post" action="try">(.*?)</form>""", RegexOptions.Singleline)]
     private static partial Regex TryForm();
 
     [GeneratedRegex("""<input type="hidden" name="([^"]+)" value="([^"]*)" />""")]

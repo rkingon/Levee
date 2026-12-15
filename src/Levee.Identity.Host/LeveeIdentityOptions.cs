@@ -11,8 +11,14 @@ public sealed class LeveeIdentityOptions
     /// <summary>How long a refresh token lasts unused: how long a session outlives its last request.</summary>
     public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(14);
 
-    /// <summary>The issuer tokens name; null takes the Host's own address, as each request reaches it.</summary>
+    /// <summary>
+    /// The issuer tokens name, the provider's address under its mount (<c>https://example.com/auth/</c>); null takes the
+    /// Host's own address, as each request reaches it.
+    /// </summary>
     public Uri? Issuer { get; set; }
+
+    /// <summary>Where each of the provider's endpoints and pages is.</summary>
+    public LeveeIdentityPaths Paths { get; } = new();
 
     /// <summary>Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.</summary>
     public Action<IdentityOptions>? Identity { get; set; }

@@ -87,7 +87,7 @@ public sealed partial class IdentityHostTests
     private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
-        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null) =>
+        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -119,9 +119,10 @@ public sealed partial class IdentityHostTests
                     app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration");
                     app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");
                 }
+                map?.Invoke(app);
             },
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
-            environment: environment, application: application, settings: settings);
+            environment: environment, application: application, settings: settings, front: front);
 
     private HttpClient Connector(WebApplication app)
     {
@@ -687,7 +688,7 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var unset = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.ThirdPartyClients()));
-        Assert.StartsWith("AddLeveeIdentity takes third-party clients and its issuer isn't an https origin", unset.Message, StringComparison.Ordinal);
+        Assert.StartsWith("AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query", unset.Message, StringComparison.Ordinal);
         var unknown = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
             map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "nothing.declares")));
         Assert.StartsWith("The resource Elsewhere is marked for 'nothing.declares'", unknown.Message, StringComparison.Ordinal);

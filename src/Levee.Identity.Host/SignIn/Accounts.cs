@@ -160,7 +160,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static string Next(HttpContext http, string returnUrl)
     {
         var back = LoginProofs.Bind(http, returnUrl);
-        return http.Items.ContainsKey(PendingLogin.Bound) ? $"{http.Request.PathBase}{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(back)}" : back;
+        return http.Items.ContainsKey(PendingLogin.Bound) ? $"{http.Request.PathBase}{SignInPages.Of(http).External}?handler=Confirm&returnUrl={Uri.EscapeDataString(back)}" : back;
     }
 
     /// <summary>A session ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>): a sign-out's, a revocation's or a grant's.</summary>

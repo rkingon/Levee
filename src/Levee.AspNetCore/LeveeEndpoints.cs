@@ -28,22 +28,21 @@ internal sealed record OperationView(string Name, string Summary, string Access,
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// <c>GET {prefix}</c> lists the catalog, as the access policy and the admissions list it to the caller
+    /// <c>GET {Operations}</c> lists the catalog, as the access policy and the admissions list it to the caller
     /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>);
-    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write sent again with the same
+    /// <c>POST {Operations}/{name}</c> runs an operation with the body as its input. A write sent again with the same
     /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
     /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
     /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
-    /// Internal operations are neither listed nor run.
+    /// Internal operations are neither listed nor run. <c>{Operations}</c> is where the app composes it,
+    /// <c>AddLeveeOperations(configuration, o => o.Paths.Operations = "/ops")</c> (<see cref="LeveePaths.Operations"/>).
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
-    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> principal,
-        string prefix = "/ops")
+    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> principal)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
-        var group = endpoints.MapGroup(prefix);
+        var group = endpoints.MapGroup(HostPaths.Checked(endpoints).Operations);
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
@@ -211,11 +210,10 @@ public static class LeveeEndpointRouteBuilderExtensions
         };
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the principal's delegate, not by the optional prefix.")]
-    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> principal, string prefix = "/ops")
+    public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> principal)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        return endpoints.MapLeveeOperations(http => ValueTask.FromResult(principal(http)), prefix);
+        return endpoints.MapLeveeOperations(http => ValueTask.FromResult(principal(http)));
     }
 
     /// <summary>
@@ -382,7 +380,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 }
 
 /// <summary>
-/// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}}, string)"/>
+/// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}})"/>
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page reached by a link carrying its own token (a share link, an emailed receipt)",

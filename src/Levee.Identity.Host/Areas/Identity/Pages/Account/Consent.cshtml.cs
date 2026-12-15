@@ -44,9 +44,9 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
     /// <summary>What each partition is called, its key where the app names none; the key is what's posted.</summary>
     public IReadOnlyDictionary<string, string> Names { get; private set; } = new Dictionary<string, string>();
 
-    public string Action => Asked.Count == 0 ? "" : HttpContext.Request.PathBase + "/" + IdentityEndpoints.Authorize;
+    public string Action => Asked.Count == 0 ? "" : HttpContext.Request.PathBase + IdentityEndpoints.Paths(HttpContext).Authorize;
 
-    public string Consents => HttpContext.Request.PathBase + ThirdParty.ConsentsPage;
+    public string Consents => HttpContext.Request.PathBase + SignInPages.Of(HttpContext).Consents;
 
     public async Task<IActionResult> OnGetAsync(Guid id)
     {

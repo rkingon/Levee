@@ -131,6 +131,9 @@ public sealed partial class SignInTests : IAsyncDisposable
                     EndSessionEndpoint = provider + "connect/endsession",
                 };
                 o.Configuration.SigningKeys.Add(Signing);
+                // Levee.Identity's own endpoints, as its discovery names them.
+                o.Configuration.AdditionalData["levee_guest_merge_endpoint"] = provider + "connect/guest/merge";
+                o.Configuration.AdditionalData["levee_guest_end_endpoint"] = provider + "connect/guest/end";
             }
             oidc?.Invoke(o);
         });
@@ -217,7 +220,7 @@ public sealed partial class SignInTests : IAsyncDisposable
             }
             return new(HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks"}""",
+                Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks","levee_guest_merge_endpoint":"http://identity.test/connect/guest/merge","levee_guest_end_endpoint":"http://identity.test/connect/guest/end"}""",
                     Encoding.UTF8, "application/json"),
             };
         }

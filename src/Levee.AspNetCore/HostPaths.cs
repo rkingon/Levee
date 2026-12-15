@@ -1,0 +1,46 @@
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.AspNetCore;
+
+internal static class HostPaths
+{
+    public static readonly StartupCheck NotAPath = new("Operations",
+        "AddLeveeOperations' o.Paths.{0} is {1}, and {2}: each of the Host's paths is its own route, written from the root of wherever the Host is "
+        + "mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. "
+        + "Fix: builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\"), or leave it as it was, {3}.");
+
+    public static readonly StartupCheck Overlapping = new("Operations",
+        "AddLeveeOperations' o.Paths.{0} ({1}) is o.Paths.{2} ({3}) or beneath it, so one would answer the other's requests. "
+        + "Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
+
+    /// <summary>The Host's paths, as the app composed them, each refused unless it's a path of the Host's own.</summary>
+    public static LeveePaths Checked(IEndpointRouteBuilder endpoints)
+    {
+        var paths = endpoints.ServiceProvider.GetService<LeveeOptions>()?.Paths ?? new LeveePaths();
+        var defaults = new LeveePaths();
+        (string Name, string Path, string Default)[] all =
+        [
+            (nameof(paths.Operations), paths.Operations, defaults.Operations),
+            (nameof(paths.Live), paths.Live, defaults.Live),
+            (nameof(paths.Ready), paths.Ready, defaults.Ready),
+        ];
+        foreach (var (name, path, original) in all)
+        {
+            if (AppPaths.Problem(path) is { } problem)
+            {
+                throw new InvalidOperationException(HostPaths.NotAPath.Format(name, path is null ? "unset" : $"\"{path}\"", problem, original));
+            }
+        }
+        // The operations own every path beneath theirs (an operation's name, its events); a probe is one route alone.
+        foreach (var (name, path, _) in all)
+        {
+            if (all.FirstOrDefault(o => o.Name != name && (o.Name == nameof(paths.Operations) ? AppPaths.Within(path, o.Path)
+                : string.Equals(path, o.Path, StringComparison.OrdinalIgnoreCase))) is { Name: { } other } under)
+            {
+                throw new InvalidOperationException(HostPaths.Overlapping.Format(name, path, other, under.Path));
+            }
+        }
+        return paths;
+    }
+}

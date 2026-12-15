@@ -60,10 +60,10 @@ public static class LeveeWebApplicationExtensions
 {
     /// <summary>
     /// Maps the web's pages, <typeparamref name="TApp"/> its root component; antiforgery, checked on every request that
-    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served ahead of the app's
-    /// whole pipeline, its routing and sign-in included: Vite's build under /dist/ (hashed, cached for good) or, in
-    /// Development, Vite itself under /_vite/, its HMR websocket included. Call it after <c>UseAuthentication</c> and
-    /// <c>UseAuthorization</c>. A live page's browser answers at <see cref="LeveeWebPaths.LiveRecheck"/>.
+    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served before any sign-in or
+    /// middleware of the app's: Vite's build under /dist/ (hashed, cached for good), beneath the web's mount, as routing finds
+    /// it; in Development, Vite itself under /_vite/, its HMR websocket included, ahead of the whole pipeline. Call it after
+    /// <c>UseAuthentication</c> and <c>UseAuthorization</c>. A live page's browser answers at <see cref="LeveeWebPaths.LiveRecheck"/>.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
@@ -93,6 +93,25 @@ public static class LeveeWebApplicationExtensions
                 }
             }
         });
+        if (!environment.IsDevelopment())
+        {
+            // The build, beneath whatever mount the app takes off itself (a proxy's X-Forwarded-Prefix, its own UsePathBase),
+            // which only the pipeline knows: answered at once as routing finds it, ahead of any route of the app's beneath it
+            // (its order first), so no sign-in, authorization or middleware of the app's after routing reads it as a page.
+            var build = ((IEndpointRouteBuilder)app).CreateApplicationBuilder();
+            ViteAssetsFirst.Build(build, environment);
+            var served = build.Build();
+            var under = ViteLayout.BuildBase.TrimEnd('/');
+            app.Map(under + "/{**file}", http =>
+            {
+                http.Request.Path.StartsWithSegments(under, out var rest);
+                http.Request.PathBase = http.Request.PathBase.Add(under);
+                http.Request.Path = rest;
+                // Static files serves nothing to a request an endpoint answers, as this one is.
+                http.SetEndpoint(null);
+                return served(http);
+            }).WithOrder(int.MinValue).ShortCircuit().ExcludeFromDescription();
+        }
         FragmentEndpoints.Map(app, typeof(TApp).Assembly);
         // A live page's browser answering who it's signed in as now; open to anyone, so one signed out can say so.
         app.MapGet(LeveeWebPaths.Of(app.Services).LiveRecheck, (string token, HttpContext http) =>
