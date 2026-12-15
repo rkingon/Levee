@@ -53,7 +53,7 @@ public sealed partial class SignInTests
 
         Assert.Contains("next-refresh", kept!.Unrevoked!);
         Assert.NotEmpty(listed);
-        Assert.Contains(_asked, a => reachable && Revoked(a, "next-refresh"));
+        Assert.Contains(Asked, a => reachable && Revoked(a, "next-refresh"));
         Assert.Null((await StateAsync(cookie))!.Unrevoked);
         Assert.Empty(await _sessions.RevokingAsync(Ct));
     }
@@ -113,7 +113,7 @@ public sealed partial class SignInTests
         }
 
         Assert.Equal("access-1", await answered.Content.ReadAsStringAsync(Ct));
-        Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=refresh-1", StringComparison.Ordinal));
+        Assert.Contains(Asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=refresh-1", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -151,8 +151,8 @@ public sealed partial class SignInTests
 
         Assert.NotNull(credential.Refreshing);
         Assert.Equal((credential.Generation, true), (held!.Generation, held.Uncertain));
-        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
-        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Contains(Asked, a => Revoked(a, "first-refresh"));
+        Assert.Contains(Asked, a => Revoked(a, "next-refresh"));
         Assert.Null((await StateAsync(cookie))!.Unrevoked);
         Assert.Empty(await _sessions!.RevokingAsync(Ct));
     }
@@ -441,7 +441,7 @@ public sealed partial class SignInTests
         if (signedOut)
         {
             Assert.Contains("next-refresh", kept!.Unrevoked!);
-            Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+            Assert.Contains(Asked, a => Revoked(a, "next-refresh"));
             Assert.Null((await StateAsync(cookie))!.Unrevoked);
             Assert.Empty(await _sessions.RevokingAsync(Ct));
         }
@@ -452,7 +452,7 @@ public sealed partial class SignInTests
             using (await SendAsync("/anyone", cookie, htmx: true))
             {
             }
-            Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=next-refresh", StringComparison.Ordinal));
+            Assert.Contains(Asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=next-refresh", StringComparison.Ordinal));
         }
     }
 
@@ -493,8 +493,8 @@ public sealed partial class SignInTests
         await _web.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
 
         // The sign-out's own token, the successor's predecessor, is what a provider ends the successor's family by.
-        Assert.Contains(_asked, a => Revoked(a, "signed-out-refresh"));
-        Assert.DoesNotContain(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Contains(Asked, a => Revoked(a, "signed-out-refresh"));
+        Assert.DoesNotContain(Asked, a => Revoked(a, "next-refresh"));
         Assert.Null((await StateAsync(cookie))!.Unrevoked);
         Assert.Empty(await _sessions.RevokingAsync(Ct));
     }
@@ -525,6 +525,6 @@ public sealed partial class SignInTests
 
         Assert.Equal(HttpStatusCode.BadRequest, answered.StatusCode);
         Assert.Empty(_sessions!.Kept());
-        Assert.DoesNotContain(_asked, a => a.Contains("grant_type=urn", StringComparison.Ordinal));
+        Assert.DoesNotContain(Asked, a => a.Contains("grant_type=urn", StringComparison.Ordinal));
     }
 }

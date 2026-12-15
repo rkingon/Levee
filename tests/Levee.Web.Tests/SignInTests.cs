@@ -39,6 +39,18 @@ public sealed partial class SignInTests : IAsyncDisposable
 
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-06T12:00:00Z", CultureInfo.InvariantCulture));
     private readonly List<string> _asked = [];
+
+    /// <summary>What the provider was asked so far, copied under the lock its answers add under: a revocation goes on beside the request that began it.</summary>
+    private string[] Asked
+    {
+        get
+        {
+            lock (_asked)
+            {
+                return [.. _asked];
+            }
+        }
+    }
     private Func<string, Task<HttpResponseMessage>> _provider = _ => Task.FromResult(Tokens("next-access", "next-refresh", 900));
     private WebApplication? _web;
     private MemorySessions? _sessions;
@@ -332,7 +344,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         var late = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
 
         Assert.Equal(("first-access", "next-access"), (early, late));
-        Assert.Single(_asked);
+        Assert.Single(Asked);
     }
 
     [Fact]
@@ -353,7 +365,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         var answers = await Task.WhenAll(sent);
 
         Assert.All(await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct))), t => Assert.Equal("next-access", t));
-        Assert.Single(_asked);
+        Assert.Single(Asked);
     }
 
     [Fact]
@@ -375,7 +387,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         Assert.StartsWith("https://identity.test/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, posted.StatusCode);
         // Asked once: no refresh token is presented twice to a provider that may not answer it alike.
-        Assert.Single(_asked);
+        Assert.Single(Asked);
     }
 
     [Fact]
@@ -420,7 +432,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         Assert.Equal((HttpStatusCode.ServiceUnavailable, 0), (answer.StatusCode, ran));
         Assert.Equal(LeveeErrors.SessionUnavailable, JsonDocument.Parse(await answer.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         Assert.Equal("next-access", await next.Content.ReadAsStringAsync(Ct));
-        Assert.Contains("refresh_token=next-refresh", _asked[^1], StringComparison.Ordinal);
+        Assert.Contains("refresh_token=next-refresh", Asked[^1], StringComparison.Ordinal);
     }
 
     /// <summary>The session's cookie as a response wrote it, as the browser would send it next.</summary>
@@ -520,7 +532,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         // Five seconds on, the published refresh's expiry, as of when it was asked for.
         Assert.Equal(answeredAt.AddSeconds(600), DateTimeOffset.Parse(expires, CultureInfo.InvariantCulture));
         Assert.Equal("access-2", later);
-        Assert.Contains("refresh_token=refresh-1", _asked[^1], StringComparison.Ordinal);
+        Assert.Contains("refresh_token=refresh-1", Asked[^1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -651,7 +663,7 @@ public sealed partial class SignInTests : IAsyncDisposable
 
         Assert.Contains("C2=", cookie, StringComparison.Ordinal);
         Assert.Equal("the-callers-token", await answer.Content.ReadAsStringAsync(Ct));
-        Assert.Empty(_asked);
+        Assert.Empty(Asked);
         await Assert.ThrowsAsync<ArgumentException>(() => LeveeWebSession.CookieAsync(_web.Services, "t", ("levee_caller", "person")));
     }
 

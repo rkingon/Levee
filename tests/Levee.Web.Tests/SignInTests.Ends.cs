@@ -35,7 +35,7 @@ public sealed partial class SignInTests
         }
     }
 
-    private int RefreshesAsked => _asked.Count(a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+    private int RefreshesAsked => Asked.Count(a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
 
     private static bool Revoked(string form, string token) =>
         form.Contains("token_type_hint=refresh_token", StringComparison.Ordinal) && form.Contains($"token={token}&", StringComparison.Ordinal);
@@ -75,8 +75,8 @@ public sealed partial class SignInTests
         using var _left = left;
 
         Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
-        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
-        Assert.DoesNotContain(_asked, a => Revoked(a, "first-refresh"));
+        Assert.Contains(Asked, a => Revoked(a, "next-refresh"));
+        Assert.DoesNotContain(Asked, a => Revoked(a, "first-refresh"));
     }
 
     [Theory]
@@ -114,12 +114,12 @@ public sealed partial class SignInTests
 
         if (signedOut)
         {
-            Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+            Assert.Contains(Asked, a => Revoked(a, "next-refresh"));
         }
         else
         {
             // Moved on by a sign-in, never signed out: its provider sign-in may be the new session's.
-            Assert.DoesNotContain(_asked, a => Revoked(a, "next-refresh"));
+            Assert.DoesNotContain(Asked, a => Revoked(a, "next-refresh"));
         }
     }
 
@@ -221,7 +221,7 @@ public sealed partial class SignInTests
         gate.SetResult();
         using var answered = await refreshing;
 
-        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Contains(Asked, a => Revoked(a, "next-refresh"));
     }
 
     [Fact]

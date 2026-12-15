@@ -86,6 +86,6 @@ public sealed partial class SignInTests
 
         Assert.DoesNotContain(Written(page), c => c.Name == AntiforgeryCookie);
         Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
-        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
+        Assert.Contains(Asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
     }
 }
