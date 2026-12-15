@@ -154,8 +154,11 @@ app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answ
 **Held:** the route reads the body once under its cap, verifies it with the connection's keys, keeps it with its
 processing and answers 2xx only once that commits, never 4xx for the payload's shape; the inbox is Levee's table, reached
 only through its functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a Host with a source and
-no args protector, or without the inbound module, or whose route another endpoint takes deliveries from or ties with (the operations' `POST {name}`, another webhook, an app's own endpoint, under every group), doesn't start ([startup checks](reference/startup-checks.md#inbound)). **You decide:** how a delivery is
-verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's path.
+no args protector, or without the inbound module, doesn't start ([startup checks](reference/startup-checks.md#inbound)).
+**You decide:** how a delivery is verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's
+path, apart from the operations' `POST {name}` and any route of the app's that takes the same requests: a route with
+`{connection}` is left to routing, never compared as the Host starts
+([one check for every route Levee maps](decisions/one-check-for-every-route-levee-maps.md)).
 
 ## From a connection
 

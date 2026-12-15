@@ -467,12 +467,6 @@ The inbound sources … connect from an aggregate root, but no store of Levee's 
 The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
 ```
 
-### Taken
-
-```text wrap
-The webhook … for … answers what … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: map the webhook at a route of its own, app.MapLeveeWebhook<…>("/webhooks/<vendor>/{connection}"…), or move the other.
-```
-
 ### Uncomposed
 
 ```text wrap
@@ -662,7 +656,7 @@ AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, o
 ### Taken
 
 ```text wrap
-AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the other.
+AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
 ```
 
 ### Uncomposed
@@ -1329,7 +1323,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Document taken
 
 ```text wrap
-… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map that endpoint at a path of its own; a client finds the provider by this one.
+… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
 ```
 
 ### Not a path
@@ -1365,7 +1359,7 @@ AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the sa
 ### Taken
 
 ```text wrap
-AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the other.
+AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ### Uncomposed
@@ -1679,7 +1673,7 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 ### Callback taken
 
 ```text wrap
-OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map that endpoint at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
 ```
 
 ### Entry missing
@@ -1751,7 +1745,7 @@ LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Ro
 ### Path taken
 
 ```text wrap
-LeveeWebPaths.… is …, which … answers already, so one of them would never run. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+LeveeWebPaths.… answers …, which … answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
 ```
 
 ### Pnpm missing

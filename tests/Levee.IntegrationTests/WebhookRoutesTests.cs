@@ -51,6 +51,44 @@ public sealed class WebhookRoutesTests
         await app.StopAsync(Ct);
     }
 
+    /// <summary>Both parameterised: routing answers a delivery there ambiguous, the app's to map apart.</summary>
+    [Fact]
+    public async Task A_webhook_beneath_the_operations_path_starts()
+    {
+        await using var app = App();
+        app.MapLeveeOperations(Nobody);
+        app.MapLeveeWebhook<ProjectHooks>("/ops/{connection}");
+
+        await app.StartAsync(Ct);
+        await app.StopAsync(Ct);
+    }
+
+    /// <summary>No unit of work's package runs the started checks here: the inbound module's runner does.</summary>
+    [Fact]
+    public async Task An_apps_own_endpoint_at_a_probes_path_in_a_Host_with_a_webhook_refuses_the_start()
+    {
+        await using var app = App();
+        app.MapLeveeHealth();
+        app.MapLeveeWebhook<ProjectHooks>("/hooks/{connection}");
+        app.MapGet("/health/live", () => "the app's");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync(Ct));
+
+        Assert.StartsWith("AddLeveeOperations' o.Paths.Live answers /health/live, and the app's own endpoint", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/hooks")]
+    [InlineData("/hooks/{{connection}}")]
+    public void A_webhook_whose_route_takes_no_connection_is_refused_as_it_maps(string route)
+    {
+        using var app = App();
+
+        var refused = Assert.Throws<ArgumentException>(() => app.MapLeveeWebhook<ProjectHooks>(route));
+
+        Assert.StartsWith($"The webhook {route} for ProjectHooks names no {{connection}}", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_webhook_where_no_operations_are_mapped_starts()
     {

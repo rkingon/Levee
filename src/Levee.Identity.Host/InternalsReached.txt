@@ -122,10 +122,8 @@ Levee.LeveeModule.Name
 Levee.LeveeOptions.Leads
 Levee.LeveePaths.LeveePaths()
 Levee.LeveeRoute
-Levee.LeveeRoute.LeveeRoute(string, System.Func<string, string, string>, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyDictionary<string, string>>>)
-Levee.LeveeRoute.Moved
+Levee.LeveeRoute.LeveeRoute(System.Func<string, string, string>, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyDictionary<string, string>>>)
 Levee.LeveeRoute.Refusal(string, string)
-Levee.LeveeRoute.Takes
 Levee.LeveeRoute.Values(System.IServiceProvider)
 Levee.MemberStanding
 Levee.MemberStanding.Invitations
@@ -165,8 +163,6 @@ Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
 Levee.StartedChecks
 Levee.StartedChecks.Add(string, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<string>>)
-Levee.StartedChecks.Mapped(object)
-Levee.StartedChecks.MappedOn
 Levee.StartedChecks.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection)
 Levee.StartedChecks.RunAsync(System.IServiceProvider)
 Levee.StartupCheck

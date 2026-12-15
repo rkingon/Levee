@@ -45,8 +45,8 @@ Not taken:
   (a group, or no `MapLeveeOperations`), and the picker is mapped only under dev; a path the operations already answer is
   answered ambiguous at its first request.
 
-Built since: a webhook's route is held apart from the operations' `POST {name}` (`/ops/{connection}`), another webhook's
-and the app's own endpoints as the Host starts, by the check every route Levee maps is held to
+Built since: every route 0.17 maps is held to the startup check every route Levee maps is, an app's endpoint refused only
+at Levee's very literal path; a webhook's route, which names `{connection}`, is left to routing
 ([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)).
 
 Not yet:

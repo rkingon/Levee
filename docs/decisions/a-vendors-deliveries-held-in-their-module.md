@@ -22,9 +22,8 @@ first worked queue no holder occupies. `LeveeJobs` no longer knows a socket.
 A held root's locking read holds its table against a policy change and proves it afresh before it locks the row, as its
 children's does, so a holder moved to another column between the proof and the lock is what's read.
 
-A webhook route the operations' `POST {name}` ties with, as routing chooses, refuses the Host's start, naming both fixes,
-once every endpoint is mapped; since held by the check every route Levee maps is
-([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)).
+A webhook route the operations' `POST {name}` ties with was refused as the Host started; since withdrawn, as a route with
+a parameter is left to routing ([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)).
 
 **Why:** a name was a spelling core and the module had to agree on, and core carried the module's reader, bookkeeping and
 messages it never ran. The webhooks' sender took the first queue by name, which a held socket's holders could occupy for

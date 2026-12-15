@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 
 [assembly: Levee.LeveeModuleHost("inbound")]
@@ -45,7 +46,8 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
-        if (!pattern.Contains("{connection}", StringComparison.Ordinal))
+        // Parsed, so an escaped {{connection}}, a literal, isn't taken for it.
+        if (RoutePatternFactory.Parse(pattern).GetParameter("connection") is null)
         {
             throw new ArgumentException(WebhookChecks.NoConnection.Format(pattern, typeof(TSource).Name), nameof(pattern));
         }

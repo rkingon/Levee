@@ -381,7 +381,8 @@ when and how it was proved, its lifetime), the stamp alone new. A change whose c
 changes nothing and shows its page again ("This page expired"); one whose sign-in it finds signed out in another tab is
 made, and writes no cookie. A sign-in or sign-out another tab makes while the change's answer is on its way is written
 over, as a sign-in's own answer would be. Removing a passkey moves no stamp (Identity's own rule), so it ends no other sign-in. A page the app
-replaces is its own, handlers and all, and holds none of this.
+names (`o.Pages.Logins<T>()`, `o.Pages.Password<T>()`) posts to Levee's handlers and holds all of this; a Razor Page of the
+app's at the page's area path is its own, handlers and all, and holds none of it.
 
 ## External logins the app supplies
 
