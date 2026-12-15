@@ -77,6 +77,30 @@ public sealed partial class GeneratorTests
     }
 
     [Fact]
+    public async Task The_catalog_is_emitted_in_the_order_of_its_names_not_of_their_declarations()
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Contracts.Replace("notes.create", "zz.last", StringComparison.Ordinal) + """
+
+            [Operation("aa.first", "member", Unscoped = true)]
+            public sealed record ReadNote(string Text) : IOperation<NoteView>;
+            """, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", Application + """
+
+            internal sealed class ReadNoteHandler : IOperationHandler<ReadNote, NoteView>
+            {
+                public Task<Result<NoteView>> HandleAsync(ReadNote operation, OperationContext context, CancellationToken ct) =>
+                    Task.FromResult<Result<NoteView>>(new NoteView(operation.Text));
+            }
+            """, "App.Application", Levee, Di, contracts.Reference());
+        var host = await Probe.CompileAsync("Host", Host, "App.Host", Levee, Di, Configuration, contracts.Reference(), application.Reference());
+
+        Assert.Empty(host.Errors);
+        var composition = host.Generated("Levee.Composition.g.cs");
+        var first = composition.IndexOf("(\"aa.first\"", StringComparison.Ordinal);
+        Assert.InRange(first, 0, composition.IndexOf("(\"zz.last\"", StringComparison.Ordinal) - 1);
+    }
+
+    [Fact]
     public async Task A_composition_project_is_the_root_every_host_shares()
     {
         var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);

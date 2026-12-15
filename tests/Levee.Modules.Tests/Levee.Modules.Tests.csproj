@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
     <LeveeRole>PipelineTest</LeveeRole>
     <!-- Levee's own suite over an app of its own: the operations are the probes the module's tests send. -->
     <LeveeSecondaryTests>true</LeveeSecondaryTests>

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
     <!-- Composes the pipeline in memory and serves it over TestServer: what a pipeline test does, on no database. -->
     <LeveeRole>PipelineTest</LeveeRole>
   </PropertyGroup>

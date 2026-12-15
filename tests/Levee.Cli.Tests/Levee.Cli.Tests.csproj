@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>Cli</LeveeTestLane>
     <!-- Levee's own suite over the Sample, whose outcomes are its own tests' to assert. -->
     <LeveeRole>PipelineTest</LeveeRole>
     <LeveeSecondaryTests>true</LeveeSecondaryTests>

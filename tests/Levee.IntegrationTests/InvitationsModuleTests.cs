@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Text.RegularExpressions;
 using Levee.EntityFrameworkCore;
 using Levee.Invitations;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,34 +65,10 @@ public sealed class InvitationsModuleTests
         Assert.Equal(typeof(PostgresInvitations), Assert.Single(services, d => d.ServiceType == typeof(IInvitations)).ImplementationType);
     }
 
-    /// <summary>
-    /// Levee's SQL states are one space across its core and its modules: each declared by one owner, and each a module's SQL raises
-    /// either its own or core's, so a moved state answers as it did and no two features answer one state two ways.
-    /// </summary>
+    /// <summary>Invitations' own state answers as it did in core; that no state has two owners is ModuleStatesTests' (Levee.Docs.Tests).</summary>
     [Fact]
-    public void Every_LV_state_is_declared_once_across_core_and_its_modules()
+    public void An_uninvited_join_answers_as_it_did_before_the_module()
     {
-        static bool Levee(string state) => Regex.IsMatch(state, "^LV[0-9]{3}$");
-        var core = typeof(LeveeSchema).GetFields(BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)
-            .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!).Where(Levee).ToList();
-        var modules = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(a => a.GetCustomAttributes<LeveeModuleAttribute>())
-            .Select(a => (LeveeModule)Activator.CreateInstance(a.Module)!)
-            .OfType<ISchemaModule>()
-            .Select(m => (Name: ((LeveeModule)m).Name, m.Schema))
-            .ToList();
-        Assert.Contains(modules, m => m.Name == "invitations");
-
-        var owners = core.Select(s => (State: s, Owner: "core")).Concat(modules.SelectMany(m => m.Schema.States.Keys.Select(s => (State: s, Owner: m.Name)))).ToList();
-        Assert.All(owners, o => Assert.True(Levee(o.State), o.State));
-        Assert.Empty(owners.GroupBy(o => o.State).Where(g => g.Count() > 1).Select(g => $"{g.Key}: {string.Join(", ", g.Select(o => o.Owner))}"));
-        foreach (var (name, schema) in modules)
-        {
-            var raised = Regex.Matches(schema.Install("public"), "errcode = '(LV[0-9]{3})'").Select(m => m.Groups[1].Value).Distinct();
-            Assert.All(raised, state => Assert.True(schema.States.ContainsKey(state) || core.Contains(state), $"{name} raises {state}, declared by no one"));
-        }
-        var coreRaised = Regex.Matches(LeveeSchema.Create("public"), "errcode = '(LV[0-9]{3})'").Select(m => m.Groups[1].Value).Distinct();
-        Assert.All(coreRaised, state => Assert.Contains(state, core));
         Assert.Equal(LeveeErrors.Uninvited, new InvitationsSchema().States["LV003"].Code);
     }
 }

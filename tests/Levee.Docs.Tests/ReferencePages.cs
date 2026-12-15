@@ -298,7 +298,7 @@ internal static partial class ReferencePages
 
     private static List<Check> Declared<T>(Func<T, (string Area, string Message)> read) =>
     [
-        .. Packages().Where(p => p.Id != "Levee.Cli").Select(p => Assembly.Load(p.Project))
+        .. Inventory.Packages.Where(p => p.Library).Select(p => Assembly.Load(p.Project))
             .SelectMany(a => a.GetTypes())
             .SelectMany(t => t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Where(f => f.FieldType == typeof(T))
                 .Select(f => read((T)f.GetValue(null)!) is var c ? new Check(f.Name, c.Area, c.Message, t.Name) : null!)),
@@ -356,7 +356,7 @@ internal static partial class ReferencePages
             What an app sets on Levee's options types, by package: each setting, its type, its default and what it does.
 
             """);
-        foreach (var package in Packages())
+        foreach (var package in Inventory.Packages)
         {
             var options = Directory.GetFiles(Repo.Path("src", package.Project), "*.cs", SearchOption.AllDirectories)
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
@@ -459,21 +459,8 @@ internal static partial class ReferencePages
 
     // --- Packages, for the README and the quickstart. ---
 
-    public sealed record Package(string Project, string Id, string Description);
-
-    /// <summary>Every package Levee ships, in the solution's order, each with its csproj's own description.</summary>
-    public static IReadOnlyList<Package> Packages() =>
-    [
-        .. XDocument.Parse(Repo.Read("Levee.slnx")).Descendants("Project").Select(p => (string)p.Attribute("Path")!)
-            .Where(p => p.StartsWith("src/", StringComparison.Ordinal))
-            .Select(p => (Path: p, Project: XDocument.Parse(Repo.Read(p))))
-            .Where(p => p.Project.Descendants("IsPackable").Any(e => e.Value == "true"))
-            .Select(p => new Package(p.Path.Split('/')[1], p.Project.Descendants("PackageId").FirstOrDefault()?.Value ?? p.Path.Split('/')[1],
-                p.Project.Descendants("Description").Single().Value.Replace("$(LeveeTagline) ", "", StringComparison.Ordinal))),
-    ];
-
     public static string PackageTable() =>
-        "| Package | |\n|---|---|\n" + string.Concat(Packages().Select(p => $"| `{p.Id}` | {Cell(p.Description)} |\n"));
+        "| Package | |\n|---|---|\n" + string.Concat(Inventory.Packages.Select(p => $"| `{p.Id}` | {Cell(p.Description)} |\n"));
 
     // --- Markdown. ---
 

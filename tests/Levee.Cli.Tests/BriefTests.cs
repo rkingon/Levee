@@ -537,6 +537,24 @@ public sealed class BriefTests
         Assert.Equal(File.ReadAllBytes(typeof(Levee.IOperation).Assembly.Location), File.ReadAllBytes(shipped));
     }
 
+    /// <summary>The packed tool briefs from every library Levee packs, read here from the csprojs rather than from the build that chose them.</summary>
+    [Fact]
+    public async Task The_packed_tool_carries_every_library_package_and_nothing_else()
+    {
+        var (feed, version) = await LeveePackages.PackedAsync(TimeSpan.FromMinutes(4), TestContext.Current.CancellationToken);
+        var libraries = Directory.GetDirectories(Path.Combine(Repo, "src"))
+            .Select(d => Path.Combine(d, Path.GetFileName(d) + ".csproj"))
+            .Where(File.Exists)
+            .Select(p => (Name: Path.GetFileNameWithoutExtension(p), Text: File.ReadAllText(p)))
+            .Where(p => p.Text.Contains("<IsPackable>true</IsPackable>", StringComparison.Ordinal) && !p.Text.Contains("<PackAsTool>true</PackAsTool>", StringComparison.Ordinal))
+            .Select(p => p.Name + ".dll");
+
+        using var tool = System.IO.Compression.ZipFile.OpenRead(Path.Combine(feed, $"Levee.Cli.{version}.nupkg"));
+        var briefed = tool.Entries.Where(e => Regex.IsMatch(e.FullName, "^tools/[^/]+/any/brief/[^/]+\\.dll$")).Select(e => e.Name);
+
+        Assert.Equal(libraries.Order(StringComparer.Ordinal), briefed.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>Every package's public types: its Shipped and Unshipped type lines, less what its Unshipped records removing.</summary>
     private static List<string> Declared() =>
         Declared(Directory.GetFiles(Path.Combine(Repo, "src"), "PublicAPI.Shipped.txt", SearchOption.AllDirectories)
