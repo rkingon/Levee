@@ -25,7 +25,8 @@ internal static class Modules
     // By name: the interface is internal to Levee.Oxbow, and this reads metadata alone.
     private const string JobsModule = "Levee.Oxbow.IJobsModule";
 
-    // What LEVEE196 takes as activation (a scheme's on the authentication builder) and as mapping.
+    // What LEVEE196 takes as activation (a scheme's on the authentication builder), by exact type, and as mapping, on a type
+    // that is or implements one (WebApplication is both).
     private static readonly string[] Activated = ["Microsoft.Extensions.DependencyInjection.IServiceCollection", "Microsoft.AspNetCore.Authentication.AuthenticationBuilder"];
     private static readonly string[] Mapped = ["Microsoft.AspNetCore.Routing.IEndpointRouteBuilder", "Microsoft.AspNetCore.Builder.IApplicationBuilder"];
 
@@ -77,21 +78,22 @@ internal static class Modules
             var extensions = host is null ? [] : Extensions(host);
             yield return new Shipped(package.Id, id, (int)declared.ConstructorArguments[2].Value!, host,
                 module.GetInterfaces().Any(i => i.FullName == JobsModule), provides,
-                [.. extensions.Where(e => e.Name.StartsWith("Add", StringComparison.Ordinal) && Activated.Contains(e.Extends)).Select(e => Signature(e.Name, e.Extends))],
-                [.. extensions.Where(e => e.Name.StartsWith("Map", StringComparison.Ordinal) && Mapped.Contains(e.Extends)).Select(e => Signature(e.Name, e.Extends))]);
+                [.. extensions.Where(e => e.Name.StartsWith("Add", StringComparison.Ordinal) && Activated.Contains(e.Extends.FullName)).Select(e => Signature(e.Name, e.Extends))],
+                [.. extensions.Where(e => e.Name.StartsWith("Map", StringComparison.Ordinal) && Maps(e.Extends)).Select(e => Signature(e.Name, e.Extends))]);
         }
     }
 
+    public static bool Maps(Type extends) => Mapped.Contains(extends.FullName) || extends.GetInterfaces().Any(i => Mapped.Contains(i.FullName));
+
     /// <summary>The public extension methods an assembly declares, each once by name, with the type it extends.</summary>
-    private static List<(string Name, string Extends)> Extensions(string assembly) =>
+    private static List<(string Name, Type Extends)> Extensions(string assembly) =>
         [.. Assembly.Load(assembly).GetExportedTypes()
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
             .Where(m => m.IsDefined(typeof(ExtensionAttribute)))
             .Select(m => (Name: m.IsGenericMethodDefinition ? $"{m.Name}<{string.Join(", ", m.GetGenericArguments().Select(a => a.Name))}>" : m.Name,
-                Extends: m.GetParameters()[0].ParameterType.FullName ?? ""))
+                Extends: m.GetParameters()[0].ParameterType))
             .Distinct()
             .OrderBy(e => e.Name, StringComparer.Ordinal)];
 
-    private static string Signature(string name, string extends) =>
-        $"`{name}` on `{extends[(extends.LastIndexOf('.') + 1)..]}`";
+    private static string Signature(string name, Type extends) => $"`{name}` on `{extends.Name}`";
 }

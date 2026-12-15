@@ -232,9 +232,10 @@ routed pages inside it:
 
 0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses
 the feature ([A module of Levee's own](modules.md#a-module-of-levees-own), which lists each with its schema's version),
-and upgrades Levee's schema: a 0.17 Host doesn't start on a database that isn't, or that doesn't hold a module it
-composes at its package's version, naming the fix. Every table, row and queued job is kept; a module's install takes over
-what 0.16's core made. The release's notes (its **Upgrading**, in
+and upgrades Levee's schema, which its migration brings up whether or not a Host would start without it. A 0.17 Host
+composing a module doesn't start until the database holds it at its package's version or later, its functions granted,
+naming the fix; what else the upgrade adds is asked for where it's used (a held call's idempotency key on a schema without
+the holder is refused). Every table, row and queued job is kept; a module's install takes over what 0.16's core made. The release's notes (its **Upgrading**, in
 [the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md)) say what each feature asks; in order:
 
 1. **The packages, where the app uses the feature.** Each module from the Adapter project that declares the app's context

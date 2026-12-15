@@ -36,4 +36,11 @@ public sealed class ModulesTests
         Assert.Equal((null, false), (plans.HostSide, plans.Jobs));
         Assert.Equal(["IPlans"], plans.Provides);
     }
+
+    [Fact]
+    public void A_mapping_on_a_type_implementing_the_Hosts_endpoints_is_a_mapping_as_LEVEE196_reads_it()
+    {
+        Assert.True(Modules.Maps(typeof(Microsoft.AspNetCore.Builder.WebApplication)));
+        Assert.False(Modules.Maps(typeof(Microsoft.Extensions.DependencyInjection.IServiceCollection)));
+    }
 }
