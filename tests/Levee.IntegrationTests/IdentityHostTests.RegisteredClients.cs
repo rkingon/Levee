@@ -238,6 +238,8 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.Forbidden, LeveeErrors.AccessBeyondIssuer), (beyond.Status, Code(beyond.Body)));
         Assert.Equal(HttpStatusCode.OK, within.Status);
 
+        const string Registered = "select count(*) from levee_registered_client";
+        var before = await OwnerScalarAsync(db, Registered);
         var fromRead = await dispatcher.SendAsync(new IssueClientFromRead("acme:live"), ada, Ct);
         var fromOutside = await dispatcher.SendAsync(new IssueClientOutside("acme:live"), ada, Ct);
         var unscoped = await dispatcher.SendAsync(new IssueClientUnscoped(), ada, Ct);
@@ -255,6 +257,8 @@ public sealed partial class IdentityHostTests
             "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
         Assert.Equal(RegisteredClientChecks.ListCached.Format("identity.clients_list_cached"), cached.Value);
         Assert.Equal(RegisteredClientChecks.OutsideHandler.Format("register a client"), outside.Message);
+        // Nothing was registered by any of them.
+        Assert.Equal(before, await OwnerScalarAsync(db, Registered));
     }
 
     private static async Task StandingAsync(Database db, string partition, bool suspended) =>
