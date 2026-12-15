@@ -246,7 +246,9 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
   pair is made once for the app and kept in the user's own application data, so a restart signs no one out.
 - **Who a request is:** an operation's caller is the bearer token OpenIddict validates, never a cookie; Identity's cookie
   is its own pages' alone (`/Identity/...` and the authorization endpoint), so no operation can be sent by a page another
-  site posts.
+  site posts. It's never renewed, and its check against the account's security stamp on each of those pages writes nothing:
+  a stale one signs no one in and is left as it is, since a deletion or a renewal answered after another tab's sign-in
+  would delete, or write itself back over, that sign-in's cookie. A provider sign-in lasts its cookie's lifetime.
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `staff`, `client` (with `levee_scope`, the scope key it was registered for, mode
   and all), `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a
@@ -1065,7 +1067,9 @@ operation refuses (`guest_refused`) is the web's refused page, the guest kept, a
 may still move the guest, and only its person recovers that): that person's next try is answered the same while the browser's
 sign-in is kept, another person's asks afresh; one whose answer was lost (the provider's, or the person's cookie on its way to
 the browser) is reported done to its retry, never sent twice, and to the person it moved the work to alone: another person's try
-on that browser is refused (`guest_moved`), the browser as it is, until that person signs in again or the browser signs out. The
+on that browser is refused (`guest_moved`), the browser as it is, until that person signs in again or the browser signs out,
+and its page names both: finish signing in, or sign out, a page of the web's own (`GET /_levee/sign-out`) whose form posts
+the sign-out. The
 challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from any replica carries it,
 for an hour from the first try; two challenges at once carry one transfer, and a form starts no new guest while it's outstanding
 (the app is answered `unauthenticated`, so the browser signs in). A guest removed lets the person sign in without it, logged,

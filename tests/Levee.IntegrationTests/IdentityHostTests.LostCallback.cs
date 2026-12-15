@@ -35,9 +35,9 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>The web's sign-in by an emailed code, up to the callback's answer (not delivered): the callback's request and its answer.</summary>
-    private static async Task<(Uri Callback, HttpResponseMessage Answer)> SignInToCallbackAsync(ModelBrowser browser, string address)
+    private static async Task<(Uri Callback, HttpResponseMessage Answer)> SignInToCallbackAsync(ModelBrowser browser, string address, string from = LeveeSignIn.SignInPath + "?returnUrl=/whoami")
     {
-        var (login, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, LeveeSignIn.SignInPath + "?returnUrl=/whoami"), ModelWeb, SameSite: true));
+        var (login, at) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, from), ModelWeb, SameSite: true));
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         using var verified = await CodeAtLoginAsync(browser, login, at, address);
         using var authorized = await browser.SendAsync(new Hop(HttpMethod.Get, new Uri(ModelProvider, verified.Headers.Location!), ModelProvider, SameSite: true), Ct);
@@ -111,6 +111,70 @@ public sealed partial class IdentityHostTests
         browser.Keep(ModelWeb, byBea);
 
         Assert.Equal(HttpStatusCode.Redirect, byBea.StatusCode);
+        Assert.Equal($"Person:{await AccountOfAsync(host, bea)}", await WhoAsync(browser));
+    }
+
+    /// <summary>The links a page offers, by their text.</summary>
+    private static Dictionary<string, string> Links(string page) =>
+        System.Text.RegularExpressions.Regex.Matches(page, "<a href=\"([^\"]+)\">([^<]+)</a>")
+            .ToDictionary(m => m.Groups[2].Value, m => WebUtility.HtmlDecode(m.Groups[1].Value));
+
+    /// <summary>
+    /// Bea, refused on a browser whose last sign-in (Ada's) moved its guest's work and lost its answer, is shown both ways out,
+    /// and each works: Ada finishing from it (<paramref name="finish"/>), or the browser signing out from it, after which Bea
+    /// signs in.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_refused_after_a_lost_last_answer_names_both_ways_out_and_each_works(bool finish)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, MovesNotes);
+        var (web, platform) = await FunnelWebAsync(host);
+        await using var _web = web;
+        using var _platform = platform;
+        using var browser = new ModelBrowser(host, web);
+        var (ada, bea) = (Address(), Address());
+        var (_, noted) = await FirstFormAsync(browser);
+        browser.Keep(ModelWeb, noted);
+        var (_, lost) = await SignInToCallbackAsync(browser, ada);
+        lost.Dispose();
+        var (_, byBea) = await SignInToCallbackAsync(browser, bea);
+        browser.Keep(ModelWeb, byBea);
+        var ways = Links(await byBea.Content.ReadAsStringAsync(Ct));
+
+        if (finish)
+        {
+            var (_, byAda) = await SignInToCallbackAsync(browser, ada, from: ways["Finish signing in"]);
+            browser.Keep(ModelWeb, byAda);
+            Assert.Equal(HttpStatusCode.Redirect, byAda.StatusCode);
+            Assert.Equal($"Person:{await AccountOfAsync(host, ada)}", await WhoAsync(browser));
+            return;
+        }
+        // Followed from the refusal's own page: a navigation of the web's site.
+        var (confirm, _) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(ModelWeb, ways["Sign out"]), ModelWeb, SameSite: true));
+        var form = await confirm.Content.ReadAsStringAsync(Ct);
+        var token = System.Text.RegularExpressions.Regex.Match(form, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        var returnUrl = System.Text.RegularExpressions.Regex.Match(form, "name=\"returnUrl\" value=\"([^\"]+)\"").Groups[1].Value;
+        var (provider, asked) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, LeveeSignIn.SignOutPath), ModelWeb, SameSite: true,
+            Form: [("__RequestVerificationToken", token), ("returnUrl", WebUtility.HtmlDecode(returnUrl))]));
+        // Bea's try signed her in at the provider: its own sign-out asks her too, and she confirms.
+        var confirming = await provider.Content.ReadAsStringAsync(Ct);
+        provider.Dispose();
+        var (signedOut, at) = await ArriveAsync(browser, new Hop(HttpMethod.Post, asked, asked, SameSite: true,
+            Form: [("__RequestVerificationToken", Antiforgery().Match(confirming).Groups[1].Value),
+                ("ReturnUrl", WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(confirming, "name=\"ReturnUrl\" value=\"([^\"]*)\"").Groups[1].Value))]));
+        var landed = await signedOut.Content.ReadAsStringAsync(Ct);
+        signedOut.Dispose();
+        var (_, again) = await SignInToCallbackAsync(browser, bea);
+        browser.Keep(ModelWeb, again);
+
+        Assert.Equal(["Finish signing in", "Sign out"], ways.Keys.Order());
+        Assert.Equal("/Identity/Account/Logout", asked.AbsolutePath);
+        Assert.Equal((ModelWeb.Host, "/whoami"), (at.Host, at.AbsolutePath));
+        Assert.StartsWith("no one", landed, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);
         Assert.Equal($"Person:{await AccountOfAsync(host, bea)}", await WhoAsync(browser));
     }
 

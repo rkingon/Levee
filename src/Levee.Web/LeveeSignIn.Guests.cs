@@ -254,8 +254,8 @@ public static partial class LeveeSignIn
     /// <summary>
     /// Signs this browser's caller out, as an endpoint's result, and sends it to <paramref name="returnUrl"/>: the session's refresh
     /// token revoked at the provider, the web's cookie cleared, and the provider's own session ended, so the next sign-in doesn't
-    /// come straight back as the same person (a guest the web made server-to-server, which has none there, goes straight back,
-    /// as does a browser with no one signed in). It's the app's decision on its own check, after the sign-in callback's landing
+    /// come straight back as the same person (a guest, which has none there, goes straight back, as does a browser with no one
+    /// signed in). It's the app's decision on its own check, after the sign-in callback's landing
     /// page finds someone it doesn't sign in (a verified person with no household, say); it checks no antiforgery token, so the
     /// endpoint that returns it is the app's to protect: a GET a link reaches signs anyone out who follows the link. htmx is
     /// answered with <c>HX-Redirect</c>. A <paramref name="returnUrl"/> that isn't a path of this web's is its root.
@@ -691,7 +691,9 @@ internal static partial class GuestMerge
             case { Status: StatusCodes.Status409Conflict, Error: "guest_moved" }:
                 // Its work went to the person a try of this sign-in proved before: theirs to sign in as, the try kept for them.
                 LogMovedToAnother(log, guest);
-                return await RefuseAsync(context, refused: true);
+                context.HandleResponse();
+                await LeveeSignIn.SignInFailedAsync(http, properties, context.ReturnUri, refused: true, movedToAnother: true);
+                return false;
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:
                 LogPersonRefused(log, guest);
                 return await RefuseAsync(context, refused: true);

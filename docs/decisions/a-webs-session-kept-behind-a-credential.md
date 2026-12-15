@@ -61,11 +61,18 @@ answer kept for replay isn't given again. Over a store of the app's own, the sig
 ticket it cleared, kept with the end that cleared it until the provider acknowledges it, the record marked
 (`WebSessionRecord.Revoking`) and kept as long as it holds one: asked under a bound of its own, never the request's, and
 asked again by every replica from the store (`IWebSessionStore.RevokingAsync`), whether or not the browser comes back. A
-provider whose discovery names no revocation endpoint has nothing to acknowledge, and nothing is kept for it. A refresh
-answered after the browser signed out of its generation revokes the token it was answered. A rotated token the store
-doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each pass of its
-revoker until the store answers; a replica that stops first leaves it as a rotation the web never received, the provider's to end with its
-family. A session 0.14 kept whole in its cookie
+token is forgotten only once the provider's revocation endpoint acknowledges it: a provider whose discovery names none keeps
+it, logged at Error. A refresh answered after the browser signed out of its generation revokes the token it was answered.
+Such a web says, as it composes sign-in, that its provider ends every refresh token rotated from one it revokes, or never
+rotates one (`LeveeSignInOptions.ProviderRevokesRotatedTokens`), and doesn't start without it: a rotation no replica kept
+is ended by the token it replaced. The record a refresh is claimed on is marked `Revoking` while the claim holds, so every
+replica's revoker finds it; a claim no one published (its replica stopped, its answer lost) has the token it refreshed
+queued and revoked, with or without the browser, and so does a session that ends while its refresh is claimed. A successor
+answered after another replica took its claim as abandoned is never published over it, and is queued as well. A rotated
+token the store doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each
+pass of its revoker until the store answers. A record a replica can't open yet (its key ring not refreshed) is written over
+by no sign-out, nor by a sign-in where it's marked `Revoking`: the request is refused for a replica that opens it, so no
+token it holds to revoke is dropped. A session 0.14 kept whole in its cookie
 isn't carried ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)): its cookie is deleted at its first
 request, and the person signs in again.
 
@@ -76,7 +83,8 @@ the newer. No ordering of the web's own decisions reaches a response already on 
 late response could regress. A table the web's login owns is the store every web over Levee.Identity already reaches and
 that compares and swaps in one statement, with no database of the web's own. A guest claimed per form left two forms of one
 browser two guests, the browser keeping one; a sign-out over a session that had moved left its successor to sign the
-browser in; a revocation retried only as the browser came back was never retried if it didn't.
+browser in; a revocation retried only as the browser came back was never retried if it didn't. A rotation a replica
+received and lost with itself left a live token no one held, and only the provider can end that, by the token it replaced.
 
 Not taken:
 - **`IDistributedCache`:** it has no compare-and-swap, and a sign-out's conditional write spans the provider's answer.

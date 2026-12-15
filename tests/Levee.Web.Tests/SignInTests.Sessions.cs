@@ -50,7 +50,9 @@ public sealed partial class SignInTests
         Assert.Equal("first-access", await unanswered.Content.ReadAsStringAsync(Ct));
         Assert.Equal("first-access", await held.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.Unauthorized, past.StatusCode);
-        Assert.Single(_asked);
+        Assert.Single(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        // What it may have been rotated into is ended by revoking it, asked until the provider answers.
+        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
     }
 
     [Fact]
@@ -63,14 +65,16 @@ public sealed partial class SignInTests
         await ChangeAsync(cookie, s => s with { Refreshing = new("another-replica", now + WebSessions.ClaimFor) });
 
         // Its token expired: it waits for the other replica's refresh, which never comes. Past the claim, the other replica may
-        // have redeemed the refresh token, so it isn't sent again, and with its token expired the session ends.
+        // have redeemed the refresh token, so it isn't sent again but revoked, ending what it may have been rotated into, and with
+        // its token expired the session ends.
         using var waited = await WhileTimePassesAsync(SendAsync("/anyone", cookie, htmx: true));
         using var after = await SendAsync("/anyone", cookie, htmx: true);
 
         Assert.Equal(HttpStatusCode.Unauthorized, waited.StatusCode);
         Assert.True(_time.GetUtcNow() >= now + WebSessions.ClaimFor);
         Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
-        Assert.Empty(_asked);
+        Assert.DoesNotContain(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
     }
 
     [Fact]

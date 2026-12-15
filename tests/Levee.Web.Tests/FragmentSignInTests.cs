@@ -142,7 +142,11 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             live?.Invoke(o);
         });
         // Refreshed near its expiry alone unless a test says otherwise, so a test says when.
-        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck ?? TimeSpan.FromHours(1));
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
+        {
+            o.Recheck = recheck ?? TimeSpan.FromHours(1);
+            o.ProviderRevokesRotatedTokens = true;
+        });
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
         {
             o.Backchannel = new HttpClient(new Provider(async request =>

@@ -116,8 +116,12 @@ public sealed partial class SignInTests
         Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=refresh-1", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Taken over first, the generation's token is queued to revoke, ending what it rotated into: the successor answered after
+    /// is never published over it, and is queued too.
+    /// </summary>
     [Fact]
-    public async Task A_refresh_whose_claim_another_replica_took_over_still_publishes_its_successor()
+    public async Task A_refresh_whose_claim_another_replica_took_over_publishes_nothing_and_both_its_tokens_are_revoked()
     {
         var gate = new TaskCompletionSource();
         _provider = async form =>
@@ -142,9 +146,15 @@ public sealed partial class SignInTests
         using (await refreshing)
         {
         }
+        var held = await StateAsync(cookie);
+        await _web!.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
 
         Assert.NotNull(credential.Refreshing);
-        Assert.Equal(credential.Generation + 1, (await StateAsync(cookie))!.Generation);
+        Assert.Equal((credential.Generation, true), (held!.Generation, held.Uncertain));
+        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
+        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Null((await StateAsync(cookie))!.Unrevoked);
+        Assert.Empty(await _sessions!.RevokingAsync(Ct));
     }
 
     [Fact]
@@ -220,7 +230,7 @@ public sealed partial class SignInTests
         http.Request.Headers.Cookie = cookie;
         var sessions = WebSessions.Of(http);
         var credential = (await sessions.LoadAsync(http)).Selected!;
-        Assert.True((await sessions.UpdateAsync(credential, null, s => s.Refreshing is null ? null : s with { Refreshing = null, Uncertain = true }, Ct)).Written);
+        Assert.True((await sessions.UpdateAsync(credential, null, s => s.Refreshing is null ? null : WebSessions.Abandoned(s), Ct)).Written);
     }
 
     /// <summary>A sign-in's same-site step as the browser's refresh takes it: its address, and the cookies its page set.</summary>
