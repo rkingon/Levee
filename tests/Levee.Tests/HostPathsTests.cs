@@ -102,6 +102,80 @@ public sealed class HostPathsTests
     }
 
     [Fact]
+    public async Task A_route_Levee_maps_elsewhere_that_ties_with_the_operations_is_refused_once_naming_both_moves()
+    {
+        var elsewhere = new LeveeRoute("moved by o.Elsewhere", (path, theirs) => $"Elsewhere answers {path}, which {theirs} answers too. Fix: move it, o.Elsewhere.");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost("/ops/{x}", () => "elsewhere").WithMetadata(elsewhere)));
+
+        Assert.Contains("o.Paths.Operations", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o.Elsewhere", refused.Message, StringComparison.Ordinal);
+        Assert.Single(refused.Message.Split("Fix:")[1..]);
+    }
+
+    [Fact]
+    public async Task The_probes_mapped_twice_are_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapLeveeHealth()));
+
+        Assert.Contains("o.Paths.Live answers /health/live, which Levee's endpoint", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // On api.example.test the app's named host is routed to before the probe's wildcard is.
+    [InlineData("*.example.test,admin.other.test:443", "api.example.test")]
+    [InlineData("api.example.test:443", "api.example.test:0443")]
+    [InlineData("*:443", "api.example.test")]
+    public async Task An_apps_own_endpoint_a_request_s_host_routes_to_ahead_of_a_probe_is_refused(string probes, string apps)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(health: h => h.RequireHost(probes.Split(',')),
+            apps: app => app.MapGet("/health/live", () => "the app's").RequireHost(apps)));
+
+        Assert.Contains("o.Paths.Live answers /health/live", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_ordered_ahead_on_a_wildcard_a_probes_named_host_is_routed_to_first_starts()
+    {
+        await using var app = await HostAsync(health: h => h.RequireHost("probes.example.test"),
+            apps: app => app.MapGet("/health/live", () => "the app's").RequireHost("*.example.test").Add(b => ((RouteEndpointBuilder)b).Order = -1));
+        using var http = app.GetTestClient();
+
+        var probe = await http.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://probes.example.test/health/live"), Ct);
+        var other = await http.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://a.example.test/health/live"), Ct);
+
+        Assert.Equal("Healthy", await probe.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("the app's", await other.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>A dynamic endpoint at the node turns host preselection off: the app's, ordered ahead, takes the probe's own host.</summary>
+    [Fact]
+    public async Task An_apps_own_endpoint_ordered_ahead_on_a_wildcard_beside_a_dynamic_endpoint_is_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(health: h => h.RequireHost("probes.example.test"), apps: app =>
+        {
+            app.MapGet("/health/live", () => "the app's").RequireHost("*.example.test").Add(b => ((RouteEndpointBuilder)b).Order = -1);
+            app.MapPost("/health/live", () => "dynamic").WithMetadata(new Dynamic());
+        }));
+
+        Assert.Contains("o.Paths.Live answers /health/live", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class Dynamic : IDynamicEndpointMetadata
+    {
+        public bool IsDynamic => true;
+    }
+
+    [Fact]
+    public async Task An_apps_own_segment_of_several_parts_ordered_ahead_of_a_grouped_probe_is_refused()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: "/{tenant:int}",
+            apps: app => app.MapGet("/9{tail:int}/health/live", (int tail) => tail).Add(b => ((RouteEndpointBuilder)b).Order = -1)));
+
+        Assert.Contains("o.Paths.Live answers /{tenant:int}/health/live", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Levees_route_check_reads_only_the_public_surface_of_ASP_NET_Core()
     {
         var source = File.ReadAllText(Path.Combine(Repo, "src", "Shared", "RouteClashes.cs"));

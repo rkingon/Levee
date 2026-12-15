@@ -10,12 +10,6 @@ namespace Levee.AspNetCore;
 /// <summary>On a webhook's endpoint: the source whose deliveries it takes, and the root its connection is a row of.</summary>
 internal sealed record WebhookRoute(Type Source, string? Root);
 
-/// <summary>On the operations' <c>POST {name}</c>: what a webhook's route is checked apart from as the Host starts.</summary>
-internal sealed class OperationsSend
-{
-    public static readonly OperationsSend Instance = new();
-}
-
 /// <summary>A request the collector replayed, its mark checked: signed for its connection by the route, or a fixture sent as it is.</summary>
 internal sealed record DevReplayed(bool Fixture);
 

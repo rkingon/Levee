@@ -23,9 +23,8 @@ A held root's locking read holds its table against a policy change and proves it
 children's does, so a holder moved to another column between the proof and the lock is what's read.
 
 A webhook route the operations' `POST {name}` ties with, as routing chooses, refuses the Host's start, naming both fixes,
-once every endpoint is mapped: the same order, a host both answer (or neither restricted), and after every group the same
-segments, a parameter tying with another of its precedence (constrained or not) unless their values can't meet (a
-number, a Guid, a bool).
+once every endpoint is mapped; since held by the check every route Levee maps is
+([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)).
 
 **Why:** a name was a spelling core and the module had to agree on, and core carried the module's reader, bookkeeping and
 messages it never ran. The webhooks' sender took the first queue by name, which a held socket's holders could occupy for

@@ -15,7 +15,8 @@ component, named in the same block (`o.Pages.SignOut<T>()`, `T : LeveePage<SignO
 Levee giving it its links, trace id and each form's action and token (`<PostForm>`); Levee keeps only the same-site
 steps with nothing to read. An endpoint of the app's own at one of those paths (`GET /sign-in` beside `MapLeveeSignIn()`), at
 OpenID Connect's callback, or beneath the built assets' prefix (`o.Paths.Assets`, `/dist`, which the app moves when it
-serves `/dist` itself) refuses the web's start with where to move it. Return addresses are held to the web's path base. `LeveeSignIn.SignInPath`, `SignOutPath`,
+serves `/dist` itself) refuses the web's start with where to move it. Return addresses are held to the web's path base. The same check holds every route Levee maps apart from each other's
+([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)). `LeveeSignIn.SignInPath`, `SignOutPath`,
 `GuestPath`, `LeveeDevelopmentSignIn.Path` and `LeveeSignInOptions.SignInPath` are gone
 ([Webs](../web.md#a-page-levees-sign-in-answers-with)).
 
