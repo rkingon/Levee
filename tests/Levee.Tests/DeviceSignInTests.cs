@@ -25,16 +25,52 @@ public sealed class DeviceSignInTests
 
     private static Func<HttpResponseMessage> Error(string error) => Json($$"""{"error":"{{error}}"}""", HttpStatusCode.BadRequest);
 
-    private LeveeDeviceSignIn Device()
+    private readonly List<Uri> _asked = [];
+
+    /// <summary>What the provider's discovery says, as Levee.Identity writes it for an issuer at <paramref name="issuer"/>.</summary>
+    private static string Discovery(string issuer, string device = "connect/device", string token = "connect/token") =>
+        $$"""{"issuer":"{{issuer}}","device_authorization_endpoint":"{{issuer.TrimEnd('/')}}/{{device}}","token_endpoint":"{{issuer.TrimEnd('/')}}/{{token}}"}""";
+
+    private LeveeDeviceSignIn Device(string address = "https://identity.test/", string? discovery = null)
     {
         var start = _time.GetUtcNow();
         var http = new HttpClient(new Provider(async request =>
         {
+            _asked.Add(request.RequestUri!);
+            if (request.Method == HttpMethod.Get)
+            {
+                return request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal)
+                    ? Json(discovery ?? Discovery(address))()
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
             var form = await request.Content!.ReadAsStringAsync(Ct);
             _polls.Add((_time.GetUtcNow() - start, form));
             return _answers.Dequeue()();
-        })) { BaseAddress = new Uri("https://identity.test/") };
+        })) { BaseAddress = new Uri(address) };
         return new LeveeDeviceSignIn(http, "cli") { Time = _time };
+    }
+
+    [Theory]
+    [InlineData("https://example.test/auth")]
+    [InlineData("https://example.test/auth/")]
+    public async Task A_provider_mounted_under_a_path_is_asked_where_its_discovery_says(string address)
+    {
+        _answers.Enqueue(Json("""{"device_code":"device-secret","user_code":"WDJB-MJHT","verification_uri":"https://example.test/auth/account/Device","expires_in":600}"""));
+
+        var started = await Device(address, Discovery("https://example.test/auth/", device: "oauth/device")).StartAsync(Ct);
+
+        Assert.True(started.IsSuccess);
+        Assert.Equal(["https://example.test/auth/.well-known/openid-configuration", "https://example.test/auth/oauth/device"], _asked.Select(u => u.AbsoluteUri));
+    }
+
+    [Fact]
+    public async Task Another_issuers_discovery_on_the_same_origin_is_sent_nothing()
+    {
+        var refreshed = await Device("https://example.test/auth/", Discovery("https://example.test/other/")).RefreshAsync("refresh-secret", Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, refreshed.Error!.Code);
+        Assert.Empty(_polls);
+        Assert.Equal(["https://example.test/auth/.well-known/openid-configuration"], _asked.Select(u => u.AbsoluteUri));
     }
 
     private static DeviceAuthorization Code(int interval = 5, int expires = 600) =>

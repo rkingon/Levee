@@ -60,7 +60,7 @@ public sealed partial class IdentityHostTests
     private static async Task<(HttpStatusCode Status, string Answer)> EndAsync(HttpClient http, string idToken, string client = "funnel")
     {
         var form = new Dictionary<string, string> { ["client_id"] = client, ["client_secret"] = client + "-secret", ["id_token"] = idToken };
-        using var response = await http.PostAsync(GuestMerges.EndPath, new FormUrlEncodedContent(form), Ct);
+        using var response = await http.PostAsync("connect/guest/end", new FormUrlEncodedContent(form), Ct);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         return (response.StatusCode, body.TryGetProperty("error", out var error) ? error.GetString()! : body.GetProperty("ended").ToString());
     }

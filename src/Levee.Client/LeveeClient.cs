@@ -8,7 +8,10 @@ namespace Levee.Client;
 
 public sealed class LeveeClientOptions
 {
-    /// <summary>Where the platform maps its operations: <c>MapLeveeOperations</c>'s prefix.</summary>
+    /// <summary>
+    /// Where the platform maps its operations (its <c>o.Paths.Operations</c>), beneath the client's <c>BaseAddress</c>, which
+    /// names where the platform is mounted (<c>https://example.com/api/</c>).
+    /// </summary>
     public string Prefix { get; set; } = "/ops";
 
     /// <summary>
@@ -170,7 +173,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         {
             // The open is held to the client's timeout, not the stream it opens.
             using var deadline = Deadline(ct);
-            var request = new HttpRequestMessage(HttpMethod.Get, $"{Path(descriptor.Name)}/events?input={Uri.EscapeDataString(input.GetRawText())}");
+            var request = new HttpRequestMessage(HttpMethod.Get, Path(descriptor.Name, $"/events?input={Uri.EscapeDataString(input.GetRawText())}"));
             UiOrigin.Stamp(request, ui);
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.IsSuccessStatusCode && Is(response, "text/event-stream"))
@@ -201,7 +204,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         return input.IsSuccess ? (descriptor, input.Value.Wire) : input.Error;
     }
 
-    private string Path(string name) => $"{_options.Prefix.TrimEnd('/')}/{name}";
+    private Uri Path(string name, string? query = null) => Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
 
     /// <summary>Sends, and sends again after a transient failure, never past <see cref="LeveeClientOptions.RetryWindow"/> from the first send.</summary>
     private async Task<Result<T>> WithRetriesAsync<T>(int retries, Func<Task<Result<T>>> send, CancellationToken ct)

@@ -9,7 +9,7 @@
     case null:
         @* The first write makes the guest, on the web's own server: browsing makes none. The form's key makes it once, however
            often the form is sent. *@
-        <form method="post" action="/try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
+        <form method="post" action="try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
         break;
 }
 @* end-snippet *@

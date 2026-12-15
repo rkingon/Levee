@@ -42,29 +42,32 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
             });
             return;
         }
+        app.Map(ViteLayout.BuildBase.TrimEnd('/'), build => Build(build, environment));
+    }
+
+    /// <summary>The build, served to a request whose path is beneath <c>/dist</c>, as the rest of its path; anything else under it is 404.</summary>
+    public static void Build(IApplicationBuilder build, IWebHostEnvironment environment)
+    {
         var built = ViteLayout.BuildDirectory(environment);
-        app.Map(ViteLayout.BuildBase.TrimEnd('/'), build =>
+        if (Directory.Exists(built))
         {
-            if (Directory.Exists(built))
+            // Vite builds outside MSBuild, so static web assets don't know these. What it copies from public/ is
+            // served too, whatever its type, but only assets/ is named for its content.
+            build.UseStaticFiles(new StaticFileOptions
             {
-                // Vite builds outside MSBuild, so static web assets don't know these. What it copies from public/ is
-                // served too, whatever its type, but only assets/ is named for its content.
-                build.UseStaticFiles(new StaticFileOptions
+                FileProvider = new WithoutManifest(new PhysicalFileProvider(built)),
+                ContentTypeProvider = new FileExtensionContentTypeProvider(),
+                ServeUnknownFileTypes = true,
+                OnPrepareResponse = context =>
                 {
-                    FileProvider = new WithoutManifest(new PhysicalFileProvider(built)),
-                    ContentTypeProvider = new FileExtensionContentTypeProvider(),
-                    ServeUnknownFileTypes = true,
-                    OnPrepareResponse = context =>
+                    if (context.Context.Request.Path.StartsWithSegments("/" + ViteLayout.Assets))
                     {
-                        if (context.Context.Request.Path.StartsWithSegments("/" + ViteLayout.Assets))
-                        {
-                            context.Context.Response.Headers.CacheControl = Immutable;
-                        }
-                    },
-                });
-            }
-            build.Run(NotFound);
-        });
+                        context.Context.Response.Headers.CacheControl = Immutable;
+                    }
+                },
+            });
+        }
+        build.Run(NotFound);
     }
 
     private static Task NotFound(HttpContext http)

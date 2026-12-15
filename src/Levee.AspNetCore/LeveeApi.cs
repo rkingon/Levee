@@ -52,7 +52,7 @@ public static class LeveeApiEndpointRouteBuilderExtensions
 
     /// <summary>
     /// Answers the route's operation 201 Created, its <c>Location</c> made by <paramref name="location"/> from the result and
-    /// the request (<c>$"{request.Path}/{created.Id}"</c>). Only on a
+    /// the request (<c>$"{request.PathBase}{request.Path}/{created.Id}"</c>). Only on a
     /// <see cref="MapLeveeApi(IEndpointRouteBuilder, string, Func{HttpContext, ValueTask{Principal?}}, string)"/> route that
     /// returns an operation answering <typeparamref name="TResult"/>.
     /// </summary>

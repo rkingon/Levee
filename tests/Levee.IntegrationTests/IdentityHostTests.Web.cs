@@ -27,13 +27,14 @@ public sealed partial class IdentityHostTests
     /// same <paramref name="keys"/> are replicas of one, reading each other's cookies and sharing nothing else.
     /// </summary>
     private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null, string client = "web",
-        Func<HttpMessageHandler, HttpMessageHandler>? backchannel = null, Action<IServiceCollection>? services = null, Action<WebApplication>? map = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? backchannel = null, Action<IServiceCollection>? services = null, Action<WebApplication>? map = null,
+        string authority = "https://localhost/", Action<WebApplication>? front = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ApplicationName = "Levee.IntegrationTests.Web" });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Identity:Authority"] = "https://localhost/",
+            ["Identity:Authority"] = authority,
             ["Identity:ClientId"] = client,
             ["Identity:ClientSecret"] = client + "-secret",
         });
@@ -50,6 +51,7 @@ public sealed partial class IdentityHostTests
         builder.Services.AddAuthorization();
         var ran = new Counter();
         var web = builder.Build();
+        front?.Invoke(web);
         // The visitor's address as a proxy in front of the web names it.
         var forwarded = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor };
         forwarded.KnownIPNetworks.Clear();
@@ -111,8 +113,12 @@ public sealed partial class IdentityHostTests
     private static partial System.Text.RegularExpressions.Regex Refresh();
 
     /// <summary>A browser across the two sites: each request to the server its host names, one cookie jar, redirects followed.</summary>
-    private sealed class TwoSites(WebApplication host, WebApplication web) : DelegatingHandler(new Cookies(new Router(host, web)))
+    private sealed class TwoSites(HttpMessageHandler sites) : DelegatingHandler(new Cookies(sites))
     {
+        public TwoSites(WebApplication host, WebApplication web) : this(new Router(host, web))
+        {
+        }
+
         /// <summary>Every address a redirect sent the browser to, as a browser's history and every log between would keep it.</summary>
         public System.Collections.Concurrent.ConcurrentQueue<Uri> Visited { get; } = new();
 

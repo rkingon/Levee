@@ -25,13 +25,6 @@ namespace Levee.Identity;
 /// </summary>
 public static class IdentityEndpoints
 {
-    internal const string Authorize = "connect/authorize";
-    internal const string Token = "connect/token";
-    internal const string EndSession = "connect/endsession";
-    internal const string Revoke = "connect/revoke";
-    internal const string Introspect = "connect/introspect";
-    internal const string Device = "connect/device";
-
     /// <summary>The token endpoint's grant that starts a native app's guest, with no browser (an extension grant, RFC 6749 §4.5).</summary>
     internal const string GuestGrant = "urn:levee:params:oauth:grant-type:guest";
 
@@ -40,9 +33,6 @@ public static class IdentityEndpoints
 
     /// <summary>The guest grant's parameter by which a web registered for guests names its visitor's address, which it counts by.</summary>
     internal const string AddressParameter = "levee_address";
-
-    /// <summary>Where a device's user approves it: a page of the Identity area, signed in by Identity's cookie.</summary>
-    internal const string Verify = "Identity/Account/Device";
 
     /// <summary>A client's application property naming the scope key it was registered for.</summary>
     internal const string ScopeProperty = "levee_scope";
@@ -56,11 +46,14 @@ public static class IdentityEndpoints
     /// <summary>A client's application property marking it a resource server, which introspects tokens and gets none.</summary>
     internal const string ResourceServerProperty = "levee_resource_server";
 
-    /// <summary>Whether a request is for Identity's own pages (its area), or the endpoints that hand a browser to them: authenticated by Identity's cookie.</summary>
-    internal static bool Pages(PathString path) =>
-        path.StartsWithSegments("/Identity", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/" + Authorize, StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/" + EndSession, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether a request is for Identity's own pages, or the endpoints that hand a browser to them: authenticated by Identity's cookie.</summary>
+    internal static bool Pages(PathString path, LeveeIdentityPaths paths) =>
+        new SignInPages(paths).Holds(path)
+        || path.Equals(paths.Authorize, StringComparison.OrdinalIgnoreCase)
+        || path.Equals(paths.EndSession, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Where the Host composing this request put the provider's endpoints and pages.</summary>
+    internal static LeveeIdentityPaths Paths(HttpContext http) => http.RequestServices.GetRequiredService<LeveeIdentityOptions>().Paths;
 
     /// <summary>
     /// Maps Identity's pages and the token endpoints' handlers, after <c>app.UseAuthentication()</c> and
@@ -70,20 +63,26 @@ public static class IdentityEndpoints
     public static IEndpointRouteBuilder MapLeveeIdentity(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var options = endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>();
+        var paths = options.Paths;
+        if (endpoints.ServiceProvider.GetService<LeveeOptions>()?.Paths is { } host)
+        {
+            IdentityPathChecks.Beside(paths, host);
+        }
         endpoints.MapRazorPages();
-        endpoints.MapMethods("/" + Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);
-        endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
-        endpoints.MapPost("/" + GuestMerges.Path, (Delegate)GuestMerges.MergeAsync);
-        endpoints.MapPost("/" + GuestMerges.EndPath, (Delegate)GuestMerges.EndAsync);
-        endpoints.MapPost("/" + WebSessions.ReadPath, (Delegate)WebSessions.ReadAsync);
-        endpoints.MapPost("/" + WebSessions.WritePath, (Delegate)WebSessions.WriteAsync);
-        endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
-        if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
+        endpoints.MapMethods(paths.Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);
+        endpoints.MapPost(paths.Token, (Delegate)TokenAsync);
+        endpoints.MapPost(paths.GuestMerge, (Delegate)GuestMerges.MergeAsync);
+        endpoints.MapPost(paths.GuestEnd, (Delegate)GuestMerges.EndAsync);
+        endpoints.MapPost(paths.WebSession, (Delegate)WebSessions.ReadAsync);
+        endpoints.MapPost(paths.WebSessionWrite, (Delegate)WebSessions.WriteAsync);
+        endpoints.MapMethods(paths.EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
+        if (options.ThirdParty is { } thirdParty)
         {
             ResourceMetadata.Map(endpoints);
             if (thirdParty.Registers)
             {
-                endpoints.MapPost("/" + ThirdParty.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
+                endpoints.MapPost(paths.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
             }
         }
         return endpoints;
@@ -618,7 +617,7 @@ public static class IdentityEndpoints
                 }
                 var back = http.Request.PathBase + http.Request.Path + (http.Request.HasFormContentType
                     ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
-                return Results.Redirect(http.Request.PathBase + SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
+                return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Logout + QueryString.Create("returnUrl", back.ToString()));
             }
             if (matched && session is { Length: > 0 })
             {
@@ -637,7 +636,7 @@ public static class IdentityEndpoints
             }
         }
         // Used only when the client named no post_logout_redirect_uri: a Host has no page at its root.
-        return Results.SignOut(new() { RedirectUri = http.Request.PathBase + SignInPages.SignedOut }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+        return Results.SignOut(new() { RedirectUri = http.Request.PathBase + SignInPages.Of(http).SignedOut }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 
     /// <param name="marked">An item of the refusal's own a handler of the response reads (<see cref="GuestsTooMany.Item"/>).</param>

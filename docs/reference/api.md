@@ -978,10 +978,18 @@ there to write it with.
 - `LeveeOptions() -> void`
 - `Membership(System.Action<Levee.MembershipRoles!>! roles) -> Levee.LeveeOptions!`: Declares, once, the roles a partition's members (`IMemberPrincipal`) hold and the access words each grants: a member runs a partition's operation only where their role grants its access. The first role is the top one, which no change leaves a partition without.
 - `OutcomeTimeout { get; set; } -> System.TimeSpan`: How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited.
+- `Paths { get; } -> Levee.LeveePaths!`: Where the Host maps what Levee serves over HTTP: its operations and its health.
 - `RefuseUndeclaredErrors { get; set; } -> bool`: A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
 - `Staff() -> Levee.LeveeOptions!`: Declares that Levee keeps the platform's staff (`IStaff`): granted by address or email domain in the platform's write, matched as each person signs in through Levee.Identity, and held as each staff token is used. The Host's start checks that the database holds them.
 - `SubscriptionKeepAlive { get; set; } -> System.TimeSpan`: How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.
 - `SubscriptionRecheck { get; set; } -> System.TimeSpan`: How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
+
+**`Levee.LeveePaths`**: Where a Host maps what Levee serves over HTTP, each a path of its own under the Host's mount (its request's path base, a proxy's `X-Forwarded-Prefix`), read by the call that maps it.
+
+- `LeveePaths() -> void`
+- `Live { get; set; } -> string!`: Whether the process answers (`MapLeveeHealth`): an orchestrator's liveness probe.
+- `Operations { get; set; } -> string!`: The operations (`MapLeveeOperations`): the catalog at the path, each operation beneath it. A client's `LeveeClientOptions.Prefix` names the same.
+- `Ready { get; set; } -> string!`: Whether the Host is ready for traffic (`MapLeveeHealth`): an orchestrator's readiness probe, a load balancer's check.
 
 **`Levee.LeveeProcessAttribute`**: Generated: one per process the assembly runs (an `IProcess`), what its job keeps as the catalog shows it: its input, read strictly on every run, and each step's recorded result, read tolerantly, for `dotnet levee catalog` to publish and `diff` to hold across a deploy that a run outlives.
 
@@ -1734,12 +1742,12 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
 
-- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog, as the access policy and the admissions list it to the caller (`IAccessPolicy.ListsAsync`, `IAdmission.ListsAsync`); `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
-- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog, as the access policy and the admissions list it to the caller (`IAccessPolicy.ListsAsync`, `IAdmission.ListsAsync`); `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
+- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {Operations}` lists the catalog, as the access policy and the admissions list it to the caller (`IAccessPolicy.ListsAsync`, `IAdmission.ListsAsync`); `POST {Operations}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run. `{Operations}` is where the app composes it, `AddLeveeOperations(configuration, o => o.Paths.Operations = "/ops")` (`LeveePaths.Operations`).
+- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {Operations}` lists the catalog, as the access policy and the admissions list it to the caller (`IAccessPolicy.ListsAsync`, `IAdmission.ListsAsync`); `POST {Operations}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run. `{Operations}` is where the app composes it, `AddLeveeOperations(configuration, o => o.Paths.Operations = "/ops")` (`LeveePaths.Operations`).
 
 **`Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions`**
 
-- `static MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix = "/health") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}/live` runs no check: it answers while the process does, so a database that's down never restarts every replica. `GET {prefix}/ready` runs every check ASP.NET's health checks hold: Levee's (each role the Host connects as, the queue it works, sign-in's store and sweep) and the app's own. Each answers its status alone (`Healthy`, `Degraded`, both 200; `Unhealthy`, 503), never cached and naming no check: what failed, and why, is logged. It sets no authorization: an orchestrator's probe carries no credential, so the Host says `.AllowAnonymous()`.
+- `static MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {Live}` runs no check: it answers while the process does, so a database that's down never restarts every replica. `GET {Ready}` runs every check ASP.NET's health checks hold: Levee's (each role the Host connects as, the queue it works, sign-in's store and sweep) and the app's own. Each answers its status alone (`Healthy`, `Degraded`, both 200; `Unhealthy`, 503), never cached and naming no check: what failed, and why, is logged. It sets no authorization: an orchestrator's probe carries no credential, so the Host says `.AllowAnonymous()`.
 
 **`Levee.AspNetCore.LeveeHttpRequestExtensions`**
 
@@ -1825,11 +1833,49 @@ there to write it with.
 
 - `AccessTokenLifetime { get; set; } -> System.TimeSpan`: How long an access token is honored: a web refreshes it before then with its refresh token.
 - `Identity { get; set; } -> System.Action<Microsoft.AspNetCore.Identity.IdentityOptions!>?`: Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.
-- `Issuer { get; set; } -> System.Uri?`: The issuer tokens name; null takes the Host's own address, as each request reaches it.
+- `Issuer { get; set; } -> System.Uri?`: The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it.
 - `LeveeIdentityOptions() -> void`
+- `Paths { get; } -> Levee.Identity.LeveeIdentityPaths!`: Where each of the provider's endpoints and pages is.
 - `RefreshTokenLifetime { get; set; } -> System.TimeSpan`: How long a refresh token lasts unused: how long a session outlives its last request.
 - `SignIn { get; } -> Levee.Identity.SignInMethods!`: How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.
 - `ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null, bool localhost = false) -> Levee.Identity.LeveeIdentityOptions!`: Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks (`.LeveeResource(...)`): their consent page, their metadata routes, client metadata documents and, where `configure` allows it, dynamic registration. Needs `LeveeIdentityOptions.Issuer`: every URL a client is told is the issuer's, never a request's own host. With `localhost`, a client's metadata document is fetched from this machine too (a connector developed beside the Host): Development's alone, with an issuer on loopback, refused at start anywhere else.
+
+**`Levee.Identity.LeveeIdentityPages`**: Where a sign-in page is, when it isn't `{Account}/{name}`: `o.Paths.Pages.Login = "/sign-in"`. An app's own restyled page (`Areas/Identity/Pages/Account/Login.cshtml`) is moved with it.
+
+- `AccessDenied { get; set; } -> string?`
+- `Code { get; set; } -> string?`
+- `Consent { get; set; } -> string?`
+- `Consents { get; set; } -> string?`
+- `Device { get; set; } -> string?`: A device's approval, OpenIddict's end-user verification endpoint.
+- `ExternalLogin { get; set; } -> string?`
+- `LeveeIdentityPages() -> void`
+- `Lockout { get; set; } -> string?`
+- `Login { get; set; } -> string?`
+- `Logins { get; set; } -> string?`
+- `Logout { get; set; } -> string?`
+- `Passkeys { get; set; } -> string?`
+- `Password { get; set; } -> string?`
+- `Register { get; set; } -> string?`
+- `SignedOut { get; set; } -> string?`
+
+**`Levee.Identity.LeveeIdentityPaths`**: Where the provider's endpoints and pages are, each a path of the Host's own under its mount (its request's path base, a proxy's `X-Forwarded-Prefix`). The defaults are OpenIddict's and ASP.NET Core Identity's. The discovery documents (`/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`) and the protected resources' metadata (`/.well-known/oauth-protected-resource`) are where their specifications put them, under the mount.
+
+- `Account { get; set; } -> string!`: Where the sign-in pages are (`{Account}/Login`, `{Account}/Code`, a device's approval at `{Account}/Device`): every page of the Identity area, an app's own restyled page among them.
+- `Authorize { get; set; } -> string!`: The authorization endpoint, where a browser is sent to sign in.
+- `Device { get; set; } -> string!`: The device authorization endpoint.
+- `EndSession { get; set; } -> string!`: The end-session endpoint, where a web sends a browser to sign out.
+- `External { get; set; } -> string!`: Where a tenant's own provider answers (`{External}/{scheme}`), each supplied scheme's callback.
+- `GuestEnd { get; set; } -> string!`: Where a web ends the guest it holds, server to server.
+- `GuestMerge { get; set; } -> string!`: Where a web merges the guest it holds into whoever signed in on its session, server to server.
+- `Introspect { get; set; } -> string!`: The introspection endpoint, where a resource server checks a token.
+- `Keys { get; set; } -> string!`: The signing keys a token is checked with, named in discovery as its `jwks_uri`.
+- `LeveeIdentityPaths() -> void`
+- `Pages { get; } -> Levee.Identity.LeveeIdentityPages!`: A page moved out from under `LeveeIdentityPaths.Account`, each by its name: unset, it's `{Account}/{name}`.
+- `Register { get; set; } -> string!`: Dynamic client registration (RFC 7591), mapped only where third-party clients may register.
+- `Revoke { get; set; } -> string!`: The revocation endpoint.
+- `Token { get; set; } -> string!`: The token endpoint.
+- `WebSession { get; set; } -> string!`: Where a web reads the session it keeps here.
+- `WebSessionWrite { get; set; } -> string!`: Where a web writes the session it keeps here.
 
 **`Levee.Identity.LeveeIdentityServiceCollectionExtensions`**: Sign-in, composed into the Host the same way in every app: ASP.NET Core Identity keeps the users (hashing and its rehash, lockout, two-factor, passkeys, external logins), OpenIddict issues and validates the tokens (authorization code with PKCE, refresh, client credentials), and their tables are a context of each library's own on the identity role, so no connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 
@@ -2170,7 +2216,7 @@ there to write it with.
 
 - `IdempotencyKeys { get; set; } -> bool`: Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once.
 - `LeveeClientOptions() -> void`
-- `Prefix { get; set; } -> string!`: Where the platform maps its operations: `MapLeveeOperations`'s prefix.
+- `Prefix { get; set; } -> string!`: Where the platform maps its operations (its `o.Paths.Operations`), beneath the client's `BaseAddress`, which names where the platform is mounted (`https://example.com/api/`).
 - `Retries { get; set; } -> int`: How many times a transient failure (`Error.Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105).
 - `RetryDelay { get; set; } -> System.TimeSpan`: The wait before the first retry, doubled each time, unless the failure says when to come back.
 - `RetryWindow { get; set; } -> System.TimeSpan`: How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again.
@@ -2179,13 +2225,13 @@ there to write it with.
 
 - `static AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: A `LeveeClient` for the platform whose contract is `catalog` (a Contracts project's `LeveeCatalog.Catalog`; a web's `LeveeWebCatalog.Catalog`), through `IHttpClientFactory`: set its base address in `configure`, and add the app's authentication to what this returns, as a handler.
 
-**`Levee.Client.LeveeDeviceSignIn`**: A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider: `LeveeDeviceSignIn.StartAsync` asks for a code to show, `LeveeDeviceSignIn.WaitAsync` polls until the person answers it, and `LeveeDeviceSignIn.RefreshAsync` keeps the token going. `http.BaseAddress` is the Host; `clientId` the device client the Tool registered (`DeviceClientAsync`). It asks for `LeveeDeviceSignIn.Scope`, a refresh token; the access token is the person's, sent as the bearer of a `LeveeClient`.
+**`Levee.Client.LeveeDeviceSignIn`**: A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider: `LeveeDeviceSignIn.StartAsync` asks for a code to show, `LeveeDeviceSignIn.WaitAsync` polls until the person answers it, and `LeveeDeviceSignIn.RefreshAsync` keeps the token going. `http.BaseAddress` is the Host, under the path it's mounted at if it is, where its discovery names the endpoints it asks; `clientId` the device client the Tool registered (`DeviceClientAsync`). It asks for `LeveeDeviceSignIn.Scope`, a refresh token; the access token is the person's, sent as the bearer of a `LeveeClient`.
 
 - `LeveeDeviceSignIn(System.Net.Http.HttpClient! http, string! clientId) -> void`
 - `RefreshAsync(string! refreshToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!`: The person's next tokens from `refreshToken`; one revoked or expired is `LeveeErrors.Unauthenticated`: sign in again.
 - `const Scope = "offline_access" -> string!`: What a device asks for: `offline_access`, a refresh token, so it stays signed in until it's revoked.
-- `StartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceAuthorization!>>!`: A code for the person to approve, from `connect/device`.
-- `WaitAsync(Levee.Client.DeviceAuthorization! authorization, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!`: Polls `connect/token` at the code's interval until the person approves the device (its tokens), denies it (`LeveeErrors.DeviceDenied`) or the code expires (`LeveeErrors.DeviceExpired`): slower each time the provider asks it to, and twice as slow after a poll that didn't reach it. The caller's cancellation is thrown.
+- `StartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceAuthorization!>>!`: A code for the person to approve, from the provider's device authorization endpoint.
+- `WaitAsync(Levee.Client.DeviceAuthorization! authorization, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!`: Polls the token endpoint at the code's interval until the person approves the device (its tokens), denies it (`LeveeErrors.DeviceDenied`) or the code expires (`LeveeErrors.DeviceExpired`): slower each time the provider asks it to, and twice as slow after a poll that didn't reach it. The caller's cancellation is thrown.
 
 **`Levee.Client.LeveeSubscription<TItem>`**: An open subscription's items, read once, as they come. It holds the stream open until it's disposed (or read to its end); disposing it, read or not, closes it.
 

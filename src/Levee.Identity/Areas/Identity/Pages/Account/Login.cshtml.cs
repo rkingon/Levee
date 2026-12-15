@@ -108,7 +108,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
             var challenge = issued?.Challenge ?? Guid.NewGuid();
-            new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
+            new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(channel, issued.Code, ct);
@@ -151,7 +151,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
             case SignedIn.Unadmitted:
@@ -168,7 +168,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     private (CodeChannel, string)? Hinted(string returnUrl)
     {
         var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
-        if (query < 0 || returnUrl[..query] != $"{Request.PathBase}/{IdentityEndpoints.Authorize}")
+        if (query < 0 || returnUrl[..query] != $"{Request.PathBase}{IdentityEndpoints.Paths(HttpContext).Authorize}")
         {
             return null;
         }
@@ -179,7 +179,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     private async Task ShowAsync(string? error)
     {
         Error = error;
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         (EmailHint, PhoneHint) = Hinted(ReturnUrl) switch
         {
             (CodeChannel.Email, var email) when methods.Email is not null => (email, null),

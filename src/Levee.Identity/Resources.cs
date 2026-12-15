@@ -48,13 +48,18 @@ public static class LeveeResourceExtensions
 /// <summary>A resource as it was marked: its name and the access words a client may be consented to for it.</summary>
 internal sealed record ResourceMark(string Name, string[] Access);
 
-/// <summary>A marked resource, where it is: its path on the Host and its URL, the issuer's origin and that path.</summary>
+/// <summary>A marked resource, where it is: its path on the Host and its URL, that path under the issuer's.</summary>
 internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri)
 {
     /// <summary>Its URL as OAuth compares it (RFC 8707's resource, a token's audience).</summary>
     public string Id => Uri.AbsoluteUri;
 
-    public string Metadata(Uri issuer) => new Uri(issuer, ThirdParty.ProtectedResource + Path).AbsoluteUri;
+    /// <summary>
+    /// Its metadata's URL as RFC 9728 makes it, the well-known path inserted at the origin's root before the resource's own
+    /// path (a Host mounted at <c>/auth</c> is asked at <c>/.well-known/oauth-protected-resource/auth/mcp</c>, which its proxy
+    /// forwards to it). The Host answers it under its mount too.
+    /// </summary>
+    public string Metadata => new Uri(Uri.GetLeftPart(UriPartial.Authority) + ThirdParty.ProtectedResource + Uri.AbsolutePath).AbsoluteUri;
 }
 
 /// <summary>The resources the Host marked, found among its endpoints once they're mapped.</summary>
@@ -71,7 +76,12 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
 
     public Resource? Find(string id) => All.FirstOrDefault(r => r.Id == id);
 
-    public Resource? AtPath(string path) => All.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// The resource at <paramref name="path"/>: asked under the Host's mount, its route there; asked at the origin's root
+    /// (<paramref name="atOrigin"/>, RFC 9728's form a proxy forwards as it is), its URL's whole path.
+    /// </summary>
+    public Resource? AtPath(string path, bool atOrigin) =>
+        All.FirstOrDefault(r => string.Equals(atOrigin ? r.Uri.AbsolutePath : r.Path, path, StringComparison.OrdinalIgnoreCase));
 
     public IEnumerable<string> Words => All.SelectMany(r => r.Mark.Access).Distinct(StringComparer.Ordinal);
 
@@ -79,13 +89,12 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
     // the shortest of their paths.
     private List<Resource> Find()
     {
-        var origin = new Uri(Issuer.GetLeftPart(UriPartial.Authority) + "/");
         return [.. endpoints.Endpoints.OfType<RouteEndpoint>()
             .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
             .Where(e => e.Mark is not null)
             .GroupBy(e => e.Mark!)
             .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First()))
-            .Select(r => new Resource(r.Mark, r.Path, new Uri(origin, r.Path.TrimStart('/'))))];
+            .Select(r => new Resource(r.Mark, r.Path, new Uri(IssuerUri.Directory(Issuer), r.Path.TrimStart('/'))))];
     }
 }
 
@@ -136,7 +145,7 @@ internal static class ResourceGate
             parts.Add($"error=\"{error}\"");
         }
         parts.Add($"scope=\"{string.Join(' ', scope)}\"");
-        parts.Add($"resource_metadata=\"{resource.Metadata(resources.Issuer)}\"");
+        parts.Add($"resource_metadata=\"{resource.Metadata}\"");
         http.Response.Headers.WWWAuthenticate = "Bearer " + string.Join(", ", parts);
     }
 
@@ -181,8 +190,8 @@ internal static class ResourceMetadata
 
     public static void Map(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet(ThirdParty.ProtectedResource + "/{**path}", (string path, ThirdPartyResources resources) =>
-            resources.AtPath("/" + path.Trim('/')) is { } resource ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
+        endpoints.MapGet(ThirdParty.ProtectedResource + "/{**path}", (string path, HttpContext http, ThirdPartyResources resources) =>
+            resources.AtPath("/" + path.Trim('/'), atOrigin: !http.Request.PathBase.HasValue) is { } resource ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
         // A client that tries the root first finds the one resource there, when there's one.
         endpoints.MapGet(ThirdParty.ProtectedResource, (ThirdPartyResources resources) =>
             resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();

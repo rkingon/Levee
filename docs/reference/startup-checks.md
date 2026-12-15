@@ -585,6 +585,18 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 The quota … is declared differently by the operations that share it (…), so whose limit a call is held to would depend on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.
 ```
 
+### Not a path
+
+```text wrap
+AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
 ### Unfit
 
 ```text wrap
@@ -996,7 +1008,7 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/<your-mount>/"); o.ThirdPartyClients(); }).
 ```
 
 ### Lifetime too short
@@ -1144,6 +1156,26 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 ```text wrap
 The app's settings aren't what their records declare:…
 Each is read by its key, or by the environment variable after it (… for …). Fix: set each, in appsettings.json if it isn't a secret; a [Secret] one in the environment or the secret store the configuration reads (Key Vault, Secrets Manager), in Development with dotnet user-secrets set … <YourValue>, never in a committed appsettings file. One the app can do without is nullable in its record, or has a default.
+```
+
+## Sign-in
+
+### Not a path
+
+```text wrap
+AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
+### Shared
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give each a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
 ```
 
 ## Vendor calls

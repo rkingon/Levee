@@ -518,6 +518,8 @@ internal static partial class GenerateWeb
                         <meta charset="utf-8" />
                         <meta name="viewport" content="width=device-width, initial-scale=1" />
                         <title>{{App.Name}}: {{Name}}</title>
+                        @* The web's own address, its mount included: a relative link (./, settings) is beneath it wherever the web is deployed. *@
+                        <base href="@($"{Http?.Request.PathBase}/")" />
                         @* No icon until the brand has one: the browser asks for no /favicon.ico, which nothing serves. *@
                         <link rel="icon" href="data:," />
                         <ThemeVariables Theme="Brand.Theme" />
@@ -525,12 +527,12 @@ internal static partial class GenerateWeb
                     </head>
                     <body class="bg-background font-sans text-foreground">
                         <header class="flex items-center justify-between gap-4 border-b border-border p-4">
-                            <a href="/" class="font-semibold">{{App.Name}}: {{Name}}</a>
+                            <a href="./" class="font-semibold">{{App.Name}}: {{Name}}</a>
                             @* A menu with no script: the browser opens it from its button and closes it on Escape or a click elsewhere; anchored places it against the button. *@
                             <button type="button" popovertarget="menu" style="anchor-name: --menu" class="rounded-control border border-input px-3 py-1">Menu</button>
                             <nav id="menu" popover style="position-anchor: --menu" class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
                                 <ul class="flex flex-col gap-1">
-                                    <li><a href="/" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>
+                                    <li><a href="./" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Home</a></li>
                                 </ul>
                             </nav>
                         </header>
@@ -541,6 +543,8 @@ internal static partial class GenerateWeb
 
                     @code {
                         [Parameter] public RenderFragment? ChildContent { get; set; }
+
+                        [CascadingParameter] private HttpContext? Http { get; set; }
                     }
 
                     """,

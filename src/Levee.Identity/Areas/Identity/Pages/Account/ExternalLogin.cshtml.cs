@@ -35,11 +35,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     [BindProperty]
     public Guid Nonce { get; set; }
 
-    public IActionResult OnGet() => RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+    public IActionResult OnGet() => RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
 
     public async Task<IActionResult> OnPostAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         if (await schemes.FindAsync(Provider, HttpContext.RequestAborted) is not { } scheme)
         {
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
@@ -51,7 +51,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public async Task<IActionResult> OnGetCallbackAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
         if (await signIn.GetExternalLoginInfoAsync() is not { } info)
         {
@@ -156,9 +156,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         var ct = HttpContext.RequestAborted;
         if (PendingLogin.Read(HttpContext) is not { Subject: null } pending || pending.Nonce != Nonce)
         {
-            return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            return RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
         }
-        ReturnUrl = Addresses.Local(pending.ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, pending.ReturnUrl);
         PendingLogin.End(HttpContext);
         if (await schemes.ProvedAsync(pending.Provider, pending.Authority, ct) is not { } scheme)
         {
@@ -209,11 +209,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     public IActionResult OnPostLink() =>
         PendingLogin.Read(HttpContext) is { Subject: null } pending && pending.Nonce == Nonce
             ? RedirectToPage("Login", new { returnUrl = pending.ReturnUrl })
-            : RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            : RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
 
     public async Task<IActionResult> OnGetConfirmAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         if (await BoundAsync() is not ({ } pending, _))
         {
             PendingLogin.End(HttpContext);
@@ -226,7 +226,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     public async Task<IActionResult> OnPostConfirmAsync()
     {
         // The confirming request's own return, as its page posts it; a post that names none goes back where the login was started for.
-        ReturnUrl = Addresses.Local(ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         var bound = await BoundAsync();
         PendingLogin.End(HttpContext);
         if (bound is not ({ } pending, { } user) || pending.Nonce != Nonce)
@@ -267,7 +267,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public IActionResult OnPostDecline()
     {
-        var back = Addresses.Local(ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
+        var back = Addresses.Local(HttpContext, ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         PendingLogin.End(HttpContext);
         return LocalRedirect(back);
     }
@@ -285,7 +285,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     private IActionResult Done(SignedIn outcome)
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         switch (outcome)
         {
             case SignedIn.Yes:

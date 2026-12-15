@@ -144,7 +144,49 @@ public sealed class AssetTests : IAsyncDisposable
 
     private static HttpClient SignedOut(HttpClient client) => new(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress };
 
-    private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null)
+    [Fact]
+    public async Task Behind_a_proxy_that_mounts_the_web_its_pages_link_the_build_beneath_the_mount_and_the_build_answers_there()
+    {
+        Built();
+        using var client = await WebAsync("Production", mounted: true);
+        using var head = new HttpRequestMessage(HttpMethod.Get, "/head");
+        head.Headers.Add("X-Forwarded-Prefix", "/app");
+        using var asset = new HttpRequestMessage(HttpMethod.Get, "/dist/assets/main-1.js");
+        asset.Headers.Add("X-Forwarded-Prefix", "/app");
+
+        var linked = await (await client.SendAsync(head, Ct)).Content.ReadAsStringAsync(Ct);
+        var served = await (await client.SendAsync(asset, Ct)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("src=\"/app/dist/assets/main-1.js\"", linked, StringComparison.Ordinal);
+        Assert.Contains("href=\"/app/dist/assets/main-2.css\"", linked, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"/dist/", linked, StringComparison.Ordinal);
+        Assert.Equal("built", served);
+    }
+
+    [Fact]
+    public async Task Under_a_mount_left_in_the_path_the_build_answers_beneath_it_before_any_page_or_middleware_of_the_apps()
+    {
+        Built();
+        using var client = await WebAsync("Production", pathBase: "/app");
+        using var signedOut = SignedOut(client);
+
+        var linked = await client.GetStringAsync("/app/head", Ct);
+        using var asset = await signedOut.GetAsync("/app/dist/assets/main-1.js", Ct);
+
+        Assert.Contains("src=\"/app/dist/assets/main-1.js\"", linked, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
+        Assert.Equal("built", await asset.Content.ReadAsStringAsync(Ct));
+        Assert.Contains("immutable", asset.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("icon", await AssetAsync(client, "/app/dist/favicon.svg"));
+        foreach (var path in new[] { "/app/dist/assets/gone.js", "/app/dist/.vite/manifest.json", "/app/dist//.vite/manifest.json" })
+        {
+            using var missing = await signedOut.GetAsync(path, Ct);
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        }
+        Assert.DoesNotContain(_seen, s => s.Contains("/dist", StringComparison.Ordinal));
+    }
+
+    private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null, bool mounted = false, string? pathBase = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ContentRootPath = _root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -158,6 +200,22 @@ public sealed class AssetTests : IAsyncDisposable
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
         builder.Services.AddAuthorization();
         var app = Started(builder.Build());
+        if (pathBase is not null)
+        {
+            // A proxy that leaves the web's mount in the path: the app takes it off itself, and routes after.
+            app.UsePathBase(pathBase);
+            app.UseRouting();
+            app.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()).AllowAnonymous();
+        }
+        if (mounted)
+        {
+            // A proxy that takes the web's mount off the path and says what it was, as deploying.md has it.
+            var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedPrefix };
+            forwarded.KnownIPNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            app.UseForwardedHeaders(forwarded);
+            app.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()).AllowAnonymous();
+        }
         app.UseAuthentication();
         app.UseAuthorization();
         // The app's own middleware, resolving what the page's route names, as one resolving {org}/{project} would.

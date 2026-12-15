@@ -26,10 +26,6 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
     private readonly NpgsqlDataSource _identity = identity;
     private readonly TimeProvider _time = time;
 
-    public const string ReadPath = "connect/web/session";
-
-    public const string WritePath = "connect/web/session/write";
-
     /// <summary>As much as a session's ticket takes, several times over: a web's state is never near it.</summary>
     private const int MostState = 256 * 1024;
 

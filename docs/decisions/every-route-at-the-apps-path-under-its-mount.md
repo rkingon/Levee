@@ -1,0 +1,35 @@
+---
+status: built
+release: next
+from: the maintainer
+---
+
+# Every route a Host maps at a path the app chooses, under whatever it's mounted at
+
+Built: every path Levee maps in a Host is the app's to move, its default kept unless it does, and refused as the Host
+composes when it isn't a route of its own or would answer another's requests, the message naming the override. The
+Host's operations and probes are `o.Paths.Operations`, `Live` and `Ready` where it composes its operations (`/ops`,
+`/health/live`, `/health/ready`); `MapLeveeOperations` and `MapLeveeHealth` read them and take no path of their own.
+Levee.Identity's are `o.Paths` on `AddLeveeIdentity`: each endpoint (OpenIddict's `/connect/*` by default, Levee's guest
+and web-session endpoints beside them, the signing keys), the sign-in pages under `o.Paths.Account`
+(`/Identity/Account`) or one at a time (`o.Paths.Pages.Login`), and a tenant's schemes' callbacks (`/signin-external`).
+The discovery documents stay where their specifications put them. A webhook's route, a public API's prefix and an MCP
+server's path were, and stay, the app's own argument.
+
+A Host or a web mounted under a path of a site, by a proxy that takes the mount off and names it (`X-Forwarded-Prefix`,
+with ASP.NET Core's forwarded headers) or one that leaves it in for the app's own `UsePathBase`, writes every URL beneath
+its mount: redirects, cookie paths, form actions, a web's fragment, stream and asset URLs and the refresh a write asks
+for, the provider's discovery and issuer, a resource's metadata, and the fallback of a return address that would leave
+it. A web's built assets answer beneath the mount either way, before any page or middleware of the app's. A web finds the provider's own endpoints in its
+discovery; a client sends beneath its base address, path and all; a device asks the provider's discovery and sends nothing
+to another issuer's. With `o.Issuer` set, the provider answers RFC 8414's and RFC 9728's documents at the site's root as a
+proxy forwards them, and names a resource's metadata there. A test mounts the provider and a web under `/auth` and `/app`
+of one site and signs in through them by a code and a password, merges a guest's work, refreshes, calls an operation,
+signs out and asks the probes, no URL, cookie or redirect leaving its mount; and a web's built assets load beneath its
+mount behind either proxy.
+
+Not built: Development under a mount; each app runs at the root of its own address.
+
+**Why:** a product decides its own URLs, and where it's deployed: an app sharing a domain with others, behind one
+ingress, mounts each under a path. A path Levee fixed collided with the app's, and a URL written from the root sent the
+browser out of the app.

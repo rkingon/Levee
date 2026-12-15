@@ -79,7 +79,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             return Page();
         }
         AuthenticationProperties Answered(bool allowed) =>
-            new() { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (allowed ? "allowed" : "denied") };
+            new() { RedirectUri = Request.PathBase + SignInPages.Of(HttpContext).Device + "?answered=" + (allowed ? "allowed" : "denied") };
         if (approve != "yes")
         {
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);

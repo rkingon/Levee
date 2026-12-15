@@ -741,9 +741,8 @@ internal static partial class GuestMerge
         return false;
     }
 
-    /// <summary>The provider's end of a guest's session, beside its token endpoint.</summary>
-    private static string? EndEndpoint(OpenIdConnectConfiguration configuration) =>
-        Uri.TryCreate(configuration.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, "guest/end").AbsoluteUri : null;
+    /// <summary>The provider's end of a guest's session, as its discovery names it.</summary>
+    private static string? EndEndpoint(OpenIdConnectConfiguration configuration) => Provider.Named(configuration, "levee_guest_end_endpoint");
 
     /// <summary>
     /// A sign-in come back to a browser holding another session since: nothing written. Its try is one that binds: a page
@@ -861,9 +860,8 @@ internal static partial class GuestMerge
         return false;
     }
 
-    /// <summary>The provider's merge, beside its token endpoint.</summary>
-    private static string? MergeEndpoint(OpenIdConnectConfiguration configuration) =>
-        Uri.TryCreate(configuration.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, "guest/merge").AbsoluteUri : null;
+    /// <summary>The provider's merge, as its discovery names it.</summary>
+    private static string? MergeEndpoint(OpenIdConnectConfiguration configuration) => Provider.Named(configuration, "levee_guest_merge_endpoint");
 
     [LoggerMessage(LogLevel.Warning, "A sign-in carrying guest {Guest} came back to a browser whose session had changed (a sign-out, another guest): nothing was written.")]
     private static partial void LogChanged(ILogger logger, string guest);
@@ -1046,6 +1044,18 @@ internal sealed partial class Provider
     }
 
     /// <summary>The endpoint the discovery document names, null when it names none, or one the web's credentials may not go to.</summary>
+    /// <summary>
+    /// One of Levee.Identity's own endpoints, named in its discovery wherever the provider put it and under whatever it's mounted
+    /// at; null from a provider that names none (one that isn't Levee.Identity, or one from before 0.15).
+    /// </summary>
+    public static string? Named(OpenIdConnectConfiguration configuration, string key) =>
+        configuration.AdditionalData.TryGetValue(key, out var value) ? value switch
+        {
+            string text => text,
+            JsonElement { ValueKind: JsonValueKind.String } text => text.GetString(),
+            _ => null,
+        } : null;
+
     private Uri? Endpoint(OpenIdConnectConfiguration configuration, Func<OpenIdConnectConfiguration, string?> named)
     {
         if (!Uri.TryCreate(named(configuration), UriKind.Absolute, out var uri))

@@ -17,24 +17,24 @@ namespace Levee.Identity;
 
 /// <summary>
 /// ASP.NET's scheme registry where the app supplies schemes as it runs: those added at start, then, by name, the source's,
-/// resolved for the request asking. A provider's callback under <see cref="Prefix"/> is handled by its scheme, resolved from
+/// resolved for the request asking. A provider's callback under <see cref="LeveeIdentityPaths.External"/> is handled by its scheme, resolved from
 /// the path, on any replica and after a restart, ahead of every other handler, so the prefix is Levee's: a name there that
 /// resolves to nothing is sent to sign in again, never to another handler. Nothing is added once it's composed.
 /// </summary>
 internal sealed class SuppliedSchemeProvider : AuthenticationSchemeProvider
 {
-    public const string Prefix = "/signin-external";
-
-    public static string Callback(string name) => Prefix + "/" + name;
+    public static string Callback(LeveeIdentityPaths paths, string name) => paths.External + "/" + name;
 
     private readonly IHttpContextAccessor _accessor;
+    private readonly string _external;
 
     // Set once the base has added the composition's schemes, through the same overrides.
     private readonly bool _composed;
 
-    public SuppliedSchemeProvider(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : base(options)
+    public SuppliedSchemeProvider(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor, LeveeIdentityOptions identity) : base(options)
     {
         _accessor = accessor;
+        _external = identity.Paths.External;
         _composed = true;
     }
 
@@ -44,7 +44,7 @@ internal sealed class SuppliedSchemeProvider : AuthenticationSchemeProvider
     public override async Task<IEnumerable<AuthenticationScheme>> GetRequestHandlerSchemesAsync()
     {
         var handlers = await base.GetRequestHandlerSchemesAsync();
-        if (_accessor.HttpContext is not { } http || !http.Request.Path.StartsWithSegments(Prefix, out var rest))
+        if (_accessor.HttpContext is not { } http || !http.Request.Path.StartsWithSegments(_external, out var rest))
         {
             return handlers;
         }
@@ -111,7 +111,7 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
         catch (Exception e) when (e is InvalidOperationException or HttpRequestException or IOException && !Response.HasStarted)
         {
             LogUnreached(_log, e, Scheme.Name, DestinationRefusedException.In(e)?.Message ?? e.Message);
-            Response.Redirect(Request.PathBase + SignInPages.Login);
+            Response.Redirect(Request.PathBase + SignInPages.Of(Context).Login);
         }
     }
 
@@ -246,7 +246,7 @@ internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalSche
         {
             options.InsecureEndpoint(answer.Name, context.ProtocolMessage.IssuerAddress);
             context.HandleResponse();
-            context.Response.Redirect(context.Request.PathBase + SignInPages.Login);
+            context.Response.Redirect(context.Request.PathBase + SignInPages.Of(context.HttpContext).Login);
             return;
         }
         // Carried in the protected state, so the callback is answered only under the issuer the browser was sent to.
@@ -291,7 +291,7 @@ internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalSche
         await context.HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         // So the page the challenge named reads no external sign-in, and says so.
         var back = context.Properties?.RedirectUri ?? context.HttpContext.Items[Back] as string;
-        context.Response.Redirect(back is not null && Addresses.Local(back) == back ? back : context.Request.PathBase + SignInPages.Login);
+        context.Response.Redirect(back is not null && Addresses.Local(context.HttpContext, back) == back ? back : context.Request.PathBase + SignInPages.Of(context.HttpContext).Login);
     }
 
     public override Task AuthenticationFailed(AuthenticationFailedContext context) => app.AuthenticationFailed(context);
@@ -361,7 +361,7 @@ internal sealed class HeldToAuthority(Uri authority, bool localhost, SuppliedSch
 /// </summary>
 internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOptions<OpenIdConnectOptions>> setups,
     IEnumerable<IPostConfigureOptions<OpenIdConnectOptions>> posts, IEnumerable<IValidateOptions<OpenIdConnectOptions>> validations,
-    IHttpContextAccessor accessor, IHostEnvironment environment, SignInMethods methods, SuppliedSchemeWire wire, ILogger<SuppliedSchemeOptions> log)
+    IHttpContextAccessor accessor, IHostEnvironment environment, SignInMethods methods, LeveeIdentityOptions identity, SuppliedSchemeWire wire, ILogger<SuppliedSchemeOptions> log)
     : IOptionsMonitor<OpenIdConnectOptions>
 {
     // ASP.NET's own bound on a backchannel's answer.
@@ -407,7 +407,7 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
 
     private void Apply(ExternalScheme answer, OpenIdConnectOptions o)
     {
-        var callback = SuppliedSchemeProvider.Callback(answer.Name);
+        var callback = SuppliedSchemeProvider.Callback(identity.Paths, answer.Name);
         o.Authority = answer.Authority.OriginalString;
         o.ClientId = answer.ClientId;
         o.CallbackPath = callback;
@@ -492,7 +492,7 @@ internal sealed class UnresolvedCallback : IAuthenticationRequestHandler
 
     public Task<bool> HandleRequestAsync()
     {
-        _http!.Response.Redirect(_http.Request.PathBase + SignInPages.Login);
+        _http!.Response.Redirect(_http.Request.PathBase + SignInPages.Of(_http).Login);
         return Task.FromResult(true);
     }
 

@@ -16,7 +16,8 @@ public sealed record DeviceTokens(string AccessToken, string? RefreshToken, Date
 /// <summary>
 /// A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider:
 /// <see cref="StartAsync"/> asks for a code to show, <see cref="WaitAsync"/> polls until the person answers it, and
-/// <see cref="RefreshAsync"/> keeps the token going. <c>http.BaseAddress</c> is the Host; <c>clientId</c> the device client
+/// <see cref="RefreshAsync"/> keeps the token going. <c>http.BaseAddress</c> is the Host, under the path it's mounted at if it
+/// is, where its discovery names the endpoints it asks; <c>clientId</c> the device client
 /// the Tool registered (<c>DeviceClientAsync</c>). It asks for <see cref="Scope"/>, a refresh token; the access token is the
 /// person's, sent as the bearer of a <see cref="LeveeClient"/>.
 /// </summary>
@@ -36,10 +37,12 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     /// <summary>The clock its polling waits by.</summary>
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 
-    /// <summary>A code for the person to approve, from <c>connect/device</c>.</summary>
+    private (string Device, string Token)? _endpoints;
+
+    /// <summary>A code for the person to approve, from the provider's device authorization endpoint.</summary>
     public async Task<Result<DeviceAuthorization>> StartAsync(CancellationToken ct = default)
     {
-        var (answer, failure) = await PostAsync("connect/device", [new("client_id", clientId), new("scope", Scope)], ct);
+        var (answer, failure) = await PostAsync(e => e.Device, [new("client_id", clientId), new("scope", Scope)], ct);
         if (answer is not { } body)
         {
             return failure!;
@@ -47,7 +50,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
         if (!Text(body, "device_code", out var device) || !Text(body, "user_code", out var user) || !Text(body, "verification_uri", out var verification)
             || !Uri.TryCreate(verification, UriKind.Absolute, out var verificationUri) || Seconds(body, "expires_in") is not { } seconds)
         {
-            return Refusal(body) ?? Unreachable("connect/device answered no device code.");
+            return Refusal(body) ?? Unreachable("The device authorization endpoint answered no device code.");
         }
         Uri? complete = Text(body, "verification_uri_complete", out var full) && Uri.TryCreate(full, UriKind.Absolute, out var c) ? c : null;
         var interval = Seconds(body, "interval") is { } s && s > 0 ? TimeSpan.FromSeconds(s) : DefaultInterval;
@@ -55,7 +58,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     }
 
     /// <summary>
-    /// Polls <c>connect/token</c> at the code's interval until the person approves the device (its tokens), denies it
+    /// Polls the token endpoint at the code's interval until the person approves the device (its tokens), denies it
     /// (<see cref="LeveeErrors.DeviceDenied"/>) or the code expires (<see cref="LeveeErrors.DeviceExpired"/>): slower each
     /// time the provider asks it to, and twice as slow after a poll that didn't reach it. The caller's cancellation is thrown.
     /// </summary>
@@ -76,7 +79,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             {
                 return Error.Of(ErrorKind.Unauthenticated, LeveeErrors.DeviceExpired, "The code expired before the person answered it; start again.");
             }
-            var (answer, _) = await PostAsync("connect/token",
+            var (answer, _) = await PostAsync(e => e.Token,
                 [new("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), new("device_code", authorization.DeviceCode), new("client_id", clientId)], ct);
             if (answer is not { } body)
             {
@@ -106,7 +109,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     public async Task<Result<DeviceTokens>> RefreshAsync(string refreshToken, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(refreshToken);
-        var (answer, failure) = await PostAsync("connect/token",
+        var (answer, failure) = await PostAsync(e => e.Token,
             [new("grant_type", "refresh_token"), new("refresh_token", refreshToken), new("client_id", clientId)], ct);
         return answer is not { } body ? failure! : Text(body, "error", out _) ? Refusal(body)! : Tokens(body);
     }
@@ -115,13 +118,20 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
         Text(body, "access_token", out var access)
             ? new DeviceTokens(access, Text(body, "refresh_token", out var refresh) ? refresh : null,
                 Time.GetUtcNow().AddSeconds(Seconds(body, "expires_in") ?? 0))
-            : Unreachable("connect/token answered no access token.");
+            : Unreachable("The token endpoint answered no access token.");
 
     // The provider's answer as JSON, or why it couldn't be had: the caller's cancellation thrown, anything else unreachable.
-    private async Task<(JsonElement? Answer, Error? Failure)> PostAsync(string endpoint, KeyValuePair<string, string>[] form, CancellationToken ct)
+    private async Task<(JsonElement? Answer, Error? Failure)> PostAsync(Func<(string Device, string Token), string> which, KeyValuePair<string, string>[] form,
+        CancellationToken ct)
     {
+        var endpoint = "the provider's discovery";
         try
         {
+            if ((_endpoints ??= await DiscoverAsync(ct)) is not { } endpoints)
+            {
+                return (null, Unreachable("The provider's discovery names another issuer than the client's address, or no device authorization or token endpoint of its own."));
+            }
+            endpoint = which(endpoints);
             using var response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form), ct);
             if ((int)response.StatusCode >= 500)
             {
@@ -135,6 +145,31 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             return (null, Unreachable($"{endpoint} couldn't be reached: {e.Message}"));
         }
     }
+
+    // Wherever the Host put them (its o.Paths) and under whatever it's mounted at, as its discovery names them.
+    private async Task<(string Device, string Token)?> DiscoverAsync(CancellationToken ct)
+    {
+        using var response = await http.GetAsync(Mount.At(http, ".well-known/openid-configuration"), ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"answered {(int)response.StatusCode}");
+        }
+        var body = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
+        // The issuer the client was pointed at, and endpoints of its own origin: another issuer's document on the same origin
+        // (a sibling mount) is never sent a device's refresh token.
+        return body.ValueKind == JsonValueKind.Object && Text(body, "issuer", out var issuer) && Same(issuer)
+            && Text(body, "device_authorization_endpoint", out var device) && Origin(device) && Text(body, "token_endpoint", out var token) && Origin(token)
+            ? (device, token)
+            : null;
+    }
+
+    // The issuer is the address its discovery was asked under, as written, with or without the slash that asking added.
+    private bool Same(string issuer) =>
+        http.BaseAddress is not null && string.Equals(issuer.EndsWith('/') ? issuer : issuer + "/", Mount.At(http, "").AbsoluteUri, StringComparison.Ordinal);
+
+    private bool Origin(string endpoint) =>
+        http.BaseAddress is { } address && Uri.TryCreate(endpoint, UriKind.Absolute, out var at)
+        && string.Equals(at.GetLeftPart(UriPartial.Authority), address.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
 
     private static Error? Refusal(JsonElement body) =>
         Text(body, "error", out var error)

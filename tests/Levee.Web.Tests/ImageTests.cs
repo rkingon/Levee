@@ -57,11 +57,24 @@ public sealed class ImageTests : IDisposable
         return new Environment(_root, "Production");
     }
 
-    private static async Task<string> RenderAsync(Environment environment, Dictionary<string, object?> parameters)
+    [Fact]
+    public async Task Under_a_mount_a_picture_is_fetched_beneath_it()
+    {
+        var html = await RenderAsync(Built(), new() { ["Image"] = Hero, ["Alt"] = "A hero" }, "/app");
+
+        Assert.Contains("srcset=\"/app/dist/assets/hero%20_1-640-b.avif 640w, /app/dist/assets/hero-1200-c.avif 1200w\"", html, StringComparison.Ordinal);
+        Assert.Contains("src=\"/app/dist/assets/hero-1200-a.jpg\"", html, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RenderAsync(Environment environment, Dictionary<string, object?> parameters, string? mount = null)
     {
         await using var services = new ServiceCollection()
             .AddSingleton<IWebHostEnvironment>(environment)
             .AddSingleton<ViteImages>()
+            .AddSingleton<Microsoft.AspNetCore.Http.IHttpContextAccessor>(new Microsoft.AspNetCore.Http.HttpContextAccessor
+            {
+                HttpContext = mount is null ? null : new Microsoft.AspNetCore.Http.DefaultHttpContext { Request = { PathBase = mount } },
+            })
             .BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
         return await renderer.Dispatcher.InvokeAsync(async () =>

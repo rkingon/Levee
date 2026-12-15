@@ -52,7 +52,8 @@ export default function levee(options = {}) {
       const port = Number(process.env.LEVEE_VITE_PORT) || undefined;
       if (!build) exitWithHost();
       return {
-        base: build ? layout.buildBase : layout.devBase,
+        // Relative once built, so a stylesheet's url() and a chunk's import resolve beside the file, under whatever the web is mounted at.
+        base: build ? './' : layout.devBase,
         resolve: { alias: [{ find: /^levee$/, replacement: join(here, 'runtime', 'index.ts') }] },
         server: { host: '127.0.0.1', port, strictPort: port !== undefined, fs: { allow: [searchForWorkspaceRoot(root), ...shared] } },
         build: {

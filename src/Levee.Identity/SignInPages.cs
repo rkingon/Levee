@@ -9,24 +9,59 @@ namespace Levee.Identity;
 /// to. An app restyles a page with one of its own at the same path (<c>Areas/Identity/Pages/Account/Login.cshtml</c>), which
 /// is held to the same: an undeclared page of the app's is unrouted too.
 /// </summary>
-internal static class SignInPages
+internal sealed class SignInPages(LeveeIdentityPaths paths)
 {
     public const string Area = "Identity";
 
-    public const string Login = "/Identity/Account/Login";
-    public const string Code = "/Identity/Account/Code";
-    public const string Register = "/Identity/Account/Register";
-    public const string Passkeys = "/Identity/Account/Passkeys";
-    public const string Password = "/Identity/Account/Password";
-    public const string External = "/Identity/Account/ExternalLogin";
-    public const string Logins = "/Identity/Account/Logins";
-    public const string Logout = "/Identity/Account/Logout";
-    public const string Lockout = "/Identity/Account/Lockout";
-    public const string AccessDenied = "/Identity/Account/AccessDenied";
-    public const string SignedOut = "/Identity/Account/SignedOut";
+    /// <summary>Where the area's pages are routed unless the Host moves them (<see cref="LeveeIdentityPaths.Account"/>).</summary>
+    private const string Routed = "Identity/Account";
 
-    /// <summary>Where a cookie of the pages' own is sent: the area, under the provider's mount.</summary>
-    public static string CookiePath(HttpContext http) => http.Request.PathBase.Add("/" + Area).Value!;
+    public string Login => Page(nameof(LeveeIdentityPages.Login));
+    public string Code => Page(nameof(LeveeIdentityPages.Code));
+    public string External => Page(nameof(LeveeIdentityPages.ExternalLogin));
+    public string Logout => Page(nameof(LeveeIdentityPages.Logout));
+    public string AccessDenied => Page(nameof(LeveeIdentityPages.AccessDenied));
+    public string SignedOut => Page(nameof(LeveeIdentityPages.SignedOut));
+    public string Consent => Page(nameof(LeveeIdentityPages.Consent));
+    public string Consents => Page(nameof(LeveeIdentityPages.Consents));
+
+    /// <summary>A device's approval: OpenIddict's end-user verification endpoint.</summary>
+    public string Device => Page(nameof(LeveeIdentityPages.Device));
+
+    /// <summary>Where the page named <paramref name="name"/> (its file's, <c>Login</c>) is routed.</summary>
+    public string Page(string name) => paths.Pages.All.FirstOrDefault(p => p.Name == name).Path ?? paths.Account + "/" + name;
+
+    /// <summary>Whether <paramref name="path"/> is one of the pages: beneath <see cref="LeveeIdentityPaths.Account"/>, or a page moved out of it.</summary>
+    public bool Holds(PathString path) =>
+        path.StartsWithSegments(paths.Account, StringComparison.OrdinalIgnoreCase)
+        || paths.Pages.All.Any(p => p.Path is not null && path.Equals(p.Path, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Where a cookie of the pages' own is sent, under the provider's mount: the segments every page shares, as a browser
+    /// compares them (by case), so a page moved out from under the others still gets it.
+    /// </summary>
+    public string Scope
+    {
+        get
+        {
+            var shared = paths.Account.Split('/');
+            foreach (var moved in paths.Pages.All.Select(p => p.Path).OfType<string>())
+            {
+                var segments = moved.Split('/');
+                var same = 0;
+                while (same < shared.Length && same < segments.Length - 1 && string.Equals(shared[same], segments[same], StringComparison.Ordinal))
+                {
+                    same++;
+                }
+                shared = shared[..same];
+            }
+            return shared.Length <= 1 ? "" : string.Join('/', shared);
+        }
+    }
+
+    public static SignInPages Of(HttpContext http) => new(IdentityEndpoints.Paths(http));
+
+    public static string CookiePath(HttpContext http) => http.Request.PathBase.Add(Of(http).Scope) is { HasValue: true } scoped ? scoped.Value! : "/";
 
     /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
@@ -48,8 +83,26 @@ internal static class SignInPages
     /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
     public static IReadOnlyList<string> ThirdParty { get; } = ["/Account/Consent", "/Account/Consents"];
 
-    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty)
+    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty, LeveeIdentityPaths paths)
     {
+        var account = paths.Account.TrimStart('/');
+        if (!string.Equals(account, Routed, StringComparison.Ordinal) || paths.Pages.All.Any(p => p.Path is not null))
+        {
+            // An app's own page at the same path in the area (a restyled Login) is moved with Levee's.
+            options.Conventions.AddAreaFolderRouteModelConvention(Area, "/Account", model =>
+            {
+                var name = model.ViewEnginePath[(model.ViewEnginePath.LastIndexOf('/') + 1)..];
+                var page = paths.Pages.All.FirstOrDefault(p => p.Name == name).Path;
+                foreach (var route in model.Selectors.Select(s => s.AttributeRouteModel).OfType<Microsoft.AspNetCore.Mvc.ApplicationModels.AttributeRouteModel>())
+                {
+                    if (route.Template is { } template && template.StartsWith(Routed, StringComparison.OrdinalIgnoreCase)
+                        && (template.Length == Routed.Length || template[Routed.Length] == '/'))
+                    {
+                        route.Template = page is not null ? page.TrimStart('/') : account + template[Routed.Length..];
+                    }
+                }
+            });
+        }
         foreach (var page in All.Where(p => !p.Routed(methods)).Select(p => p.Page).Concat(thirdParty ? [] : ThirdParty))
         {
             options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());

@@ -24,11 +24,6 @@ namespace Levee.Identity;
 /// </summary>
 internal static class GuestMerges
 {
-    public const string Path = "connect/guest/merge";
-
-    /// <summary>Where a web ends its guest's session as it signs it out, its store not ending it with its write (<see cref="EndAsync"/>).</summary>
-    public const string EndPath = "connect/guest/end";
-
     /// <summary>How long before the merge the web's challenge may have begun: a sign-in left longer is started again.</summary>
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(30);
 

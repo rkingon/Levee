@@ -498,7 +498,7 @@ what's still missing as Levee's gap.
 
 ### Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)
 
-- `LeveeHealthEndpointRouteBuilderExtensions`: app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, and the app's own, AddHealthChecks().AddCheck&lt;T>(...)). Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows. ([Deploying: A Host's health](../deploying.md#a-hosts-health))
+- `LeveeHealthEndpointRouteBuilderExtensions`: app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, and the app's own, AddHealthChecks().AddCheck&lt;T>(...)); either moved where the app composes, o.Paths.Live, o.Paths.Ready. Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows. ([Deploying: A Host's health](../deploying.md#a-hosts-health))
 
 ### Who changed a record, and when
 

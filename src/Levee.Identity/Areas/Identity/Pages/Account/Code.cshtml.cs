@@ -59,7 +59,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (Addresses.Normalize(via, Address) is not { } address)
         {
-            return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            return RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
         }
         var ct = HttpContext.RequestAborted;
         // Sent again from the page of the flow it names: a fresh send begins another, beside any other tab's.
@@ -69,7 +69,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             case AddressRoute.To(var scheme):
                 return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
             case AddressRoute.Unavailable:
-                (Error, Refused, Back) = (Unrouted, true, Addresses.Local(ReturnUrl));
+                (Error, Refused, Back) = (Unrouted, true, Addresses.Local(HttpContext, ReturnUrl));
                 return Page();
         }
         var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
@@ -81,7 +81,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         // A code sent again is this flow's next: the one it supersedes goes with its cookie.
         kept?.End(HttpContext);
         var challenge = issued?.Challenge ?? Guid.NewGuid();
-        new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
+        new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(HttpContext, ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
             await deliveries.SendAsync(via, issued.Code, ct);
@@ -220,7 +220,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(flow.ReturnUrl)));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, flow.ReturnUrl)));
             case SignedIn.LockedOut:
                 Error = NoCode;
                 return Page();

@@ -12,7 +12,7 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
 
-    public void OnGet() => ReturnUrl = Addresses.Local(ReturnUrl);
+    public void OnGet() => ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
 
     public async Task<IActionResult> OnPostAsync()
     {
@@ -32,6 +32,6 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         CodeFlow.EndAll(HttpContext);
         PendingLogin.End(HttpContext);
-        return LocalRedirect(Addresses.Local(ReturnUrl));
+        return LocalRedirect(Addresses.Local(HttpContext, ReturnUrl));
     }
 }

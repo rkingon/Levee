@@ -74,7 +74,7 @@ public sealed class Picture : IComponent
         html.OpenElement(0, "picture");
         if (Environment.IsDevelopment())
         {
-            Img(html, ViteLayout.DevBase + "@levee/images/" + string.Join("/", Image.Key.Split('/').Select(Uri.EscapeDataString)));
+            Img(html, Hx.Mounted(null, Services, ViteLayout.DevBase + "@levee/images/" + string.Join("/", Image.Key.Split('/').Select(Uri.EscapeDataString))));
         }
         else
         {
@@ -93,7 +93,7 @@ public sealed class Picture : IComponent
     }
 
     /// <summary>A built file's URL, each segment escaped: a space in a name would split a srcset candidate from its width.</summary>
-    private static string Url(string file) => ViteLayout.BuildBase + string.Join("/", file.Split('/').Select(Uri.EscapeDataString));
+    private string Url(string file) => Hx.Mounted(null, Services, ViteLayout.BuildBase + string.Join("/", file.Split('/').Select(Uri.EscapeDataString)));
 
     private void Img(RenderTreeBuilder html, string src)
     {
