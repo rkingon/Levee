@@ -13,9 +13,9 @@ refuses to start with one that isn't a literal path of the web's own or that ano
 sign-out, a sign-in that didn't finish, a session that couldn't be checked, Development's sign-in) is the web's own
 component, named in the same block (`o.Pages.SignOut<T>()`, `T : LeveePage<SignOutState>`) and rendered in its own layout,
 Levee giving it its links, trace id and each form's action and token (`<PostForm>`); Levee keeps only the same-site
-steps with nothing to read. An endpoint of the app's own at one of those paths (`GET /sign-in` beside `MapLeveeSignIn()`), at
-OpenID Connect's callback, or beneath the built assets' prefix (`o.Paths.Assets`, `/dist`, which the app moves when it
-serves `/dist` itself) refuses the web's start with where to move it. Return addresses are held to the web's path base. The same check holds every route Levee maps apart from each other's
+steps with nothing to read. An endpoint of the app's own mapped at one of those very paths on a method both take (`GET
+/sign-in` beside `MapLeveeSignIn()`), at OpenID Connect's callback, or beneath the built assets' prefix (`o.Paths.Assets`, `/dist`, which the app moves when it
+serves `/dist` itself) refuses the web's start with where to move it. Return addresses are held to the web's path base. The same check holds every route Levee maps
 ([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)). `LeveeSignIn.SignInPath`, `SignOutPath`,
 `GuestPath`, `LeveeDevelopmentSignIn.Path` and `LeveeSignInOptions.SignInPath` are gone
 ([Webs](../web.md#a-page-levees-sign-in-answers-with)).

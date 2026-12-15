@@ -3,14 +3,18 @@ bump: minor
 ---
 
 ## Upgrading
-- **An endpoint of the app's own that answers what Levee answers refuses the start:** one routing would choose over
-  Levee's, or tie with, for a request Levee's is there for (a `GET /sign-in` beside `MapLeveeSignIn()`, a `POST
-  /ops/<an operation's name>`, a probe's path, a provider page's), or one at a path Levee answers before routing
-  (OpenIddict's `/connect/*`, an OpenID Connect callback, beneath a web's built assets, `/dist`), where it started and failed
-  on its first request (or never ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`,
-  `o.Paths.Assets`, ...), or says to move the app's where the path is a specification's. One routing tells apart (another
-  method, a constraint the request fails, a fallback, a narrower host, another branch's `UseEndpoints`) starts. A Levee
-  call is held to the endpoints of the builder it maps on: one mapped in a group, to that group's.
+- **An endpoint of the app's own mapped at the very path one of Levee's answers refuses the start:** its route a literal
+  path (no parameter, no constraint), the same as Levee's ignoring case, as routing compares literals, on a method both
+  take or on every method (a `GET /sign-in` or a `Map("/sign-in", ...)` beside `MapLeveeSignIn()`, a `POST /ops/<an
+  operation's name>`, a probe's path, a provider page's); or at a path Levee answers on every method whatever the app maps
+  (OpenIddict's `/connect/*`, the discovery documents, an OpenID Connect callback), or beneath a prefix it answers whole (a
+  web's built assets, `/dist`; a tenant's schemes' callbacks), where it started and failed on its first request (or never
+  ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`, `o.Paths.Assets`, ...), or
+  says to move the app's where the path is a specification's. A Levee call is held to the endpoints of the builder it maps
+  on: one mapped in a group, to that group's, each at its path beneath the group's prefix. Nothing else is checked: a route
+  of the app's with a parameter, a constraint, a catch-all or a complex segment, anything in a group whose prefix has one
+  or that holds its endpoints to a host, an endpoint held to a host (the app's or Levee's), one on another method, or one
+  in another branch's `UseEndpoints` is left to routing and starts.
 - **A Levee call that maps in a host composing none of what it maps is refused as it maps:** `MapLeveeHealth()` or
   `MapLeveeOperations()` with no `AddLeveeOperations`, `MapLeveeSignIn()` with no `AddLeveeSignIn`, the message naming the
   registration, so every path Levee maps is held apart from the app's endpoints as the Host starts.
@@ -27,8 +31,8 @@ bump: minor
   taken as started, so the start fails even where a pipeline's error would be a page (`CaptureStartupErrors`).
 
 ## Levee.AspNetCore
-- **`MapLeveeOperations` and `MapLeveeHealth` refuse an endpoint of the app's that would take their requests**, at their
-  final route, a group's prefix included; one routing tells apart (another method, a constrained parameter, a fallback) starts.
+- **`MapLeveeOperations` and `MapLeveeHealth` refuse an endpoint of the app's mapped at their very path**, beneath a
+  group's prefix where they're mapped in one (a probe's, the catalog's, an operation's by its name), on a method both take.
 
 - **Two of the Host's paths that meet are refused with the Fix on the one the app moved** (`o.Paths.Ready = "/health/live"`
   names `o.Paths.Ready`), where it named whichever it met first.
@@ -37,9 +41,10 @@ bump: minor
 - **Two of the provider's paths that meet, or one beside the Host's, are refused with the Fix on the one the app moved**
   (`o.Paths.Token = "/connect/authorize"` names `o.Paths.Token`, `o.Paths.Keys = "/health/live"` names `o.Paths.Keys` on
   `AddLeveeIdentity`).
-- **The provider's endpoints, pages and documents are held apart from the app's endpoints as the Host starts:** OpenIddict's,
-  the specifications' documents, a tenant's schemes' callbacks, and each sign-in page (an app's own page at a page's area
-  path is that page, never a clash).
+- **The provider's endpoints, pages and documents are held apart from the app's endpoints mapped at the same literal path
+  as the Host starts:** OpenIddict's, the specifications' documents (a protected resource's by its path), a tenant's
+  schemes' callbacks (every path beneath them), and each sign-in page (an app's own page at a page's area path is that page,
+  never a clash).
 
 ## Levee.Web
 - **`LeveeWebPaths.Assets` and `LeveeWebPaths.DevelopmentAssets`:** where the build and Vite are served, each the app's to
@@ -47,8 +52,8 @@ bump: minor
 - **A return address leaves the web's mount by no spelling:** the mount is compared as the proxy forwarded it, by case
   (`/App/orders` under `/app` is the web's root), and the address goes on written from what it decodes to (`/%61pp/orders`
   is `/app/orders`), for a `returnUrl`, a form's `Referer`, htmx's `HX-Current-URL` and a sign-in's "Try again".
-- **The web's sign-in refuses an endpoint of the app's at its paths or OpenID Connect's callbacks, and the web one beneath
-  its assets' prefix**, as it starts.
+- **The web's sign-in refuses an endpoint of the app's mapped at its paths or OpenID Connect's callbacks, and the web one
+  beneath its assets' prefix**, as it starts, its route a literal path.
 
 ## Levee.Client
 - **A `LeveeClientOptions.Prefix` written without its leading `/` (`"ops"`, as 0.14 took it) is read beneath the base
