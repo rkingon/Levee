@@ -2801,7 +2801,7 @@ there to write it with.
 
 ## Levee.Pages
 
-**`Levee.Web.ConsentRefusal`**: Why a consent's begin or callback refused the browser, nothing sent to the vendor or the attempt left as it was.
+**`Levee.Web.ConsentRefusal`**: Why a consent's begin or callback refused the browser.
 
 - `FormExpired = 1 -> Levee.Web.ConsentRefusal`: The begin's form no longer holds (rendered before a sign-in, or for someone else), 400: the page again renders one that does.
 - `NotBegun = 2 -> Levee.Web.ConsentRefusal`: The app's begin operation refused it, with its own status.

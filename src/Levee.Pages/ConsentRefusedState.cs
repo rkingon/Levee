@@ -1,6 +1,6 @@
 namespace Levee.Web;
 
-/// <summary>Why a consent's begin or callback refused the browser, nothing sent to the vendor or the attempt left as it was.</summary>
+/// <summary>Why a consent's begin or callback refused the browser.</summary>
 public enum ConsentRefusal
 {
     /// <summary>No one is signed in for the consent to act for, 401: they sign in, and begin again.</summary>

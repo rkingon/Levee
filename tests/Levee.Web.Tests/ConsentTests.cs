@@ -430,14 +430,16 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal(["things.connect"], Sent());
     }
 
-    [Fact]
-    public async Task A_finish_refused_is_the_apps_page_at_its_status_retryable_only_where_its_attempt_was_kept()
+    [Theory]
+    [InlineData(LeveeErrors.ProviderCredentialUnavailable)]
+    [InlineData(LeveeErrors.StoreUnavailable)]
+    public async Task A_finish_refused_is_the_apps_page_at_its_status_retryable_only_where_its_attempt_was_kept(string code)
     {
         var web = await WebAsync();
         var (_, cookie) = await BeginAsync(web);
         _accept = Browser;
 
-        _finish = _ => FakePlatform.Refused(Error.Unavailable(LeveeErrors.StoreUnavailable, "The store didn't answer."));
+        _finish = _ => FakePlatform.Refused(Error.Unavailable(code, "The ring or the store didn't answer."));
         using var held = await CallbackAsync(web, cookie, "code=c-1&state=s-1");
         _finish = _ => FakePlatform.Refused(Error.Unauthenticated("The session ended."));
         using var signedOut = await CallbackAsync(web, cookie, "code=c-1&state=s-1");
@@ -447,6 +449,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, held.StatusCode);
         Assert.Equal(("NotFinished", "/acme/things", true), await PageAsync(held));
+        Assert.False(held.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
         Assert.Equal(("SignInRequired", "/acme/things", false), await PageAsync(signedOut));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
@@ -458,6 +461,12 @@ public sealed partial class ConsentTests : IAsyncDisposable
     {
         var web = await WebAsync();
         _accept = Browser;
+
+        // Never the same address again: the form is, at Back.
+        _refuseBegin = Error.Unavailable(LeveeErrors.StoreUnavailable, "The store didn't answer.");
+        var (unavailable, _) = await BeginAsync(web);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(("NotBegun", "/acme/things", false), await PageAsync(unavailable));
 
         _refuseBegin = Error.Unavailable(LeveeErrors.QuotaExceeded, "The quota allows no more just now.");
         var (limited, limitedCookie) = await BeginAsync(web);
