@@ -482,7 +482,7 @@ The inbound sources … are registered, and the app doesn't compose Levee's inbo
 ### Unsealed at start
 
 ```text wrap
-The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ## Jobs
@@ -1055,10 +1055,40 @@ A drain named … is registered already: each drain's cursor is its name's. Fix:
 The drain … has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain"), the drain role's (Postgres:Logins:drain), a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
 ```
 
+### Not its own
+
+```text wrap
+The drain … connects as …, …, and a drain reads every scope's audit, which no other connection of the app's may: DrainGrants refuses that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted LeveeSchema.DrainGrants("<yourDrainRole>") after Levee's grants; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
+### Source unmade
+
+```text wrap
+The drain …'s data source can't be made, so it couldn't place its cursor or read the audit: … Fix: set the drain's login (Postgres:Logins:drain, read by LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) as that says; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
 ### Two connections
 
 ```text wrap
 The drain … is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) and remove o.ConnectionString.
+```
+
+### Ungranted
+
+```text wrap
+The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., "…"), and run LeveeSchema.DrainGrants("…", "…") after LeveeSchema.Grants(<yourAppRole>) on every deploy (dotnet levee db drain … prints it), on the database the drain connects to; the role is one of its own, never the app's runtime role or the jobs role, which DrainGrants refuses; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
+### Uninstalled
+
+```text wrap
+The drain … reads Levee's schema …, where … isn't there, so it couldn't place its cursor or read the audit; no grant makes it. Fix: point the drain at the schema Levee's modules are installed in (o.Schema on its DrainOptions, "public" unless set), or, as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then LeveeSchema.DrainGrants for the drain's role.
+```
+
+### Unreached
+
+```text wrap
+The drain … couldn't connect to the database as its role: … Fix: set the drain's login (Postgres:Logins:drain) to the drains' role, made by the owner's deploy with the app's roles; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ## Security

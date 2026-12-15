@@ -1468,12 +1468,14 @@ public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_r
 <!-- end-snippet -->
 
 `Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
-arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`
+arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body`, `Bytes` (the body's bytes exactly as sent) and `Read<T>()` (the body read back as the vendor's record), its `Key`
 (wherever its action sends it, as the vendor read it) and the `SendId` it was made of, its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
 What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
 authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
-prints, holds a credential. A billed action's send, outside any operation there, is recorded by
+prints, holds a credential. A signed send's `webhook-id`, `webhook-timestamp` and `webhook-signature`
+(`ProviderCredential.Signed`) are read: they're what its receiver verifies it by, none of them the secret, so a test checks
+the signature by hand from them and `Bytes` as a receiver does ([Webhooks](webhooks.md#testing-it)). A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
 keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
 is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`.

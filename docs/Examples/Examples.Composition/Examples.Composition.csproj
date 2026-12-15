@@ -12,7 +12,4 @@
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../../src/Levee.S3/Levee.S3.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Oxbow.DataProtection" />
-  </ItemGroup>
 </Project>

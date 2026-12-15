@@ -554,7 +554,7 @@ The inbound source … (…) is registered twice, by name or by type: a delivery
 ### Unsealed
 
 ```text wrap
-The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ### Unsigned
@@ -1658,6 +1658,12 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 ```
 
 ## Testing
+
+### Drain role taken
+
+```text wrap
+The drains' role would be …, which LeveePostgresOptions.… names too, and a drain reads every scope's audit, which no other connection of the app's may. Fix: a role of its own for the drains, LeveePostgresOptions.DrainRole = "<yourDrainRole>".
+```
 
 ### Inbound uncomposed
 

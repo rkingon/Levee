@@ -22,6 +22,10 @@ internal static class TestingChecks
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "
         + "the database as current_database(): do $$ begin execute format('grant connect on database %I to {1}', current_database()); end $$.");
 
+    internal static readonly RunTimeCheck DrainRoleTaken = new(Area,
+        "The drains' role would be {0}, which LeveePostgresOptions.{1} names too, and a drain reads every scope's audit, which no other "
+        + "connection of the app's may. Fix: a role of its own for the drains, LeveePostgresOptions.DrainRole = \"<yourDrainRole>\".");
+
     internal static readonly RunTimeCheck PostgresTooOld = new(Area,
         "{0} runs Postgres {1}, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, "
         + "pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, "

@@ -183,6 +183,25 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     [Fact]
+    public async Task A_0_16_drains_host_is_refused_naming_the_owners_deploy_and_starts_on_its_kept_role_once_it_ran()
+    {
+        var owner = await DrainedAsync("started");
+        var name = $"d{Guid.CreateVersion7():N}";
+        using (var before = Drainer(owner, name, new RecordingDrain()))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => before.StartAsync(Ct));
+            Assert.Contains("The app composes Levee's module events, and public's schema doesn't hold it", refused.Message, StringComparison.Ordinal);
+        }
+
+        await OwnerAsync(owner, Deployed());
+
+        using var after = Drainer(owner, name, new RecordingDrain());
+        await after.StartAsync(Ct);
+        await after.StopAsync(Ct);
+        Assert.Equal(1L, await ScalarAsync(owner, $"select count(*) from levee_event_cursor where drain = '{name}'"));
+    }
+
+    [Fact]
     public void A_0_16_drains_queued_run_is_this_releases_job_and_its_hold_on_the_drain_the_same_lock()
     {
         var kind = typeof(DrainEvents).GetCustomAttribute<JobKindAttribute>()!.Kind;

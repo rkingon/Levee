@@ -213,7 +213,7 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Modules` | `IReadOnlyList<LeveeModule>` | `[]` | The modules of Levee's own the app composes (`LeveeComposition.Modules`), installed after `Sql` and before the grants, as the owner's deploy step installs them (`LeveeSchema.Modules`). |
 | `CredentialLeads` | `CredentialLeads?` |  | The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
-| `DrainRole` | `string?` |  | For an app that drains product events (Levee.Events): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
+| `DrainRole` | `string?` |  | The drains' role, a role of its own granted `LeveeSchema.DrainGrants`, whose connection string is `Drain` and whose login (`Postgres:Logins:drain`) is in `Settings`. Unset, it's `drain` where `Modules` holds one a drain reads (Levee.Events), as the owner's deploy makes and grants it, and none otherwise. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
 
 ## Levee.Web
 

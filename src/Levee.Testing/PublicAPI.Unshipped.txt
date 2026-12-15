@@ -4,3 +4,4 @@ Levee.Testing.LeveePostgresOptions.Modules.init -> void
 Levee.Testing.LeveePostgresOptions.CredentialLeads.get -> Levee.CredentialLeads?
 Levee.Testing.LeveePostgresOptions.CredentialLeads.init -> void
 static Levee.Testing.InboundCallers.InScope(string! source, string! table, System.Guid connection, string! scope, string! holder) -> Levee.ConnectionInScope!
+Levee.Testing.VendorSend.Bytes.get -> System.ReadOnlyMemory<byte>

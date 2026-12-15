@@ -164,7 +164,8 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
         Assert.Equal(0L, await count.ExecuteScalarAsync(Ct));
     }
 
-    private HostApplicationBuilder Composed(RecordingDrain sink, string name, Action<IServiceCollection> oxbow, bool oxbowFirst = false)
+    private HostApplicationBuilder Composed(RecordingDrain sink, string name, Action<IServiceCollection> oxbow, bool oxbowFirst = false,
+        Action<HostApplicationBuilder, DrainOptions>? connect = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -176,7 +177,14 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
         }
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => sink, d =>
         {
-            d.ConnectionString = postgres.Drain;
+            if (connect is null)
+            {
+                d.ConnectionString = postgres.Drain;
+            }
+            else
+            {
+                connect(builder, d);
+            }
             d.ObservedFlush = TimeSpan.FromMilliseconds(50);
         })));
         if (!oxbowFirst)
@@ -232,5 +240,67 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
         {
             await host.StopAsync(Ct);
         }
+    }
+
+    /// <summary>
+    /// A drain's start as its role: one the owner's deploy never granted, or granted but for its policy on one table, or a
+    /// policy of that name that no longer reads every row, is refused naming the grants; one whose function the owner's
+    /// install didn't leave, the install; the app's own role, a role of the drain's own.
+    /// </summary>
+    [Theory]
+    [InlineData("never granted")]
+    [InlineData("a policy dropped")]
+    [InlineData("a policy narrowed")]
+    [InlineData("a function gone")]
+    [InlineData("the app's role")]
+    public async Task A_drain_whose_role_lacks_the_drains_grants_is_refused_at_start_naming_the_step_that_gives_them(string state)
+    {
+        var role = $"r_{Guid.CreateVersion7():N}"[..30];
+        var owner = state == "a function gone" ? await OwnerOfAsync("gone") : postgres.Owner;
+        await RunAsync(postgres.Owner, $"{LeveeSchema.Roles(role)}\nalter role {role} password 'drain';");
+        await RunAsync(owner, state switch
+        {
+            "never granted" or "the app's role" => "select 1",
+            "a policy dropped" => $"{LeveeSchema.DrainGrants(role)}\ndrop policy levee_drain_{role} on levee_audit_aggregate;",
+            "a policy narrowed" => $"{LeveeSchema.DrainGrants(role)}\nalter policy levee_drain_{role} on levee_audit_aggregate using (false);",
+            _ => $"{LeveeSchema.DrainGrants(role)}\ndrop function levee_event_replay_take(text, text, integer);",
+        });
+        var connection = state == "the app's role" ? postgres.App
+            : new NpgsqlConnectionStringBuilder(owner) { Username = role, Password = "drain" }.ConnectionString;
+        var name = $"d{Guid.CreateVersion7():N}";
+        using var host = Composed(new RecordingDrain(), name, s => s.AddLeveeOxbow(null), connect: (_, d) => d.ConnectionString = connection).Build();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        var app = new NpgsqlConnectionStringBuilder(postgres.App).Username;
+        Assert.Contains(state switch
+        {
+            "never granted" => $"The drain {name} connects as {role}, which lacks what the drains' grants give it (usage on schema public)",
+            "a policy dropped" or "a policy narrowed" =>
+                $"The drain {name} connects as {role}, which lacks what the drains' grants give it (its policy levee_drain_{role} on public.levee_audit_aggregate)",
+            "a function gone" => $"The drain {name} reads Levee's schema public, where public.levee_event_replay_take(text, text, integer) isn't there",
+            _ => $"The drain {name} connects as {app}, the app's runtime role,",
+        }, refused.Message, StringComparison.Ordinal);
+        if (state is "never granted" or "a policy dropped" or "a policy narrowed")
+        {
+            Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{role}\"), and run "
+                + $"LeveeSchema.DrainGrants(\"{role}\", \"public\")", refused.Message, StringComparison.Ordinal);
+        }
+        Assert.Contains(state == "a function gone" ? "run LeveeSchema.Modules(LeveeComposition.Modules) there" : "LeveePostgresOptions.Modules = LeveeComposition.Modules",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_drain_whose_login_is_unset_is_refused_at_start_naming_its_login_and_the_fixtures_option()
+    {
+        var name = $"d{Guid.CreateVersion7():N}";
+        using var host = Composed(new RecordingDrain(), name, s => s.AddLeveeOxbow(null), connect: (builder, d) =>
+            d.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "drain")).Build();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains($"The drain {name}'s data source can't be made, so it couldn't place its cursor or read the audit: ", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Postgres:Logins:drain:Username", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role", refused.Message, StringComparison.Ordinal);
     }
 }

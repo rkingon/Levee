@@ -196,7 +196,9 @@ so its writes' own events record nothing for any subscription.
 ## Testing it
 
 A pipeline test fakes the endpoints' wire (`AddLeveeVendorWire("levee_webhooks")`) and answers their hosts
-(`AddLeveeEndpointResolver()`), and waits for Levee's job, which runs on the Host's queue, never inside the write:
+(`AddLeveeEndpointResolver()`), and waits for Levee's job, which runs on the Host's queue, never inside the write.
+`SignedWith(secret)` checks the signature; a tenant's receiver checks it from what was sent, which the send reads back as
+it arrived: its `webhook-id`, `webhook-timestamp` and `webhook-signature` (`Header(name)`) and the body's bytes (`Bytes`):
 
 <!-- snippet: webhooks-test -->
 ```csharp
@@ -219,6 +221,11 @@ public async Task A_note_reaches_the_tenants_endpoint_signed_by_its_secret()
     var sent = Assert.Single(pipeline.Outbound.Sent, s => s.Body.Contains("Ship it", StringComparison.Ordinal));
     Assert.True(sent.SignedWith(subscribed.Value!.Secret));
     Assert.Contains("\"type\":\"notes.create\"", sent.Body, StringComparison.Ordinal);
+    // As the tenant's receiver checks it, by Standard Webhooks' own steps: v1, and the base64 HMAC-SHA256 of
+    // "{webhook-id}.{webhook-timestamp}." and the body's bytes as sent, under the whsec_ secret's bytes.
+    var key = Convert.FromBase64String(subscribed.Value.Secret["whsec_".Length..]);
+    byte[] signed = [.. Encoding.UTF8.GetBytes($"{sent.Header("webhook-id")}.{sent.Header("webhook-timestamp")}."), .. sent.Bytes.Span];
+    Assert.Contains($"v1,{Convert.ToBase64String(HMACSHA256.HashData(key, signed))}", sent.Header("webhook-signature")!.Split(' '));
 }
 ```
 <!-- end-snippet -->

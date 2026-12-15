@@ -22,7 +22,7 @@ internal static class EventDrains
         }
         // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
         // the company's own operators left out as their principal declares them.
-        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), d =>
+        events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(configuration["Events:Directory"] ?? "events"), d =>
         {
             d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
             d.Filter.WithoutSubjects(SubjectKind.Operator);

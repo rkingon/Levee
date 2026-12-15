@@ -36,12 +36,12 @@ internal static class InboxChecks
 
     public static readonly RunTimeCheck Unsealed = new(Area,
         "The inbound source {0} has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. "
-        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
+        + "Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), "
         + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
 
     public static readonly StartupCheck UnsealedAtStart = new(Area,
         "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
-        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
+        + "Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), "
         + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
 
     public static readonly RunTimeCheck ParentUnheld = new(Area,
