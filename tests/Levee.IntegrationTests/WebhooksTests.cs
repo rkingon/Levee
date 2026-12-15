@@ -529,11 +529,19 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         var delivery = await DeliveryAsync(endpoint);
 
         var running = RunAsync(host);
-        await HookGate.Entered.Task.WaitAsync(Ct);
-        var replayed = await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct);
-        var meanwhile = await RunAsync(host);
-        HookGate.Released.SetResult();
-        await running;
+        Result<bool> replayed;
+        int meanwhile;
+        try
+        {
+            await HookGate.Entered.Task.WaitAsync(HookGate.Patience, Ct);
+            replayed = await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct);
+            meanwhile = await RunAsync(host);
+        }
+        finally
+        {
+            HookGate.Released.TrySetResult();
+            await running;
+        }
 
         Assert.True(replayed.Value);
         Assert.Equal(0, meanwhile);
@@ -557,10 +565,16 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         var delivery = await DeliveryAsync(endpoint);
 
         var running = RunAsync(host);
-        await HookGate.Entered.Task.WaitAsync(Ct);
-        Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
-        HookGate.Released.SetResult();
-        await running;
+        try
+        {
+            await HookGate.Entered.Task.WaitAsync(HookGate.Patience, Ct);
+            Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
+        }
+        finally
+        {
+            HookGate.Released.TrySetResult();
+            await running;
+        }
 
         Assert.Equal(("Sent", 2), Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada)) is var sent ? (sent.State, sent.Attempts) : default);
         Assert.Equal("1:ok:false,2:ok:false", await AttemptsAsync(delivery));
@@ -588,13 +602,21 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         var delivery = await DeliveryAsync(endpoint);
 
         var lost = RunAsync(host);
-        await HookGate.Entered.Task.WaitAsync(Ct);
-        Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
-        await postgres.ExecuteAsync($"update levee_webhook_delivery set claimed_until = now() - interval '1 second' where id = '{delivery}'");
-        var reclaimed = await RunAsync(host);
-        var settled = await AttemptsAsync(delivery);
-        HookGate.Released.SetResult();
-        await lost;
+        int reclaimed;
+        string settled;
+        try
+        {
+            await HookGate.Entered.Task.WaitAsync(HookGate.Patience, Ct);
+            Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
+            await postgres.ExecuteAsync($"update levee_webhook_delivery set claimed_until = now() - interval '1 second' where id = '{delivery}'");
+            reclaimed = await RunAsync(host);
+            settled = await AttemptsAsync(delivery);
+        }
+        finally
+        {
+            HookGate.Released.TrySetResult();
+            await lost;
+        }
 
         Assert.Equal(2, reclaimed);
         var refused = LeveeErrors.ProviderUnexpectedResponse;

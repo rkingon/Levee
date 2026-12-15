@@ -270,6 +270,9 @@ internal static class HookGate
     private static int _calls;
     private static int _at;
 
+    /// <summary>How long a test waits for the held call: a worker that faults before it fails the test rather than hanging it.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     public static TaskCompletionSource Entered { get; private set; } = new();
 
     public static TaskCompletionSource Released { get; private set; } = new();
