@@ -29,7 +29,8 @@ its retry, the sweep) reads the same answer: moved, refused, or not yet, sent ag
 move in one transaction, then its tokens and its account go; refused, the guest is as it was. What a sign-in of the web's moved
 the guest to is read first, before the guest's row (which the cleanup forgets) and again before any answer that it's gone: its
 member recovers it, merged, whichever of the web's transfers carries the try, and anyone else is refused (`guest_moved`), so a
-lost answer never lets another person be signed in over the work. A guest removed before its move began is kept as that, so a
+lost answer never lets another person be signed in over the work; that refusal's page names both ways on, the member finishing
+their sign-in, or the browser signing out (a page of the web's whose form posts it), after which anyone signs in. A guest removed before its move began is kept as that, so a
 retry is answered the same, and the person signs in without it; a session ended first (a sign-out) answers that. A guest's write
 the platform admitted before the move takes a turn against it in the app's database (an advisory lock on the guest, shared by
 its writes, the move's exclusive, taken as each transaction begins, and the guest's standing read again once it's held): it

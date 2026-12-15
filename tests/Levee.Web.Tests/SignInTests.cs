@@ -83,7 +83,7 @@ public sealed partial class SignInTests : IAsyncDisposable
 
     private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
         string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false,
-        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn", Action<WebApplication>? map = null)
+        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn", Action<WebApplication>? map = null, bool declares = true)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = application });
         builder.WebHost.UseTestServer();
@@ -103,6 +103,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         {
             o.Recheck = recheck ?? TimeSpan.FromMinutes(5);
             o.SignInPath = signInPath ?? o.SignInPath;
+            o.ProviderRevokesRotatedTokens = declares;
         });
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
         {
@@ -396,13 +397,14 @@ public sealed partial class SignInTests : IAsyncDisposable
     [Fact]
     public async Task A_token_answered_later_than_its_life_is_never_forwarded_and_its_refresh_token_is_kept_for_the_next_request()
     {
-        // Issued for a minute, delivered sixty-five seconds after it was asked for; the next refresh answered in time.
+        // Issued for thirty seconds, delivered thirty-five seconds after it was asked for, within its claim; the next refresh
+        // answered in time.
         _provider = form =>
         {
             if (form.Contains("refresh_token=first-refresh", StringComparison.Ordinal))
             {
-                _time.Advance(TimeSpan.FromSeconds(65));
-                return Task.FromResult(Tokens("late-access", "next-refresh", 60));
+                _time.Advance(TimeSpan.FromSeconds(35));
+                return Task.FromResult(Tokens("late-access", "next-refresh", 30));
             }
             return Task.FromResult(form.Contains("refresh_token=next-refresh", StringComparison.Ordinal) ? Tokens("next-access", "last-refresh", 900) : Refused());
         };

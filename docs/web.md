@@ -1458,7 +1458,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
   token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
-  `returnUrl` it posted (a path of the web's own). A sign-in that doesn't finish at `/signin-oidc` (the provider refused it,
+  `returnUrl` it posted (a path of the web's own); a guest's goes straight back, since none holds a sign-in in the browser at
+  the provider. `GET /_levee/sign-out` is a page whose form posts it, for Levee's own pages to link to; reached without the
+  browser's antiforgery cookie (a link from another site), it takes one same-site step first, so the cookie the browser holds
+  is never replaced by a new one. A sign-in that doesn't finish at `/signin-oidc` (the provider refused it,
   or the browser came back without the state it left with) is a plain page of the web's that links to start again from
   where it began: an app's own start from its page (the page a GET asked from, else the page of the web's whose form
   sent it), so the person passes through what the app asks there again; Levee's sign-in, and one a session's end
@@ -1592,8 +1595,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
-  as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest the web made, or no one, goes
-  straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
+  as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest, which holds no sign-in in the
+  browser at the provider, or no one, goes straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
   antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
   form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
   asks is never a GET, which a link elsewhere reaches, signing out whoever follows it (logout CSRF); the landing below
@@ -1681,10 +1684,20 @@ refresh token the provider hasn't acknowledged revoking, which every replica ask
 or not the browser comes back (the record holding one is written to expire far ahead). Levee seals every record: the store
 reads none. Without one, the web's sign-ins fail, logged at Error with the fix. There a refresh token goes to the provider
 from one replica at a time, claimed in the store, and one whose answer may have been lost is never sent again: the session
-holds while its access token does, then ends. A token the provider rotated and the web never received is the provider's to
-end with its family when the one the web revokes is presented. One the web received and the store didn't take is held by
-the replica that received it, and written again on each pass of its revoker, a minute apart, until the store takes it (published, or queued for revoking
-after a sign-out); a replica that stops first leaves it as one never received.
+holds while its access token does, then ends. Such a web says, as it composes sign-in, that its provider, asked to revoke a
+refresh token, ends every token rotated from it too (RFC 9700's refresh token family), or never rotates one:
+`AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true)`; without it, the web refuses to start.
+That's what ends a rotation no replica kept: the record a refresh is claimed on lists as `Revoking` while the claim holds,
+so every replica's revoker finds it, and a claim no one published (its replica stopped, or its answer was lost) has the
+token it refreshed queued and revoked, with or without the browser, and so does a session that ends while its refresh is
+claimed. A successor answered after another replica took its claim as abandoned is never published, and is queued too. A
+sign-in that replaces a session owes the provider no revocation of its own, a claimed rotation's included (the provider's
+sign-in they came from may be the new session's too); what the replaced session owed already goes on with the new one. One
+the web received and the store didn't take is held by the replica that received it, and written again on each pass of its
+revoker, a minute apart, until the store takes it (published, or queued for revoking). A token is forgotten only once the
+provider's revocation endpoint acknowledges it: one whose discovery names none keeps it, logged at Error. A record a replica
+can't open yet (its key ring not refreshed) is written over by no sign-out, nor by a sign-in where it holds tokens to
+revoke: the request is refused, `session.unavailable`, for a replica that can.
 
 **Held:** every write to a session is conditional on the record the request read, so a late response changes nothing of a
 later session, whatever store keeps it. **You decide:** the store, and where its records live.

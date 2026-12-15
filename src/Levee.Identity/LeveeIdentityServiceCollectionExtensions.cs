@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -245,24 +246,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.LoginPath = SignInPages.Login;
                 o.LogoutPath = SignInPages.Logout;
                 o.AccessDeniedPath = SignInPages.AccessDenied;
-                // A sign-in ended (as below) is never renewed either: the renewal is scheduled before the principal is validated,
-                // and would write the ended cookie back over the one that replaced it. Nor is a guest's: its web holds it, and a
-                // renewal answered after a person signed in on this browser would write the guest back over them.
-                var sliding = o.Events.OnCheckSlidingExpiration;
-                o.Events.OnCheckSlidingExpiration = async context =>
-                {
-                    await sliding(context);
-                    if (context.ShouldRenew && Accounts.IsGuest(context.Properties))
-                    {
-                        context.ShouldRenew = false;
-                    }
-                    else if (context.ShouldRenew && context.Properties.Items.TryGetValue(Accounts.SignInId, out var renewed) && renewed is { Length: > 0 }
-                        && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(renewed, context.HttpContext.RequestAborted))
-                    {
-                        context.ShouldRenew = false;
-                    }
-                };
-                var stamp = o.Events.OnValidatePrincipal;
+                // Never renewed: a renewal is written whatever the browser holds when its answer arrives, so one answered after another
+                // tab's sign-in (a person's, or someone else's) would write this cookie back over it. A sign-in lasts its own lifetime.
+                o.SlidingExpiration = false;
                 o.Events.OnValidatePrincipal = async context =>
                 {
                     // A native app's guest carried into a 0.14 sign-in, a shape no sign-in writes now: no one's, its cookie left as
@@ -291,13 +277,13 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                         context.RejectPrincipal();
                         return;
                     }
-                    // A guest's cookie is neither renewed nor checked against a stamp, whose failure would delete it: a guest holds no
-                    // credential to change, and its web holds it, not this cookie.
+                    // A guest's cookie isn't checked against a stamp: a guest holds no credential to change, and its web holds it, not
+                    // this cookie.
                     if (guest)
                     {
                         return;
                     }
-                    await stamp(context);
+                    await StampAsync(context);
                 };
             });
         });
@@ -307,6 +293,42 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, http.RequestServices.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _) ? ApiKeyText.Scheme
             : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
+    }
+
+    /// <summary>
+    /// Identity's security stamp check, writing no cookie: a stale one is rejected and left, a good one isn't renewed. Either
+    /// write is blind to what the browser holds when the answer arrives, so a request sent before another tab's sign-in and
+    /// answered after it would delete that sign-in's cookie, or write this one back over it.
+    /// </summary>
+    private static async Task StampAsync(CookieValidatePrincipalContext context)
+    {
+        var services = context.HttpContext.RequestServices;
+        var options = services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
+        var now = (options.TimeProvider ?? services.GetRequiredService<TimeProvider>()).GetUtcNow();
+        if (context.Properties.IssuedUtc is { } issued && now - issued <= options.ValidationInterval)
+        {
+            return;
+        }
+        var signIn = services.GetRequiredService<SignInManager<IdentityUser>>();
+        if (await signIn.ValidateSecurityStampAsync(context.Principal) is not { } user)
+        {
+            context.RejectPrincipal();
+            return;
+        }
+        var refreshed = new SecurityStampRefreshingPrincipalContext { CurrentPrincipal = context.Principal, NewPrincipal = await signIn.CreateUserPrincipalAsync(user) };
+        if (options.OnRefreshingPrincipal is { } refreshing)
+        {
+            await refreshing(refreshed);
+        }
+        // The app's hook has the last word, as under Identity's own check: a principal of its own, or none.
+        if (refreshed.NewPrincipal is { } principal)
+        {
+            context.ReplacePrincipal(principal);
+        }
+        else
+        {
+            context.RejectPrincipal();
+        }
     }
 
     private static (IReadOnlyList<X509Certificate2> Signing, IReadOnlyList<X509Certificate2> Encryption) Certificates(IConfiguration configuration,

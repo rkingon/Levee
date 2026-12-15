@@ -251,6 +251,31 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_guest_the_provider_started_signs_out_here_alone_leaving_a_person_who_signed_in_at_the_provider_since()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, m => Guests(m.Passwords()));
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
+        await UserAsync(host, "lee@example.test", "Correct-horse-12");
+        await PasswordAsync(browser, "lee@example.test", "Correct-horse-12", followed: true);
+
+        var token = await browser.GetStringAsync("https://web.test/form", Ct);
+        using var signedOut = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent(
+            [KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]), Ct);
+        using var stillThere = await browser.GetAsync(Authorization.New().Url.Replace("state=s", "state=t", StringComparison.Ordinal), Ct);
+
+        Assert.Equal(("https://web.test/anyone", "no one"), (signedOut.RequestMessage!.RequestUri!.ToString(), await signedOut.Content.ReadAsStringAsync(Ct)));
+        Assert.DoesNotContain(sites.Visited, at => at.AbsolutePath.Contains("endsession", StringComparison.Ordinal));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{guest}' and \"Status\" = 'valid'"));
+        Assert.Equal("https://web.test/signin-oidc", stillThere.RequestMessage!.RequestUri!.GetLeftPart(UriPartial.Path));
+    }
+
+    [Fact]
     public async Task A_page_that_started_a_guest_posts_again_with_the_antiforgery_token_of_who_it_is_now()
     {
         var db = await DatabaseAsync();

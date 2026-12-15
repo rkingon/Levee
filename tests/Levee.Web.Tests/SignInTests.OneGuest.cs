@@ -162,14 +162,17 @@ public sealed partial class SignInTests
     [Fact]
     public async Task A_try_under_a_reservation_the_browser_stopped_presenting_writes_no_second_guest()
     {
-        var held = new TaskCompletionSource();
+        var (held, holding) = (new TaskCompletionSource(), new TaskCompletionSource());
         var guests = Guests;
         var asked = 0;
         _provider = async form =>
         {
+            // Held is the try asked first, decided as it's asked: the one answered first may be the try sent after it.
+            var first = form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref asked) == 1;
             var answer = await guests(form);
-            if (form.Contains("grant_type=urn", StringComparison.Ordinal) && Interlocked.Increment(ref asked) == 1)
+            if (first)
             {
+                holding.SetResult();
                 await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             }
             return answer;
@@ -181,7 +184,7 @@ public sealed partial class SignInTests
         jar.Apply(reserving);
 
         var making = SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
-        await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
+        await holding.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         // The browser presenting none of it now: its claim moves on from the reservation the try above holds.
         _time.Advance(TimeSpan.FromSeconds(1));
         using var meanwhile = await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow);

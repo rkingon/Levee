@@ -12,10 +12,19 @@ namespace Levee.Web;
 /// (<see cref="WebSessions.Unpublished"/>), each kept until it does.
 /// </summary>
 internal sealed partial class PendingRevocations(IWebSessionStore store, WebSessions sessions, IOptionsMonitor<OpenIdConnectOptions> oidc, ILoggerFactory logs,
-    IHostEnvironment environment, TimeProvider time) : BackgroundService
+    IHostEnvironment environment, TimeProvider time, LeveeSignInOptions options) : BackgroundService
 {
     /// <summary>How often the store is asked.</summary>
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(1);
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (store is not IdentitySessionStore && !options.ProviderRevokesRotatedTokens)
+        {
+            throw new InvalidOperationException(WebChecks.RotationUndeclared.Format(store.GetType().Name));
+        }
+        return base.StartAsync(cancellationToken);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -65,6 +74,7 @@ internal sealed partial class PendingRevocations(IWebSessionStore store, WebSess
             // Each record alone: one the store can't read or write just now never keeps the others waiting.
             try
             {
+                await sessions.AbandonedAsync(key, ct);
                 List<string> acknowledged = [];
                 foreach (var refresh in (await sessions.UnrevokedAsync(key, ct)).Reverse())
                 {

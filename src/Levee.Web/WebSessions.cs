@@ -25,7 +25,7 @@ namespace Levee.Web;
 /// compare-and-swap its replicas share. Levee seals what it keeps: the store never reads a session.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "Over a provider other than Levee.Identity, builder.Services.AddSingleton<IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version), and RevokingAsync() listing the unexpired keys whose latest record says Revoking; a web over Levee.Identity registers none.",
+    Shape = "Over a provider other than Levee.Identity, builder.Services.AddSingleton<IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version), and RevokingAsync() listing the unexpired keys whose latest record says Revoking; AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true) once the provider's revocation endpoint ends what a token rotated into (or it never rotates); a web over Levee.Identity registers none.",
     Index = "`IWebSessionStore` for a web over another provider",
     Doc = "docs/web.md#In production")]
 public interface IWebSessionStore
@@ -44,16 +44,16 @@ public interface IWebSessionStore
     Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, CancellationToken ct);
 
     /// <summary>
-    /// The keys of the records whose latest write is <see cref="WebSessionRecord.Revoking"/>, unexpired: a sign-out's tokens the
-    /// provider hasn't acknowledged revoking, which every replica asks again, whether or not the browser comes back. A store that
-    /// can't answer throws.
+    /// The keys of the records whose latest write is <see cref="WebSessionRecord.Revoking"/>, unexpired: tokens the provider hasn't
+    /// acknowledged revoking, or a refresh claimed and not yet published, which every replica asks about again, whether or not the
+    /// browser comes back. A store that can't answer throws.
     /// </summary>
     Task<IReadOnlyList<string>> RevokingAsync(CancellationToken ct);
 }
 
 /// <summary>
 /// A browser's session as a store keeps it: the version the web chose for it, its sealed state, when it can be dropped, and
-/// whether it holds tokens a sign-out still has to revoke (<see cref="IWebSessionStore.RevokingAsync"/>).
+/// whether it holds tokens still to revoke, or a refresh's claim (<see cref="IWebSessionStore.RevokingAsync"/>).
 /// </summary>
 public sealed record WebSessionRecord(string Version, ReadOnlyMemory<byte> State, DateTimeOffset Expires, bool Revoking = false);
 
@@ -717,6 +717,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             Unrevoked = read?.Unrevoked,
         };
         var record = Seal(state, ends);
+        if (from.Selected is not null && read is null && from.Record is { Revoking: true })
+        {
+            // Tokens queued to revoke under a record this replica can't open: never written over, so never dropped.
+            Unavailable(Unopened());
+            return false;
+        }
         try
         {
             if (!await WriteNewAsync(http, credential, record, state, http.RequestAborted))
@@ -820,6 +826,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             var credential = new Credential(target, "", default);
             var record = await store.ReadAsync(credential.Key, ct);
+            if (record is { Revoking: true } && Open(record) is null)
+            {
+                return false;
+            }
             if (record is null || Open(record) is not { } state)
             {
                 var placeholder = new SessionState
@@ -1318,7 +1328,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             }
             // The last state asked about is the one the write that landed replaced.
             cleared = s.Ticket;
-            return s with { Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false };
+            return s with
+            {
+                Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false, Unrevoked = Owing(s),
+            };
         });
         if (ended is null || cleared is null)
         {
@@ -1343,11 +1356,16 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         var record = session.Record;
         for (var tries = 0; tries < 8; tries++)
         {
+            if (record is not null && Open(record) is null)
+            {
+                // A replica whose key ring isn't refreshed yet: what it would end (a ticket, tokens queued to revoke) is unread, and
+                // a record written over it would drop them. Refused, for a replica that opens it.
+                throw Unopened();
+            }
             if (record is null || Open(record) is not { } state)
             {
-                // Its record gone, or none the key ring opens: a signed-out one in its place, so a sign-in started from it before is
-                // refused from now. Moved to a successor it can't name (one may live on past this record): a sign-in from it still
-                // begins just after it.
+                // Its record gone: a signed-out one in its place, so a sign-in started from it before is refused from now. Moved to
+                // a successor it can't name (one may live on past this record): a sign-in from it still begins just after it.
                 var signedOut = new SessionState
                 {
                     Epoch = NewId(), BegunAt = credential.BegunAt, Ends = now + Options.ExpireTimeSpan, Ended = SignedOut, EndedAt = now, MovedTo = "",
@@ -1423,6 +1441,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
                 };
             }, http.RequestAborted, IdentityTokenOf);
+            if (updated is { Record: not null, State: null })
+            {
+                throw Unopened();
+            }
             if (updated.State is { Seen: true })
             {
                 return false;
@@ -1434,6 +1456,34 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             to = onward;
         }
         return to is null;
+    }
+
+    /// <summary>
+    /// A generation's refresh another replica claimed and never published (its claim past, or its own answer lost): no one's
+    /// to send again, and the token it refreshed queued to revoke, since the provider may have rotated it into one nothing
+    /// holds, which the provider ends with it (<see cref="LeveeSignInOptions.ProviderRevokesRotatedTokens"/>).
+    /// </summary>
+    internal static SessionState Abandoned(SessionState s) => s with { Refreshing = null, Uncertain = true, Unrevoked = Owing(s) };
+
+    /// <summary>
+    /// What a state owes once its ticket goes by an end: the token its claimed or abandoned refresh was for, with what it owed
+    /// already. A sign-in that replaces a session owes none of its tokens, a claimed rotation included: the provider's sign-in
+    /// they came from may be the new session's too, and revoking one may end it.
+    /// </summary>
+    private static IReadOnlyList<string>? Owing(SessionState s) =>
+        (s.Refreshing is not null || s.Uncertain) && s.Ticket is { } ticket && TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
+            ? Union(s.Unrevoked, [refresh])
+            : s.Unrevoked;
+
+    /// <summary>
+    /// The record under <paramref name="key"/>, where its refresh is claimed past the claim's own end: taken as abandoned
+    /// (<see cref="Abandoned"/>). The revoker's, which every replica runs, so a replica that stopped mid-refresh with the
+    /// browser gone still has its rotation ended.
+    /// </summary>
+    public async Task AbandonedAsync(string key, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        await UpdateAsync(key, null, s => s.Refreshing is { } claim && claim.Until <= now ? Abandoned(s) : null, null, ct);
     }
 
     private static string? IdentityTokenOf(SessionState state) =>
@@ -1706,6 +1756,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
     }
 
+    private static InvalidOperationException Unopened() =>
+        new("The web's session record couldn't be opened here (this replica's key ring isn't refreshed yet), so nothing is written over it.");
+
     public SessionState? Open(WebSessionRecord record)
     {
         try
@@ -1719,8 +1772,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     // One holding tokens to revoke is kept as long as a store keeps anything, so no outage of the provider or of every replica
-    // outlasts it: its token's own expiry isn't the web's to know.
-    private WebSessionRecord Seal(SessionState state, DateTimeOffset ends) => state.Unrevoked is { Count: > 0 } && !EndsWithWrite
+    // outlasts it: its token's own expiry isn't the web's to know. So is one whose refresh is claimed: the token it refreshes is
+    // what ends a rotation lost with the replica that asked, and every replica's revoker lists it (RevokingAsync).
+    private WebSessionRecord Seal(SessionState state, DateTimeOffset ends) => (state.Unrevoked is { Count: > 0 } || state.Refreshing is not null) && !EndsWithWrite
         ? new(NewId(), _state.Protect(JsonSerializer.SerializeToUtf8Bytes(state, Json)), time.GetUtcNow() + RevokingFor, Revoking: true)
         : new(NewId(), _state.Protect(JsonSerializer.SerializeToUtf8Bytes(state, Json)), (ends > time.GetUtcNow() ? ends : time.GetUtcNow()) + TimeSpan.FromDays(1));
 

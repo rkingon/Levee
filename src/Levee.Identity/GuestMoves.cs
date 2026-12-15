@@ -291,8 +291,6 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
         return await command.ExecuteNonQueryAsync(ct) == 1;
     }
 
-    private static NpgsqlParameter Text(string? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text };
-
     private static GuestMove Read(NpgsqlDataReader reader) => new(
         reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
         reader.GetString(6), reader.GetFieldValue<DateTimeOffset>(7));
