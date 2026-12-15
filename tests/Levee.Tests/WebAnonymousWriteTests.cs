@@ -156,6 +156,7 @@ public sealed class WebAnonymousWriteTests : IAsyncDisposable
         var sent = new Sent(loseFirstAnswer);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.RunVite = false);
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
         builder.Services.AddLeveeClient(LeveeComposition.Catalog, http => http.BaseAddress = new Uri("http://platform"),

@@ -7,7 +7,7 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>
 /// A new account, by the declared methods: a passkey (its address confirmed by a code first, where a code is declared) or a
-/// password (its address confirmed by a code before it's kept, where one is declared). A guest on this browser is merged into it.
+/// password (its address confirmed by a code before it's kept, where one is declared).
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
     SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, GuestStore guests, LeveeUsersDb db) : PageModel
@@ -37,7 +37,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
     [BindProperty]
     public string? Credential { get; set; }
 
-    public void OnGet() => ReturnUrl = Addresses.Local(ReturnUrl);
+    public void OnGet() => ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {
@@ -45,7 +45,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
         CodeChannel? channel = methods.Email is not null ? CodeChannel.Email : methods.Sms is not null ? CodeChannel.Sms : null;
         var address = channel is { } via ? Addresses.Normalize(via, Name) : null;
@@ -64,14 +64,8 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();
         }
-        // Read before anything is made or sent: an account made for a sign-in that can't go on yet would hold its name against the retry.
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Pending)
-        {
-            return Done(SignedIn.Unpromoted);
-        }
         // Where a code is declared, the address is kept only once its code proves it: until then the account is the password alone.
-        // Never made on the guest: a sign-up refused leaves the guest as it was, and one admitted merges it.
+        // Never made on a guest the browser holds: that's its web's to merge.
         var user = new IdentityUser();
         user.UserName = channel is null ? Name!.Trim() : user.Id;
         // Waiting on its code, it's a registration until the code comes, and removed if it never does.
@@ -83,35 +77,17 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         if (channel is { } send)
         {
-            // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
-            // check above would otherwise find the code it may yet be given back to superseded.
-            // An earlier release's registration flow this one replaces carries its guest as a cookie would.
-            var (carried, _) = await accounts.CarriedAsync(guest, CodeFlow.Read(HttpContext), ct);
-            var (turn, pending) = carried switch
-            {
-                BrowserGuest.Live live => await accounts.HoldAsync(live, ct),
-                BrowserGuest.Pending => (null, true),
-                _ => (null, false),
-            };
-            IssuedCode? issued;
-            await using (turn)
-            {
-                if (pending)
-                {
-                    await registrations.DiscardAsync(user.Id, ct);
-                    return Done(SignedIn.Unpromoted);
-                }
-                issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                    methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
-                new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
-            }
+            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
                 await deliveries.SendAsync(send, issued.Code, ct);
             }
-            return RedirectToPage("Code");
+            return RedirectToPage("Code", new { flow = challenge });
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));
+        return Done(await accounts.SignInAsync(HttpContext, user, "pwd", ct));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync()
@@ -124,11 +100,6 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return BadRequest("That username is taken, or empty.");
         }
-        // Before the authenticator makes a credential the sign-up would then refuse to keep.
-        if (await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is BrowserGuest.Pending)
-        {
-            return BadRequest("What you made couldn't be kept just now. Try again in a moment.");
-        }
         return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = Guid.NewGuid().ToString(), Name = name, DisplayName = name }),
             "application/json", Encoding.UTF8);
     }
@@ -139,20 +110,15 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        if (guest is BrowserGuest.Pending)
-        {
-            return Done(SignedIn.Unpromoted);
-        }
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity: { } entity } || Name?.Trim() is not { Length: > 0 } name)
         {
             Error = "The passkey wasn't made. Try again.";
             return Page();
         }
-        // Options an earlier release issued name the guest as the passkey's user: never an account that is, or was, anyone.
+        // Options 0.14 issued named the browser's guest: never an account that is, or was, anyone.
         if (await users.FindByIdAsync(entity.Id) is not null || await guests.FindAsync(entity.Id, ct) is not null)
         {
             Error = "The passkey wasn't made. Try again.";
@@ -173,8 +139,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             }
             await transaction.CommitAsync(ct);
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId),
-            ReturnUrl, ct));
+        return Done(await accounts.SignInAsync(HttpContext, user, "passkey", ct));
     }
 
     private IActionResult Done(SignedIn outcome)
@@ -182,17 +147,11 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Addresses.Local(ReturnUrl));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Undecided:
-                Error = "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.";
-                return Page();
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;
-                return Page();
-            case SignedIn.Unmerged:
-                Error = LoginModel.Unmerged;
                 return Page();
             default:
                 Error = "This account can't sign in yet.";

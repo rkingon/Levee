@@ -12,8 +12,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 // begin-snippet: web-compose
 // Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
-// served ahead of the app's routes and sign-in.
-builder.Services.AddLeveeWeb();
+// served ahead of the app's routes and sign-in. Every page its sign-in answers with is the web's own component, in its own
+// layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
+builder.Services.AddLeveeWeb(o =>
+{
+    o.Pages.SignOut<SignOut>();
+    o.Pages.SignInFailed<SignInFailed>();
+    o.Pages.SessionUnavailable<SessionUnavailable>();
+    o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+});
 // end-snippet
 
 // begin-snippet: web-client
@@ -48,7 +55,7 @@ app.MapGet("/players/{id:guid}", async (Guid id, LeveeClient platform, Cancellat
 // begin-snippet: web-map
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapLeveeSignIn(); // POST /_levee/sign-out: the session's tokens revoked, then the provider's session ended
+app.MapLeveeSignIn(); // a post to /sign-out: the session's tokens revoked, then the provider's session ended
 app.MapNotes();
 app.MapDriveConsent();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.

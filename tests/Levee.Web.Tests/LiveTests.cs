@@ -257,7 +257,7 @@ public sealed class LiveTests
             : load?.Invoke() ?? FakePlatform.Json(NotesJson));
         var client = platform.Client(LeveeCatalog.Catalog);
         var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-06T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
-        var http = Http.Context(services: s => s.AddSingleton(client).AddSingleton<TimeProvider>(time).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRecheck = Recheck));
+        var http = Http.Context(services: s => s.AddSingleton(client).AddSingleton<TimeProvider>(time).AddOptions<LeveeWebOptions>().Configure(o => (o.LiveRecheck, o.Paths.LiveRecheck) = (Recheck, AppSignIn.LiveRecheck)));
         http.User = caller;
         var body = new Heard(awaited, answer is null ? null : said => LiveCaller.Answer(Token(said), answer));
         http.Response.Body = body;
@@ -283,7 +283,7 @@ public sealed class LiveTests
 
     private static string Said(Heard body) => System.Text.Encoding.UTF8.GetString(body.ToArray());
 
-    private static string Token(string said) => Regex.Match(said, @"event: levee:recheck\ndata: /_levee/live/recheck\?token=([\w-]+)\n").Groups[1].Value;
+    private static string Token(string said) => Regex.Match(said, @"event: levee:recheck\ndata: /live/recheck\?token=([\w-]+)\n").Groups[1].Value;
 
     [Fact]
     public async Task Rechecked_the_browser_signed_in_as_someone_else_ends_the_stream_saying_why()

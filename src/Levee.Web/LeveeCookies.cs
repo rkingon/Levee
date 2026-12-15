@@ -13,9 +13,17 @@ internal static partial class LeveeCookies
 
     public const string DevelopmentSignIn = "DevelopmentSignIn";
 
+    /// <summary>A test's session, whole in its cookie (<c>LeveeWebSession</c>).</summary>
     public const string SignIn = "SignIn";
 
-    public const string GuestMerge = "GuestMerge";
+    /// <summary>A browser's credential for a session the store keeps, one cookie per session.</summary>
+    public const string Session = "Session";
+
+    /// <summary>A sign-in's one same-site step, taken (<see cref="GuestMerge.BounceAsync"/>).</summary>
+    public const string Bounce = "Bounce";
+
+    /// <summary>The sign-out page's one same-site step, taken (<c>GET</c> at <see cref="LeveeWebPaths.SignOut"/>).</summary>
+    public const string SignOutStep = "SignOutStep";
 
     /// <summary>ASP.NET's own antiforgery cookie, named for the key ring rather than the web.</summary>
     private const string AspNetAntiforgery = ".AspNetCore.Antiforgery.";

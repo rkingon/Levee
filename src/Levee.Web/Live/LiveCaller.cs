@@ -18,9 +18,6 @@ internal static class LiveCaller
     /// <summary>The stream's query parameter: the digest of the caller the page was rendered for; absent for no one signed in.</summary>
     public const string Key = "levee-caller";
 
-    /// <summary>Where the browser answers a recheck, under the web's path base: the stream's last word if it's someone else.</summary>
-    public const string RecheckPath = "/_levee/live/recheck";
-
     /// <summary>A live page's stream asks the browser to answer a recheck: its data is the URL to fetch.</summary>
     public const string RecheckEvent = "levee:recheck";
 

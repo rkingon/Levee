@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(), its paths plain ones of the web's that o.Paths moves, AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
     Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
@@ -52,6 +52,7 @@ public static class LeveeWebServiceCollectionExtensions
         services.AddSingleton<ViteProxy>();
         services.AddSingleton<ViteAssetsFirst>();
         services.AddSingleton<IStartupFilter>(s => s.GetRequiredService<ViteAssetsFirst>());
+        RouteClashes.Register(services);
         return services;
     }
 }
@@ -60,16 +61,18 @@ public static class LeveeWebApplicationExtensions
 {
     /// <summary>
     /// Maps the web's pages, <typeparamref name="TApp"/> its root component; antiforgery, checked on every request that
-    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served ahead of the app's
-    /// whole pipeline, its routing and sign-in included: Vite's build under /dist/ (hashed, cached for good) or, in
-    /// Development, Vite itself under /_vite/, its HMR websocket included. Call it after <c>UseAuthentication</c> and
-    /// <c>UseAuthorization</c>.
+    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served before any sign-in or
+    /// middleware of the app's: Vite's build under <see cref="LeveeWebPaths.Assets"/> (hashed, cached for good), beneath the
+    /// web's mount, as routing finds it; in Development, Vite itself under <see cref="LeveeWebPaths.DevelopmentAssets"/>, its HMR
+    /// websocket included, ahead of the whole pipeline. Call it after
+    /// <c>UseAuthentication</c> and <c>UseAuthorization</c>. A live page's browser answers at <see cref="LeveeWebPaths.LiveRecheck"/>.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
         ArgumentNullException.ThrowIfNull(app);
-        var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
         app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
+        LeveeWebPaths.Require(app.Services, nameof(MapLeveeWeb), nameof(LeveeWebPaths.LiveRecheck), nameof(LeveeWebPaths.Assets), nameof(LeveeWebPaths.DevelopmentAssets));
+        var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
         app.Services.GetRequiredService<ViteImages>().App = typeof(TApp).Assembly;
         app.UseAntiforgery();
         app.Use(LeveeAntiforgery.Validate);
@@ -92,13 +95,33 @@ public static class LeveeWebApplicationExtensions
                 }
             }
         });
+        if (!environment.IsDevelopment())
+        {
+            // The build, beneath whatever mount the app takes off itself (a proxy's X-Forwarded-Prefix, its own UsePathBase),
+            // which only the pipeline knows: answered at once as routing finds it, ahead of any route of the app's beneath it
+            // (its order first), so no sign-in, authorization or middleware of the app's after routing reads it as a page.
+            var build = ((IEndpointRouteBuilder)app).CreateApplicationBuilder();
+            ViteAssetsFirst.Build(build, environment);
+            var served = build.Build();
+            var under = LeveeWebPaths.Of(app.Services).Assets;
+            app.Map(under + "/{**file}", http =>
+            {
+                http.Request.Path.StartsWithSegments(under, out var rest);
+                http.Request.PathBase = http.Request.PathBase.Add(under);
+                http.Request.Path = rest;
+                // Static files serves nothing to a request an endpoint answers, as this one is.
+                http.SetEndpoint(null);
+                return served(http);
+            }).WithOrder(int.MinValue).ShortCircuit().ExcludeFromDescription().WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.Assets)));
+        }
         FragmentEndpoints.Map(app, typeof(TApp).Assembly);
         // A live page's browser answering who it's signed in as now; open to anyone, so one signed out can say so.
-        app.MapGet(LiveCaller.RecheckPath, (string token, HttpContext http) =>
+        app.MapGet(LeveeWebPaths.Of(app.Services).LiveRecheck, (string token, HttpContext http) =>
         {
             LiveCaller.Answer(token, http.User);
             return Results.NoContent();
-        }).AllowAnonymous().ExcludeFromDescription();
+        }).AllowAnonymous().ExcludeFromDescription().WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.LiveRecheck)));
+        LeveeWebPaths.CheckedOnceStarted(app, nameof(MapLeveeWeb), registered: true, "builder.Services.AddLeveeWeb()", LeveeWebPaths.AssetsAnswered);
         return app.MapRazorComponents<TApp>();
     }
 }

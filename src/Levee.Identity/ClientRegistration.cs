@@ -26,7 +26,7 @@ internal static class ClientRegistration
         }
         // The start refuses a Host that registers clients with no lead for them, so this is a Host that skipped its checks.
         var lead = levee.Leads.ThirdPartyClients?.Current
-            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("connect/register", CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients)));
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format(options.Paths.Register, CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients)));
         if (http.Request.ContentLength is > Largest || !(http.Request.ContentType ?? "").StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
         {
             return Refused("invalid_client_metadata", $"Send the client's metadata as JSON of {Largest} bytes or fewer.");

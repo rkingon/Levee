@@ -8,20 +8,14 @@ namespace Levee.Identity.Pages.Account;
 /// <summary>
 /// One-time codes: sent to an address (answered the same whether it has an account, is out of codes for the hour, or the
 /// send failed), then verified once, here, in the browser that asked. A code signs into the account that confirmed the
-/// address, or makes one; a guest on this browser is merged into it.
+/// address, or makes one.
 /// </summary>
-internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts, GuestStore guests,
+internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts,
     SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
 {
-    private const string Kept = "This address is being kept for another sign-in just now. Try again in a minute.";
-
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
-
-    private const string NotSent = "What you made couldn't be kept just now, so no code was sent. Try again in a moment.";
-
-    private const string Unspent = "What you made couldn't be kept just now, so you weren't signed in. Enter the code again in a moment.";
 
     private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
 
@@ -65,53 +59,34 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (Addresses.Normalize(via, Address) is not { } address)
         {
-            return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
+            return RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
         }
         var ct = HttpContext.RequestAborted;
-        var kept = CodeFlow.Read(HttpContext);
-        // A guest whose promotion is unresolved keeps this browser's flow, and its code, as they are: no code sent, none superseded.
-        var (carried, _) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), kept, ct);
-        if (carried is BrowserGuest.Pending)
-        {
-            return Unkept(kept);
-        }
+        // Sent again from the page of the flow it names: a fresh send begins another, beside any other tab's.
+        var kept = CodeFlow.Read(HttpContext, named: true);
         switch (await routes.AskAsync(via, address, ct))
         {
             case AddressRoute.To(var scheme):
                 return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
             case AddressRoute.Unavailable:
-                (Error, Refused, Back) = (Unrouted, true, Addresses.Local(ReturnUrl));
+                (Error, Refused, Back) = (Unrouted, true, Addresses.Local(HttpContext, ReturnUrl));
                 return Page();
         }
-        // Its guest held undecided until the code and its flow are made: a merge decided since the check above would otherwise find
-        // the code it may yet be given back to superseded. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = carried is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
-        IssuedCode? issued;
-        await using (turn)
-        {
-            if (pending)
-            {
-                return Unkept(kept);
-            }
-            issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
-            // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
-            // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
-            var registering = kept is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && kept.Channel == via && kept.Address == address
-                ? registrant : null;
-            new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
-        }
+        var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+            methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+        // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
+        // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
+        var registering = kept is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && kept.Channel == via && kept.Address == address
+            ? registrant : null;
+        // A code sent again is this flow's next: the one it supersedes goes with its cookie.
+        kept?.End(HttpContext);
+        var challenge = issued?.Challenge ?? Guid.NewGuid();
+        new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(HttpContext, ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
             await deliveries.SendAsync(via, issued.Code, ct);
         }
-        return RedirectToPage("Code");
-    }
-
-    private PageResult Unkept(CodeFlow? kept)
-    {
-        (Flow, Error, Refused, Back) = (kept, NotSent, kept is null, Addresses.Local(ReturnUrl));
-        return Page();
+        return RedirectToPage("Code", new { flow = challenge });
     }
 
     public async Task<IActionResult> OnPostVerifyAsync()
@@ -126,32 +101,15 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         var ct = HttpContext.RequestAborted;
-        var (guest, earlier) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), flow, ct);
-        // Before the code is redeemed, so it still signs in once the guest's promotion is resolved.
-        if (guest is BrowserGuest.Pending)
-        {
-            Error = Unspent;
-            return Page();
-        }
-        if (earlier is not null)
-        {
-            // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
-            // refused or failed leaves it there; a person signed in keeps their cookie until the code signs in someone else.
-            if ((await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } principal
-                || await signIn.ValidateSecurityStampAsync(principal) is null)
-            {
-                await accounts.HandoffCookieAsync(HttpContext, earlier);
-            }
-        }
-        var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest.LiveUser?.Id ? flow.Pending : null;
+        var registering = flow.Purpose == CodePurpose.SignIn ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
             : await accounts.HolderAsync(flow.Channel, flow.Address, ct);
-        // An earlier release's promotion in place confirms its guest's address before it finishes: the address is that promotion's.
+        // A guest is no one's account to sign into, whatever it holds.
         if (holder is not null && await accounts.GuestAccountAsync(holder.Id, ct))
         {
-            Error = Kept;
+            (Error, Refused) = (NotHere, true);
             return Page();
         }
         // Held spelled otherwise, the account isn't this mailbox's: until the code proves the mailbox, the address answers as one
@@ -163,14 +121,14 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
         {
-            CodeFlow.End(HttpContext);
+            flow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
         }
         // A code sent before its address was routed signs no one in, and isn't spent; one the route can't be read for waits for it.
         switch (await routes.AskAsync(flow.Channel, flow.Address, ct))
         {
             case AddressRoute.To(var scheme):
-                CodeFlow.End(HttpContext);
+                flow.End(HttpContext);
                 if (registering is not null)
                 {
                     await registrations.DiscardAsync(registering, ct);
@@ -187,20 +145,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             Error = NoCode;
             return Page();
         }
-        // Its guest held undecided while the code is spent: a merge decided since the check above would otherwise leave the browser
-        // with neither the code nor, once the app refused that merge, a way to sign the guest in by it.
-        var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
-        Redeemed redeemed;
-        await using (turn)
-        {
-            if (pending)
-            {
-                Error = Unspent;
-                return Page();
-            }
-            redeemed = await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, turn);
-        }
-        switch (redeemed)
+        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct))
         {
             case Redeemed.Wrong:
                 // A wrong code for an account counts towards its lockout, as a wrong password does.
@@ -214,12 +159,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 Error = NoCode;
                 return Page();
         }
-        CodeFlow.End(HttpContext);
+        // Spent: a flow's code signs in once.
+        flow.End(HttpContext);
         if (otherwise)
         {
             return await NotHereAsync(registering, ct);
         }
-        var proof = Accounts.Proof(flow.Channel, flow.Address);
         if (holder is not null)
         {
             if (registering is not null && registering != holder.Id)
@@ -228,13 +173,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 await registrations.DiscardAsync(registering, ct);
             }
             await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof,
-                Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
-        }
-        if (await guests.ReservedAsync(proof, guest.LiveUser?.Id, ct))
-        {
-            Error = Kept;
-            return Page();
+            return Done(await accounts.SignInAsync(HttpContext, holder, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", ct, existing: true), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
@@ -250,7 +189,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.EndAsync(made.Id, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, made, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct), flow);
+                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct), flow);
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(registering, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
@@ -259,10 +198,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.DiscardAsync(registering, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
-            case { Outcome: ClaimOutcome.Reserved }:
-                Error = Kept;
-                return Page();
+                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true), flow);
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }
@@ -284,18 +220,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(flow.ReturnUrl)));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, flow.ReturnUrl)));
             case SignedIn.LockedOut:
                 Error = NoCode;
                 return Page();
-            case SignedIn.Unpromoted or SignedIn.Undecided:
-                Error = "What you made couldn't be kept just now, so you weren't signed in. Send a new code to try again.";
-                return Page();
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;
-                return Page();
-            case SignedIn.Unmerged:
-                Error = LoginModel.Unmerged;
                 return Page();
             default:
                 Error = "This account can't sign in yet.";

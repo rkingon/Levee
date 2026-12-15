@@ -8,6 +8,39 @@ internal static class WebChecks
 {
     private const string Area = "Webs";
 
+    public static readonly StartupCheck RotationUndeclared = new(Area,
+        "This web keeps its sessions in a store of its own ({0}), over a provider other than Levee.Identity, and hasn't said that the provider, "
+        + "asked to revoke a refresh token, ends every refresh token rotated from it: a rotated token a replica received and lost before the "
+        + "store kept it would live on, with nothing left to end it. Fix: once the provider's revocation endpoint is confirmed to end a token's "
+        + "family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => "
+        + "o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.");
+
+    public static readonly StartupCheck PathNotLocal = new(Area,
+        "LeveeWebPaths.{0} is '{1}', which isn't a literal path of the web's own: {2}. Routing, the browser and Levee each read the "
+        + "address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or "
+        + "trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck PathTaken = new(Area,
+        "LeveeWebPaths.{0} answers {1}, which {2} answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own "
+        + "where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{0} = \"/<your-path>\").");
+
+    public static readonly StartupCheck Uncomposed = new(Area,
+        "{0} maps the web's paths in a host that registers none of what it maps, so nothing holds them apart from the app's own "
+        + "endpoints as it starts (nor answers what they're for). Fix: register it before the app builds, {1}, and map after.");
+
+    public static readonly StartupCheck CallbackTaken = new(Area,
+        "OpenID Connect's {0} is {1}, which the sign-in's handler answers before any endpoint, so {2} never runs. Fix: map the app's at a "
+        + "path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.");
+
+    public static readonly StartupCheck SignInUnmapped = new(Area,
+        "This web registers its sign-in ({0}) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, "
+        + "its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.{1}();");
+
+    public static readonly StartupCheck PageMissing = new(Area,
+        "{0} answers with the {1} page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. "
+        + "Fix: write it as a component of the web's, @inherits LeveePage<{2}>, saying what its State holds in the app's layout, and "
+        + "name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.{1}<<Your{1}Page>>()).");
+
     public static readonly StartupCheck ManifestMissing = new(Area,
         "This web has no Vite manifest at {0}, so <ViteAssets> has nothing to link and its pages would load without their scripts "
         + "and styles. Fix: publish it with dotnet publish, which runs the web's Vite build (ui/ to wwwroot/dist) through "

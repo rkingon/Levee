@@ -355,7 +355,7 @@ public sealed class DevSignInJudgments
     [InlineData("/Identity/Account/Logins?handler=Callback", null)]
     [InlineData(null, null)]
     public void A_challenges_web_is_the_client_of_the_authorize_request_it_returns_to(string? redirect, string? client) =>
-        Assert.Equal(client, DevChallenges.WebClient(redirect));
+        Assert.Equal(client, DevChallenges.WebClient(redirect, new LeveeIdentityPaths().Authorize));
 
     [Fact]
     public void A_form_names_an_email_or_a_subject_its_own_claims_never_the_providers()

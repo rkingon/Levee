@@ -16,6 +16,15 @@ Levee doesn't hold every pattern. It holds enough that the correct patterns foll
 - **Hold the shape every app converges on.** What every product ends up writing (a client for its operations, retries
   that don't repeat a write, stale-edit conflicts, contract changes that strand clients) gets one conventional shape, so
   an agent in any repo writes it the same way.
+- **An app owns every URL and every page its people see.** Levee's defaults are plain and overridable; no Levee-branded
+  route: each path it maps is a plain one the app moves where it composes that part. Any page a person sees is fully the
+  app's, its own component in its own layout; Levee owns only a redirect-style step with no UI (a meta refresh, nothing
+  to read). All of it works under a path base, behind a reverse proxy. Today that holds for a web: every page Levee.Web's
+  sign-in answers with is the web's own component (`o.Pages`). Levee.Identity's pages (Login, Code, Consent, ...) are
+  still the provider Host's defaults, which the Host replaces with its own page at the same path under
+  `Areas/Identity/Pages` (as a Razor class library's page is replaced), or restyles all at once by its own layout; they
+  become the app's components, named as a web's are, in 0.17.0
+  ([its decision](decisions/an-identity-page-the-apps-own-component.md)).
 
 [The decisions](decisions/) record each request against these: built, held, declined or open, with why.
 

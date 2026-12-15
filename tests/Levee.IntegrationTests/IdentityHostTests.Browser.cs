@@ -70,8 +70,9 @@ public sealed partial class IdentityHostTests
         var back = HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!;
         using var sent = await SendCodeAsync(http, address, back);
         using var verified = await VerifyAsync(http, address);
-        Assert.Equal(back, verified.Headers.Location?.ToString());
-        using var coded = await http.GetAsync(back.TrimStart('/'), Ct);
+        // A guest the browser held goes on with its move named, to the same authorization.
+        Assert.StartsWith(back, verified.Headers.Location?.ToString(), StringComparison.Ordinal);
+        using var coded = await http.GetAsync(verified.Headers.Location!.ToString().TrimStart('/'), Ct);
         return await RedeemAsync(http, authorization, coded);
     }
 

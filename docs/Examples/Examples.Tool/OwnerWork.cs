@@ -23,7 +23,10 @@ public static class OwnerWork
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
     /// <param name="identity">Sign-in's store's role.</param>
-    /// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
+    /// <param name="web">
+    /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
+    /// null where none is set.
+    /// </param>
     /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
     public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
         string[] args, CancellationToken ct)
@@ -35,7 +38,13 @@ public static class OwnerWork
             throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
                 + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
         }
-        // The app's migrations first, as the owner, then every step after on one connection of the owner's.
+        // begin-snippet: tool-check-upgrade
+        // Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+        // running release's, so that release can go on running.
+        await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+        // end-snippet
+
+        // The app's migrations, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
@@ -75,8 +84,8 @@ public static class OwnerWork
 
         // begin-snippet: tool-identity
         // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-        // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
-        // platform's back office, limited to the access words it's registered for (PlatformAccess).
+        // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for (its
+        // funnel's /try starts a guest), and the platform's back office, limited to the access words it's registered for (PlatformAccess).
         await LeveeIdentitySetup.MigrateAsync(owner, ct);
         await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
         {
@@ -84,7 +93,7 @@ public static class OwnerWork
         }
         if (web is not null)
         {
-            await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+            await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, ct);
         }
         if (platform is not null)
         {

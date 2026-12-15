@@ -8,49 +8,67 @@ namespace Levee.Identity;
 /// <summary>
 /// A code on its way: which channel and address, what it proves, the challenge it's bound to, the account a password
 /// already proved (a second factor) or a registration holds, and where to go after. Kept in a cookie of the browser that
-/// asked, protected and short-lived, so the code is redeemed only where it was asked for.
+/// asked, protected and short-lived, so the code is redeemed only where it was asked for: one cookie per flow, named by its
+/// challenge, which the page carries (<see cref="Field"/>), so another tab's code never replaces this one's flow.
 /// </summary>
 internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose Purpose, Guid Challenge, string ReturnUrl,
     string? Pending = null, string? Stamp = null)
 {
+    /// <summary>When it was kept: a page naming no flow goes on with the browser's latest.</summary>
+    public DateTimeOffset? Kept { get; init; }
+
     private const string Cookie = ".Levee.Identity.Code";
 
-    // Sealed under a purpose an earlier release can't open: its verifier would sign a registration in with no guest, where this
-    // one merges the guest into it. Read under the earlier purpose too, for a flow an earlier release began.
+    /// <summary>The field, and the query's parameter, naming the flow a page goes on with.</summary>
+    public const string Field = "flow";
+
+    private string Name => Cookie + "." + Challenge.ToString("N");
+
+    // Not 0.14's purpose: a flow it began, whose verifier signed a registration in with no guest, opens as none.
     private const string Sealing = "Levee.Identity.CodeFlow.Merging";
 
-    private const string EarlierSealing = "Levee.Identity.CodeFlow";
-
-    private static ITimeLimitedDataProtector Protector(HttpContext http, string purpose) =>
-        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).ToTimeLimitedDataProtector();
+    private static ITimeLimitedDataProtector Protector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Sealing).ToTimeLimitedDataProtector();
 
     public void Keep(HttpContext http)
     {
-        var sealedFlow = Protector(http, Sealing).Protect(JsonSerializer.Serialize(this), SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
-        http.Response.Cookies.Append(Cookie, sealedFlow, new CookieOptions
+        var sealedFlow = Protector(http).Protect(JsonSerializer.Serialize(this with { Kept = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() }),
+            SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
+        http.Response.Cookies.Append(Name, sealedFlow, new CookieOptions
         {
             HttpOnly = true,
             Secure = http.Request.IsHttps,
             SameSite = SameSiteMode.Lax,
-            Path = "/Identity",
+            Path = SignInPages.CookiePath(http),
             MaxAge = SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5),
         });
     }
 
-    public static CodeFlow? Read(HttpContext http)
+    /// <summary>
+    /// The flow this request names (<see cref="Field"/>), or, naming none, the latest the browser holds, unless
+    /// <paramref name="named"/>: then only one it names.
+    /// </summary>
+    public static CodeFlow? Read(HttpContext http, bool named = false)
     {
-        if (!http.Request.Cookies.TryGetValue(Cookie, out var kept) || string.IsNullOrEmpty(kept))
+        var asked = (http.Request.HasFormContentType && http.Request.Form.TryGetValue(Field, out var posted) ? posted : http.Request.Query[Field]) is [{ Length: > 0 } flow]
+            && Guid.TryParse(flow, out var challenge) ? Cookie + "." + challenge.ToString("N") : null;
+        if (named && asked is null)
         {
             return null;
         }
-        return Open(http, Sealing, kept) ?? Open(http, EarlierSealing, kept);
+        return http.Request.Cookies.Where(c => asked is null ? c.Key.StartsWith(Cookie + ".", StringComparison.Ordinal) : c.Key == asked)
+            .Select(c => Open(http, c.Value)).OfType<CodeFlow>().MaxBy(f => f.Kept);
     }
 
-    private static CodeFlow? Open(HttpContext http, string purpose, string kept)
+    private static CodeFlow? Open(HttpContext http, string? kept)
     {
+        if (string.IsNullOrEmpty(kept))
+        {
+            return null;
+        }
         try
         {
-            return JsonSerializer.Deserialize<CodeFlow>(Protector(http, purpose).Unprotect(kept));
+            return JsonSerializer.Deserialize<CodeFlow>(Protector(http).Unprotect(kept));
         }
         catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -58,7 +76,17 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
         }
     }
 
-    public static void End(HttpContext http) => http.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/Identity" });
+    /// <summary>This flow ended: its sign-in made, or the browser starting over.</summary>
+    public void End(HttpContext http) => http.Response.Cookies.Delete(Name, new CookieOptions { Path = SignInPages.CookiePath(http) });
+
+    /// <summary>Every flow this browser holds ended (a sign-out).</summary>
+    public static void EndAll(HttpContext http)
+    {
+        foreach (var name in http.Request.Cookies.Keys.Where(k => k.StartsWith(Cookie + ".", StringComparison.Ordinal) || k == Cookie))
+        {
+            http.Response.Cookies.Delete(name, new CookieOptions { Path = SignInPages.CookiePath(http) });
+        }
+    }
 }
 
 /// <summary>An address as a person types it, made the one form Levee keeps it in, or null when it isn't one.</summary>
@@ -98,4 +126,27 @@ internal static class Addresses
             && !url.AsSpan().ContainsAnyInRange('\u007F', '\u009F')
             ? url
             : "/";
+
+    /// <summary>
+    /// As <see cref="Local(string?)"/>, held to the provider's own mount: a return outside it (a web's beside it on the same
+    /// origin, the origin's root) is the mount's root instead, so the provider never sends a browser out of its own pages.
+    /// </summary>
+    public static string Local(HttpContext http, string? returnUrl)
+    {
+        var mount = http.Request.PathBase;
+        var root = mount.HasValue ? mount.ToUriComponent() + "/" : "/";
+        var local = Local(returnUrl);
+        if (!mount.HasValue)
+        {
+            return local;
+        }
+        var end = local.IndexOfAny(['?', '#']);
+        var path = PathString.FromUriComponent(end < 0 ? local : local[..end]);
+        // A browser resolves a dot segment, and reads \ as /, before it asks: /auth/../app and /auth\..\app are /app. The mount is
+        // compared as the proxy forwarded it, exactly, since the proxy's own match may be case-sensitive; and the path goes on
+        // written from what it decodes to, so a spelling the browser keeps (%61uth) and a proxy matches literally can't leave it;
+        // one that still decodes further (%252e%252e) is a dot segment to the browser.
+        return path.StartsWithSegments(mount, StringComparison.Ordinal) && path.Value!.IndexOfAny(['\\', '%']) < 0
+            && !path.Value.Split('/').Any(s => s is "." or "..") ? path.ToUriComponent() + (end < 0 ? "" : local[end..]) : root;
+    }
 }

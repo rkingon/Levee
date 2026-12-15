@@ -1,0 +1,19 @@
+@* begin-snippet: web-sign-out-page *@
+@* The sign-out's page, in the web's own layout: Levee gives it the form's action and token, or, for a browser carried here
+   from another site, the one same-site step it takes first, a link alone, so the layout leaves its forms out then. *@
+@inherits LeveePage<SignOutState>
+<Shell Plain="@(State.Continue is not null)">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Sign out</h1>
+        @if (State.SignOut is { } signOut)
+        {
+            <p>Sign out of this browser: whoever is signed in here, and any sign-in still to finish, ends.</p>
+            <PostForm To="signOut"><button type="submit" class="rounded-control bg-primary px-3 py-1 text-primary-foreground">Sign out</button></PostForm>
+        }
+        else
+        {
+            <p><a href="@State.Continue" data-no-prefetch class="underline">Continue to sign out</a></p>
+        }
+    </main>
+</Shell>
+@* end-snippet *@

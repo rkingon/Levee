@@ -52,7 +52,7 @@ internal static class PostedKey
             http.Items.Remove(Item);
             return posted.Key;
         }
-        return Guid.CreateVersion7().ToString();
+        return Guid.CreateVersion7((http?.RequestServices.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow()).ToString();
     }
 
     private sealed record Posted(string Key, Type Fragment, IReadOnlyDictionary<string, object?> Route);

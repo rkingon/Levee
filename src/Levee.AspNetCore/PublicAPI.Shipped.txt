@@ -1,8 +1,6 @@
 #nullable enable
 Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions
 Levee.AspNetCore.LeveeProblems
-static Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
-static Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
 static Levee.AspNetCore.LeveeProblems.Problem(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http) -> Levee.ProblemView!
 static Levee.AspNetCore.LeveeProblems.Result(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http, System.Text.Json.JsonSerializerOptions? json = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.AspNetCore.LeveeProblems.Status(Levee.ErrorKind kind) -> int
@@ -29,4 +27,6 @@ Levee.AspNetCore.LeveeApiKeys
 static Levee.AspNetCore.LeveeApiKeys.AddLeveeApiKeys(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! builder) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
 static Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions.MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern, string! root) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions
-static Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions.MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix = "/health") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
+static Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
+static Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
+static Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions.MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!

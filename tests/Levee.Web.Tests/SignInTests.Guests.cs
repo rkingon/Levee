@@ -28,9 +28,9 @@ public sealed partial class SignInTests
 
     /// <summary>The provider's answer to the guest grant: an identity token naming a guest, signed, its <c>at_hash</c> the access token's.</summary>
     private static HttpResponseMessage GuestAnswer(string access = "guest-access", string? refresh = "guest-refresh", string caller = "guest",
-        string audience = "web", string? atHashOf = null, bool sid = true, string? web = "web", object? expiresIn = null)
+        string audience = "web", string? atHashOf = null, bool sid = true, string? web = "web", object? expiresIn = null, string subject = "g1")
     {
-        var claims = new Dictionary<string, object> { ["sub"] = "g1", ["levee_caller"] = caller, ["at_hash"] = AtHash(atHashOf ?? access) };
+        var claims = new Dictionary<string, object> { ["sub"] = subject, ["levee_caller"] = caller, ["at_hash"] = AtHash(atHashOf ?? access) };
         if (web is not null)
         {
             claims["levee_web_guest"] = web;
@@ -69,7 +69,7 @@ public sealed partial class SignInTests
 
     private static string? SessionCookie(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var set)
-            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.SignIn", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
+            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.Session", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
                 ? $"{cookie.Name}={cookie.Value}"
                 : null
             : null;
@@ -89,7 +89,7 @@ public sealed partial class SignInTests
         Assert.Null(started.Headers.Location);
         Assert.NotNull(cookie);
         // The grant, asked once: who is signed in already is who they are.
-        var asked = Assert.Single(_asked);
+        var asked = Assert.Single(Asked);
         Assert.Contains("grant_type=urn%3Alevee%3Aparams%3Aoauth%3Agrant-type%3Aguest", asked, StringComparison.Ordinal);
         Assert.Contains("scope=openid+offline_access", asked, StringComparison.Ordinal);
         Assert.Equal("Guest:guest-access", await again.Content.ReadAsStringAsync(Ct));
@@ -103,8 +103,9 @@ public sealed partial class SignInTests
         await WebAsync();
         using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
 
-        using var carrying = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
-        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null);
+        using var carrying = await SendAsync("/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
+        // Another browser: this one's claim holds its guest, which a sign-in from it carries whether or not it presents it.
+        using var none = await SendAsync("/sign-in?returnUrl=%2Fdrafts", cookie: null, browser: "another-browser");
 
         Assert.StartsWith("https://identity.test/connect/authorize?", carrying.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("prompt=login", carrying.Headers.Location!.Query, StringComparison.Ordinal);
@@ -181,11 +182,14 @@ public sealed partial class SignInTests
         using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
-        Assert.Empty(_asked);
+        Assert.Empty(Asked);
     }
 
-    /// <summary>A session as the provider's sign-in, or the web's guest made server-to-server (<paramref name="madeHere"/>), writes it.</summary>
-    private async Task<string> SignedInAsync(bool madeHere)
+    /// <summary>
+    /// A session as the provider's sign-in writes it, a person's or a guest's the provider started (<paramref name="guest"/>), or
+    /// the web's guest made server-to-server (<paramref name="madeHere"/>).
+    /// </summary>
+    private async Task<string> SignedInAsync(bool madeHere, bool guest = false)
     {
         await using var scope = _web!.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -198,13 +202,13 @@ public sealed partial class SignInTests
         {
             properties.Items[GuestMerge.MadeHere] = "1";
         }
-        var identity = new ClaimsIdentity([new Claim("sub", "ada"), new Claim("levee_caller", madeHere ? "guest" : "person")], "test", "sub", null);
+        var identity = new ClaimsIdentity([new Claim("sub", "ada"), new Claim("levee_caller", madeHere || guest ? "guest" : "person")], "test", "sub", null);
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity), properties);
         return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
     }
 
     private static bool Cleared(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn", StringComparison.Ordinal)
+        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.Session", StringComparison.Ordinal)
             && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
@@ -215,13 +219,17 @@ public sealed partial class SignInTests
         var person = await SignedInAsync(madeHere: false);
 
         using var left = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
-        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", person, htmx: true, method: HttpMethod.Post);
+        // A sign-out sent with the session it already ended ends nothing more: no one, straight back.
+        using var again = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
+        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", await SignedInAsync(madeHere: false), htmx: true, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("id_token_hint=the-id-token", left.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.True(Cleared(left));
-        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
+        Assert.Contains(Asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
+        Assert.Equal("/bye", again.Headers.Location!.ToString());
         // htmx would follow a redirect in place: the whole page goes instead.
         Assert.Equal(HttpStatusCode.OK, htmx.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", htmx.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);
@@ -238,20 +246,35 @@ public sealed partial class SignInTests
         var guest = await SignedInAsync(madeHere: true);
 
         using var local = await SendAsync("/leave?returnUrl=%2Fbye", guest, method: HttpMethod.Post);
-        var asked = _asked.ToList();
+        var asked = Asked.ToList();
         using var noOne = await SendAsync("/leave?returnUrl=%2Fbye", cookie: null, method: HttpMethod.Post);
         using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", guest, method: HttpMethod.Post);
 
         // A guest the web made has no session at the provider to end: its session ended there first, its refresh token revoked,
-        // its cookie cleared, back.
+        // ended in the store, back.
         Assert.Equal("/bye", local.Headers.Location!.ToString());
         Assert.Equal(2, asked.Count);
         Assert.Contains("id_token=the-id-token", asked[0], StringComparison.Ordinal);
         Assert.Contains("token=the-refresh", asked[1], StringComparison.Ordinal);
-        Assert.True(Cleared(local));
+        Assert.False(Cleared(local));
         Assert.Equal("/bye", noOne.Headers.Location!.ToString());
         Assert.Equal("/", elsewhere.Headers.Location!.ToString());
-        Assert.True(Cleared(elsewhere));
+        Assert.False(Cleared(elsewhere));
+    }
+
+    [Fact]
+    public async Task An_endpoints_sign_out_of_a_guest_the_provider_started_ends_it_there_and_goes_straight_back()
+    {
+        _provider = form => Task.FromResult(form.Contains("id_token=", StringComparison.Ordinal) ? Ended() : new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var guest = await SignedInAsync(madeHere: false, guest: true);
+
+        using var left = await SendAsync("/leave?returnUrl=%2Fbye", guest, method: HttpMethod.Post);
+
+        // It holds no sign-in in the browser at the provider: a person signed in there since is asked nothing.
+        Assert.Equal("/bye", left.Headers.Location!.ToString());
+        Assert.Contains(Asked, a => a.Contains("id_token=the-id-token", StringComparison.Ordinal));
+        Assert.Contains(Asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -272,7 +295,7 @@ public sealed partial class SignInTests
         Assert.False(page.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, htmx.StatusCode);
         Assert.Equal(LeveeErrors.SessionUnavailable, JsonDocument.Parse(await htmx.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        Assert.DoesNotContain(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
+        Assert.DoesNotContain(Asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -285,8 +308,9 @@ public sealed partial class SignInTests
         using var left = await SendAsync("/leave?returnUrl=%2F%2Fevil.test", person, method: HttpMethod.Post);
 
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
-        Assert.True(Cleared(left));
-        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
+        // Its credential kept, ended in the store: what a later sign-in on this browser moves on from.
+        Assert.False(Cleared(left));
+        Assert.Contains(Asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
         Assert.Equal("/", ComesBackTo(left));
     }
 
@@ -295,6 +319,7 @@ public sealed partial class SignInTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject"));
         builder.Services.AddAntiforgery();
         await using var web = builder.Build();
@@ -314,8 +339,9 @@ public sealed partial class SignInTests
     [InlineData("/signin-oidc/help", null, true)]
     [InlineData("/login", "/login", false)]
     [InlineData("/signin-oidc", null, false)]
-    [InlineData("/_levee/guest/link", null, false)]
-    [InlineData("/_levee/sign-out", null, false)]
+    [InlineData("/sign-in/continue", null, false)]
+    [InlineData("/sign-out", null, false)]
+    [InlineData("/SIGN-OUT", null, false)]
     public async Task A_sign_in_path_the_provider_answers_already_is_refused_as_the_web_maps_it(string path, string? callback, bool mapped)
     {
         var mapping = WebAsync(signInPath: path, oidc: o => o.CallbackPath = callback ?? o.CallbackPath);
@@ -327,7 +353,8 @@ public sealed partial class SignInTests
         else
         {
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => mapping);
-            Assert.Contains("which the web answers already", refused.Message, StringComparison.Ordinal);
+            Assert.StartsWith($"LeveeWebPaths.SignIn answers {path}, which ", refused.Message, StringComparison.Ordinal);
+            Assert.Contains(" answers too, so a request there reaches only one of them, or neither. Fix: ", refused.Message, StringComparison.Ordinal);
         }
     }
 }

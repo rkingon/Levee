@@ -25,14 +25,15 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         || token.GetClaim(LeveeClaims.SessionId) is not null;
 
     /// <summary>
-    /// Why <paramref name="token"/> no longer holds, or null while it does. With <paramref name="pendingGuestHolds"/>, a guest
-    /// whose merge is decided and not finished holds here, for a caller that answers it as not yet, never as gone.
+    /// Why <paramref name="token"/> no longer holds, or null while it does. A guest's while a move of it is under way doesn't,
+    /// so nothing it sends lands between its work moving and its tokens ending; with <paramref name="movingHolds"/> it does here,
+    /// for a caller that answers it as not yet, never as gone.
     /// </summary>
-    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct, bool pendingGuestHolds = false)
+    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct, bool movingHolds = false)
     {
         var subject = token.GetClaim(Claims.Subject);
         if (token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
-            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true } guest || guest.Member is not null && !pendingGuestHolds))
+            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true } guest || guest.Moving && !movingHolds))
         {
             return "The guest this token was issued to isn't a guest any more.";
         }
@@ -115,4 +116,10 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             return await scope.ServiceProvider.GetRequiredService<TokenHolds>().RefusedAsync(token, ct) is null;
         }
     }
+}
+
+/// <summary>A guest writes while it's still a guest and no move of its work has begun: read as its write holds its turn against the move.</summary>
+internal sealed class GuestWrites(GuestStore guests) : IGuestWrites
+{
+    public async Task<bool> HoldsAsync(string guest, CancellationToken ct) => await guests.FindAsync(guest, ct) is { Live: true, Moving: false };
 }

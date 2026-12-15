@@ -32,7 +32,7 @@ public sealed class OperationsHelloTests : IAsyncDisposable
         }
     }
 
-    private async Task<HttpClient> HostAsync(bool handed, Action<WebApplication> map)
+    private async Task<HttpClient> HostAsync(bool handed, Action<WebApplication> map, Action<LeveeOptions>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
@@ -40,7 +40,7 @@ public sealed class OperationsHelloTests : IAsyncDisposable
         builder.Services.AddSingleton(new Store())
             .AddSingleton<IAccessPolicy, SignedInAccess>()
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
-            .AddLeveeOperations(builder.Configuration);
+            .AddLeveeOperations(builder.Configuration, configure);
         builder.Services.AddAuthentication().AddLeveeDevelopment();
         builder.Services.AddAuthorization();
         if (handed)
@@ -108,9 +108,9 @@ public sealed class OperationsHelloTests : IAsyncDisposable
     {
         var client = await HostAsync(handed: true, app =>
         {
-            app.MapLeveeOperations(Anyone, "/api/ops");
+            app.MapLeveeOperations(Anyone);
             app.MapGet("/ops/{**rest}", () => Results.Text("the app's own"));
-        });
+        }, o => o.Paths.Operations = "/api/ops");
 
         Assert.Null(await ProofAsync(client));
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/ops/_levee/dev/hello?c=x", Ct)).StatusCode);

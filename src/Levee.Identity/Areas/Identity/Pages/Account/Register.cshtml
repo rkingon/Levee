@@ -14,7 +14,8 @@
         @* A passkey's account starts from an address its code confirms; the passkey is made once it's signed in. *@
         <form method="post" asp-page="Code" asp-page-handler="Send">
             <input type="hidden" name="Via" value="@(Model.Methods.Email is not null ? "email" : "sms")" />
-            <input type="hidden" name="ReturnUrl" value="@Url.Page("Passkeys", new { add = 1, returnUrl = Model.ReturnUrl })" />
+            <input type="hidden" name="ReturnUrl" value="@Url.Page("Passkeys", new { add = true, returnUrl = Model.ReturnUrl })" />
+            <input type="hidden" name="@ExpiredForms.FormPage" value="@Url.Page("Register", new { returnUrl = Model.ReturnUrl })" />
             <label for="passkey-address">@(Model.Methods.Email is not null ? "Email" : "Phone number, with its country code")</label>
             @if (Model.Methods.Email is not null)
             {

@@ -9,14 +9,10 @@ namespace Levee.Identity.Pages.Account;
 /// <summary>Signing out, asked first: a link another site sends signs no one out. Confirmed, the cookie's sign-in ends for every client.</summary>
 internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOptions<IdentityOptions> identity) : PageModel
 {
-    private const string Unsigned = "You couldn't be signed out just now. Try again in a moment.";
-
-    public string? Error { get; private set; }
-
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
 
-    public void OnGet() => ReturnUrl = Addresses.Local(ReturnUrl);
+    public void OnGet() => ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
 
     public async Task<IActionResult> OnPostAsync()
     {
@@ -24,24 +20,18 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
         if (cookie.Principal?.FindFirst(identity.Value.ClaimsIdentity.UserIdClaimType)?.Value is { Length: > 0 } subject
             && cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var session) == true && session is { Length: > 0 })
         {
-            // A guest whose merge is unresolved stays this browser's: refused, it's the guest's again.
-            if (await accounts.EndSessionAsync(subject, session, HttpContext.RequestAborted) == SessionEnd.Pending)
-            {
-                (Error, ReturnUrl) = (Unsigned, Addresses.Local(ReturnUrl));
-                return Page();
-            }
+            await accounts.EndSessionAsync(subject, session, HttpContext.RequestAborted);
             await sessions.SignedOutAsync(subject, session, HttpContext.RequestAborted);
         }
-        // An earlier release's registration flow is its guest's only credential here: kept while that guest's merge is unresolved.
-        else if ((await accounts.CarriedAsync(new BrowserGuest.None(), CodeFlow.Read(HttpContext), HttpContext.RequestAborted)).Guest is BrowserGuest.Pending)
+        // Only a person's cookie this sign-out ended is deleted. A guest's (an earlier release's) or one that signs no one in may
+        // have been sent before a person's sign-in replaced it, and its deletion, answered after, would sign that person out.
+        if (cookie.Principal is not null && !Accounts.IsGuest(cookie.Properties!))
         {
-            (Error, ReturnUrl) = (Unsigned, Addresses.Local(ReturnUrl));
-            return Page();
+            await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
         }
-        await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-        CodeFlow.End(HttpContext);
+        CodeFlow.EndAll(HttpContext);
         PendingLogin.End(HttpContext);
-        return LocalRedirect(Addresses.Local(ReturnUrl));
+        return LocalRedirect(Addresses.Local(HttpContext, ReturnUrl));
     }
 }

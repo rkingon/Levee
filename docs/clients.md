@@ -152,7 +152,7 @@ public static RouteGroupBuilder MapNotesApi(this IEndpointRouteBuilder endpoints
     var api = endpoints.MapLeveeApi("/v1", caller, document: "public");
     api.MapGet("/tenants/{tenant}/notes/count", (string tenant) => new CountNotes(tenant));
     api.MapPost("/tenants/{tenant}/notes", (string tenant, LeveeBody<NewNote> note) => new CreateNote(note.Value.Id, tenant, note.Value.Text))
-        .Created((NoteView created, HttpRequest request) => $"{request.Path}/{created.Id}")
+        .Created((NoteView created, HttpRequest request) => $"{request.PathBase}{request.Path}/{created.Id}")
         .Translates("notes.too_long", "note.too_long"); // the code clients built before its rename still branch on
     return api;
 }

@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -15,11 +17,23 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
 
     public string? Error { get; private set; }
 
+    /// <summary>
+    /// A registration's offer, for the sign-in its code proved, shown after another account signed in on this browser: it goes
+    /// on to sign in again, never offering that account a passkey in its place.
+    /// </summary>
+    public bool Outdated { get; private set; }
+
+    public const string OutdatedText = "This page was for an earlier sign-in on this browser. Sign in again to go on.";
+
     [BindProperty(SupportsGet = true)]
     public bool Add { get; set; }
 
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
+
+    /// <summary>A registration's offer: the proof that its code's sign-in is who it's for (<see cref="LoginProofs.Bind(HttpContext, string, string, string)"/>).</summary>
+    [BindProperty(SupportsGet = true, Name = LoginProofs.Parameter)]
+    public string? Proved { get; set; }
 
     [BindProperty]
     public string? Credential { get; set; }
@@ -35,6 +49,10 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         {
             return Challenge();
         }
+        if (Add && !await OfferedAsync(user))
+        {
+            return new ContentResult { StatusCode = StatusCodes.Status400BadRequest, ContentType = "text/plain; charset=utf-8", Content = OutdatedText };
+        }
         var name = await users.GetUserNameAsync(user) ?? user.Id;
         var shown = user.Email ?? user.PhoneNumber ?? name;
         return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = user.Id, Name = shown, DisplayName = shown }),
@@ -47,13 +65,17 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         {
             return Challenge();
         }
+        if (Add && !await OfferedAsync(user))
+        {
+            return await ShowAsync(null);
+        }
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity.Id: var id } || id != user.Id
             || !(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
         {
             return await ShowAsync("The passkey wasn't added. Try again.");
         }
-        return Add && Addresses.Local(ReturnUrl) is var back and not "/" ? LocalRedirect(back) : RedirectToPage();
+        return Add && Addresses.Local(HttpContext, ReturnUrl) is var back && back != Addresses.Local(HttpContext, null) ? LocalRedirect(back) : RedirectToPage();
     }
 
     public async Task<IActionResult> OnPostRemoveAsync()
@@ -71,11 +93,23 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         {
             return await ShowAsync(null);
         }
-        if (!await accounts.RemoveAsync(user, new Accounts.Way.Passkey(credentialId), HttpContext.RequestAborted))
+        return await accounts.RemoveAsync(HttpContext, user, new Accounts.Way.Passkey(credentialId), HttpContext.RequestAborted) switch
         {
-            return await ShowAsync("This is the only way you have to sign in, so it stays.");
-        }
-        return RedirectToPage();
+            Removal.Kept => await ShowAsync(Accounts.LastWayIn),
+            Removal.Outdated => ExpiredForms.Again(this),
+            _ => RedirectToPage(),
+        };
+    }
+
+    /// <summary>
+    /// Whether a registration's offer of a passkey, going on to <see cref="ReturnUrl"/> after it, is the signed-in person's:
+    /// only for the sign-in that registration's code proved, in time, never another account's signed in since in another tab.
+    /// </summary>
+    private async Task<bool> OfferedAsync(IdentityUser user)
+    {
+        string? session = null;
+        (await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Properties?.Items.TryGetValue(Accounts.SignInId, out session);
+        return session is not null && Proved is { } proof && LoginProofs.OfferHolds(HttpContext, user.Id, session, ReturnUrl ?? "", proof);
     }
 
     /// <summary>The person signed in, never a guest.</summary>
@@ -89,7 +123,11 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
             return Challenge();
         }
         Error = error;
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        // Asked without a proof (a link of its own), it's the person's passkeys page; with one that isn't theirs, it goes no further.
+        var offered = Add && Proved is not null && await OfferedAsync(user);
+        Outdated = Add && Proved is not null && !offered;
+        Add = offered;
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         Passkeys = [.. await users.GetPasskeysAsync(user)];
         return Page();
     }

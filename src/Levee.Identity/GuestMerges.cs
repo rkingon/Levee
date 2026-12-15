@@ -17,29 +17,25 @@ namespace Levee.Identity;
 /// <summary>
 /// A guest a web holds (one it started server-to-server, or the provider's it took through the browser), merged into the
 /// person who just signed in on that web, asked by the web itself before it writes their cookie: never through the browser,
-/// which holds neither credential. The web proves both, the guest's access token (or, retrying a merge already decided, the
-/// transfer it named) and the person's, issued to it for a sign-in made after its challenge began; the provider decides and
-/// finishes it with the machinery every guest's sign-in uses.
+/// which holds neither credential. The one way a guest's work moves: the web's sign-in's last step, after its authorization
+/// and code exchange admitted the person. The web proves both, the guest's access token and the person's, issued to it for a
+/// sign-in made after its challenge began, and names the transfer its challenge made, which keys the move: asked again (its
+/// answer lost), it's the same move, settled as it was.
 /// </summary>
 internal static class GuestMerges
 {
-    public const string Path = "connect/guest/merge";
-
-    /// <summary>Where a web ends its guest's session before it writes another's over it (<see cref="EndAsync"/>).</summary>
-    public const string EndPath = "connect/guest/end";
-
     /// <summary>How long before the merge the web's challenge may have begun: a sign-in left longer is started again.</summary>
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(30);
 
     /// <summary>The difference between the web's clock and the provider's tolerated, both in whole seconds.</summary>
     public static readonly TimeSpan ClockTolerance = TimeSpan.FromSeconds(5);
 
-    public static async Task<IResult> MergeAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, GuestStore guests,
-        Accounts accounts, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, LeveeIdentityOptions options,
+    public static async Task<IResult> MergeAsync(HttpContext http, SignInMethods methods, GuestStore guests,
+        UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, LeveeIdentityOptions options,
         IHostEnvironment environment, TimeProvider time)
     {
         var ct = http.RequestAborted;
-        var web = await WebAsync(http, methods, applications, environment);
+        var web = await WebAsync(http, methods, environment);
         if (web.Refused is { } refused)
         {
             return refused;
@@ -63,11 +59,12 @@ internal static class GuestMerges
         {
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The person's token doesn't hold for this web.");
         }
-        // Signed in for this sign-in, not before it: a session the provider already had (someone else's, on a shared computer)
-        // never takes a visitor's work.
+        // Signed in for this sign-in, on the provider's pages for the very authorization its code came from, not before it nor in
+        // another tab: a session the provider already had (someone else's, on a shared computer) never takes a visitor's work.
         if (!long.TryParse(form["since"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var sinceSeconds)
             || sinceSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() || sinceSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             || DateTimeOffset.FromUnixTimeSeconds(sinceSeconds) is var since && (since > now + ClockTolerance || since < now - ChallengeLifetime)
+            || person.GetClaim(LoginProofs.Claim) != "1"
             || !long.TryParse(person.GetClaim(Claims.AuthenticationTime), NumberStyles.Integer, CultureInfo.InvariantCulture, out var authenticated)
             || DateTimeOffset.FromUnixTimeSeconds(authenticated) < since - ClockTolerance)
         {
@@ -84,124 +81,93 @@ internal static class GuestMerges
         {
             return Gone("The guest named isn't the one its credential is.");
         }
-        var proof = $"web:{client}:{transfer}";
-        var row = await guests.FindAsync(subject, ct);
-        if (row is null || row.Web is { } started && started != client)
+        var moves = http.RequestServices.GetRequiredService<GuestMoveStore>();
+        // What this web's sign-in moved the guest to, read before anything a finished move's cleanup forgets, and again before any
+        // answer that the guest is gone (a try committing meanwhile retires it): its member alone recovers it, so no try of any
+        // transfer of the browser's, its answer lost or begun before, signs another person in over the work.
+        async Task<IResult?> WonAsync()
         {
-            return Gone("The guest isn't one this web holds.");
-        }
-        // A guest the web started is its to merge while it's registered for guests; a provider's guest it took through the
-        // browser, by the guest's own token issued to it, or a decision this web's transfer made.
-        if (row.Web is not null && (await applications.FindByClientIdAsync(client, ct) is not { } application
-            || !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct)))
-        {
-            return Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests.");
-        }
-        if (row.Web is null && guestSubject is null && !(row.Member == member && row.Proof == proof))
-        {
-            return row.Live
-                ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
-                : Gone("The guest is gone, or its work went to another sign-in.");
-        }
-        if (row.Member is null && guestSubject is not null && row.Live && await users.FindByIdAsync(subject) is { } account)
-        {
-            // A decision is only ever made with the guest's own credential: a reference retries one, never makes one.
-            var (merged, decided) = await accounts.MergeAsync(account, member, proof, guestToken!.GetClaim(LeveeClaims.SessionId), ct);
-            if (merged == Finished.Ended)
+            if (await moves.DoneForAsync(client, subject, ct) is not { } won)
             {
-                return Answer(StatusCodes.Status409Conflict, "guest_ended",
-                    "The guest's session ended before its merge was decided (another guest replaced it, or it signed out): nothing was.");
+                return null;
             }
-            if (decided is not null && decided.Member == member && decided.Proof == proof)
+            if (won.Member != member)
             {
-                return merged switch
-                {
-                    Finished.Done => Merged(),
-                    Finished.Refused => Refused(),
-                    Finished.Gone => Gone("The guest is gone, or its work went to another sign-in."),
-                    Finished.Stranded => Stranded(),
-                    _ => Unfinished(),
-                };
+                return MovedElsewhere();
             }
-            row = decided ?? row;
+            await http.RequestServices.GetRequiredService<GuestMoves>().CompleteAsync(won, ct);
+            return Merged();
         }
-        var ours = row.Member == member && row.Proof == proof;
-        if (!ours)
+        if (await WonAsync() is { } recovered)
         {
-            // Read again before answering: another request for this same transfer may have decided, or finished, it meanwhile.
-            row = await guests.FindAsync(subject, ct);
-            if (row is { Member: null, Live: true })
+            return recovered;
+        }
+        if (await guests.FindAsync(subject, ct) is not { } row || row.Web is { } started && started != client)
+        {
+            return await WonAsync() ?? Gone("The guest isn't one this web holds.");
+        }
+        // One move per transfer and person: the same sign-in asked again finds its own, another person's try (after a refusal whose
+        // answer was lost) one of its own.
+        var id = GuestMoveStore.Keyed("web", client + "\n" + transfer + "\n" + member);
+        // A move is only ever recorded with the guest's own credential: a transfer asked again settles the one it recorded.
+        var move = await moves.FindAsync(id, ct);
+        if (move is null)
+        {
+            if (guestToken?.GetClaim(LeveeClaims.SessionId) is not { Length: > 0 } guestSession)
             {
-                // Still a guest, its credential just not at hand (the provider couldn't refresh it): kept for the sign-in's next try.
-                // With it at hand, no decision for this transfer holds (the app refused it to another try, or the transfer is another's): kept too.
-                return guestSubject is null
+                return row.Live
                     ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
-                    : Refused();
+                    : await WonAsync() ?? Gone("The guest is gone, or its work went to another sign-in.");
             }
-            ours = row is not null && row.Member == member && row.Proof == proof;
-            if (row is null || !row.Live && !ours)
-            {
-                return Gone("The guest is gone, or its work went to another sign-in.");
-            }
+            move = await moves.RecordAsync(new GuestMove(id, subject, guestSession, member, client, null, GuestMove.Pending, now + ChallengeLifetime), ct);
         }
-        if (row.PromotedAt is not null)
+        if (move.Guest != subject)
         {
-            return Merged();
+            return Gone("The transfer is another sign-in's.");
         }
-        // Another transfer's decision, still live, is answered by how it ends, as the guest's turn finds it: its first send
-        // refused gives the guest back, which a web told it was gone would have dropped.
-        var resumed = await users.FindByIdAsync(subject) is { } guest ? await accounts.ResumeAsync(row, guest, ct) : Finished.Unfinished;
-        // Read again, whatever the turn found: another request may have finished it meanwhile, its account gone with it.
-        var latest = await guests.FindAsync(subject, ct);
-        if (ours && resumed == Finished.Done || latest is { PromotedAt: not null } && latest.Member == member && latest.Proof == proof)
+        return await http.RequestServices.GetRequiredService<GuestMoves>().MoveAsync(id, ct) switch
         {
-            return Merged();
-        }
-        if (latest is not { Live: true })
-        {
-            return Gone("The guest is gone, or its work went to another sign-in.");
-        }
-        return resumed switch
-        {
-            Finished.Refused when ours => Refused(),
-            Finished.Done or Finished.Gone => Gone("The guest is gone, or its work went to another sign-in."),
-            Finished.Stranded => Stranded(),
+            Moved.Done => Merged(),
+            Moved.Abandoned => Refused(),
+            Moved.Gone => await WonAsync() ?? Gone("The guest is gone, or its work went to another sign-in."),
+            // A guest the web started is its to merge while it's registered for guests; a provider's guest it took through the
+            // browser, by the guest's own token issued to it; a third party's client merges none.
+            Moved.Unregistered => Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests."),
+            Moved.Ended or Moved.Over => Answer(StatusCodes.Status409Conflict, "guest_ended",
+                "The guest's session ended before its move began (another guest replaced it, or it signed out): nothing moved."),
             _ => Unfinished(),
         };
     }
 
     /// <summary>
-    /// A web's guest session ended, asked by the web before it writes another guest's over it, or signs it out: in the guest's
-    /// turn, so a merge the session carries is decided before it or never, and refused (<c>guest_pending</c>) while one is
-    /// decided and unresolved, since the app refusing it gives the guest back to this session. The web proves the session by
-    /// the identity token it was issued for it, whose lifetime isn't asked: the session, not the token, is what ends.
+    /// A web's guest session ended, asked by the web as it signs it out, under the guest's row, so a move the session carries begins
+    /// before it or never. The web proves the session by the identity token it was issued for it, whose lifetime isn't asked: the
+    /// session, not the token, is what ends.
     /// </summary>
-    public static async Task<IResult> EndAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, Accounts accounts,
+    public static async Task<IResult> EndAsync(HttpContext http, SignInMethods methods, Accounts accounts,
         LeveeIdentityOptions options, IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
     {
         var ct = http.RequestAborted;
         // Any web's: one that took a provider's guest through its browser holds no grant of guests of its own.
-        var web = await WebAsync(http, methods, applications, environment);
+        var web = await WebAsync(http, methods, environment);
         if (web.Refused is { } refused)
         {
             return refused;
         }
         var (form, client) = (web.Form!, web.Client!);
-        if (await SessionAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client) is not var (subject, session))
+        if (await SignInAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client, guestsOnly: true) is not var (subject, session))
         {
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a guest's session of this web's.");
         }
-        var replacement = form["replacement"].ToString();
-        return await accounts.EndSessionAsync(subject, session, ct, replacement.Length > 0 ? replacement : null) switch
-        {
-            SessionEnd.Ended => Results.Json(new Dictionary<string, object> { ["ended"] = true }),
-            SessionEnd.Pending => Answer(StatusCodes.Status409Conflict, "guest_pending", "The guest's merge is decided and not finished; try again."),
-            _ => Answer(StatusCodes.Status409Conflict, "guest_ended", "The guest's session ended before this replacement, outright or by another: the browser may hold another's since."),
-        };
+        await accounts.EndSessionAsync(subject, session, ct);
+        return Results.Json(new Dictionary<string, object> { ["ended"] = true });
     }
 
-    // Signed by this provider for the client, a guest's, naming its session: its lifetime unread.
-    private static async Task<(string Subject, string Session)?> SessionAsync(OpenIddictServerOptions server, string token, string issuer, string client)
+    /// <summary>
+    /// The sign-in an identity token names: signed by this provider for <paramref name="client"/>, a guest's where
+    /// <paramref name="guestsOnly"/>, its lifetime unread (the sign-in, not the token, is what ends).
+    /// </summary>
+    internal static async Task<(string Subject, string Session)?> SignInAsync(OpenIddictServerOptions server, string token, string issuer, string client, bool guestsOnly)
     {
         if (token.Length == 0)
         {
@@ -216,7 +182,7 @@ internal static class GuestMerges
             ValidateIssuerSigningKey = true,
         });
         return validated.IsValid && validated.ClaimsIdentity is { } identity
-            && identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest)
+            && (!guestsOnly || identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest))
             && identity.FindFirst(Claims.Subject)?.Value is { Length: > 0 } subject && identity.FindFirst(LeveeClaims.SessionId)?.Value is { Length: > 0 } session
                 ? (subject, session)
                 : null;
@@ -225,36 +191,24 @@ internal static class GuestMerges
     /// <summary>A web's form, its secret holding, or what refuses it.</summary>
     private sealed record Web(IFormCollection? Form, string? Client, IResult? Refused);
 
-    private static async Task<Web> WebAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, IHostEnvironment environment)
+    // Its registration read as it is now, never OpenIddict's cache, which a removal by another replica or the Tool doesn't reach.
+    private static async Task<Web> WebAsync(HttpContext http, SignInMethods methods, IHostEnvironment environment)
     {
-        var ct = http.RequestAborted;
         if (methods.Guest is null)
         {
             return new(null, null, Results.NotFound());
         }
-        http.Response.Headers.CacheControl = "no-store";
-        // Credentials in the body: refused unread over a connection anyone between could read, as OpenIddict's own endpoints are.
-        if (!http.Request.IsHttps && !environment.IsDevelopment())
+        var (asked, unread) = await WebClients.ReceiveAsync(http, environment);
+        if (asked is null)
         {
-            return new(null, null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "This endpoint is reached over https."));
+            return new(null, null, unread);
         }
-        if (!http.Request.HasFormContentType)
-        {
-            return new(null, null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request is a form post."));
-        }
-        var form = await http.Request.ReadFormAsync(ct);
-        var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
-        if (client.Length == 0 || secret.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
-            || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct)
-            || !await applications.ValidateClientSecretAsync(application, secret, ct))
-        {
-            return new(null, null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential web, or its secret is wrong."));
-        }
-        return new(form, client, null);
+        var (web, refused) = await http.RequestServices.GetRequiredService<WebClients>().AuthenticateAsync(http, asked);
+        return web is null ? new(null, null, refused) : new(web.Form, web.Client, null);
     }
 
     // As OpenIddict makes it from the request: its host's case and default port normalized.
-    private static string Issuer(HttpContext http, LeveeIdentityOptions options) =>
+    internal static string Issuer(HttpContext http, LeveeIdentityOptions options) =>
         (options.Issuer ?? new Uri($"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/", UriKind.Absolute)).AbsoluteUri;
 
     /// <summary>
@@ -290,11 +244,11 @@ internal static class GuestMerges
 
     private static IResult Gone(string description) => Answer(StatusCodes.Status409Conflict, "guest_gone", description);
 
-    private static IResult Unfinished() =>
-        Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+    private static IResult MovedElsewhere() =>
+        Answer(StatusCodes.Status409Conflict, "guest_moved", "The guest's work went to the person an earlier sign-in of this web's proved: sign in as them to go on.");
 
-    private static IResult Stranded() =>
-        Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge was decided too long ago to finish here; an operator finishes it.");
+    private static IResult Unfinished() =>
+        Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's move couldn't be settled just now; try again.");
 
     private static IResult Refused() =>
         Answer(StatusCodes.Status409Conflict, "guest_refused", "The app refused to move the guest's work to the person; the guest is kept as it was.");

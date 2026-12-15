@@ -23,9 +23,9 @@ internal static class LeveeIntrospection
     /// <summary>What a resource server is told of a token beyond OpenIddict's own metadata (active, client_id, exp, iat, iss, sub, scope).</summary>
     private static readonly string[] Told = [LeveeClaims.Caller, LeveeClaims.Scope, LeveeClaims.Parent, LeveeClaims.Access, LeveeClaims.SessionId];
 
-    public static void Compose(OpenIddictServerBuilder server)
+    public static void Compose(OpenIddictServerBuilder server, string endpoint)
     {
-        server.SetIntrospectionEndpointUris(IdentityEndpoints.Introspect);
+        server.SetIntrospectionEndpointUris(endpoint);
         // Levee's own: any resource server may check any access token, never a refresh token, and is told Levee's claims alone.
         server.RemoveEventHandler(Introspection.ValidateAuthorizedParty.Descriptor);
         server.RemoveEventHandler(Introspection.AttachApplicationClaims.Descriptor);

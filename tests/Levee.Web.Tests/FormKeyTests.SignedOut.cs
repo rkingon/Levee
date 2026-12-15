@@ -12,16 +12,18 @@ namespace Levee.Web.Tests;
 
 /// <summary>
 /// A form's key through a whole web (MapLeveeWeb), in front of a platform that refuses a key from no one as the dispatcher
-/// does: a signed-out visitor's post goes with no key at all, its form's or the client's, and is written.
+/// does: a signed-out visitor's post goes with no key at all, its form's or the client's, and is written, a key posted that
+/// isn't one too, since nothing takes it.
 /// </summary>
 public sealed partial class FormKeyTests
 {
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("ada", "form-1")]
+    [InlineData(null, "form-1", null)]
+    [InlineData(null, "not a key", null)]
+    [InlineData("ada", "form-1", "form-1")]
     // Signed in by an identity that isn't the principal's first, as a sign-in's second scheme makes it.
-    [InlineData("ada behind", "form-1")]
-    public async Task Through_a_web_a_forms_write_goes_under_its_key_only_for_a_visitor_signed_in(string? visitor, string? key)
+    [InlineData("ada behind", "form-1", "form-1")]
+    public async Task Through_a_web_a_forms_write_goes_under_its_key_only_for_a_visitor_signed_in(string? visitor, string sent, string? key)
     {
         var platform = new FakePlatform(request => request.Headers.Contains("Idempotency-Key") && request.Headers.Authorization is null
             ? FakePlatform.Refused(Error.Validation(LeveeErrors.InvalidIdempotencyKey, "A key is held by a caller who signs in."))
@@ -32,7 +34,7 @@ public sealed partial class FormKeyTests
         Visit(tokens, visitor);
         using var issued = await client.SendAsync(tokens, Ct);
 
-        using var post = Post("/acme/keyed", visitor, ("text", "Ship it"), ("idempotency-key", "form-1"));
+        using var post = Post("/acme/keyed", visitor, ("text", "Ship it"), ("idempotency-key", sent));
         post.Headers.Add("RequestVerificationToken", await issued.Content.ReadAsStringAsync(Ct));
         post.Headers.Add("Cookie", string.Join("; ", issued.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
         using var posted = await client.SendAsync(post, Ct);
@@ -53,6 +55,7 @@ public sealed partial class FormKeyTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests", EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o => o.RunVite = false);
         builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri("http://platform"))
             .AddHttpMessageHandler<ForwardVisitor>()

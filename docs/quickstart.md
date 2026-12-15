@@ -47,7 +47,7 @@ dotnet levee dev
 
 It builds the app, starts a Postgres for it in Docker (the checkout's own, `levee-acme-billing-dev-<checkout>`, kept between runs), sets that database up
 as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
-web it lists, sign in at `/_levee/sign-in` with any subject (Development's stand-in for the app's identity provider,
+web it lists, sign in at its `/sign-in` (a path of the web's own, named in its `Program.cs`) with any subject (Development's stand-in for the app's identity provider,
 asking for the claim the scaffold's Host reads, the app's to change), and its pages send operations as that person: a
 member of the tenants their memberships name, which the app grants ([A subject in many scopes](security.md#a-subject-in-many-scopes)),
 its first from the Tool as the owner or by a person founding their own. Nothing needs configuring first: a Host with no

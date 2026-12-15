@@ -37,6 +37,7 @@ public sealed partial class CookieTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = name, EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb();
         builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant"));
         var web = builder.Build();
@@ -66,14 +67,14 @@ public sealed partial class CookieTests : IAsyncDisposable
 
     private async Task<string> FormAsync(HttpClient web)
     {
-        using var form = await SendAsync(web, new HttpRequestMessage(HttpMethod.Get, "/_levee/sign-in"));
+        using var form = await SendAsync(web, new HttpRequestMessage(HttpMethod.Get, "/sign-in"));
         return await form.Content.ReadAsStringAsync(Ct);
     }
 
     private async Task<HttpStatusCode> SignInAsync(HttpClient web, string subject)
     {
         var token = Token().Match(await FormAsync(web)).Groups[1].Value;
-        using var signedIn = await SendAsync(web, new HttpRequestMessage(HttpMethod.Post, "/_levee/sign-in")
+        using var signedIn = await SendAsync(web, new HttpRequestMessage(HttpMethod.Post, "/sign-in")
         {
             Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("sub", subject), new("tenant", "acme")]),
         });
@@ -101,6 +102,28 @@ public sealed partial class CookieTests : IAsyncDisposable
             _localhost.Keys.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task Developments_sign_in_page_posts_its_own_token_and_one_that_isnt_its_browsers_is_refused()
+    {
+        var web = await WebAsync("Acme.Admin");
+        var token = Token().Match(await FormAsync(web)).Groups[1].Value;
+
+        using var forged = await SendAsync(web, new HttpRequestMessage(HttpMethod.Post, "/sign-in")
+        {
+            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", "not-this-browsers"), new("sub", "ada")]),
+        });
+        using var nobody = await SendAsync(web, new HttpRequestMessage(HttpMethod.Post, "/sign-in")
+        {
+            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", token), new("sub", " "), new("returnUrl", "/notes")]),
+        });
+        var again = await nobody.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, nobody.StatusCode);
+        Assert.Contains("<p role=\"alert\">Say who you are (Subject, Tenant)", again, StringComparison.Ordinal);
+        Assert.Contains("name=\"returnUrl\" value=\"/notes\"", again, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Acme.Admin", ".Levee.Antiforgery.Acme.Admin")]
     [InlineData("Acme Admin+", ".Levee.Antiforgery.Acme-Admin-")]
@@ -113,6 +136,7 @@ public sealed partial class CookieTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Acme.Admin", EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb();
         builder.Services.AddAntiforgery(o => o.Cookie.Name = "admin-xsrf");
         using var web = builder.Build();
