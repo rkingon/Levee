@@ -22,7 +22,8 @@ public sealed partial class OperationGenerator
     {
         var source = new StringBuilder();
         // A test project's providers are its own fakes' (held to no rule, their records anywhere): only a shipping provider has a stand-in's interface.
-        foreach (var provider in own.Where(t => !Roles.IsTest(role) && t.TypeKind == TypeKind.Class && !t.IsGenericType
+        // One the generated file can't name (file-local, private nested) has none: nothing outside its file could register it either.
+        foreach (var provider in own.Where(t => !Roles.IsTest(role) && t.TypeKind == TypeKind.Class && !t.IsGenericType && Nameable(compilation, t)
             && t.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute)))
         {
             var members = StandInMembers(compilation, provider);
@@ -125,14 +126,30 @@ public sealed partial class OperationGenerator
         return members;
     }
 
-    /// <summary>Whether code at the assembly's namespace level, outside any type, can name <paramref name="type"/>: a private nested record or a type parameter it can't.</summary>
+    /// <summary>
+    /// Whether the generated file, at the assembly's namespace level and outside any type, can name <paramref name="type"/>:
+    /// a private nested record, a file-local one (or one nested in it) or a type parameter it can't.
+    /// </summary>
     private static bool Nameable(Compilation compilation, ITypeSymbol type) => type switch
     {
         ITypeParameterSymbol => false,
         IArrayTypeSymbol array => Nameable(compilation, array.ElementType),
-        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && named.TypeArguments.All(t => Nameable(compilation, t)),
+        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && !FileLocal(named)
+            && named.TypeArguments.All(t => Nameable(compilation, t)),
         _ => false,
     };
+
+    private static bool FileLocal(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? at = type; at is not null; at = at.ContainingType)
+        {
+            if (at.IsFileLocal)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static ITypeSymbol? TypedAnswer(Compilation compilation, IMethodSymbol action)
     {

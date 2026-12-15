@@ -250,7 +250,7 @@ internal static class ArchModelReader
         return reached;
     }
 
-    private static List<VendorView> Vendors(List<Type> types)
+    internal static List<VendorView> Vendors(List<Type> types)
     {
         // A stand-in answers a provider of its own project (LEVEE205): its scenarios are a run's choice, not the declaration.
         var stoodIn = types
@@ -263,12 +263,11 @@ internal static class ArchModelReader
             .Where(x => x.Provider is { ConstructorArguments: [{ Value: string }] })
             .Select(x =>
             {
-                var actions = x.Type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                    .Select(m => (Method: m, Action: m.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.Http.ProviderActionAttribute")))
+                var actions = ProviderActionSet.Of(x.Type)
+                    .Select(m => (Method: m, Action: m.GetCustomAttributesData().First(d => d.AttributeType.FullName == ProviderActionSet.ActionAttribute)))
                     .Where(a => a.Action is { ConstructorArguments: [{ Value: string }, _] })
                     .ToList();
-                var delivered = actions.Count > 0
-                    && actions.All(a => a.Method.GetCustomAttributesData().Any(d => d.AttributeType.FullName == "Levee.Http.DeliversAttribute"));
+                var delivered = ProviderActionSet.AllDelivered(x.Type);
                 return new VendorView((string)x.Provider!.ConstructorArguments[0].Value!,
                     [.. actions.Select(a => new ActionView((string)a.Action!.ConstructorArguments[0].Value!, Named(ActsNames, a.Action.ConstructorArguments[1].Value)))
                         .OrderBy(a => a.Name, StringComparer.Ordinal)],
@@ -286,6 +285,11 @@ internal static class ArchModelReader
     /// <param name="dev">Its <c>Dev</c>, as <c>Levee.Http.DevUses</c>' value.</param>
     internal static Evidence<DevChoice> DevChoiceOf(int dev, string? because, bool stoodIn, bool delivered)
     {
+        // A delivery is captured before any stand-in is asked, so a stand-in, declared or not, beside actions that all deliver answers none of them.
+        if (dev is 0 or 1 && delivered)
+        {
+            return Evidence.Of(new DevChoice(DevUse.Captured, null), "every action a delivery ([Delivers]), captured into the dev inbox");
+        }
         if (dev > 0 && dev <= DevUsesByValue.Length)
         {
             var uses = DevUsesByValue[dev - 1];
@@ -295,9 +299,7 @@ internal static class ArchModelReader
         {
             return Evidence.Unknown<DevChoice>($"it declares a dev choice this tool doesn't know (DevUses {dev})");
         }
-        // A delivery is captured before any stand-in is asked, so a stand-in beside actions that all deliver answers none of them.
-        return delivered ? Evidence.Of(new DevChoice(DevUse.Captured, null), "every action a delivery ([Delivers]), captured into the dev inbox")
-            : stoodIn ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "the [StandIn] its project declares for it")
+        return stoodIn ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "the [StandIn] its project declares for it")
             : Evidence.Unknown<DevChoice>(NoDevChoice);
     }
 
