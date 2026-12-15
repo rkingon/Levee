@@ -80,9 +80,11 @@ public sealed record LeveePostgresOptions
     public string? Grants { get; init; }
 
     /// <summary>
-    /// For an app that drains product events (Levee.Events): a role of its own for the drains, granted
-    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>. Made with the other roles
-    /// before <see cref="Migrate"/>, so a migration may name it; granted after Levee's grants.
+    /// The drains' role, a role of its own granted <c>LeveeSchema.DrainGrants</c>, whose connection string is
+    /// <see cref="LeveePostgres.Drain"/> and whose login (<c>Postgres:Logins:drain</c>) is in <see cref="LeveePostgres.Settings"/>.
+    /// Unset, it's <c>drain</c> where <see cref="Modules"/> holds one a drain reads (Levee.Events), as the owner's deploy makes
+    /// and grants it, and none otherwise. Made with the other roles before <see cref="Migrate"/>, so a migration may name it;
+    /// granted after Levee's grants.
     /// </summary>
     public string? DrainRole { get; init; }
 }
@@ -145,7 +147,7 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// </summary>
     public string? Jobs { get; }
 
-    /// <summary>The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/>; null without one.</summary>
+    /// <summary>The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/>; null without that role.</summary>
     public string? Drain { get; }
 
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
@@ -154,6 +156,11 @@ public sealed class LeveePostgres : IAsyncDisposable
         if (options.Shared && options.Database != new LeveePostgresOptions().Database)
         {
             throw new InvalidOperationException(TestingChecks.SharedNamedDatabase.Format(options.Database, options.Role));
+        }
+        var drainRole = options.DrainRole ?? (ModuleSchema.DrainsRead(options.Modules, options.Schema) ? "drain" : null);
+        if (drainRole is not null && (drainRole == options.Role || (options.Jobs && drainRole == options.JobsRole)))
+        {
+            throw new InvalidOperationException(TestingChecks.DrainRoleTaken.Format(drainRole, drainRole == options.Role ? nameof(options.Role) : nameof(options.JobsRole)));
         }
         var claim = options.Shared ? await SharedServers.ClaimAsync(options.Image, ct).ConfigureAwait(false) : null;
         var server = claim?.Server ?? await PostgresServer.StartAsync(options.Image, options.Database, ct).ConfigureAwait(false);
@@ -164,7 +171,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
             await ExecuteAsync(owner, $"""
-                {OwnerSetup.Roles([role, .. new[] { jobsRole, options.DrainRole }.OfType<string>()])}
+                {OwnerSetup.Roles([role, .. new[] { jobsRole, drainRole }.OfType<string>()])}
                 {(options.LeveeSchema ? OwnerSetup.LeveeSchema(options.Schema) : "")}
                 {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema() : "")}
                 """, ct).ConfigureAwait(false);
@@ -186,7 +193,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             await ExecuteAsync(owner, $"{OwnerSetup.Grants(options.Schema, role, jobsRole)}\n{options.Grants}", ct).ConfigureAwait(false);
             string? drain = null;
-            if (options.DrainRole is { } drainRole)
+            if (drainRole is not null)
             {
                 // After Levee's grants, which name the runtime role the drains' grants refuse to be.
                 await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema), ct).ConfigureAwait(false);
@@ -194,7 +201,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             }
             claim?.Set();
             return new LeveePostgres(server, claim, options.Schema, owner, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
-                Configured(owner, server.Tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", options.DrainRole)));
+                Configured(owner, server.Tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", drainRole)));
         }
         catch
         {

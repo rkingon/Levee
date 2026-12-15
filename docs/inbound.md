@@ -115,17 +115,21 @@ The inbox is a module of Levee's own: `Levee.Inbound`, referenced from the Adapt
 referenced by each Host that maps one (below). A Host with a source and no module doesn't start.
 
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
-sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
-kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
-package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes (1.2.0), and `.AddArgsEncryption(...)` on
-`AddLeveeOxbow(...).AddLeveeJobs()` ([Operations](operations.md#you-write) shows it whole), over the key ring every node
-shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
+sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). Beside the module, what
+a source takes, each the app's for its reason:
+
+1. **The source, in a Projection.** It reads a vendor's wire and writes only through the pipeline (`send.WriteAsync`), so
+   it sees Contracts alone, never the app's data or adapters ([Roles](shape.md#roles)); an app with no Projection yet adds
+   one, as for [a public API](clients.md#a-public-api).
+2. **Its registration, in the Composition** (`AddLeveeInbound`, below), which references that Projection, and its route
+   in each Host that maps it (`MapLeveeWebhook<TSource>`): which processes accept and process deliveries is the app's.
+3. **Oxbow's args protector, `.AddArgsEncryption(...)` on `AddLeveeOxbow(...).AddLeveeJobs()`**, over the key ring every node
+   shares ([Deploying](deploying.md#every-replica)): what a source accepts is kept sealed ([Sealed](#sealed)), and only
+   the app knows where its key ring lives and how it's protected ([Operations](operations.md#you-write) shows it whole).
+   `Levee.Inbound` brings `Oxbow.DataProtection` at the version of Oxbow it takes, so the app pins nothing for it. Without
+   the protector, the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
-<!-- Directory.Packages.props: the version of Oxbow that Levee.Oxbow takes -->
-<PackageVersion Include="Oxbow.DataProtection" Version="1.2.0" />
-<!-- the Composition project (the Host, where there's none) -->
-<PackageReference Include="Oxbow.DataProtection" />
 <!-- the Adapter project that declares the app's context -->
 <PackageReference Include="Levee.Inbound" />
 <!-- each Host that maps a webhook -->
@@ -995,7 +999,7 @@ pending.
 ## Sealed
 
 A delivery's payload, what it decided and what its writes answered are sealed by Oxbow's args protector
-(`AddArgsEncryption`, from the `Oxbow.DataProtection` package), over the key ring every node that accepts or processes
+(`AddArgsEncryption`, from `Oxbow.DataProtection`, which `Levee.Inbound` brings), over the key ring every node that accepts or processes
 deliveries shares. A Host with a source and
 no protector doesn't start.
 

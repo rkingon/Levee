@@ -700,6 +700,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var basicHeader = Record.Exception(() => Assert.Single(basicEndpoint.Sent).Header("Authorization"));
 
         Assert.Equal("grant_type=client_credentials&client_id=ledger-client&client_secret=[secret]", body);
+        Assert.Equal(body, System.Text.Encoding.UTF8.GetString(Assert.Single(endpoint.Sent).Bytes.Span));
         Assert.NotNull(bearer);
         Assert.NotNull(basicHeader);
         Assert.True(Assert.Single(ledger.Sent).Carries("Authorization", "Bearer token-value-1"));

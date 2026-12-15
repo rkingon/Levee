@@ -176,13 +176,17 @@ one that grants too runs it in the grants' transaction:
 <!-- snippet: tool-grants -->
 ```csharp
 // The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
-// then Levee's grants, which reset the app's role to its allow-list with each module's functions, and Oxbow's, which follow
-// them: in one transaction, so all hold or none. Each is the Levee release's own definition, refreshed by upgrading the
-// package, never a copy of what the tool once printed.
+// then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+// them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+// Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
 await using (var grant = await connection.BeginTransactionAsync(ct))
 {
-    await using var grants = new NpgsqlCommand($"{LeveeSchema.Modules(LeveeComposition.Modules)}\n{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}",
-        connection, grant);
+    await using var grants = new NpgsqlCommand($"""
+        {LeveeSchema.Modules(LeveeComposition.Modules)}
+        {LeveeSchema.Grants(app)}
+        {LeveeJobsSchema.Grants(app, jobs)}
+        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
 }

@@ -2880,7 +2880,7 @@ there to write it with.
 - `App { get; } -> string!`: The app's connection string, as the role it runs as.
 - `BilledSendsAsync(string! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed vendor sends recorded under `scope` (a tenant's key; `""` for an unscoped operation's), oldest first: what a pipeline test asserts of the sends its operations made, read as the app's role, held to that scope by row-level security as `IBilledSends` is in a handler, never as the owner past it.
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`: A shared start's database dropped, its server left to the run; a fixture's own container stopped.
-- `Drain { get; } -> string?`: The drains' connection string, as `LeveePostgresOptions.DrainRole`; null without one.
+- `Drain { get; } -> string?`: The drains' connection string, as `LeveePostgresOptions.DrainRole`; null without that role.
 - `ExecuteAsync(string! sql, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!`: Runs `sql` as the owner.
 - `Jobs { get; } -> string?`: With `LeveePostgresOptions.Jobs`, the jobs role's connection string, the login `AddLeveeOxbow`'s data source connects as (`Postgres:Logins:jobs` in `LeveePostgres.Settings`); otherwise null.
 - `Owner { get; } -> string!`: The owner's connection string: schema, seeds, and reading past row-level security. Every connection string here is verified TLS, as production's is: the container serves a certificate its own CA (`LeveePostgres.RootCertificate`) signed.
@@ -2892,7 +2892,7 @@ there to write it with.
 
 - `CredentialLeads { get; init; } -> Levee.CredentialLeads?`: The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `LeveePostgresOptions.Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access.
 - `Database { get; init; } -> string!`: The database, by the name the app's own owner SQL uses for it (`grant connect on database app`).
-- `DrainRole { get; init; } -> string?`: For an app that drains product events (Levee.Events): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `LeveePostgres.Drain`. Made with the other roles before `LeveePostgresOptions.Migrate`, so a migration may name it; granted after Levee's grants.
+- `DrainRole { get; init; } -> string?`: The drains' role, a role of its own granted `LeveeSchema.DrainGrants`, whose connection string is `LeveePostgres.Drain` and whose login (`Postgres:Logins:drain`) is in `LeveePostgres.Settings`. Unset, it's `drain` where `LeveePostgresOptions.Modules` holds one a drain reads (Levee.Events), as the owner's deploy makes and grants it, and none otherwise. Made with the other roles before `LeveePostgresOptions.Migrate`, so a migration may name it; granted after Levee's grants.
 - `Grants { get; init; } -> string?`: SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.
 - `Image { get; init; } -> string!`: The image: the one `dotnet levee dev` runs, the app's `<LeveeDevPostgresImage>` as its Test project evaluates it (an extension's, `pgvector/pgvector:pg17`), else `postgres:17-alpine`. Postgres 16 or later.
 - `Jobs { get; init; } -> bool`: For an app that registers `AddLeveeOxbow`: Oxbow's tables unless `LeveePostgresOptions.JobsSchema` is off, and the grants `dotnet levee db grants <role> --jobs-role <jobs_role>` prints: the app's role enqueues, and `LeveePostgresOptions.JobsRole`, a login of its own (`LeveePostgres.Jobs`), works the queue.
@@ -2960,10 +2960,11 @@ there to write it with.
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
 - `Attempt { get; } -> int`: The call's attempt it was, from 1: a retry is the same call's next.
 - `Body { get; } -> string!`: The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.
+- `Bytes { get; } -> System.ReadOnlyMemory<byte>`: The body's bytes exactly as they were sent, what a signature covers: a signed send verified by hand, as its receiver does. A client-credentials exchange's are its form with the client secret left out, as `VendorSend.Body` is.
 - `Carries(Levee.Http.ProviderCredential! credential) -> bool`: Whether it was sent with `credential`, where the vendor reads it: every header of one in several.
 - `Carries(string! header, string! value) -> bool`: Whether it was sent with `header` of exactly `value`: an authentication's header compared, never printed.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.
-- `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
+- `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`), or a signed send's `webhook-id`, `webhook-timestamp` and `webhook-signature` (`ProviderCredential.Signed`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
 - `Key { get; } -> string?`: The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of `VendorSend.SendId` and the operation's scope; null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.

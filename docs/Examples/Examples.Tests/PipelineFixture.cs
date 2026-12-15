@@ -30,6 +30,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     public const string Shared = "Shared";
 
     private readonly WebApplicationFactory<Entry> _app = new();
+
+    // Where the warehouse drain writes: the fixture composes the drains' role with the events module, so the Host drains.
+    private readonly DirectoryInfo _events = Directory.CreateTempSubdirectory("examples-events");
     private LeveePostgres? _postgres;
 
     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
@@ -105,7 +108,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // The Tool's whole deploy, its web's client registered, before the Host starts: run once a test is writing, its
             // locks would be taken under that test's writes.
-            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity",
+            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", "drain",
                 new Examples.Tool.WebClient("portal", PortalSecret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")),
                 null, [], TestContext.Current.CancellationToken);
         }
@@ -122,6 +125,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             {
                 host.UseSetting(key, value);
             }
+            host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
             host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
@@ -155,6 +159,7 @@ public sealed class PipelineFixture : IAsyncLifetime
         {
             await _postgres.DisposeAsync();
         }
+        _events.Delete(recursive: true);
     }
 }
 

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Examples.Composition;
 using Examples.Contracts;
 using Levee;
@@ -40,6 +42,11 @@ public sealed class OutboundTests(PipelineFixture pipeline)
         var sent = Assert.Single(pipeline.Outbound.Sent, s => s.Body.Contains("Ship it", StringComparison.Ordinal));
         Assert.True(sent.SignedWith(subscribed.Value!.Secret));
         Assert.Contains("\"type\":\"notes.create\"", sent.Body, StringComparison.Ordinal);
+        // As the tenant's receiver checks it, by Standard Webhooks' own steps: v1, and the base64 HMAC-SHA256 of
+        // "{webhook-id}.{webhook-timestamp}." and the body's bytes as sent, under the whsec_ secret's bytes.
+        var key = Convert.FromBase64String(subscribed.Value.Secret["whsec_".Length..]);
+        byte[] signed = [.. Encoding.UTF8.GetBytes($"{sent.Header("webhook-id")}.{sent.Header("webhook-timestamp")}."), .. sent.Bytes.Span];
+        Assert.Contains($"v1,{Convert.ToBase64String(HMACSHA256.HashData(key, signed))}", sent.Header("webhook-signature")!.Split(' '));
     }
     // end-snippet
 

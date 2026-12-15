@@ -238,7 +238,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -248,13 +248,17 @@ await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity
 <!-- snippet: tool-grants -->
 ```csharp
 // The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
-// then Levee's grants, which reset the app's role to its allow-list with each module's functions, and Oxbow's, which follow
-// them: in one transaction, so all hold or none. Each is the Levee release's own definition, refreshed by upgrading the
-// package, never a copy of what the tool once printed.
+// then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+// them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+// Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
 await using (var grant = await connection.BeginTransactionAsync(ct))
 {
-    await using var grants = new NpgsqlCommand($"{LeveeSchema.Modules(LeveeComposition.Modules)}\n{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}",
-        connection, grant);
+    await using var grants = new NpgsqlCommand($"""
+        {LeveeSchema.Modules(LeveeComposition.Modules)}
+        {LeveeSchema.Grants(app)}
+        {LeveeJobsSchema.Grants(app, jobs)}
+        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
 }
@@ -484,6 +488,8 @@ then what it reads, handed to the owner's work:
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// The drains' role only where the Hosts drain: their composition declares no drain without its login.
+var drain = builder.Configuration["Postgres:Logins:drain:Username"];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
@@ -493,13 +499,13 @@ var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: 
     ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
     : null;
 // A release task runs to its end, or fails the rollout with its exception.
-await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+await OwnerWork.RunAsync(owner, app, jobs, identity, drain, web, platform, args, CancellationToken.None);
 ```
 <!-- end-snippet -->
 
 What it reads: the server and the owner's login as every process reads its own (`Postgres:Host`, `Postgres:Database`,
 `Postgres:Logins:owner:Username` and `Password`, [TLS to Postgres](#tls-to-postgres)); the roles' names as the Hosts
-connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`); a web's URL (`Levee:Webs:<Web>`); and each client's
+connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`, and `drain` where the Hosts drain); a web's URL (`Levee:Webs:<Web>`); and each client's
 id and secret (`Identity:Web:ClientId` and `Secret`, `Identity:Platform:ClientId` and `Secret`). `dotnet levee dev` sets
 the server, the logins and the webs' URLs, and runs the Tool from its directory, so its own
 `appsettings.Development.json` gives it the clients ([Sign-in](sign-in.md#clients)); a deploy sets every one from its
@@ -523,13 +529,14 @@ public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-a
 /// <param name="app">The app's runtime role.</param>
 /// <param name="jobs">The role that works the queue.</param>
 /// <param name="identity">Sign-in's store's role.</param>
+/// <param name="drain">The drains' role, which reads every scope's audit; null where the Hosts declare no drain's login.</param>
 /// <param name="web">
 /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
 /// null where none is set.
 /// </param>
 /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
-public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
-    string[] args, CancellationToken ct)
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, string? drain, WebClient? web,
+    PlatformClient? platform, string[] args, CancellationToken ct)
 {
     // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
     if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
@@ -559,19 +566,23 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
 
     // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
     // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
     {
         await roles.ExecuteNonQueryAsync(ct);
     }
 
     // The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
-    // then Levee's grants, which reset the app's role to its allow-list with each module's functions, and Oxbow's, which follow
-    // them: in one transaction, so all hold or none. Each is the Levee release's own definition, refreshed by upgrading the
-    // package, never a copy of what the tool once printed.
+    // then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+    // them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+    // Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
     await using (var grant = await connection.BeginTransactionAsync(ct))
     {
-        await using var grants = new NpgsqlCommand($"{LeveeSchema.Modules(LeveeComposition.Modules)}\n{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}",
-            connection, grant);
+        await using var grants = new NpgsqlCommand($"""
+            {LeveeSchema.Modules(LeveeComposition.Modules)}
+            {LeveeSchema.Grants(app)}
+            {LeveeJobsSchema.Grants(app, jobs)}
+            {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+            """, connection, grant);
         await grants.ExecuteNonQueryAsync(ct);
         await grant.CommitAsync(ct);
     }
@@ -1150,6 +1161,13 @@ granted, after Levee's grants:
 ```sh
 dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 ```
+
+The role's name is the app's, the login its drains connect as (`Postgres:Logins:drain`), so making and granting it is the
+Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`), granted after
+Levee's grants in the same transaction ([the Tool, whole](#the-tool-whole) does both where the Hosts name the login). A
+module's install can't do it for the app: it can't name the role. A Host composing a drain asks, as the drain's role, for
+what this grants it, and doesn't start without it, naming the step; a pipeline test's database makes and grants it with the
+modules ([Testing](testing.md#what-the-database-holds)).
 
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
 select, to that role alone), and holds what each module of Levee's own installed here declares for a drain, as it

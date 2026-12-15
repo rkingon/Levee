@@ -41,6 +41,7 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
         }
         services.AddSingleton<Drains>();
         services.AddSingleton<DrainSources>();
+        StartChecks.Add(services, DrainGrantedAtStart.Instance);
         // Each drain that takes observed events has a buffer of its own; with none, nothing is observed for them at all.
         services.AddSingleton(sp => new ObservedEvents(
             [.. sp.GetServices<DrainRegistration>().Where(r => r.Options.Filter.TakesObserved).Select(r => new ObservedBuffer(r.Name, r.Options.ObservedCapacity, r.Options.Filter.Takes))],
