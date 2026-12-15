@@ -525,9 +525,9 @@ async function playground(params) {
   }
   const host = callable.find((x) => x.name === params.get('host')) ?? callable[0];
   const identity = host.signsIn;
-  // A Host that moved its operations (o.Paths.Operations, or a group they're mapped in) is named once, and kept.
+  // Left empty, the Host says where it maps its operations; one mapped where it can't say (in a group) is named once, and kept.
   const pathKey = `levee.playground.path.${host.name}`;
-  const path = h('input', { class: 'mono', size: 16, value: localStorage.getItem(pathKey) ?? '/ops', 'aria-label': `where ${host.name} answers its operations` });
+  const path = h('input', { class: 'mono', size: 16, value: localStorage.getItem(pathKey) ?? '', placeholder: 'where it says', 'aria-label': `where ${host.name} answers its operations` });
   path.addEventListener('change', () => localStorage.setItem(pathKey, path.value.trim()));
   const operation = h('input', { class: 'mono', size: 40, placeholder: 'notes.create', value: params.get('operation') ?? '', list: 'operations' });
   const options = h('datalist', { id: 'operations' });
@@ -568,6 +568,7 @@ async function playground(params) {
     const body = raw ? `${asked.slice(0, -1)},"input":${raw}}` : asked;
     try {
       const a = await changeText('POST', '/playground', body);
+      if (!path.value.trim()) path.placeholder = a.path;
       let shown = a.body;
       let json = null;
       try {
@@ -581,7 +582,7 @@ async function playground(params) {
         options.replaceChildren(...json.map((o) => h('option', { value: o.name }, o.summary ?? '')));
       }
       answer.replaceChildren(
-        h('p', null, `${a.host} answered `, h('span', { class: `status ${a.status < 400 ? 'ok' : 'failed'}` }, String(a.status)),
+        h('p', null, `${a.host} answered at ${a.path} `, h('span', { class: `status ${a.status < 400 ? 'ok' : 'failed'}` }, String(a.status)),
           a.truncated ? h('span', { class: 'muted' }, ' (cut at 1 MiB)') : null,
           a.operation ? [' · ', link(`#/traces${query({ operation: a.operation })}`, 'calls named so')] : null),
         h('pre', null, shown));
@@ -605,9 +606,9 @@ async function playground(params) {
       h('span', { class: 'muted mono' }, host.url), h('label', null, 'Operations at ', path)),
     h('h2', null, 'As'),
     identity
-      ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in). `, token)
+      ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in), or none to call as anyone. `, token)
       : [claims, h('div', { class: 'bar' }, h('button', { type: 'button', onclick: () => claim() }, 'Add a claim'),
-        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token: '), token)],
+        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token; or neither, to call as anyone: '), token)],
     h('h2', null, 'Call'),
     h('div', { class: 'bar' }, operation, options, h('button', { type: 'button', onclick: () => call(false) }, 'List what this caller may run')),
     schema,

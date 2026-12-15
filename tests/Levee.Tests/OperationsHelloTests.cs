@@ -32,7 +32,7 @@ public sealed class OperationsHelloTests : IAsyncDisposable
         }
     }
 
-    private async Task<HttpClient> HostAsync(bool handed, Action<WebApplication> map, Action<LeveeOptions>? configure = null)
+    private async Task<HttpClient> HostAsync(bool handed, Action<WebApplication> map, Action<LeveeOptions>? configure = null, bool signedInOnly = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
@@ -42,7 +42,13 @@ public sealed class OperationsHelloTests : IAsyncDisposable
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(builder.Configuration, configure);
         builder.Services.AddAuthentication().AddLeveeDevelopment();
-        builder.Services.AddAuthorization();
+        builder.Services.AddAuthorization(o =>
+        {
+            if (signedInOnly)
+            {
+                o.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+            }
+        });
         if (handed)
         {
             builder.Services.AddSingleton(new DevHandoff(new Uri("http://127.0.0.1:1/"), Token));
@@ -127,5 +133,43 @@ public sealed class OperationsHelloTests : IAsyncDisposable
 
         Assert.Null(await ProofAsync(client));
         Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/api/ops"), await ProofAsync(client, "/api/ops"));
+    }
+
+    private static async Task<(HttpStatusCode Status, string[]? Paths, string? Proof)> PathsAsync(HttpClient client, string challenge = "ch4llenge")
+    {
+        using var answer = await client.SendAsync(new HttpRequestMessage(new HttpMethod(DevReplay.PathsMethod), $"/?c={challenge}"), Ct);
+        if (!answer.IsSuccessStatusCode)
+        {
+            return (answer.StatusCode, null, null);
+        }
+        var json = JsonNode.Parse(await answer.Content.ReadAsStringAsync(Ct))!;
+        return (answer.StatusCode, [.. json["paths"]!.AsArray().Select(p => p!.GetValue<string>())], json["proof"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_Host_dev_handed_its_collector_says_where_it_maps_its_operations_with_the_runs_token_over_them()
+    {
+        var moved = await HostAsync(handed: true, app => app.MapLeveeOperations(Anyone), o => o.Paths.Operations = "/api/ops");
+        var held = await HostAsync(handed: true, app => app.MapLeveeOperations(Anyone), signedInOnly: true);
+
+        var (status, paths, proof) = await PathsAsync(moved);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["/api/ops"], paths!);
+        Assert.Equal(DevReplay.OperationsPaths(Token, "ch4llenge", "localhost", ["/api/ops"]), proof);
+        Assert.NotEqual(DevReplay.OperationsPaths(Token, "ch4llenge", "localhost", ["/ops"]), proof);
+        Assert.Equal(["/ops"], (await PathsAsync(held)).Paths!);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await held.GetAsync("/elsewhere", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await moved.SendAsync(new HttpRequestMessage(new HttpMethod(DevReplay.PathsMethod), "/"), Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Where_it_maps_them_is_said_only_by_a_Host_dev_handed_its_collector_and_mapping_them_on_the_app()
+    {
+        var deployed = await HostAsync(handed: false, app => app.MapLeveeOperations(Anyone));
+        var grouped = await HostAsync(handed: true, app => app.MapGroup("/v1").MapLeveeOperations(Anyone));
+
+        Assert.False((await PathsAsync(deployed)).Status is HttpStatusCode.OK);
+        Assert.False((await PathsAsync(grouped)).Status is HttpStatusCode.OK);
     }
 }
