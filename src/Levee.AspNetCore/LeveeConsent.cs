@@ -49,10 +49,6 @@ public static class LeveeConsent
         return new BegunInSession(begin, returnUrl, scheme, caller);
     }
 
-    /// <summary>The caller <paramref name="scheme"/>'s session makes, null where no one is signed in there.</summary>
-    internal static Func<HttpContext, ValueTask<Principal?>> Session(string scheme, Func<ClaimsPrincipal, Principal?> caller) =>
-        async http => (await http.AuthenticateAsync(scheme)).Principal is { } session ? caller(session) : null;
-
     /// <summary>The operation sent as the Host's caller, through the dispatcher as an app's own route sends it; no caller is unauthenticated.</summary>
     internal static async Task<Result<T>> SendAsync<T>(HttpContext http, IOperation operation, Func<HttpContext, ValueTask<Principal?>> caller)
     {
@@ -122,7 +118,7 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
         ArgumentNullException.ThrowIfNull(caller);
-        return endpoints.MapLeveeConsent(callback, finish, LeveeConsent.Session(scheme, caller));
+        return endpoints.MapLeveeConsent(callback, finish, async http => (await http.AuthenticateAsync(scheme)).Principal is { } session ? caller(session) : null);
     }
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
