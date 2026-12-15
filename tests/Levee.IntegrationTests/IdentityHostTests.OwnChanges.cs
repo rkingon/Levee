@@ -343,6 +343,54 @@ public sealed partial class IdentityHostTests
         Assert.NotNull(await HolderOfAsync(app, key));
     }
 
+    /// <summary>
+    /// Another browser moves the stamp while this change is being made, after the account was read for it: Identity's write
+    /// over the row as it was read is refused, nothing changes, and the page is shown again.
+    /// </summary>
+    [Fact]
+    public async Task A_change_another_browser_overtakes_while_its_made_changes_nothing_and_writes_no_cookie()
+    {
+        var db = await DatabaseAsync();
+        var overtaking = new OvertakingValidator();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords()), services: s => s.AddSingleton<IPasswordValidator<IdentityUser>>(overtaking));
+        overtaking.Host = app;
+        var address = Address();
+        using var http = await CodeBrowserAsync(app, address);
+        overtaking.Moves = await AccountOfAsync(app, address);
+        var stamp = await StampOfAsync(app, overtaking.Moves);
+
+        using var set = await PostAsync(http, "Identity/Account/Password", null, ("Password", "Correct-horse-79"));
+
+        Assert.Equal(HttpStatusCode.SeeOther, set.StatusCode);
+        Assert.Equal("/Identity/Account/Password?expired=1", set.Headers.Location!.ToString());
+        Assert.False(WritesIdentitysCookie(set));
+        using var scope = app.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var user = (await users.FindByEmailAsync(address))!;
+        Assert.False(await users.HasPasswordAsync(user));
+        Assert.NotEqual(stamp, user.SecurityStamp);
+    }
+
+    /// <summary>A password validator that, once, moves an account's stamp from another browser as the password is being set.</summary>
+    private sealed class OvertakingValidator : IPasswordValidator<IdentityUser>
+    {
+        public WebApplication? Host { get; set; }
+
+        public string? Moves { get; set; }
+
+        public async Task<IdentityResult> ValidateAsync(UserManager<IdentityUser> manager, IdentityUser user, string? password)
+        {
+            if (Moves is { } subject)
+            {
+                Moves = null;
+                using var scope = Host!.Services.CreateScope();
+                var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+                await users.UpdateSecurityStampAsync((await users.FindByIdAsync(subject))!);
+            }
+            return IdentityResult.Success;
+        }
+    }
+
     /// <summary>A password validator that, once, ends a sign-in as the password it's asked about is being set: a sign-out in another tab meanwhile.</summary>
     private sealed class EndingValidator : IPasswordValidator<IdentityUser>
     {

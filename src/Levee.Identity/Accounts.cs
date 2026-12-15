@@ -357,9 +357,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// The request's own sign-in written again once its change moved the account's stamp past <paramref name="carried"/>: the
     /// same sign-in (its id, when and how it was proved, its lifetime) and every claim its cookie carried, the stamp alone new.
-    /// Never for a sign-in that ended meanwhile (signed out in another tab, which may have signed someone in since). A sign-in
-    /// another tab makes while this request is on its way is written over, as every sign-in's own answer is: the browser's
-    /// cookie can't be read as the answer arrives.
+    /// Never for a sign-in found ended (signed out in another tab, which may have signed someone in since). A sign-in or
+    /// sign-out another tab makes while this answer is on its way is written over, as every sign-in's own answer is: the
+    /// browser's cookie can't be read as the answer arrives.
     /// </summary>
     private async Task KeepSignInAsync(HttpContext http, IdentityUser user, string carried, CancellationToken ct)
     {
