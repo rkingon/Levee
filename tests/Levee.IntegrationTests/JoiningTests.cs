@@ -559,17 +559,27 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         async Task<string[]> PendingAsync() =>
             [.. (await dispatcher.MemberStandingAsync(eve, [Addresses.Canonical(address)!], Ct)).Invitations
                 .Select(i => $"{i.Level}:{i.Partition}").Order(StringComparer.Ordinal)];
+        async Task<string> AtStartAsync()
+        {
+            using var scope = host.Services.CreateScope();
+            var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<MembershipDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+            return string.Join(" ", problems.Where(p => p.Contains("module invitations", StringComparison.Ordinal)));
+        }
 
+        var older = await AtStartAsync();
         await OwnerAsync(db.Owner, PostgresFixture.Modules);
         await OwnerAsync(db.Owner, PostgresFixture.Modules);
-        var ungranted = await OwnerScalarAsync(db, "select has_function_privilege('app', 'levee_invitation_standing(text[])', 'execute')");
+        var ungranted = await AtStartAsync();
         await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var started = await AtStartAsync();
         var both = await PendingAsync();
         await OwnerAsync(db.Owner, "revoke execute on function levee_parent_membership_mine() from app");
         var partitions = await PendingAsync();
 
         Assert.Equal(2, await OwnerScalarAsync(db, "select version from levee_module where name = 'invitations'"));
-        Assert.Equal(false, ungranted);
+        Assert.StartsWith("Levee's module invitations in public's schema is version 1, and the package the app runs is version 2", older, StringComparison.Ordinal);
+        Assert.StartsWith("The runtime role isn't granted public.levee_invitation_standing(text[]) of Levee's module invitations", ungranted, StringComparison.Ordinal);
+        Assert.Empty(started);
         Assert.Equal([$"{ScopeLevel.Parent}:{organization}", $"{ScopeLevel.Partition}:{Acme}"], both);
         Assert.Equal([$"{ScopeLevel.Partition}:{Acme}"], partitions);
     }

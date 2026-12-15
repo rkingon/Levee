@@ -59,17 +59,19 @@ public sealed class IdentityModuleTests : IDisposable
                 o => o.SignIn.Passwords());
         }
 
-        Type Served<T>() => services.Last(d => d.ServiceType == typeof(T)).ImplementationType!;
-        Assert.Equal(typeof(UnservedConsents), Served<IConsents>());
-        Assert.Equal(host ? typeof(IdentityAddressHolders) : typeof(UnservedAddressHolders), Served<IAddressHolders>());
-        using var provider = new ServiceCollection().AddScoped<CurrentOperation>().BuildServiceProvider();
+        using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var consents = await Assert.ThrowsAsync<InvalidOperationException>(() => ActivatorUtilities.CreateInstance<UnservedConsents>(scope.ServiceProvider)
+
+        var consents = await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IConsents>()
             .RevokeAsync(Guid.CreateVersion7(), TestContext.Current.CancellationToken));
         Assert.Equal(ConsentChecks.Unserved.Format("An operation", "revoke a consent"), consents.Message);
-        if (!host)
+        if (host)
         {
-            var holders = await Assert.ThrowsAsync<InvalidOperationException>(() => ActivatorUtilities.CreateInstance<UnservedAddressHolders>(scope.ServiceProvider)
+            Assert.Equal(typeof(IdentityAddressHolders), services.Last(d => d.ServiceType == typeof(IAddressHolders)).ImplementationType);
+        }
+        else
+        {
+            var holders = await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IAddressHolders>()
                 .HolderAsync("ada@example.test", TestContext.Current.CancellationToken));
             Assert.Equal(AddressChecks.HoldersUnserved.Format("An operation"), holders.Message);
         }
