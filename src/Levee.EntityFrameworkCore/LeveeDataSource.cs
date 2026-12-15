@@ -29,9 +29,12 @@ public static class LeveeDataSource
     /// </summary>
     internal static readonly string[] Endpoint = ["Host", "Port"];
 
+    /// <summary>The key of <paramref name="login"/>'s own <paramref name="name"/>, one of <see cref="Endpoint"/>: <c>Postgres:Logins:&lt;login&gt;:Host</c>.</summary>
+    internal static string LoginKey(string login, string name) => $"{Section}:Logins:{login}:{name}";
+
     /// <summary>The key under <c>Postgres</c> that <paramref name="name"/>, one of <see cref="Endpoint"/>, is read from for <paramref name="login"/>.</summary>
     internal static string Reached(IConfiguration configuration, string login, string name) =>
-        string.IsNullOrWhiteSpace(configuration[$"{Section}:Logins:{login}:{name}"]) ? name : $"Logins:{login}:{name}";
+        string.IsNullOrWhiteSpace(configuration[LoginKey(login, name)]) ? name : $"Logins:{login}:{name}";
 
     /// <summary>
     /// The data source <paramref name="login"/> connects as: <c>Postgres:Host</c>, <c>Postgres:Port</c> (5432 unset),
@@ -182,7 +185,7 @@ public static class LeveeDataSource
         }
         if (transactionPool)
         {
-            TransactionPools.Add(source, login);
+            TransactionPools.Add(source, login, NpgsqlRoute.Of);
         }
         var weak = DatabaseTls.Weakness(source.ConnectionString);
         // A Host's start refuses every unverified data source at once; a Tool has no start, so it's refused as it's made.
@@ -209,7 +212,7 @@ public static class LeveeDataSource
             }
             if (transactionPool)
             {
-                TransactionPools.Add(beside, login);
+                TransactionPools.Add(beside, login, NpgsqlRoute.Of);
             }
             return beside;
         })));

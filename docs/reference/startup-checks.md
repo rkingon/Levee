@@ -1077,6 +1077,12 @@ AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no st
 The Host replaces Identity's ILookupNormalizer with …, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. Fix: take out the registration of …; Identity's UpperInvariantLookupNormalizer is the one sign-in compares by.
 ```
 
+### Not stood in
+
+```text wrap
+Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed still reach its real provider: an options factory or monitor of the app's own registered after AddLeveeIdentity answers for them, which dev's never sees. Fix: register it before AddLeveeIdentity, so dev builds on it; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+```
+
 ### Operation misdeclared
 
 ```text wrap
