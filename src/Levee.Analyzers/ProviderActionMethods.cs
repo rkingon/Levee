@@ -3,10 +3,11 @@ using Microsoft.CodeAnalysis;
 namespace Levee.Analyzers;
 
 /// <summary>
-/// A provider's actions as its client sends by them at run time (<c>ProviderActions&lt;TClient&gt;</c>, by reflection's
-/// <c>GetMethods</c>): its own methods and those it inherits but a base's private ones, an overridden method standing as its
-/// override, each an action where <c>[ProviderAction]</c> is on that very method (the attribute isn't inherited). What LEVEE205
-/// and LEVEE206 judge and the stand-in's interface answers, so the build and the Host's start hold the same set.
+/// A provider's actions as Levee.Http's <c>ProviderActionSet</c> selects them by reflection at run time, here from symbols:
+/// its own methods, static or not, and the instance methods it inherits but a base's private ones, an overridden method
+/// standing as its override, each an action where <c>[ProviderAction]</c> is on that very method (the attribute isn't
+/// inherited). An inherited static isn't one: a send from it finds no action at run time. What LEVEE205 and LEVEE206 judge
+/// and the stand-in's interface answers, so the build and the Host's start hold the same set.
 /// </summary>
 internal static class ProviderActionMethods
 {
@@ -32,7 +33,7 @@ internal static class ProviderActionMethods
                 {
                     overridden.Add(replaced.OriginalDefinition);
                 }
-                if ((own || method.DeclaredAccessibility != Accessibility.Private) && Has(method, ActionAttribute))
+                if ((own || (method.DeclaredAccessibility != Accessibility.Private && !method.IsStatic)) && Has(method, ActionAttribute))
                 {
                     actions.Add(method);
                 }

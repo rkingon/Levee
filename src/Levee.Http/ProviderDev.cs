@@ -333,7 +333,8 @@ internal sealed partial class ProviderDev
         {
             await SaveAsync(file, recording, ct);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        // Whatever keeping it fails by, the vendor's answer stands: a recording is never the call's failure.
+        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
         {
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"saving it failed ({e.GetType().Name})");
         }
@@ -341,9 +342,10 @@ internal sealed partial class ProviderDev
 
     /// <summary>
     /// What's saved of an answer: nothing for one whose record isn't known (an action's own read, an SDK's), so what it
-    /// holds can't be told; else the record as the action's read reads it (<see cref="VendorRecords.Read"/>), written again
-    /// with its marked secrets replaced, and every member whose name says it may hold a credential too, kept only where that
-    /// read still takes what's written. Whatever isn't kept, the vendor's answer stands for the action to read as sent.
+    /// holds can't be told; else, where the action's read takes it (<see cref="VendorRecords.Read"/>), the bytes the vendor
+    /// sent held to the record's contract: what it doesn't name left out, its marked secrets and personal values replaced, and
+    /// every member whose name says it may hold a credential too, kept only where that read still takes what's written.
+    /// Whatever isn't kept, the vendor's answer stands for the action to read as sent.
     /// </summary>
     private byte[]? Kept(ProviderCall call, byte[] body)
     {
@@ -362,12 +364,25 @@ internal sealed partial class ProviderDev
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"{type.Name} carries {opaque}, whose members can't be told");
             return null;
         }
-        if (VendorRecords.Read(body, type, call.Provider.Wire, out _) is not { } value)
+        if (VendorRecords.Read(body, type, call.Provider.Wire, out _) is null)
         {
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"its body isn't {type.Name}");
             return null;
         }
-        var saved = Redacted(Encoding.UTF8.GetBytes(LeveeJson.Redact(value, type, call.Provider.Wire)))!;
+        byte[] saved;
+        // From the bytes as the vendor sent them, held to the record's contract: no getter of the record's runs again.
+        try
+        {
+            var node = JsonNode.Parse(body);
+            LeveeJson.Mask(node, type, call.Provider.Wire, personal: true, pruned: true);
+            Scrub(node);
+            saved = Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"keeping it failed ({e.GetType().Name})");
+            return null;
+        }
         if (VendorRecords.Read(saved, type, call.Provider.Wire, out _) is null)
         {
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"with its secrets replaced it's no longer {type.Name}, which its replay would be read as");
@@ -426,9 +441,28 @@ internal sealed partial class ProviderDev
     }
 
     /// <summary>What a dropped send would have sent, as a log may show it: the record the action handed, its secrets replaced; never raw bytes.</summary>
-    private static string DroppedBody(ProviderCall call) => call.Request.Typed is { } typed && call.Request.TypedType is { } type
-        ? Encoding.UTF8.GetString(Redacted(Encoding.UTF8.GetBytes(LeveeJson.Redact(typed, type, call.Provider.Wire))) ?? [])
-        : call.Request.Body is null ? "no body" : "a body, not shown";
+    private static string DroppedBody(ProviderCall call)
+    {
+        if (call.Request.Body is not { } body)
+        {
+            return "no body";
+        }
+        if (call.Request.TypedType is { } type)
+        {
+            // From the bytes as written, held to the record's contract: no getter of the record's runs again.
+            try
+            {
+                var node = JsonNode.Parse(body.Bytes);
+                LeveeJson.Mask(node, type, call.Provider.Wire, personal: true, pruned: false);
+                Scrub(node);
+                return node?.ToJsonString() ?? "null";
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return "a body, not shown";
+    }
 
     /// <summary>
     /// The fixture's reservation, held across processes (two Hosts recording into one checkout), so one request is sent once
@@ -512,10 +546,11 @@ internal sealed partial class ProviderDev
         Recordings is null ? null : Path.Combine(Recordings, Safe(call.Provider.Name), Safe(call.Action.Name), Convert.ToHexStringLower(RequestDigest(call)) + ".json");
 
     /// <summary>
-    /// What names a recorded request, hashed so none of it is kept: everything of it the action sends the vendor (its method,
-    /// its address, the headers it sets, its connection, the key it's sent, its body as the wire wrote it) but its credential
-    /// and the members its body's record marks <c>[Secret]</c> (an assertion that rotates), so a new one finds the old. An
-    /// <see cref="Acts.Once"/> marker's scope too, so two tenants' sends under one send id are two recordings.
+    /// What names a recorded request, hashed so none of it is kept, read from the request as it was frozen to be sent (never
+    /// the action's record again, whose getters ran once): its method, its address as resolved, the headers its action sets,
+    /// its connection, the key it's sent and its body as written, but its credential where that was placed and the values its
+    /// body's record marks <c>[Secret]</c> (an assertion that rotates), so a new one finds the old. An <see cref="Acts.Once"/>
+    /// marker's scope too, so two tenants' sends under one send id are two recordings.
     /// </summary>
     private static byte[] RequestDigest(ProviderCall call)
     {
@@ -532,7 +567,7 @@ internal sealed partial class ProviderDev
         Text(call.Provider.Name);
         Text(call.Action.Name);
         Text(call.Request.Method.Method);
-        Text(Shown(call));
+        Text(Address(call.Request));
         Text(call.Request.Connection);
         Text(call.Request.Key?.Value ?? call.Request.Handed);
         Text(call.Action.Acts == Acts.Once ? AmbientOperation.Current?.Scope.Key : null);
@@ -550,12 +585,67 @@ internal sealed partial class ProviderDev
             return hash.GetHashAndReset();
         }
         Text(body.MediaType);
-        // The bytes as sent; where its record marks a secret, the record as the same wire writes it with each secret as its
-        // marker, every other value as sent. Never a guess by a member's name, which would make two requests one.
-        Part(call.Request.Typed is { } typed && call.Request.TypedType is { } type && LeveeJson.WithoutSecrets(typed, type, call.Provider.Wire) is { } unsecret
-            ? unsecret
-            : body.Bytes);
+        Part(Unsecret(body, call.Request.TypedType, call.Provider.Wire));
         return hash.GetHashAndReset();
+    }
+
+    /// <summary>
+    /// The address the request leaves for, resolved under the provider's base: a path credential as its slot, as written, and a
+    /// query credential, the pair its placement appended last, left out. Nothing of a header's credential is in it to leave out.
+    /// </summary>
+    private static string Address(ProviderSnapshot request)
+    {
+        var address = request.Shown.AbsoluteUri;
+        if (request.Credential is { Place: CredentialPlace.Query } inQuery)
+        {
+            var placed = $"{Uri.EscapeDataString(inQuery.Single.Name)}={Uri.EscapeDataString(inQuery.Single.Value)}";
+            var at = address.LastIndexOf(placed, StringComparison.Ordinal);
+            if (at > 0 && address[at - 1] is '?' or '&' && at + placed.Length == address.Length)
+            {
+                return address[..(at - 1)];
+            }
+        }
+        return address;
+    }
+
+    /// <summary>
+    /// <paramref name="body"/>'s bytes as written, but each value its record (<paramref name="type"/>) marks <c>[Secret]</c>
+    /// blanked where the wire wrote it, found by the record's contract on the wire's names: a JSON body's member at any depth,
+    /// a form's field. A body that isn't one of those, or that names no record, as written. Never a guess by a member's name,
+    /// which would make two requests one.
+    /// </summary>
+    private static byte[] Unsecret(ProviderBody body, Type? type, JsonSerializerOptions wire)
+    {
+        if (type is null)
+        {
+            return body.Bytes;
+        }
+        try
+        {
+            if (body.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+            {
+                // The record's contract says which of the form's names are secret: asked of its names alone, each blanked wherever it's sent.
+                var fields = Encoding.UTF8.GetString(body.Bytes).Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(pair => (Pair: pair, Name: Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' ')))).ToList();
+                var names = new JsonObject();
+                foreach (var name in fields.Select(f => f.Name).Distinct(StringComparer.Ordinal))
+                {
+                    names[name] = "";
+                }
+                if (!LeveeJson.Mask(names, type, wire, personal: false, pruned: false))
+                {
+                    return body.Bytes;
+                }
+                var secret = names.Where(n => n.Value?.GetValue<string>().Length > 0).Select(n => n.Key).ToHashSet(StringComparer.Ordinal);
+                return Encoding.UTF8.GetBytes(string.Join('&', fields.Select(f => secret.Contains(f.Name) ? $"{f.Pair.Split('=', 2)[0]}=" : f.Pair)));
+            }
+            var node = JsonNode.Parse(body.Bytes);
+            return LeveeJson.Mask(node, type, wire, personal: false, pruned: false) ? Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null") : body.Bytes;
+        }
+        catch (JsonException)
+        {
+            return body.Bytes;
+        }
     }
 
     private static string Safe(string name) => string.Concat(name.Select(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' ? c : '_'));
