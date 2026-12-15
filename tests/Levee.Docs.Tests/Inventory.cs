@@ -61,21 +61,28 @@ internal static class Inventory
     /// <summary>A CI job's test steps: each project's <c>dotnet test</c>, as the job's lane runs it.</summary>
     public sealed record Lane(string Name, string Job, string Step);
 
+    /// <summary>
+    /// What every step runs its suite with: each test named as it finishes, and a suite in which no test starts or finishes
+    /// for ten minutes, far past the slowest test, stopped with the tests still running named, where a hang otherwise sat
+    /// silent until the job timed out.
+    /// </summary>
+    public const string Watched = "--blame-hang-timeout 10m --blame-hang-dump-type none --logger \"console;verbosity=normal\"";
+
     /// <summary>The lanes a test project names in its <c>&lt;LeveeTestLane&gt;</c>; <c>None</c> runs under no job.</summary>
     public static IReadOnlyList<Lane> Lanes { get; } =
     [
         new("Build", "build", """
-                  - run: dotnet test {0} -c Release --no-build
+                  - run: dotnet test {0} -c Release --no-build {1}
                     env:
                       LEVEE_POSTGRES_IMAGE: ${{{{ matrix.postgres }}}}
 
             """),
         new("Cli", "cli", """
-                  - run: dotnet test {0} -c Release --no-build --filter "${{{{ matrix.shard.filter }}}}"
+                  - run: dotnet test {0} -c Release --no-build {1} --filter "${{{{ matrix.shard.filter }}}}"
 
             """),
         new("Web", "web", """
-                  - run: dotnet test {0} -c Release --no-build
+                  - run: dotnet test {0} -c Release --no-build {1}
                     env:
                       LEVEE_BROWSERS: required
                       # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
@@ -101,7 +108,7 @@ internal static class Inventory
     /// <summary>A lane's steps, one per project in it, by path.</summary>
     public static string Steps(Lane lane, IEnumerable<TestProject> tests) =>
         string.Concat(tests.Where(t => t.Lane == lane.Name).Select(t => t.Project).Order(StringComparer.Ordinal)
-            .Select(p => string.Format(CultureInfo.InvariantCulture, lane.Step.ReplaceLineEndings("\n"), p[..p.LastIndexOf('/')])));
+            .Select(p => string.Format(CultureInfo.InvariantCulture, lane.Step.ReplaceLineEndings("\n"), p[..p.LastIndexOf('/')], Watched)));
 
     // --- Reading. ---
 

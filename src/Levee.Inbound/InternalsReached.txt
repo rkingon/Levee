@@ -1,0 +1,277 @@
+# What Levee.Inbound binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.AmbientOperation
+Levee.AmbientOperation.Current
+Levee.AmbientOperation.Deliver(Levee.Principal, string)
+Levee.AttemptSuperseded
+Levee.AttemptSuperseded.AttemptSuperseded(System.Exception)
+Levee.ConnectionInScope.ConnectionInScope(string, string, System.Guid, string, string)
+Levee.ConnectionSubject
+Levee.ConnectionSubject.Of(string, string, System.Guid)
+Levee.ConnectionUnderParent.ConnectionUnderParent(string, string, System.Guid, string)
+Levee.CredentialOpeningsTold
+Levee.CredentialOpeningsTold.Tell(Levee.CredentialOpening)
+Levee.CredentialOpeningsTold.Time
+Levee.CurrentOperation
+Levee.CurrentOperation.Context
+Levee.DevCallKind
+Levee.DevCallKind.Inbound
+Levee.DevCapture
+Levee.DevCapture.As(Levee.Principal)
+Levee.DevCapture.EndRun(Levee.DevOutcome)
+Levee.DevCapture.Enter(Levee.DevCapture)
+Levee.DevCapture.On
+Levee.DevCapture.Run(Levee.DevSink, Levee.DevCallKind, string, string, Levee.Principal, string, System.DateTimeOffset, string, string)
+Levee.DevInboundChecks
+Levee.DevInboundChecks.NoConnection
+Levee.DevInboundChecks.Unsigned
+Levee.DevOutcome
+Levee.DevOutcome.DevOutcome(Levee.DevStatus, string, string, string, string)
+Levee.DevSigned
+Levee.DevSigned.By(Levee.InboundEnvelope, string)
+Levee.DevSigned.Refused(string)
+Levee.DevStatus
+Levee.DevStatus.Failed
+Levee.DevStatus.Ok
+Levee.DevStatus.Refused
+Levee.DevWebhookSigners
+Levee.DevWebhookSigners.All
+Levee.DevWebhookSigners.Signer
+Levee.DevWebhookSigners.Signer.Name
+Levee.DevWebhookSigners.Signer.Sign
+Levee.DevWebhookSigners.With(Levee.InboundEnvelope, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>>)
+Levee.Dispatcher.BindToDelivery(Levee.Principal, Levee.InboundBinding)
+Levee.Dispatcher.Confine(Levee.Principal, Levee.WorkScope)
+Levee.Dispatcher.Dev
+Levee.Dispatcher.HeldBy(Levee.Principal)
+Levee.Dispatcher.HoldToAttempt(Levee.Principal, Levee.ProcessRun)
+Levee.Dispatcher.InUnitAsync<T>(Levee.WorkScope, Levee.Principal, string, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.HeldOpen
+Levee.HeldOpen.Refusal(Levee.WorkScope, string)
+Levee.HoldEnd
+Levee.HoldEnd.Ended
+Levee.HoldEnd.Failed
+Levee.HoldEnd.Held
+Levee.HoldEnd.Superseded
+Levee.HoldEnd.operator ==(Levee.HoldEnd, Levee.HoldEnd)
+Levee.IHeldSocket
+Levee.IHeldSocket.AcceptAsync(string, System.ReadOnlyMemory<byte>, string, System.Threading.CancellationToken)
+Levee.IHeldSocket.Acknowledging
+Levee.IHeldSocket.Connection
+Levee.IHeldSocket.Cursor
+Levee.IHeldSocket.Source
+Levee.IHeldSocket.Spend()
+Levee.IHeldSocket.Spent
+Levee.IInboundDriver
+Levee.IInboundDriver.HoldAsync(Levee.InboundSource, System.Guid, System.Threading.CancellationToken)
+Levee.IInboundDriver.PollAsync(Levee.InboundSource, System.Guid, string, string, System.Threading.CancellationToken)
+Levee.ILeveeStartCheck
+Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
+Levee.IUnitOfWork
+Levee.IUnitOfWork.Scope
+Levee.IWebhookAcceptor
+Levee.IWebhookAcceptor.AcceptAsync(Levee.InboundSource, string, Levee.InboundEnvelope, System.Threading.CancellationToken, string)
+Levee.IWebhookAcceptor.DevSignAsync(Levee.InboundSource, string, Levee.InboundEnvelope, string, System.Threading.CancellationToken)
+Levee.IWebhookAcceptor.Find(System.Type)
+Levee.InboundAnswer
+Levee.InboundAnswer.Accepted
+Levee.InboundAnswer.Duplicate
+Levee.InboundAnswer.Unavailable
+Levee.InboundAnswer.Unknown
+Levee.InboundAnswer.Unverified
+Levee.InboundBinding.AtPlatform
+Levee.InboundBinding.HandedTo
+Levee.InboundBinding.Holder
+Levee.InboundBinding.InPartition(string, string)
+Levee.InboundBinding.Kept(string, string, string, string, string)
+Levee.InboundBinding.Partition
+Levee.InboundCadence.Aged
+Levee.InboundCadence.At(System.TimeSpan)
+Levee.InboundChildren
+Levee.InboundChildren.Age
+Levee.InboundChildren.Name
+Levee.InboundChildren.RootKey
+Levee.InboundChildren.Type
+Levee.InboundChildren.Where
+Levee.InboundHolding
+Levee.InboundHolding.Hold
+Levee.InboundHolding.Port
+Levee.InboundHolding.Queue
+Levee.InboundHolding.Term
+Levee.InboundOptions.Poll
+Levee.InboundOptions.PollLease
+Levee.InboundOptions.Root
+Levee.InboundOptions.Roots
+Levee.InboundOptions.Socket
+Levee.InboundOptions.SocketLease
+Levee.InboundOptions.SocketSupervision
+Levee.InboundOptions.SocketTerm
+Levee.InboundPoll.InboundPoll(Levee.Dispatcher, Levee.Principal, System.Guid, string, string, string, string)
+Levee.InboundPolling.Cadence
+Levee.InboundPolling.Every
+Levee.InboundPolling.Type
+Levee.InboundPollsHeld
+Levee.InboundPollsHeld.Held
+Levee.InboundRoot
+Levee.InboundRoot.Account
+Levee.InboundRoot.Bytes(string, Levee.InboundKeyText)
+Levee.InboundRoot.Children
+Levee.InboundRoot.Name
+Levee.InboundRoot.Secret
+Levee.InboundRoot.Slots
+Levee.InboundRoot.Text
+Levee.InboundRoot.Type
+Levee.InboundRoot.Where
+Levee.InboundSender.HandedElsewhere
+Levee.InboundSender.InboundSender(Levee.Dispatcher, Levee.Principal, Levee.ProcessRun, System.Func<string, System.Threading.CancellationToken, System.Threading.Tasks.Task<string>>, System.Func<string, string, System.Threading.CancellationToken, System.Threading.Tasks.Task<string>>, System.Func<string, System.Threading.CancellationToken, System.Threading.Tasks.Task<string>>)
+Levee.InboundSocket.End(bool)
+Levee.InboundSocket.InboundSocket(Levee.IHeldSocket, int, System.Threading.CancellationTokenSource, Microsoft.Extensions.Logging.ILogger)
+Levee.InboundSocket.Superseded
+Levee.InboundSocketsHeld
+Levee.InboundSocketsHeld.Background
+Levee.InboundSource
+Levee.InboundSource.Deliver(System.IServiceProvider, System.ReadOnlyMemory<byte>, Levee.InboundDelivery, Levee.InboundSender, System.Threading.CancellationToken)
+Levee.InboundSource.EventId(System.IServiceProvider, Levee.InboundEnvelope)
+Levee.InboundSource.Name
+Levee.InboundSource.Options
+Levee.InboundSource.PollAsync(System.IServiceProvider, Levee.InboundPoll, System.Threading.CancellationToken)
+Levee.InboundSource.Record
+Levee.InboundSource.Type
+Levee.InboundSource.Verify(System.IServiceProvider, Levee.InboundEnvelope, Levee.InboundMaterial, System.DateTimeOffset)
+Levee.InboundSource.WebhookRoot(string)
+Levee.JobLink
+Levee.JobLink.Id
+Levee.JobLink.JobLink(string, long)
+Levee.JobLink.Table
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.LongSteps
+Levee.LongSteps.Holds
+Levee.LongSteps.LongSteps(string, System.IServiceProvider, Levee.WorkScope, System.TimeSpan, Microsoft.Extensions.Logging.ILogger, System.Threading.CancellationToken)
+Levee.OperationContext.DeclaresWrite
+Levee.OwnedScope
+Levee.OwnedScope.DisposeAsync()
+Levee.OwnedScope.Of(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory, Microsoft.Extensions.Logging.ILogger, string)
+Levee.OwnedScope.ServiceProvider
+Levee.PollEnd
+Levee.PollEnd.Accepted
+Levee.PollEnd.Failed
+Levee.PollEnd.Gone
+Levee.PollEnd.Held
+Levee.PollEnd.Lapsed
+Levee.PollEnd.Lost
+Levee.PollEnd.Refused
+Levee.PolledPage
+Levee.PolledPage.Cursor
+Levee.PolledPage.Events
+Levee.ProcessContext.ProcessContext(Levee.Principal, string, int, Levee.Dispatcher, System.Func<string, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<string>>, System.Threading.CancellationToken, System.Threading.Tasks.Task<string>>, bool, Levee.ProcessRun, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task>, Levee.LongSteps)
+Levee.ProcessRun
+Levee.ProcessRun.OfDelivery(System.Guid, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task>, Levee.ResultSeal)
+Levee.ProcessRun.ProcessRun(string, long, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task>, Levee.ResultSeal, bool, System.DateTimeOffset?)
+Levee.RepeatedBugException
+Levee.RepeatedBugException.RepeatedBugException(string)
+Levee.ResultSeal
+Levee.ResultSeal.Open
+Levee.ResultSeal.ResultSeal(System.Func<string, string>, System.Func<string, string>, System.Func<byte[], byte[]>)
+Levee.ResultSeal.Seal
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.SealedChecks
+Levee.SealedChecks.NoKeyRingForSealedCredentials
+Levee.SealedOpen
+Levee.SealedOpen.Open(System.Func<byte[], byte[]>, byte[])
+Levee.SealedOutcome
+Levee.SealedOutcome.Unreachable
+Levee.SealedOutcome.Unreadable
+Levee.SealedSlot
+Levee.SealedSlot.Connection
+Levee.SealedSlot.PurposesHeldTo(string, string)
+Levee.SealedSlot.SealedSlot(string, string, string, string, System.Guid)
+Levee.SocketAnswer
+Levee.SocketAnswer.Accepted
+Levee.SocketAnswer.Changed
+Levee.SocketAnswer.Duplicate
+Levee.SocketAnswer.Superseded
+Levee.SocketAnswer.Unavailable
+Levee.StartChecks
+Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+Levee.Telemetry
+Levee.Telemetry.Delivery(string, string, Microsoft.Extensions.Logging.ILogger)
+Levee.WebhookRoutesAtStart
+Levee.WebhookRoutesAtStart.Problems()
+Levee.WorkScope.EveryHolder
+Levee.WorkScope.PartitionSeparator
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.AggregateLanguage
+Levee.EntityFrameworkCore.AggregateLanguage.Of(Microsoft.EntityFrameworkCore.Metadata.IModel)
+Levee.EntityFrameworkCore.AggregateLanguage.PartOf(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType)
+Levee.EntityFrameworkCore.Aggregates
+Levee.EntityFrameworkCore.Aggregates.SealingOf(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.AuditedAggregate
+Levee.EntityFrameworkCore.AuditedAggregate.RelationOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType)
+Levee.EntityFrameworkCore.IModuleCheck
+Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.IModuleCheck.IsolationAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.ISchemaModule
+Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.Identifiers
+Levee.EntityFrameworkCore.Identifiers.Quote(string)
+Levee.EntityFrameworkCore.IsolationTarget
+Levee.EntityFrameworkCore.LeveeSchema.IdempotencyTable
+Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.ModuleFunction
+Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleRole
+Levee.EntityFrameworkCore.ModuleRole.Runtime
+Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
+Levee.EntityFrameworkCore.ModuleSchema.Install(string)
+Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
+Levee.EntityFrameworkCore.Part.Parent
+Levee.EntityFrameworkCore.Part.Root
+Levee.EntityFrameworkCore.RootIsolation
+Levee.EntityFrameworkCore.RootIsolation.Column
+Levee.EntityFrameworkCore.RootIsolation.Holder
+Levee.EntityFrameworkCore.RootIsolation.Level
+Levee.EntityFrameworkCore.RootLevel
+Levee.EntityFrameworkCore.RootLevel.Parent
+Levee.EntityFrameworkCore.RootLevel.Partition
+Levee.EntityFrameworkCore.RootLevel.Platform
+Levee.EntityFrameworkCore.RootLevel.Scope
+Levee.EntityFrameworkCore.RootLevel.operator !=(Levee.EntityFrameworkCore.RootLevel, Levee.EntityFrameworkCore.RootLevel)
+Levee.EntityFrameworkCore.RootLevel.operator ==(Levee.EntityFrameworkCore.RootLevel, Levee.EntityFrameworkCore.RootLevel)
+Levee.EntityFrameworkCore.SealedColumns
+Levee.EntityFrameworkCore.SealedColumns.EndpointsOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType)
+Levee.EntityFrameworkCore.SealedColumns.OriginOf(string)
+Levee.EntityFrameworkCore.SealedUnit
+Levee.EntityFrameworkCore.SealedUnit.Database
+Levee.EntityFrameworkCore.SealedUnit.Protection
+Levee.EntityFrameworkCore.SealedUnit.Schemas
+Levee.EntityFrameworkCore.SealedUnit.Target
+Levee.EntityFrameworkCore.SealedUnit.Work
+Levee.EntityFrameworkCore.TableIsolation
+Levee.EntityFrameworkCore.TableIsolation.ProveAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken, bool, bool, long?)
+
+[Levee.Oxbow]
+Levee.Oxbow.Attempt
+Levee.Oxbow.Attempt.HeartbeatEvery(Oxbow.OxbowOptions)
+Levee.Oxbow.IHeldQueues
+Levee.Oxbow.IHeldQueues.Queues
+Levee.Oxbow.IJobsModule
+Levee.Oxbow.IJobsModule.Jobs(Microsoft.Extensions.DependencyInjection.IOxbowBuilder)
+Levee.Oxbow.JobTable
+Levee.Oxbow.JobTable.Name
+Levee.Oxbow.JobsUpkeep
+Levee.Oxbow.JobsUpkeep.Queue(Oxbow.OxbowOptions, System.Collections.Generic.IEnumerable<Levee.Oxbow.IHeldQueues>)
+Levee.Oxbow.OperationUnavailableException
+Levee.Oxbow.OperationUnavailableException.OperationUnavailableException(string)
+Levee.Oxbow.Run
+Levee.Oxbow.Run.Ending(Levee.Error)
+Levee.Oxbow.Run.Told(System.Collections.Generic.IReadOnlyList<Oxbow.AttemptError>)

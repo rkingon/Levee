@@ -28,4 +28,6 @@ generated.
   `InternalsVisibleTo`; what generated code must reach stays public, and a rule refuses it written by hand (LEVEE020).
 - Public API is tracked (`PublicAPI.Unshipped.txt` per package): a change to it is a deliberate diff, and a release moves
   Unshipped into Shipped.
+- A module's reach into the rest of Levee's internals is tracked too (`InternalsReached.txt` per module and Host side),
+  generated from its source: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites it.
 - Comments say why, never what.
