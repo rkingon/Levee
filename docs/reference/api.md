@@ -2277,11 +2277,12 @@ there to write it with.
 
 **`Levee.Identity.PasskeysState`**: The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in.
 
-- `Add { get; } -> Levee.Web.PostTarget!`: A new passkey, a button alone, with `PasskeyScript` on the page.
+- `Add { get; } -> Levee.Web.PostTarget?`: A new passkey, a button alone, with `PasskeyScript` on the page. Null where `PasskeysState.SignInAgain`.
 - `Adding { get; } -> bool`: Sent here to make one just after the account was made.
 - `Error { get; } -> string?`: Why the last change didn't happen; null otherwise.
 - `NotNow { get; } -> string?`: Where the person goes on to without one, while `PasskeysState.Adding`; null otherwise.
-- `Passkeys { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!`: The account's passkeys.
+- `Passkeys { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!`: The account's passkeys; none where `PasskeysState.SignInAgain`.
+- `SignInAgain { get; } -> string?`: A registration's offer, opened after another account signed in on this browser: where the person signs in again to go on, the page's one way on, `PasskeysState.Error` saying so, and nothing of the account signed in offered; null otherwise.
 
 **`Levee.Identity.PasswordState`**: The signed-in account's password, set or changed.
 

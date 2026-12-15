@@ -285,18 +285,18 @@ public sealed partial class IdentityHostTests
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
         var who = await SendAsync(other, "identity.whoami", new { }, tokens.GetProperty("access_token").GetString());
         Assert.Equal("ada", (await FindAsync(app, who.Body.GetProperty("subject").GetString()!))!.UserName);
+    }
 
-        // As the script runs it: the form's own fields posted for its options, the credential written into its field, the form posted.
-        static async Task<HttpResponseMessage> CeremonyAsync(HttpClient http, AppForm form, string mode, (string, string)? typed, Func<JsonElement, string> authenticate)
-        {
-            Assert.Equal(mode, form.Attributes["data-passkey"]);
-            Assert.Contains(form.Hidden, h => h.Key == "Credential");
-            List<KeyValuePair<string, string>> fields = [.. form.Hidden, .. typed is { } t ? [KeyValuePair.Create(t.Item1, t.Item2)] : Array.Empty<KeyValuePair<string, string>>()];
-            using var options = await SubmitAsync(http, form.Attributes["data-options"], fields, "https://localhost");
-            Assert.True(options.IsSuccessStatusCode, await options.Content.ReadAsStringAsync(Ct));
-            var credential = authenticate(JsonDocument.Parse(await options.Content.ReadAsStringAsync(Ct)).RootElement);
-            return await SubmitAsync(http, form.Action, fields.Select(f => f.Key == "Credential" ? KeyValuePair.Create(f.Key, credential) : f), "https://localhost");
-        }
+    /// <summary>A passkey's form as <see cref="PasskeyScript"/> runs it: the form's own fields posted for its options, the credential written into its field, the form posted.</summary>
+    private static async Task<HttpResponseMessage> CeremonyAsync(HttpClient http, AppForm form, string mode, (string, string)? typed, Func<JsonElement, string> authenticate)
+    {
+        Assert.Equal(mode, form.Attributes["data-passkey"]);
+        Assert.Contains(form.Hidden, h => h.Key == "Credential");
+        List<KeyValuePair<string, string>> fields = [.. form.Hidden, .. typed is { } t ? [KeyValuePair.Create(t.Item1, t.Item2)] : Array.Empty<KeyValuePair<string, string>>()];
+        using var options = await SubmitAsync(http, form.Attributes["data-options"], fields, "https://localhost");
+        Assert.True(options.IsSuccessStatusCode, await options.Content.ReadAsStringAsync(Ct));
+        var credential = authenticate(JsonDocument.Parse(await options.Content.ReadAsStringAsync(Ct)).RootElement);
+        return await SubmitAsync(http, form.Action, fields.Select(f => f.Key == "Credential" ? KeyValuePair.Create(f.Key, credential) : f), "https://localhost");
     }
 
     [Fact]

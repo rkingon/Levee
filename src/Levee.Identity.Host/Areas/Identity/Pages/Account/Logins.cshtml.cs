@@ -95,6 +95,8 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("This is the only way you have to sign in, so it stays.");
         }
+        // Its stamp moved: this browser's cookie is issued again, keeping when and how it signed in; every other session ends.
+        await signIn.RefreshSignInAsync(user);
         return RedirectToPage();
     }
 

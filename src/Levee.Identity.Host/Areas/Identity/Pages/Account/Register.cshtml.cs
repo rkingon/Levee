@@ -171,5 +171,6 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
 
     // A passkey's account starts from an address its code confirms; the passkey is made once it's signed in.
     private Levee.Web.PostTarget PasskeyByCode(string via) =>
-        AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", via), ("ReturnUrl", Url.Page("Passkeys", new { add = 1, returnUrl = ReturnUrl })));
+        AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", via), ("ReturnUrl", Url.Page("Passkeys", new { add = true, returnUrl = ReturnUrl })),
+            (ExpiredForms.FormPage, Url.Page("Register", new { returnUrl = ReturnUrl })));
 }
