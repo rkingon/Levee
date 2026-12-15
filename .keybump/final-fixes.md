@@ -57,6 +57,6 @@ bump: minor
 ## Docs
 - **The principles and AGENTS.md say whose pages are whose in 0.15:** a web's are its own components; Levee.Identity's are
   the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0 makes them the app's
-  components ([decision](docs/decisions/an-identity-page-the-apps-own-component.md), [roadmap](docs/roadmap.md)).
+  components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md), [roadmap](docs/roadmap.md)).
 - **The release's notes name the 0.15 paths** (`/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest`), and say that
   0.14's `/_levee/guest?resume=1` is mapped by nothing.

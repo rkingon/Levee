@@ -41,4 +41,4 @@ bump: major
 - **An app owns every URL and every page its people see,** in the principles and AGENTS.md: a web's pages are its own
   components (the web guide's [A page Levee's sign-in answers with](docs/web.md#a-page-levees-sign-in-answers-with));
   Levee.Identity's are still the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0
-  makes them the app's components ([decision](docs/decisions/an-identity-page-the-apps-own-component.md)).
+  makes them the app's components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md)).
