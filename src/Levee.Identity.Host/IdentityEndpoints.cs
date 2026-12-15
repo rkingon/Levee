@@ -195,8 +195,7 @@ public static class IdentityEndpoints
             return Refused(Errors.LoginRequired, "No one is signed in, and no one signs in here.");
         }
         var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => p.Key is not (Parameters.Prompt or ThirdParty.ConsentField or ThirdParty.DecisionField or ThirdParty.PartitionField
-                or "__RequestVerificationToken"));
+            .Where(p => p.Key != Parameters.Prompt && !ThirdParty.Answers(http, p.Key));
         return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
             [IdentityConstants.ApplicationScheme]);
     }

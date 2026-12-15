@@ -14,7 +14,7 @@ namespace Levee.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
-    IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
+    IOpenIddictApplicationManager applications, PartitionNames names) : PageModel, IStatedPage
 {
     private const string Unanswerable = "That request isn't one waiting for your answer. Start again from the app.";
 
@@ -81,4 +81,11 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         Names = await names.OfAsync(user.Id, Partitions, HttpContext.RequestAborted);
         return Page();
     }
+
+    public object State() => new ConsentState(Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName,
+        [.. Words.Select(w => new ConsentWord(w.Word, w.Line))], [.. Partitions.Select(p => new ConsentPartition(p, Names.GetValueOrDefault(p, p)))],
+        Refused is null && Asked.Count > 0
+            ? AppPages.Form(HttpContext, Action, [.. Asked.Select(a => (a.Key, (string?)a.Value)), (ThirdParty.ConsentField, Id.ToString())])
+            : null,
+        Consents);
 }

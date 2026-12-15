@@ -11,6 +11,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
+    <ProjectReference Include="../Levee.Pages/Levee.Pages.csproj" />
     <!-- The session's sign-in, over the app's identity provider: ASP.NET Core's own. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />

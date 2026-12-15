@@ -1987,12 +1987,94 @@ there to write it with.
 
 ## Levee.Identity.Host
 
+**`Levee.Identity.AccessDeniedState`**: A page the account signed in can't open.
+
+**`Levee.Identity.AccountName`**: What a password's name is, on a new account.
+
+- `Email = 0 -> Levee.Identity.AccountName`: An email, confirmed by a code before the account is kept.
+- `Phone = 1 -> Levee.Identity.AccountName`: A phone number with its country code, confirmed by a code before the account is kept.
+- `Username = 2 -> Levee.Identity.AccountName`: A username, no address.
+
 **`Levee.Identity.ClientAttempt`**: A scope's client asking for a token, as the app's admission (`SignInMethods.AdmitsClients`) is asked it: its `client_id`, the full scope key it's bound to (mode and all), and the access words it was issued.
 
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `Client { get; init; } -> string!`
 - `ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
 - `ScopeKey { get; init; } -> string!`
+
+**`Levee.Identity.CodeState`**: A one-time code sent to an address: entered here, or sent again. With no form, the page offers `CodeState.SignIn`: `CodeState.Refused`, the address can't sign in here; otherwise the code's sign-in ended.
+
+- `Address { get; } -> string?`: The address a code was sent to if it can sign in here: said the same whether it has an account, so never "sent". Null where there's no code's sign-in.
+- `Error { get; } -> string?`: Why the code didn't sign in, or why the address can't; null otherwise.
+- `PerHour { get; } -> int`: How many codes an address is sent in an hour at most.
+- `Refused { get; } -> bool`: The address can't sign in here: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
+- `SendAgain { get; } -> Levee.Web.PostTarget?`: A new code to the same address, a button alone; null where none is sent from here (a second factor's).
+- `SignIn { get; } -> string!`: Back to sign-in, where the person was going.
+- `Verify { get; } -> Levee.Web.PostTarget?`: The code: an input named `Code`. Null where there's no code to enter.
+
+**`Levee.Identity.ConsentForm`**: One of the member's consents.
+
+- `Consent { get; } -> Levee.Consent!`: The client, the resource, the words and when it was given.
+- `Revoke { get; } -> Levee.Web.PostTarget!`: Revokes it, a button alone.
+- `Where { get; } -> string!`: What its partition is called, its key where the app names none.
+
+**`Levee.Identity.ConsentPartition`**: A partition a consent could be given in.
+
+- `Key { get; } -> string!`: Its key, what's posted.
+- `Name { get; } -> string!`: What it's called, its key where the app names none.
+
+**`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
+
+- `const Allow = "allow" -> string!`: The decision that allows it.
+- `Answer { get; } -> Levee.Web.PostTarget?`: The answer: a radio per partition named `ConsentState.PartitionField`, and two buttons named `ConsentState.DecisionField`, valued `ConsentState.Allow` and `ConsentState.Deny`. Null where `ConsentState.Refused`.
+- `ClientHost { get; } -> string!`: The host its metadata document is at, or that it registered itself here.
+- `ClientName { get; } -> string!`: The name the client gave.
+- `Consents { get; } -> string!`: The member's consents, where one is revoked.
+- `const DecisionField = "levee_decision" -> string!`: The decision's field.
+- `const Deny = "deny" -> string!`: The decision that doesn't.
+- `Loopback { get; } -> bool`: It returns to this device alone: allowed only if the member started this from an app on it.
+- `const PartitionField = "levee_partition" -> string!`: The partition's field.
+- `Partitions { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!`: Where it could act, one to choose: a radio named `ConsentState.PartitionField`, valued its key.
+- `RedirectHost { get; } -> string!`: Where it sends the member back to.
+- `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
+- `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
+- `ResourceName { get; } -> string!`: The resource it would act on.
+- `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
+
+**`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
+
+- `Line { get; } -> string!`: What it lets a caller do, in the app's one line.
+- `Word { get; } -> string!`: The word.
+
+**`Levee.Identity.ConsentsState`**: The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.
+
+- `Consents { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentForm!>!`: The member's consents.
+
+**`Levee.Identity.DeviceState`**: A device's approval: the code it shows entered (`DeviceState.Enter`), then the device allowed or not (`DeviceState.Approve`), then the outcome (`DeviceState.Answered`).
+
+- `const Allow = "yes" -> string!`: The decision that allows it.
+- `Answered { get; } -> string?`: The approval's outcome; null until there is one.
+- `Approve { get; } -> Levee.Web.PostTarget?`: The answer, while `DeviceState.Client` waits: two buttons named `DeviceState.DecisionField`, valued `DeviceState.Allow` and `DeviceState.Deny`. Null otherwise.
+- `Client { get; } -> string?`: The device's name, once its code is one pending approval.
+- `const CodeField = "user_code" -> string!`: The code's field.
+- `const DecisionField = "approve" -> string!`: The decision's field.
+- `const Deny = "no" -> string!`: The decision that doesn't.
+- `Enter { get; } -> string!`: Where the code is entered: a form of method `get` to it, an input named `DeviceState.CodeField`.
+- `Refused { get; } -> string?`: Why a code entered isn't one to approve, said alike for every reason; null otherwise.
+- `Unanswered { get; } -> string?`: Why allowing didn't go through this time, the code still pending; null otherwise.
+- `UserCode { get; } -> string?`: The code, as the device shows it, for the person to compare.
+
+**`Levee.Identity.ExternalLoginState`**: Back from an external provider: a login no account holds, the person choosing where it goes (`ExternalLoginState.New` or `ExternalLoginState.Link`); one waiting to be added to the account signed in (`ExternalLoginState.Add` or `ExternalLoginState.Decline`); or a sign-in that didn't finish (`ExternalLoginState.Error`).
+
+- `Account { get; } -> string?`: The name its provider gave the person, where it gave one and the login is to be added.
+- `Add { get; } -> Levee.Web.PostTarget?`: Adds the login to the account signed in, a button alone.
+- `Continue { get; } -> string?`: Where a person signed in goes on to once a login added isn't a way in yet; null otherwise.
+- `Decline { get; } -> Levee.Web.PostTarget?`: Doesn't add it, a button alone.
+- `Error { get; } -> string?`: Why the sign-in or the login didn't go through; null otherwise.
+- `Link { get; } -> Levee.Web.PostTarget?`: Signs into the account the person has, to add the login to it there, a button alone.
+- `New { get; } -> Levee.Web.PostTarget?`: A new account of the login's own, a button alone.
+- `Provider { get; } -> string?`: The login's provider, while it waits; null otherwise.
+- `SignIn { get; } -> string!`: Back to sign-in.
 
 **`Levee.Identity.ExternalScheme`**: An OpenID Connect provider the app supplies as it runs (a tenant's, from its own table), as the Host makes it from what the app's read answered (`SignInMethods.ExternalLogins`): signed in with by the authorization code flow and PKCE, its logins kept under `ExternalScheme.Name`, its provider sending the browser back to `/signin-external/{Name}` under the Host's address, the redirect URI registered there.
 
@@ -2051,10 +2133,29 @@ there to write it with.
 - `Identity { get; set; } -> System.Action<Microsoft.AspNetCore.Identity.IdentityOptions!>?`: Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.
 - `Issuer { get; set; } -> System.Uri?`: The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it.
 - `LeveeIdentityOptions() -> void`
+- `Pages { get; } -> Levee.Identity.LeveeIdentityPageComponents!`: The sign-in pages the app renders itself, each its own component (`o.Pages.Login<SignIn>()`); a page it doesn't name is Levee's plain one.
 - `Paths { get; } -> Levee.Identity.LeveeIdentityPaths!`: Where each of the provider's endpoints and pages is.
 - `RefreshTokenLifetime { get; set; } -> System.TimeSpan`: How long a refresh token lasts unused: how long a session outlives its last request.
 - `SignIn { get; } -> Levee.Identity.SignInMethods!`: How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.
 - `ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null, bool localhost = false) -> Levee.Identity.LeveeIdentityOptions!`: Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks (`.LeveeResource(...)`): their consent page, their metadata routes, client metadata documents and, where `configure` allows it, dynamic registration. Needs `LeveeIdentityOptions.Issuer`: every URL a client is told is the issuer's, never a request's own host. With `localhost`, a client's metadata document is fetched from this machine too (a connector developed beside the Host): Development's alone, with an issuer on loopback, refused at start anywhere else.
+
+**`Levee.Identity.LeveeIdentityPageComponents`**: The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say (`LeveePage.State`) and each form's action, its antiforgery token and the fields its handler reads back (`<PostForm To="@State.Password">`), and keeps every handler. Each is named where the Host composes sign-in (`AddLeveeIdentity(configuration, environment, o => o.Pages.Login<SignIn>())`); a page not named is Levee's plain one, restyled by the area's layout.
+
+- `AccessDenied<TPage>() -> void`
+- `Code<TPage>() -> void`
+- `Consent<TPage>() -> void`
+- `Consents<TPage>() -> void`
+- `Device<TPage>() -> void`
+- `ExternalLogin<TPage>() -> void`
+- `Lockout<TPage>() -> void`
+- `Login<TPage>() -> void`
+- `Logins<TPage>() -> void`
+- `Logout<TPage>() -> void`
+- `Passkeys<TPage>() -> void`
+- `Password<TPage>() -> void`
+- `ProviderError<TPage>() -> void`
+- `Register<TPage>() -> void`
+- `SignedOut<TPage>() -> void`
 
 **`Levee.Identity.LeveeIdentityPages`**: Where a sign-in page is, when it isn't `{Account}/{name}`: `o.Paths.Pages.Login = "/sign-in"`. An app's own restyled page (`Areas/Identity/Pages/Account/Login.cshtml`) is moved with it.
 
@@ -2125,12 +2226,92 @@ there to write it with.
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
+**`Levee.Identity.LockoutState`**: An account locked for a while after too many tries.
+
+**`Levee.Identity.LoginForm`**: One of the account's external logins.
+
+- `Admitted { get; } -> bool`: False while it waits to be admitted here: it doesn't sign the person in yet.
+- `DisplayName { get; } -> string!`: Its provider's name.
+- `Offered { get; } -> bool`: False where its provider isn't offered here now: it doesn't sign the person in.
+- `Remove { get; } -> Levee.Web.PostTarget!`: Removes it, a button alone.
+
+**`Levee.Identity.LoginState`**: Sign-in, offering the declared methods; a form is null where its method isn't declared.
+
+- `Email { get; } -> Levee.Web.PostTarget?`: A code by email: an input named `Address`.
+- `EmailHint { get; } -> string?`: The address the client hinted (`login_hint`), for `LoginState.Email`'s field alone: a prefill, nothing else.
+- `Error { get; } -> string?`: Why the last try didn't sign in; null otherwise.
+- `External { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!`: Each external provider offered, a button each.
+- `Linking { get; } -> string?`: The provider of a login this browser chose to add to the account it signs into, while one waits; null otherwise.
+- `Passkey { get; } -> Levee.Web.PostTarget?`: Sign-in with a passkey: its button alone, with `PasskeyScript` on the page, which runs the browser's ceremony and posts the form with what it proved. Null where passkeys aren't declared.
+- `Password { get; } -> Levee.Web.PostTarget?`: A password: inputs named `Name` (an email or a phone number where `LoginState.Email` or `LoginState.Phone` is offered, else a username, either way a username too) and `Password`.
+- `Phone { get; } -> Levee.Web.PostTarget?`: A code by text message: an input named `Address`, the number with its country code.
+- `PhoneHint { get; } -> string?`
+- `Register { get; } -> string?`: Where an account is made, where passwords or passkeys are declared; null otherwise.
+
+**`Levee.Identity.LoginsState`**: The signed-in person's external logins: one added only just after a sign-in, one removed only while another way in works.
+
+- `Add { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!`: A provider whose login the account hasn't, each a button that adds one.
+- `Error { get; } -> string?`: Why the last change didn't happen, or what a login added doesn't do yet; null otherwise.
+- `Logins { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.LoginForm!>!`: The account's logins.
+
+**`Levee.Identity.LogoutState`**: Signing out, asked first: a link another site sends signs no one out.
+
+- `SignOut { get; } -> Levee.Web.PostTarget!`: Signs out, a button alone.
+
 **`Levee.Identity.ParentClientAttempt`**: A parent's client asking for a token, as the app's admission (`SignInMethods.AdmitsParentClients`) is asked it: its `client_id`, the parent it's bound to (an organization's id), and the access words its token would carry.
 
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `Client { get; init; } -> string!`
 - `Parent { get; init; } -> string!`
 - `ParentClientAttempt(string! Client, string! Parent, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
+
+**`Levee.Identity.PasskeyForm`**: One of the account's passkeys.
+
+- `CreatedAt { get; } -> System.DateTimeOffset`: When it was made.
+- `Name { get; } -> string?`: Its name, where it has one.
+- `Remove { get; } -> Levee.Web.PostTarget!`: Removes it, a button alone.
+
+**`Levee.Identity.PasskeyScript`**: The browser's side of a passkey: on a page with a passkey's form (`LoginState.Passkey`, `RegisterState.Passkey`, `PasskeysState.Add`), anywhere on it. Its submit asks the form's options, runs the browser's ceremony and posts the form with the credential; a cancellation or a failure is written into the form's `[role="alert"]` element, where it has one.
+
+- `PasskeyScript() -> void`
+
+**`Levee.Identity.PasskeysState`**: The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in.
+
+- `Add { get; } -> Levee.Web.PostTarget!`: A new passkey, a button alone, with `PasskeyScript` on the page.
+- `Adding { get; } -> bool`: Sent here to make one just after the account was made.
+- `Error { get; } -> string?`: Why the last change didn't happen; null otherwise.
+- `NotNow { get; } -> string?`: Where the person goes on to without one, while `PasskeysState.Adding`; null otherwise.
+- `Passkeys { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!`: The account's passkeys.
+
+**`Levee.Identity.PasswordState`**: The signed-in account's password, set or changed.
+
+- `AsksCurrent { get; } -> bool`: `PasswordState.Save` asks the current password too, an input named `Current`.
+- `ByCode { get; } -> bool`: A forgotten one is set again here within ten minutes of signing in with a code.
+- `Error { get; } -> string?`: Why it wasn't saved; null otherwise.
+- `Has { get; } -> bool`: The account has a password: it's changed here, else set.
+- `Save { get; } -> Levee.Web.PostTarget!`: The new password: an input named `Password`, and `Current` where `PasswordState.AsksCurrent`.
+- `Saved { get; } -> bool`: Just saved.
+
+**`Levee.Identity.ProviderErrorState`**: An error at the authorization or end-session endpoint that can't go back to its client, so there's nowhere to send the person.
+
+- `Description { get; } -> string?`: What it says of it, where it says anything.
+- `Error { get; } -> string!`: OpenIddict's error code.
+- `TraceId { get; } -> string!`: The request's trace id, as the log has it.
+
+**`Levee.Identity.ProviderForm`**: An external provider offered, and the form that goes to it.
+
+- `DisplayName { get; } -> string!`: The provider's name as the app gave it.
+- `Form { get; } -> Levee.Web.PostTarget!`: The form, a button alone.
+
+**`Levee.Identity.RegisterState`**: A new account, by the declared methods; a form is null where its method isn't declared.
+
+- `Error { get; } -> string?`: Why the account wasn't made; null otherwise.
+- `Name { get; } -> Levee.Identity.AccountName`: What `RegisterState.Password`'s `Name` is.
+- `Passkey { get; } -> Levee.Web.PostTarget?`: A passkey's account where no code is declared: an input named `Name` (its username), with `PasskeyScript` on the page.
+- `PasskeyByEmail { get; } -> Levee.Web.PostTarget?`: A passkey's account, its email confirmed by a code first, the passkey made once it's signed in: an input named `Address`. Null unless passkeys and email codes are declared.
+- `PasskeyByPhone { get; } -> Levee.Web.PostTarget?`: As `RegisterState.PasskeyByEmail`, its phone number (with its country code) confirmed by a text message's code.
+- `Password { get; } -> Levee.Web.PostTarget?`: A password's account: inputs named `Name` (what `RegisterState.Name` says it is) and `Password`.
+- `SignIn { get; } -> string!`: Sign-in, for someone who has an account.
 
 **`Levee.Identity.SessionEnded`**: A provider sign-in a person ended by signing out: whose, and the session (`sid`) every token of it carried.
 
@@ -2183,6 +2364,8 @@ there to write it with.
 - `RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!`
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
+
+**`Levee.Identity.SignedOutState`**: Where a sign-out that named nowhere to return lands: the person is signed out, and may close the page.
 
 ## Levee.Inbound.Host
 
@@ -2597,6 +2780,22 @@ there to write it with.
 - `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares and a `UniqueKeySecret` (a unique job's key is a keyed hash of its sealed input; every process is sealed then, so a process started `Unique` is keyed by it), both checked as the Host starts. Without it, such an operation is refused.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
 
+## Levee.Pages
+
+**`Levee.Web.LeveePage<TState>`**: A page of the app's that Levee answers with: `@inherits LeveePage<SignOutState>`, in the app's own layout, saying what `LeveePage.State` holds.
+
+- `LeveePage() -> void`
+- `State { get; set; } -> TState!`: What the page says, and where its forms and links go.
+
+**`Levee.Web.PostForm`**: A form posting to one of Levee's (`PostForm.To`): its action and what it carries are Levee's, everything inside it and its other attributes the app's. `<PostForm To="@State.SignOut" class="..."><button>Sign out</button></PostForm>`.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`); never its method, its action or one Levee's script reads, which are Levee's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: The form's own content: its fields and its button.
+- `PostForm() -> void`
+- `To { get; set; } -> Levee.Web.PostTarget!`: Where it posts, as a page's state gives it.
+
+**`Levee.Web.PostTarget`**: Where one of Levee's forms posts, with what it carries (its antiforgery token, the fields its handler reads back): `PostForm` renders it.
+
 ## Levee.S3
 
 **`Levee.S3.S3EventDrain`**: Levee's drain for object storage: each batch one JSON Lines object at `{prefix}{source}/{EventBatch.Id}.jsonl` (`committed` or `observed`), its lines as `JsonLinesEventDrain` writes them. Keyed by the batch, so a retry overwrites the object with the same events or more rather than adding another; a PUT that fails throws, so the batch is delivered again. A store that speaks S3's API (R2, MinIO) is reached through the client's own `ServiceURL` and `ForcePathStyle`.
@@ -3000,11 +3199,6 @@ there to write it with.
 - `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, System.Func<TItem, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.Web.LiveEvent>>! each) -> Microsoft.AspNetCore.Http.IResult!`
 - `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, params Levee.Web.LiveEvent[]! onChange) -> Microsoft.AspNetCore.Http.IResult!`
 
-**`Levee.Web.LeveePage<TState>`**: A page of the app's that Levee.Web answers with: `@inherits LeveePage<SignOutState>`, in the app's own layout, saying what `LeveePage.State` holds.
-
-- `LeveePage() -> void`
-- `State { get; set; } -> TState!`: What the page says, and where its forms and links go.
-
 **`Levee.Web.LeveeResults`**: What a web's endpoint answers: a component as a fragment for htmx to swap, the form again when its input was refused, or an operation's failure as the browser should see it.
 
 - `static Answer<T>(Levee.Result<T> result, System.Func<T, Microsoft.AspNetCore.Http.IResult!>! ok, System.Func<Levee.Error!, Microsoft.AspNetCore.Http.IResult!>? invalid = null) -> Microsoft.AspNetCore.Http.IResult!`
@@ -3115,15 +3309,6 @@ there to write it with.
 - `Priority { get; set; } -> bool`: Loaded first, as the page's largest paint (a hero): fetched eagerly, at high priority. Otherwise it loads as it nears the view.
 - `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
 - `Sizes { get; set; } -> string!`: How wide it shows, as `sizes` says it (`(min-width: 40rem) 20rem, 100vw`): the page's width unless it says otherwise.
-
-**`Levee.Web.PostForm`**: A form posting to one of Levee's (`PostForm.To`): its action and what it carries are Levee's, everything inside it and its other attributes the app's. `<PostForm To="@State.SignOut" class="..."><button>Sign out</button></PostForm>`.
-
-- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`); never its method or action, which are Levee's.
-- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: The form's own content: its fields and its button.
-- `PostForm() -> void`
-- `To { get; set; } -> Levee.Web.PostTarget!`: Where it posts, as a page's state gives it.
-
-**`Levee.Web.PostTarget`**: Where one of Levee's forms posts, with what it carries (its antiforgery token, its return address): `PostForm` renders it.
 
 **`Levee.Web.Prefetch`**: How early a page's links are fetched before they're followed, as Speculation Rules' eagerness says it.
 

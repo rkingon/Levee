@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>Sign-in, offering exactly the declared methods, a passkey first.</summary>
 internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, ExternalSchemes schemes, AddressRoutes routes) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, ExternalSchemes schemes, AddressRoutes routes) : PageModel, IStatedPage
 {
     public SignInMethods Methods => methods;
 
@@ -189,4 +189,12 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
         External = methods.ExternalDeclared ? await schemes.ListedAsync(HttpContext.RequestAborted) : [];
     }
+
+    public object State() => new LoginState(Error, Linking,
+        methods.PasskeysDeclared ? AppPages.Passkey(HttpContext, Url.Page("Login", "Passkey"), "get", Url.Page("Login", "PasskeyOptions"), ("ReturnUrl", ReturnUrl)) : null,
+        methods.Email is not null ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", "email"), ("ReturnUrl", ReturnUrl)) : null, EmailHint,
+        methods.Sms is not null ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", "sms"), ("ReturnUrl", ReturnUrl)) : null, PhoneHint,
+        methods.PasswordsDeclared ? AppPages.Form(HttpContext, Url.Page("Login", "Password"), ("ReturnUrl", ReturnUrl)) : null,
+        [.. External.Select(s => new ProviderForm(s.DisplayName, AppPages.Form(HttpContext, Url.Page("ExternalLogin"), ("Provider", s.Name), ("ReturnUrl", ReturnUrl))))],
+        methods.PasswordsDeclared || methods.PasskeysDeclared ? Url.Page("Register", new { returnUrl = ReturnUrl }) : null);
 }

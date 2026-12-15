@@ -11,7 +11,7 @@ namespace Levee.Identity.Pages.Account;
 /// address, or makes one.
 /// </summary>
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel, IStatedPage
 {
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
@@ -232,4 +232,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 return Page();
         }
     }
+
+    public object State() => new CodeState(Refused ? null : Flow?.Address, PerHour, Error, Refused,
+        Flow is { } flow && !Refused ? AppPages.Form(HttpContext, Url.Page("Code", "Verify"), ("flow", flow.Challenge.ToString())) : null,
+        Flow is { Purpose: CodePurpose.SignIn } again && !Refused
+            ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", again.Channel == CodeChannel.Email ? "email" : "sms"), ("Address", again.Address),
+                ("ReturnUrl", again.ReturnUrl), ("flow", again.Challenge.ToString()))
+            : null,
+        Flow is { } back ? Url.Page("Login", new { returnUrl = back.ReturnUrl })! : Refused ? Url.Page("Login", new { returnUrl = Back })! : Url.Page("Login")!);
 }

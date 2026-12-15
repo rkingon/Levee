@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Levee.Web;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -39,12 +40,20 @@ internal sealed class ProviderErrorPage<TContext> : IOpenIddictServerHandler<TCo
         }
         // Never echoed: the client's state goes back to the client alone.
         response.State = null;
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        var traceId = Activity.Current?.Id ?? http.TraceIdentifier;
+        if (http.RequestServices.GetRequiredService<LeveeIdentityOptions>().Pages.Of(nameof(LeveeIdentityPageComponents.ProviderError)) is { } own)
+        {
+            await LeveePages.RenderAsync(http, own, new ProviderErrorState(error, response.ErrorDescription, traceId), http.Response.StatusCode);
+            context.HandleRequest();
+            return;
+        }
         // In ViewData, not a model of Levee's: an app's own view at the same path reads them as the default does.
         var data = new ViewDataDictionary(http.RequestServices.GetRequiredService<IModelMetadataProvider>(), new ModelStateDictionary())
         {
             ["Error"] = error,
             ["Description"] = response.ErrorDescription,
-            ["TraceId"] = Activity.Current?.Id ?? http.TraceIdentifier,
+            ["TraceId"] = traceId,
         };
         var page = new ViewResult { ViewName = View, StatusCode = http.Response.StatusCode, ViewData = data };
         var route = new RouteData();

@@ -41,6 +41,7 @@
     <Project Path="src/Levee.Invitations/Levee.Invitations.csproj" />
     <Project Path="src/Levee.Mcp/Levee.Mcp.csproj" />
     <Project Path="src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <Project Path="src/Levee.Pages/Levee.Pages.csproj" />
     <Project Path="src/Levee.Plans/Levee.Plans.csproj" />
     <Project Path="src/Levee.S3/Levee.S3.csproj" />
     <Project Path="src/Levee.Testing/Levee.Testing.csproj" />

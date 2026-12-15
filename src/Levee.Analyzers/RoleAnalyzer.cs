@@ -227,7 +227,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     /// Levee packages a web is written against.
     /// </summary>
     private static bool WebFramework(string name) =>
-        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "OpenTelemetry"
+        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "Levee.Pages" or "OpenTelemetry"
         || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.IdentityModel.", StringComparison.Ordinal)

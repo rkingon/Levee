@@ -312,3 +312,141 @@ Levee.Identity.LeveeIdentityPages.Register.set -> void
 Levee.Identity.LeveeIdentityPages.SignedOut.get -> string?
 Levee.Identity.LeveeIdentityPages.SignedOut.set -> void
 Levee.Identity.LeveeIdentityPaths.Pages.get -> Levee.Identity.LeveeIdentityPages!
+Levee.Identity.AccessDeniedState
+Levee.Identity.AccountName
+Levee.Identity.AccountName.Email = 0 -> Levee.Identity.AccountName
+Levee.Identity.AccountName.Phone = 1 -> Levee.Identity.AccountName
+Levee.Identity.AccountName.Username = 2 -> Levee.Identity.AccountName
+Levee.Identity.CodeState
+Levee.Identity.CodeState.Address.get -> string?
+Levee.Identity.CodeState.Error.get -> string?
+Levee.Identity.CodeState.PerHour.get -> int
+Levee.Identity.CodeState.Refused.get -> bool
+Levee.Identity.CodeState.SendAgain.get -> Levee.Web.PostTarget?
+Levee.Identity.CodeState.SignIn.get -> string!
+Levee.Identity.CodeState.Verify.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentForm
+Levee.Identity.ConsentForm.Consent.get -> Levee.Consent!
+Levee.Identity.ConsentForm.Revoke.get -> Levee.Web.PostTarget!
+Levee.Identity.ConsentForm.Where.get -> string!
+Levee.Identity.ConsentPartition
+Levee.Identity.ConsentPartition.Key.get -> string!
+Levee.Identity.ConsentPartition.Name.get -> string!
+Levee.Identity.ConsentState
+Levee.Identity.ConsentState.Answer.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.ClientHost.get -> string!
+Levee.Identity.ConsentState.ClientName.get -> string!
+Levee.Identity.ConsentState.Consents.get -> string!
+Levee.Identity.ConsentState.Loopback.get -> bool
+Levee.Identity.ConsentState.Partitions.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!
+Levee.Identity.ConsentState.RedirectHost.get -> string!
+Levee.Identity.ConsentState.Refused.get -> string?
+Levee.Identity.ConsentState.Registered.get -> bool
+Levee.Identity.ConsentState.ResourceName.get -> string!
+Levee.Identity.ConsentState.Words.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!
+Levee.Identity.ConsentWord
+Levee.Identity.ConsentWord.Line.get -> string!
+Levee.Identity.ConsentWord.Word.get -> string!
+Levee.Identity.ConsentsState
+Levee.Identity.ConsentsState.Consents.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentForm!>!
+Levee.Identity.DeviceState
+Levee.Identity.DeviceState.Answered.get -> string?
+Levee.Identity.DeviceState.Approve.get -> Levee.Web.PostTarget?
+Levee.Identity.DeviceState.Client.get -> string?
+Levee.Identity.DeviceState.Enter.get -> string!
+Levee.Identity.DeviceState.Refused.get -> string?
+Levee.Identity.DeviceState.Unanswered.get -> string?
+Levee.Identity.DeviceState.UserCode.get -> string?
+Levee.Identity.ExternalLoginState
+Levee.Identity.ExternalLoginState.Account.get -> string?
+Levee.Identity.ExternalLoginState.Add.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Continue.get -> string?
+Levee.Identity.ExternalLoginState.Decline.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Error.get -> string?
+Levee.Identity.ExternalLoginState.Link.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.New.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Provider.get -> string?
+Levee.Identity.ExternalLoginState.SignIn.get -> string!
+Levee.Identity.LeveeIdentityOptions.Pages.get -> Levee.Identity.LeveeIdentityPageComponents!
+Levee.Identity.LeveeIdentityPageComponents
+Levee.Identity.LeveeIdentityPageComponents.AccessDenied<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Code<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Consent<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Consents<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Device<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.ExternalLogin<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Lockout<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Login<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Logins<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Logout<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Passkeys<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Password<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.ProviderError<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Register<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.SignedOut<TPage>() -> void
+Levee.Identity.LockoutState
+Levee.Identity.LoginForm
+Levee.Identity.LoginForm.Admitted.get -> bool
+Levee.Identity.LoginForm.DisplayName.get -> string!
+Levee.Identity.LoginForm.Offered.get -> bool
+Levee.Identity.LoginForm.Remove.get -> Levee.Web.PostTarget!
+Levee.Identity.LoginState
+Levee.Identity.LoginState.Email.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.EmailHint.get -> string?
+Levee.Identity.LoginState.Error.get -> string?
+Levee.Identity.LoginState.External.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!
+Levee.Identity.LoginState.Linking.get -> string?
+Levee.Identity.LoginState.Passkey.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.Password.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.Phone.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.PhoneHint.get -> string?
+Levee.Identity.LoginState.Register.get -> string?
+Levee.Identity.LoginsState
+Levee.Identity.LoginsState.Add.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!
+Levee.Identity.LoginsState.Error.get -> string?
+Levee.Identity.LoginsState.Logins.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.LoginForm!>!
+Levee.Identity.LogoutState
+Levee.Identity.LogoutState.SignOut.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeyForm
+Levee.Identity.PasskeyForm.CreatedAt.get -> System.DateTimeOffset
+Levee.Identity.PasskeyForm.Name.get -> string?
+Levee.Identity.PasskeyForm.Remove.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeyScript
+Levee.Identity.PasskeyScript.PasskeyScript() -> void
+Levee.Identity.PasskeysState
+Levee.Identity.PasskeysState.Add.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeysState.Adding.get -> bool
+Levee.Identity.PasskeysState.Error.get -> string?
+Levee.Identity.PasskeysState.NotNow.get -> string?
+Levee.Identity.PasskeysState.Passkeys.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!
+Levee.Identity.PasswordState
+Levee.Identity.PasswordState.AsksCurrent.get -> bool
+Levee.Identity.PasswordState.ByCode.get -> bool
+Levee.Identity.PasswordState.Error.get -> string?
+Levee.Identity.PasswordState.Has.get -> bool
+Levee.Identity.PasswordState.Save.get -> Levee.Web.PostTarget!
+Levee.Identity.PasswordState.Saved.get -> bool
+Levee.Identity.ProviderErrorState
+Levee.Identity.ProviderErrorState.Description.get -> string?
+Levee.Identity.ProviderErrorState.Error.get -> string!
+Levee.Identity.ProviderErrorState.TraceId.get -> string!
+Levee.Identity.ProviderForm
+Levee.Identity.ProviderForm.DisplayName.get -> string!
+Levee.Identity.ProviderForm.Form.get -> Levee.Web.PostTarget!
+Levee.Identity.RegisterState
+Levee.Identity.RegisterState.Error.get -> string?
+Levee.Identity.RegisterState.Name.get -> Levee.Identity.AccountName
+Levee.Identity.RegisterState.Passkey.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.PasskeyByEmail.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.PasskeyByPhone.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.Password.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.SignIn.get -> string!
+Levee.Identity.SignedOutState
+const Levee.Identity.ConsentState.Allow = "allow" -> string!
+const Levee.Identity.ConsentState.DecisionField = "levee_decision" -> string!
+const Levee.Identity.ConsentState.Deny = "deny" -> string!
+const Levee.Identity.ConsentState.PartitionField = "levee_partition" -> string!
+const Levee.Identity.DeviceState.Allow = "yes" -> string!
+const Levee.Identity.DeviceState.CodeField = "user_code" -> string!
+const Levee.Identity.DeviceState.DecisionField = "approve" -> string!
+const Levee.Identity.DeviceState.Deny = "no" -> string!

@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 /// password (its address confirmed by a code before it's kept, where one is declared).
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, GuestStore guests, LeveeUsersDb db) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, GuestStore guests, LeveeUsersDb db) : PageModel, IStatedPage
 {
     public SignInMethods Methods => methods;
 
@@ -158,4 +158,18 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 return Page();
         }
     }
+
+    public object State() => new RegisterState(Error,
+        methods.PasskeysDeclared && methods.Codes && methods.Email is not null ? PasskeyByCode("email") : null,
+        methods.PasskeysDeclared && methods.Codes && methods.Email is null ? PasskeyByCode("sms") : null,
+        methods.PasskeysDeclared && !methods.Codes
+            ? AppPages.Passkey(HttpContext, Url.Page("Register", "Passkey"), "create", Url.Page("Register", "PasskeyOptions"), ("ReturnUrl", ReturnUrl))
+            : null,
+        methods.PasswordsDeclared ? AppPages.Form(HttpContext, Url.Page("Register", "Password"), ("ReturnUrl", ReturnUrl)) : null,
+        methods.Email is not null ? AccountName.Email : methods.Sms is not null ? AccountName.Phone : AccountName.Username,
+        Url.Page("Login", new { returnUrl = ReturnUrl })!);
+
+    // A passkey's account starts from an address its code confirms; the passkey is made once it's signed in.
+    private Levee.Web.PostTarget PasskeyByCode(string via) =>
+        AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", via), ("ReturnUrl", Url.Page("Passkeys", new { add = 1, returnUrl = ReturnUrl })));
 }

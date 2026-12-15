@@ -1,0 +1,482 @@
+using Levee.Web;
+
+namespace Levee.Identity;
+
+// What each sign-in page says, as the app's component is given it. A message is Levee's sentence, the page's to show or
+// say its own way; a form is a PostTarget whose visible fields are the app's to write, by the names each member gives.
+
+/// <summary>Sign-in, offering the declared methods; a form is null where its method isn't declared.</summary>
+public sealed class LoginState
+{
+    internal LoginState(string? error, string? linking, PostTarget? passkey, PostTarget? email, string? emailHint, PostTarget? phone, string? phoneHint,
+        PostTarget? password, IReadOnlyList<ProviderForm> external, string? register) =>
+        (Error, Linking, Passkey, Email, EmailHint, Phone, PhoneHint, Password, External, Register) =
+        (error, linking, passkey, email, emailHint, phone, phoneHint, password, external, register);
+
+    /// <summary>Why the last try didn't sign in; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>The provider of a login this browser chose to add to the account it signs into, while one waits; null otherwise.</summary>
+    public string? Linking { get; }
+
+    /// <summary>
+    /// Sign-in with a passkey: its button alone, with <see cref="PasskeyScript"/> on the page, which runs the browser's
+    /// ceremony and posts the form with what it proved. Null where passkeys aren't declared.
+    /// </summary>
+    public PostTarget? Passkey { get; }
+
+    /// <summary>A code by email: an input named <c>Address</c>.</summary>
+    public PostTarget? Email { get; }
+
+    /// <summary>The address the client hinted (<c>login_hint</c>), for <see cref="Email"/>'s field alone: a prefill, nothing else.</summary>
+    public string? EmailHint { get; }
+
+    /// <summary>A code by text message: an input named <c>Address</c>, the number with its country code.</summary>
+    public PostTarget? Phone { get; }
+
+    /// <inheritdoc cref="EmailHint"/>
+    public string? PhoneHint { get; }
+
+    /// <summary>
+    /// A password: inputs named <c>Name</c> (an email or a phone number where <see cref="Email"/> or <see cref="Phone"/> is
+    /// offered, else a username, either way a username too) and <c>Password</c>.
+    /// </summary>
+    public PostTarget? Password { get; }
+
+    /// <summary>Each external provider offered, a button each.</summary>
+    public IReadOnlyList<ProviderForm> External { get; }
+
+    /// <summary>Where an account is made, where passwords or passkeys are declared; null otherwise.</summary>
+    public string? Register { get; }
+}
+
+/// <summary>An external provider offered, and the form that goes to it.</summary>
+public sealed class ProviderForm
+{
+    internal ProviderForm(string displayName, PostTarget form) => (DisplayName, Form) = (displayName, form);
+
+    /// <summary>The provider's name as the app gave it.</summary>
+    public string DisplayName { get; }
+
+    /// <summary>The form, a button alone.</summary>
+    public PostTarget Form { get; }
+}
+
+/// <summary>
+/// A one-time code sent to an address: entered here, or sent again. With no form, the page offers <see cref="SignIn"/>:
+/// <see cref="Refused"/>, the address can't sign in here; otherwise the code's sign-in ended.
+/// </summary>
+public sealed class CodeState
+{
+    internal CodeState(string? address, int perHour, string? error, bool refused, PostTarget? verify, PostTarget? sendAgain, string signIn) =>
+        (Address, PerHour, Error, Refused, Verify, SendAgain, SignIn) = (address, perHour, error, refused, verify, sendAgain, signIn);
+
+    /// <summary>
+    /// The address a code was sent to if it can sign in here: said the same whether it has an account, so never "sent". Null
+    /// where there's no code's sign-in.
+    /// </summary>
+    public string? Address { get; }
+
+    /// <summary>How many codes an address is sent in an hour at most.</summary>
+    public int PerHour { get; }
+
+    /// <summary>Why the code didn't sign in, or why the address can't; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>The address can't sign in here: <see cref="Error"/> says why, and <see cref="SignIn"/> is the way on.</summary>
+    public bool Refused { get; }
+
+    /// <summary>The code: an input named <c>Code</c>. Null where there's no code to enter.</summary>
+    public PostTarget? Verify { get; }
+
+    /// <summary>A new code to the same address, a button alone; null where none is sent from here (a second factor's).</summary>
+    public PostTarget? SendAgain { get; }
+
+    /// <summary>Back to sign-in, where the person was going.</summary>
+    public string SignIn { get; }
+}
+
+/// <summary>What a password's name is, on a new account.</summary>
+public enum AccountName
+{
+    /// <summary>An email, confirmed by a code before the account is kept.</summary>
+    Email,
+
+    /// <summary>A phone number with its country code, confirmed by a code before the account is kept.</summary>
+    Phone,
+
+    /// <summary>A username, no address.</summary>
+    Username,
+}
+
+/// <summary>A new account, by the declared methods; a form is null where its method isn't declared.</summary>
+public sealed class RegisterState
+{
+    internal RegisterState(string? error, PostTarget? passkeyByEmail, PostTarget? passkeyByPhone, PostTarget? passkey, PostTarget? password, AccountName name,
+        string signIn) =>
+        (Error, PasskeyByEmail, PasskeyByPhone, Passkey, Password, Name, SignIn) = (error, passkeyByEmail, passkeyByPhone, passkey, password, name, signIn);
+
+    /// <summary>Why the account wasn't made; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>
+    /// A passkey's account, its email confirmed by a code first, the passkey made once it's signed in: an input named
+    /// <c>Address</c>. Null unless passkeys and email codes are declared.
+    /// </summary>
+    public PostTarget? PasskeyByEmail { get; }
+
+    /// <summary>As <see cref="PasskeyByEmail"/>, its phone number (with its country code) confirmed by a text message's code.</summary>
+    public PostTarget? PasskeyByPhone { get; }
+
+    /// <summary>
+    /// A passkey's account where no code is declared: an input named <c>Name</c> (its username), with
+    /// <see cref="PasskeyScript"/> on the page.
+    /// </summary>
+    public PostTarget? Passkey { get; }
+
+    /// <summary>A password's account: inputs named <c>Name</c> (what <see cref="Name"/> says it is) and <c>Password</c>.</summary>
+    public PostTarget? Password { get; }
+
+    /// <summary>What <see cref="Password"/>'s <c>Name</c> is.</summary>
+    public AccountName Name { get; }
+
+    /// <summary>Sign-in, for someone who has an account.</summary>
+    public string SignIn { get; }
+}
+
+/// <summary>The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in.</summary>
+public sealed class PasskeysState
+{
+    internal PasskeysState(string? error, bool adding, PostTarget add, IReadOnlyList<PasskeyForm> passkeys, string? notNow) =>
+        (Error, Adding, Add, Passkeys, NotNow) = (error, adding, add, passkeys, notNow);
+
+    /// <summary>Why the last change didn't happen; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>Sent here to make one just after the account was made.</summary>
+    public bool Adding { get; }
+
+    /// <summary>A new passkey, a button alone, with <see cref="PasskeyScript"/> on the page.</summary>
+    public PostTarget Add { get; }
+
+    /// <summary>The account's passkeys.</summary>
+    public IReadOnlyList<PasskeyForm> Passkeys { get; }
+
+    /// <summary>Where the person goes on to without one, while <see cref="Adding"/>; null otherwise.</summary>
+    public string? NotNow { get; }
+}
+
+/// <summary>One of the account's passkeys.</summary>
+public sealed class PasskeyForm
+{
+    internal PasskeyForm(string? name, DateTimeOffset createdAt, PostTarget remove) => (Name, CreatedAt, Remove) = (name, createdAt, remove);
+
+    /// <summary>Its name, where it has one.</summary>
+    public string? Name { get; }
+
+    /// <summary>When it was made.</summary>
+    public DateTimeOffset CreatedAt { get; }
+
+    /// <summary>Removes it, a button alone.</summary>
+    public PostTarget Remove { get; }
+}
+
+/// <summary>The signed-in account's password, set or changed.</summary>
+public sealed class PasswordState
+{
+    internal PasswordState(string? error, bool has, bool asksCurrent, bool saved, bool byCode, PostTarget save) =>
+        (Error, Has, AsksCurrent, Saved, ByCode, Save) = (error, has, asksCurrent, saved, byCode, save);
+
+    /// <summary>Why it wasn't saved; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>The account has a password: it's changed here, else set.</summary>
+    public bool Has { get; }
+
+    /// <summary><see cref="Save"/> asks the current password too, an input named <c>Current</c>.</summary>
+    public bool AsksCurrent { get; }
+
+    /// <summary>Just saved.</summary>
+    public bool Saved { get; }
+
+    /// <summary>A forgotten one is set again here within ten minutes of signing in with a code.</summary>
+    public bool ByCode { get; }
+
+    /// <summary>The new password: an input named <c>Password</c>, and <c>Current</c> where <see cref="AsksCurrent"/>.</summary>
+    public PostTarget Save { get; }
+}
+
+/// <summary>
+/// Back from an external provider: a login no account holds, the person choosing where it goes (<see cref="New"/> or
+/// <see cref="Link"/>); one waiting to be added to the account signed in (<see cref="Add"/> or <see cref="Decline"/>); or a
+/// sign-in that didn't finish (<see cref="Error"/>).
+/// </summary>
+public sealed class ExternalLoginState
+{
+    internal ExternalLoginState(string? error, string? provider, string? account, PostTarget? add, PostTarget? decline, PostTarget? @new, PostTarget? link,
+        string? @continue, string signIn) =>
+        (Error, Provider, Account, Add, Decline, New, Link, Continue, SignIn) = (error, provider, account, add, decline, @new, link, @continue, signIn);
+
+    /// <summary>Why the sign-in or the login didn't go through; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>The login's provider, while it waits; null otherwise.</summary>
+    public string? Provider { get; }
+
+    /// <summary>The name its provider gave the person, where it gave one and the login is to be added.</summary>
+    public string? Account { get; }
+
+    /// <summary>Adds the login to the account signed in, a button alone.</summary>
+    public PostTarget? Add { get; }
+
+    /// <summary>Doesn't add it, a button alone.</summary>
+    public PostTarget? Decline { get; }
+
+    /// <summary>A new account of the login's own, a button alone.</summary>
+    public PostTarget? New { get; }
+
+    /// <summary>Signs into the account the person has, to add the login to it there, a button alone.</summary>
+    public PostTarget? Link { get; }
+
+    /// <summary>Where a person signed in goes on to once a login added isn't a way in yet; null otherwise.</summary>
+    public string? Continue { get; }
+
+    /// <summary>Back to sign-in.</summary>
+    public string SignIn { get; }
+}
+
+/// <summary>The signed-in person's external logins: one added only just after a sign-in, one removed only while another way in works.</summary>
+public sealed class LoginsState
+{
+    internal LoginsState(string? error, IReadOnlyList<LoginForm> logins, IReadOnlyList<ProviderForm> add) => (Error, Logins, Add) = (error, logins, add);
+
+    /// <summary>Why the last change didn't happen, or what a login added doesn't do yet; null otherwise.</summary>
+    public string? Error { get; }
+
+    /// <summary>The account's logins.</summary>
+    public IReadOnlyList<LoginForm> Logins { get; }
+
+    /// <summary>A provider whose login the account hasn't, each a button that adds one.</summary>
+    public IReadOnlyList<ProviderForm> Add { get; }
+}
+
+/// <summary>One of the account's external logins.</summary>
+public sealed class LoginForm
+{
+    internal LoginForm(string displayName, bool admitted, bool offered, PostTarget remove) =>
+        (DisplayName, Admitted, Offered, Remove) = (displayName, admitted, offered, remove);
+
+    /// <summary>Its provider's name.</summary>
+    public string DisplayName { get; }
+
+    /// <summary>False while it waits to be admitted here: it doesn't sign the person in yet.</summary>
+    public bool Admitted { get; }
+
+    /// <summary>False where its provider isn't offered here now: it doesn't sign the person in.</summary>
+    public bool Offered { get; }
+
+    /// <summary>Removes it, a button alone.</summary>
+    public PostTarget Remove { get; }
+}
+
+/// <summary>Signing out, asked first: a link another site sends signs no one out.</summary>
+public sealed class LogoutState
+{
+    internal LogoutState(PostTarget signOut) => SignOut = signOut;
+
+    /// <summary>Signs out, a button alone.</summary>
+    public PostTarget SignOut { get; }
+}
+
+/// <summary>An account locked for a while after too many tries.</summary>
+public sealed class LockoutState
+{
+    internal LockoutState()
+    {
+    }
+}
+
+/// <summary>A page the account signed in can't open.</summary>
+public sealed class AccessDeniedState
+{
+    internal AccessDeniedState()
+    {
+    }
+}
+
+/// <summary>Where a sign-out that named nowhere to return lands: the person is signed out, and may close the page.</summary>
+public sealed class SignedOutState
+{
+    internal SignedOutState()
+    {
+    }
+}
+
+/// <summary>
+/// A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified),
+/// where it returns, what it would be allowed and where. <see cref="Refused"/> where the request isn't one waiting for them.
+/// </summary>
+public sealed class ConsentState
+{
+    internal ConsentState(string? refused, string clientName, string clientHost, string redirectHost, bool loopback, bool registered, string resourceName,
+        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents) =>
+        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents) =
+        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents);
+
+    /// <summary>Why there's nothing to answer; null otherwise.</summary>
+    public string? Refused { get; }
+
+    /// <summary>The name the client gave.</summary>
+    public string ClientName { get; }
+
+    /// <summary>The host its metadata document is at, or that it registered itself here.</summary>
+    public string ClientHost { get; }
+
+    /// <summary>Where it sends the member back to.</summary>
+    public string RedirectHost { get; }
+
+    /// <summary>It returns to this device alone: allowed only if the member started this from an app on it.</summary>
+    public bool Loopback { get; }
+
+    /// <summary>It registered itself here, rather than being known by its metadata document.</summary>
+    public bool Registered { get; }
+
+    /// <summary>The resource it would act on.</summary>
+    public string ResourceName { get; }
+
+    /// <summary>What it would be allowed: each access word, by its line.</summary>
+    public IReadOnlyList<ConsentWord> Words { get; }
+
+    /// <summary>Where it could act, one to choose: a radio named <see cref="PartitionField"/>, valued its key.</summary>
+    public IReadOnlyList<ConsentPartition> Partitions { get; }
+
+    /// <summary>
+    /// The answer: a radio per partition named <see cref="PartitionField"/>, and two buttons named <see cref="DecisionField"/>,
+    /// valued <see cref="Allow"/> and <see cref="Deny"/>. Null where <see cref="Refused"/>.
+    /// </summary>
+    public PostTarget? Answer { get; }
+
+    /// <summary>The member's consents, where one is revoked.</summary>
+    public string Consents { get; }
+
+    /// <summary>The partition's field.</summary>
+    public const string PartitionField = ThirdParty.PartitionField;
+
+    /// <summary>The decision's field.</summary>
+    public const string DecisionField = ThirdParty.DecisionField;
+
+    /// <summary>The decision that allows it.</summary>
+    public const string Allow = "allow";
+
+    /// <summary>The decision that doesn't.</summary>
+    public const string Deny = "deny";
+}
+
+/// <summary>An access word a consent would allow, and what it lets the client do.</summary>
+public sealed class ConsentWord
+{
+    internal ConsentWord(string word, string line) => (Word, Line) = (word, line);
+
+    /// <summary>The word.</summary>
+    public string Word { get; }
+
+    /// <summary>What it lets a caller do, in the app's one line.</summary>
+    public string Line { get; }
+}
+
+/// <summary>A partition a consent could be given in.</summary>
+public sealed class ConsentPartition
+{
+    internal ConsentPartition(string key, string name) => (Key, Name) = (key, name);
+
+    /// <summary>Its key, what's posted.</summary>
+    public string Key { get; }
+
+    /// <summary>What it's called, its key where the app names none.</summary>
+    public string Name { get; }
+}
+
+/// <summary>The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.</summary>
+public sealed class ConsentsState
+{
+    internal ConsentsState(IReadOnlyList<ConsentForm> consents) => Consents = consents;
+
+    /// <summary>The member's consents.</summary>
+    public IReadOnlyList<ConsentForm> Consents { get; }
+}
+
+/// <summary>One of the member's consents.</summary>
+public sealed class ConsentForm
+{
+    internal ConsentForm(Consent consent, string where, PostTarget revoke) => (Consent, Where, Revoke) = (consent, where, revoke);
+
+    /// <summary>The client, the resource, the words and when it was given.</summary>
+    public Consent Consent { get; }
+
+    /// <summary>What its partition is called, its key where the app names none.</summary>
+    public string Where { get; }
+
+    /// <summary>Revokes it, a button alone.</summary>
+    public PostTarget Revoke { get; }
+}
+
+/// <summary>
+/// A device's approval: the code it shows entered (<see cref="Enter"/>), then the device allowed or not
+/// (<see cref="Approve"/>), then the outcome (<see cref="Answered"/>).
+/// </summary>
+public sealed class DeviceState
+{
+    internal DeviceState(string? answered, string? client, string? userCode, string? unanswered, string? refused, PostTarget? approve, string enter) =>
+        (Answered, Client, UserCode, Unanswered, Refused, Approve, Enter) = (answered, client, userCode, unanswered, refused, approve, enter);
+
+    /// <summary>The approval's outcome; null until there is one.</summary>
+    public string? Answered { get; }
+
+    /// <summary>The device's name, once its code is one pending approval.</summary>
+    public string? Client { get; }
+
+    /// <summary>The code, as the device shows it, for the person to compare.</summary>
+    public string? UserCode { get; }
+
+    /// <summary>Why allowing didn't go through this time, the code still pending; null otherwise.</summary>
+    public string? Unanswered { get; }
+
+    /// <summary>Why a code entered isn't one to approve, said alike for every reason; null otherwise.</summary>
+    public string? Refused { get; }
+
+    /// <summary>
+    /// The answer, while <see cref="Client"/> waits: two buttons named <see cref="DecisionField"/>, valued <see cref="Allow"/>
+    /// and <see cref="Deny"/>. Null otherwise.
+    /// </summary>
+    public PostTarget? Approve { get; }
+
+    /// <summary>Where the code is entered: a form of method <c>get</c> to it, an input named <see cref="CodeField"/>.</summary>
+    public string Enter { get; }
+
+    /// <summary>The code's field.</summary>
+    public const string CodeField = "user_code";
+
+    /// <summary>The decision's field.</summary>
+    public const string DecisionField = "approve";
+
+    /// <summary>The decision that allows it.</summary>
+    public const string Allow = "yes";
+
+    /// <summary>The decision that doesn't.</summary>
+    public const string Deny = "no";
+}
+
+/// <summary>An error at the authorization or end-session endpoint that can't go back to its client, so there's nowhere to send the person.</summary>
+public sealed class ProviderErrorState
+{
+    internal ProviderErrorState(string error, string? description, string traceId) => (Error, Description, TraceId) = (error, description, traceId);
+
+    /// <summary>OpenIddict's error code.</summary>
+    public string Error { get; }
+
+    /// <summary>What it says of it, where it says anything.</summary>
+    public string? Description { get; }
+
+    /// <summary>The request's trace id, as the log has it.</summary>
+    public string TraceId { get; }
+}

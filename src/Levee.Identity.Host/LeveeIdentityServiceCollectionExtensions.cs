@@ -138,7 +138,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
-        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null, paths)).ConfigureApplicationPartManager(parts =>
+        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null, paths, options.Pages)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
@@ -150,6 +150,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 parts.ApplicationParts.Add(new Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart(own));
             }
         });
+
+        if (options.Pages.Any)
+        {
+            // An app's own page is a component, rendered as an endpoint's result is.
+            services.AddRazorComponents();
+        }
 
         OpenIddictServerBuilder? composedServer = null;
         services.AddOpenIddict()

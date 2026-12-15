@@ -1,0 +1,37 @@
+@using Levee.Identity
+@using Levee.Web
+@* begin-snippet: identity-sign-in-page *@
+@* The provider's sign-in, in the app's own layout: Levee gives it each declared method's form, its action, its token and
+   what its handler reads back; the inputs a person fills in are the page's, by the names the state gives. *@
+@inherits LeveePage<LoginState>
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Sign in to Examples</title></head>
+<body>
+    <main>
+        <h1>Sign in to Examples</h1>
+        @if (State.Error is { } error)
+        {
+            <p role="alert">@error</p>
+        }
+        @if (State.Email is { } email)
+        {
+            <PostForm To="email">
+                <label for="email">Email</label>
+                <input id="email" name="Address" type="text" inputmode="email" autocomplete="email" value="@State.EmailHint" required />
+                <button type="submit">Email me a code</button>
+            </PostForm>
+        }
+        @if (State.Passkey is { } passkey)
+        {
+            <PostForm To="passkey"><button type="submit">Sign in with a passkey</button><p role="alert" aria-live="polite"></p></PostForm>
+            <PasskeyScript />
+        }
+        @foreach (var provider in State.External)
+        {
+            <PostForm To="provider.Form"><button type="submit">Continue with @provider.DisplayName</button></PostForm>
+        }
+    </main>
+</body>
+</html>
+@* end-snippet *@

@@ -18,7 +18,7 @@ namespace Levee.Identity.Areas.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, IOpenIddictApplicationManager applications,
-    IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions) : PageModel
+    IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions) : PageModel, IStatedPage
 {
     /// <summary>The device's name, once its code is one pending approval.</summary>
     public string? Client { get; private set; }
@@ -80,7 +80,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         }
         AuthenticationProperties Answered(bool allowed) =>
             new() { RedirectUri = Request.PathBase + SignInPages.Of(HttpContext).Device + "?answered=" + (allowed ? "allowed" : "denied") };
-        if (approve != "yes")
+        if (approve != DeviceState.Allow)
         {
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
@@ -129,4 +129,11 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     // Counted before OpenIddict read the code (DeviceCodeTries), so a guess past the limit costs no lookup.
     private bool Tried() => !DeviceCodeTries.TooMany(HttpContext);
+
+    public object State()
+    {
+        var page = Request.PathBase + SignInPages.Of(HttpContext).Device;
+        return new DeviceState(Answered, Client, UserCode, Unanswered, Refused,
+            Answered is null && Client is not null ? AppPages.Form(HttpContext, page, (DeviceState.CodeField, UserCode)) : null, page);
+    }
 }
