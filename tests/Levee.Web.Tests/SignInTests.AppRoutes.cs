@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
@@ -18,7 +19,8 @@ namespace Levee.Web.Tests;
 public sealed partial class SignInTests
 {
     /// <summary>A web of the sign-in's alone, its paths and pages as <paramref name="name"/> names them, mapped unless <paramref name="map"/> is false.</summary>
-    private static async Task<WebApplication> ComposedAsync(Action<LeveeWebOptions> name, bool map = true, Action<WebApplication>? apps = null)
+    private static async Task<WebApplication> ComposedAsync(Action<LeveeWebOptions> name, bool map = true, Action<WebApplication>? apps = null,
+        Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
@@ -31,6 +33,7 @@ public sealed partial class SignInTests
         builder.Services.AddRazorComponents();
         builder.Services.Configure(name);
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
+        services?.Invoke(builder.Services);
         var web = builder.Build();
         if (map)
         {
@@ -63,20 +66,50 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task An_apps_own_endpoint_routing_chooses_over_the_sign_in_is_refused_and_one_at_a_callback_slashed()
+    {
+        var first = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapGet("/{**page}", (string? page) => page).WithOrder(-1)));
+        var slashed = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o),
+            apps: web => web.MapGet("/signin-oidc", () => "the app's"),
+            services: s => s.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/signin-oidc/")));
+
+        Assert.Contains("LeveeWebPaths.SignIn is /sign-in, which the app's own endpoint 'HTTP: GET /{**page}' answers", first.Message, StringComparison.Ordinal);
+        Assert.Contains("OpenID Connect's CallbackPath is /signin-oidc/", slashed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_apps_own_endpoint_the_sign_ins_never_takes_starts_beside_it()
     {
         await using var web = await ComposedAsync(o => AppSignIn.Use(o), apps: web =>
         {
-            web.MapPost("/sign-in", () => "the app's");
+            web.Map("/sign-in", () => "the app's");
             web.MapFallback("/sign-in", () => "the app's");
             web.MapGet("/sign-in/{step}", (string step) => step);
             web.MapGet("/signin-oidc/{rest}", (string rest) => rest);
+            // A branch of its own, its routes a table of their own.
+            web.Map("/admin", admin =>
+            {
+                admin.UseRouting();
+                admin.UseEndpoints(e => e.MapGet("/sign-in", () => "the admin's"));
+            });
         });
         using var client = web.GetTestClient();
 
         using var posted = await client.PostAsync("/sign-in", null, Ct);
 
         Assert.Equal("the app's", await posted.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("the admin's", await client.GetStringAsync("/admin/sign-in", Ct));
+    }
+
+    [Fact]
+    public async Task A_sign_in_with_no_web_mapped_may_sit_where_a_webs_assets_would()
+    {
+        await using var web = await ComposedAsync(o =>
+        {
+            AppSignIn.Use(o);
+            o.Paths.SignIn = "/dist/login";
+        });
     }
 
     [Fact]

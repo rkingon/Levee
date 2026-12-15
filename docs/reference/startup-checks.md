@@ -600,7 +600,7 @@ AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one
 ### Taken
 
 ```text wrap
-AddLeveeOperations' o.Paths.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
 ```
 
 ### Unfit

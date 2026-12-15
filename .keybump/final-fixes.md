@@ -3,11 +3,14 @@ bump: minor
 ---
 
 ## Upgrading
-- **An endpoint of the app's own that answers what Levee answers refuses the start:** a `GET /sign-in` beside
-  `MapLeveeSignIn()`, a route at a probe, an operation's route, OpenIddict's `/connect/*`, an OpenID Connect callback, a
-  provider page's path, or a route beneath a web's built assets (`/dist`), with the same route and a method they share,
-  where it started and failed on its first request (or never ran). The message names the setting that moves Levee's
-  (`o.Paths.SignIn`, `o.Paths.Live`, `o.Paths.Assets`, ...), or says to move the app's where the path is a specification's.
+- **An endpoint of the app's own that answers what Levee answers refuses the start:** one routing would choose over
+  Levee's, or tie with, for a request Levee's is there for (a `GET /sign-in` beside `MapLeveeSignIn()`, a `POST
+  /ops/<an operation's name>`, a probe's path, a provider page's), or one at a path Levee answers before routing
+  (OpenIddict's `/connect/*`, an OpenID Connect callback, beneath a web's built assets, `/dist`), where it started and failed
+  on its first request (or never ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`,
+  `o.Paths.Assets`, ...), or says to move the app's where the path is a specification's. One routing tells apart (another
+  method, a constrained parameter, a fallback, another branch's `UseEndpoints`) starts. A Host's probes are checked where it
+  composes its operations (`AddLeveeOperations`): `MapLeveeHealth()` on a host with no Levee composition checks nothing.
 - **`LeveeDeviceSignIn` takes no handler:** its third argument is the proxy a device reaches the provider through
   (`IWebProxy`), its transport its own, since a handler of the caller's that follows redirects can't be told from one that
   doesn't. A device that passed one for a proxy passes the proxy.

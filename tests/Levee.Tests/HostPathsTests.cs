@@ -59,16 +59,19 @@ public sealed class HostPathsTests
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, apps: app => app.MapGet(at, () => "the app's")));
 
-        Assert.Contains($"AddLeveeOperations' o.Paths.Live is {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task An_apps_own_endpoint_that_would_take_an_operation_is_refused()
+    [Theory]
+    [InlineData("/ops/{id}")]
+    [InlineData("/ops/{id?}")]
+    [InlineData("/ops/probe.echo")]
+    public async Task An_apps_own_endpoint_that_would_take_an_operation_is_refused(string route)
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost("/ops/{id}", (string id) => id)));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(apps: app => app.MapPost(route, () => "the app's")));
 
-        Assert.Contains("o.Paths.Operations is /ops/{name}, which the app's own endpoint 'HTTP: POST /ops/{id}' answers too", refused.Message, StringComparison.Ordinal);
+        Assert.Matches($@"o\.Paths\.Operations answers /ops/[a-z.]+, which the app's own endpoint 'HTTP: POST {System.Text.RegularExpressions.Regex.Escape(route)}' answers too", refused.Message);
     }
 
     [Fact]

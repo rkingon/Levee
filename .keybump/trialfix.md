@@ -12,7 +12,7 @@ bump: patch
   ([deploying](docs/deploying.md#from-014-to-015)). The upgraded database is unchanged by the edit.
 - **A web's return address that isn't its own is its root, never a 400:** the web's sign-in (`/sign-in`, `o.Paths.SignIn`),
   a guest's start (`/guest`, `o.Paths.Guest`), `LeveeSignIn.SignInAsGuest` and `LeveeSignIn.SignOut` send a `returnUrl` that
-  isn't a root-relative path of the web's own to `/`, as the provider's pages do; an endpoint's sign-out given one now
+  isn't a root-relative path of the web's own to the web's root (`/`, or its mount's, `/app/`), as the provider's pages do; an endpoint's sign-out given one now
   signs out ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
 
 ## Levee

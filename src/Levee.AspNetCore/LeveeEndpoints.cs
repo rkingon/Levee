@@ -43,8 +43,10 @@ public static class LeveeEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
         var group = endpoints.MapGroup(HostPaths.Checked(endpoints).Operations);
-        HostPaths.CheckedOnceStarted(endpoints);
+        HostPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeOperations));
         var route = HostPaths.Route(nameof(LeveePaths.Operations));
+        var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
+        var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
@@ -87,7 +89,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
-        }).WithMetadata(route);
+        }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -139,7 +141,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
             return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, http.RequestAborted));
-        }).WithMetadata(route);
+        }).WithMetadata(subscriptions);
         return group;
     }
 
@@ -201,6 +203,11 @@ public static class LeveeEndpointRouteBuilderExtensions
         {
             Ui = http.Request.Headers[UiFacts.Header] is { Count: 1 } sent ? UiFacts.Read(sent[0]) : null,
         };
+
+    /// <summary>The names an operation's route is asked at: the catalog's operations, or its subscriptions, that a client reaches.</summary>
+    private static Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>> Named(bool streams) => services =>
+        services.GetService<OperationCatalog>()?.All.Where(d => !d.Internal && d.Streams == streams)
+            .Select(d => (IReadOnlyDictionary<string, string>)new Dictionary<string, string> { ["name"] = d.Name }) ?? [];
 
     /// <summary>As the other overload, for a host whose authentication needs no I/O.</summary>
     public static RouteGroupBuilder MapLeveeOperations(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> principal)

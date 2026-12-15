@@ -60,15 +60,25 @@ public sealed class LeveeWebPaths
 
     /// <summary>
     /// The paths <paramref name="mapping"/> maps, each refused as it starts unless it's a literal path of the web's own and no
-    /// other answers it: another of the web's, or OpenID Connect's callbacks. The assets' prefix answers every path beneath
-    /// it, and only the one this environment serves is answered at all.
+    /// other the web serves answers it: another of the web's, or OpenID Connect's callbacks. A path is served by what's
+    /// composed (the sign-in's where a sign-in is registered, the web's where the web is), and the assets' prefix answers every
+    /// path beneath it, only the one this environment serves at all.
     /// </summary>
     internal static void Require(IServiceProvider services, string mapping, params string[] names)
     {
         var paths = Of(services);
         var development = services.GetService<IHostEnvironment>()?.IsDevelopment() == true;
+        var signIn = services.GetService<LeveeSignInOptions>() is not null;
+        var web = services.GetService<Vite.ViteAssetsFirst>() is not null;
         var all = All(paths);
-        var served = all.Where(p => p.Name != (development ? nameof(Assets) : nameof(DevelopmentAssets))).ToArray();
+        var served = all.Where(p => p.Name switch
+        {
+            nameof(SignIn) or nameof(SignOut) => signIn || LeveeDevelopmentSignIn.Registered(services),
+            nameof(Continue) or nameof(Guest) => signIn,
+            nameof(LiveRecheck) => web,
+            nameof(Assets) => web && !development,
+            _ => web && development,
+        }).ToArray();
         foreach (var name in names)
         {
             var path = all.Single(p => p.Name == name).Path;
@@ -107,7 +117,7 @@ public sealed class LeveeWebPaths
     /// environment serves, where it maps the web.
     /// </summary>
     internal static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<RouteClashes.Answered>> answered) =>
-        endpoints.ServiceProvider.GetService<StartedChecks>()?.Add("Levee.Web." + mapping, services => RouteClashes.Problems(services, answered(services)));
+        RouteClashes.CheckOnceStarted(endpoints, mapping, answered);
 
     /// <summary>OpenID Connect's callbacks, which its handler answers before any endpoint.</summary>
     internal static IEnumerable<RouteClashes.Answered> CallbacksAnswered(IServiceProvider services) =>

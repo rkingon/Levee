@@ -23,7 +23,7 @@ internal sealed class StartedChecks
         return services;
     }
 
-    /// <summary>Adds <paramref name="check"/> once under <paramref name="key"/>: the call that maps it may be made more than once.</summary>
+    // A call that maps may be made more than once, and a web, its sign-in and the Host may each add one, run once between them.
     public void Add(string key, Func<IServiceProvider, IEnumerable<string>> check) => _checks.TryAdd(key, check);
 
     /// <summary>Runs every check the first time a runner asks, and throws their problems, each once.</summary>
@@ -40,11 +40,13 @@ internal sealed class StartedChecks
 
 /// <summary>
 /// An endpoint Levee maps, as its metadata (or a path Levee answers before any endpoint): its refusal of an endpoint of the
-/// app's that answers it too, a <see cref="StartupCheck"/>'s message naming the setting that moves it.
+/// app's that answers it too, a <see cref="StartupCheck"/>'s message naming the setting that moves it, given the path and the
+/// app's endpoint. A route with parameters names the values it's asked with (an operation's name), so an app's route that
+/// takes one of them, and only one, is found.
 /// </summary>
-/// <param name="refusal">The message, given the path and the app's endpoint.</param>
-internal sealed class LeveeRoute(Func<string, string, string> refusal)
+internal sealed class LeveeRoute(Func<string, string, string> refusal, Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>>? values = null)
 {
-    /// <summary>The refusal of <paramref name="theirs"/>, which answers <paramref name="path"/> too.</summary>
     public string Refusal(string path, string theirs) => refusal(path, theirs);
+
+    public IEnumerable<IReadOnlyDictionary<string, string>>? Values(IServiceProvider services) => values?.Invoke(services);
 }

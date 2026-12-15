@@ -21,7 +21,7 @@ public static class LeveeHealthEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         var paths = HostPaths.Checked(endpoints);
-        HostPaths.CheckedOnceStarted(endpoints);
+        HostPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeHealth));
         var group = endpoints.MapGroup("");
         group.MapHealthChecks(paths.Live, new HealthCheckOptions { Predicate = _ => false })
             .WithMetadata(HostPaths.Route(nameof(LeveePaths.Live)));

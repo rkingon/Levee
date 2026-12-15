@@ -85,7 +85,7 @@ public static class IdentityEndpoints
                 endpoints.MapPost(paths.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous().WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Register)));
             }
         }
-        endpoints.ServiceProvider.GetService<StartedChecks>()?.Add("Levee.Identity", services => RouteClashes.Problems(services, IdentityPathChecks.Answered(options)));
+        RouteClashes.CheckOnceStarted(endpoints, nameof(MapLeveeIdentity), _ => IdentityPathChecks.Answered(options));
         return endpoints;
     }
 

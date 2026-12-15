@@ -129,6 +129,8 @@ public static class LeveeDevelopmentSignIn
 
     private sealed record Fields(IReadOnlyList<DevelopmentSignInField> All);
 
+    internal static bool Registered(IServiceProvider services) => services.GetService<Fields>() is not null;
+
     /// <summary>Whether <c>MapLeveeDevelopmentSignIn</c> ran: registered and never mapped, its paths answer nothing.</summary>
     private sealed class Mapped
     {
