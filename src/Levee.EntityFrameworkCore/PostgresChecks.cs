@@ -179,7 +179,8 @@ internal static class PostgresChecks
         "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
         + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where "
         + "the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what "
-        + "it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), "
+        + "it says on every run, and a pipeline test's database as the Tool does, LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), "
+        + "which a fixture from before 0.15.0 doesn't write; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), "
         + "each lead written there as it is; or, where the database's are the app's, make them its one declaration: "
         + "public static CredentialLeads Leads {{ get; }} = {2}, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).");
 
