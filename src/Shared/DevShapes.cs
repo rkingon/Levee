@@ -77,12 +77,15 @@ internal static class DevJson
     };
 }
 
+/// <summary>
+/// What a call is. An event a drain delivers is no call of its own: it's delivered to the app's sink, not dispatched, and
+/// what it leads to (a job, an operation) is traced as that call.
+/// </summary>
 internal enum DevCallKind
 {
     Operation,
     Query,
     Job,
-    Event,
     Inbound,
 }
 

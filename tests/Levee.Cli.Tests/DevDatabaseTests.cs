@@ -89,11 +89,27 @@ public sealed class DevDatabaseTests : IDisposable
         var split = DevDatabase.Split([server, worker], [.. unset.Keys], None);
 
         Assert.Equal([worker], unset.Keys);
-        Assert.Equal("dotnet levee dev would give Worker the database it provisions, while Server (appsettings.Development.json) names a Postgres:Host of its own: "
+        Assert.Equal("dotnet levee dev would give Worker the database it provisions, while Server (Postgres:Host in appsettings.Development.json) names a server of its own: "
             + "the app's Hosts on different databases. Fix: give Worker the same Postgres settings in its project directory (its appsettings.json, "
             + "appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.", split);
         Assert.Null(DevDatabase.Split([server, worker], [], None));
         Assert.Null(DevDatabase.Split([worker, Host(name: "Other", listens: false)], [worker], None));
+    }
+
+    [Fact]
+    public void A_Host_whose_login_is_reached_at_its_own_host_or_port_keeps_its_database_as_LeveeDataSource_reads_it()
+    {
+        var pooled = Host(name: "Server", development: """{ "Postgres": { "Logins": { "app": { "Host": "pooler.internal" } } } }""");
+        var ported = Host(name: "Jobs", listens: false, development: """{ "Postgres": { "Logins": { "jobs": { "Port": "6432" } } } }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+
+        var unset = DevDatabase.Unset([pooled, ported, worker], jobs: true, None);
+
+        Assert.Equal([worker], unset.Keys);
+        var split = DevDatabase.Split([pooled, ported, worker], [.. unset.Keys], None);
+        Assert.Contains("Server (Postgres:Logins:app:Host in appsettings.Development.json) and Jobs (Postgres:Logins:jobs:Port in appsettings.Development.json) name a server of their own",
+            split, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -105,7 +121,7 @@ public sealed class DevDatabaseTests : IDisposable
         var worker = Host(name: "Worker", listens: false);
         string? None(string _) => null;
 
-        Assert.Contains("Server (appsettings.Staging.json)", DevDatabase.Split([staging, worker], [worker], None), StringComparison.Ordinal);
+        Assert.Contains("Server (Postgres:Host in appsettings.Staging.json)", DevDatabase.Split([staging, worker], [worker], None), StringComparison.Ordinal);
         Assert.Null(DevDatabase.Split([production, worker], [worker], None));
     }
 
