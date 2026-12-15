@@ -45,4 +45,37 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(1L, await AppStepsAsync(app, Agent, "select count(*) from levee_audit"));
         Assert.Equal(1L, await AppStepsAsync(app, Unheld, "select count(*) from levee_once where state = 'landed'"));
     }
+
+    /// <summary>
+    /// Jobs a 0.14.0 node queued, as their rows read (a target, or an operation's end naming where it was authorized): once the
+    /// grants run again, each is cancelled as holding none, so a caller holding an agent is answered none of them.
+    /// </summary>
+    [Fact]
+    public async Task A_job_queued_before_holders_is_cancelled_by_a_caller_holding_none_alone_once_granted_again()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("held_jobs", await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, """
+            insert into oxbow_job (id, args, kind, max_attempts, metadata, priority, queue, scheduled_at, state) values
+              (101, '{"operation": "notes.create", "subject": "ada@acme", "system": false, "scope": "acme"}', 'levee_operation', 1,
+                '{"levee:target": "acme"}', 1, 'default', now() + interval '1 day', 'scheduled'),
+              (102, '{"operation": "notes.create", "subject": "ada@acme", "system": false,
+                      "ending": {"discard": "notes.failed", "attempts": 1, "target": "acme", "targetUnscoped": false}}', 'levee_operation', 1,
+                '{}', 1, 'default', now() + interval '1 day', 'scheduled'),
+              (103, '{"process": "Notes.Digest", "subject": "ada@acme", "system": false, "scope": "acme", "unscoped": false}', 'levee_process', 1,
+                '{"levee:target": "acme"}', 1, 'default', now() + interval '1 day', 'scheduled');
+            """);
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        var app = new Npgsql.NpgsqlConnectionStringBuilder(postgres.App) { Database = new Npgsql.NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+
+        foreach (var job in new[] { 101, 102, 103 })
+        {
+            var cancel = $"select coalesce(levee_oxbow_cancel_job({job}), 'none')";
+            Assert.Equal("none", await AppStepsAsync(app, Agent, cancel));
+            Assert.Equal("waiting", await AppStepsAsync(app, Unheld, cancel));
+        }
+    }
 }

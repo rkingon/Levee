@@ -17,7 +17,7 @@ namespace Levee.IntegrationTests;
 /// Two agents in one project, each its own holder, as the app's role: what's kept of a read, a key's answer, a job, a sealed
 /// credential and the records of each call follow the holder as they follow the scope, so neither ever reaches the other's.
 /// </summary>
-public sealed class HolderPropagationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed partial class HolderPropagationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

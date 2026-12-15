@@ -83,8 +83,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 {
                     Attempt = dev,
                     Deadline = job.Deadline,
-                    Target = JobTarget.Read(attempt.Metadata),
-                    HolderKept = JobTarget.KeepsHolder(attempt.Metadata),
+                    Target = JobTarget.Read(attempt.Metadata) ?? target,
                     Link = link with { Attempted = attempt.AttemptedAt },
                     Open = (sent, t) => sent.GetRequiredService<IJobEnds>().HoldAsync(link, attempt.AttemptedAt, t),
                     Committing = (sent, t) => sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t),
@@ -307,9 +306,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 LinkedCall = linked,
                 Link = row.Job,
                 Discarding = true,
-                Target = row.Target,
                 // The job's holder, kept with its end (none for an end from before): its discard holds it too, and reaches every holder only where the job did.
-                HolderKept = true,
+                Target = row.Target,
                 Open = async (unit, t) =>
                 {
                     if (!await unit.GetRequiredService<IJobEnds>().TakeAsync(row.Job, t))

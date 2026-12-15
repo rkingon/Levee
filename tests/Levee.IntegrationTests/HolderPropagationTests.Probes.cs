@@ -196,18 +196,15 @@ internal sealed class HeldReadHandler(IHeldMeters db, MeteredApi meter) : IOpera
 
 /// <summary>Enqueues a job that marks what its run sees: held as its enqueuer was.</summary>
 [Operation("probe.held_enqueue", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record HeldEnqueue(string Tenant) : IOperation<Unit>, IScopedOperation
+public sealed record HeldEnqueue(string Tenant) : IOperation<long>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-internal sealed class HeldEnqueueHandler(IJobs jobs) : IOperationHandler<HeldEnqueue, Unit>
+internal sealed class HeldEnqueueHandler(IJobs jobs) : IOperationHandler<HeldEnqueue, long>
 {
-    public async Task<Result<Unit>> HandleAsync(HeldEnqueue operation, OperationContext context, CancellationToken ct)
-    {
-        await jobs.EnqueueAsync(new HeldMarkSeen(operation.Tenant), null, ct);
-        return Unit.Value;
-    }
+    public async Task<Result<long>> HandleAsync(HeldEnqueue operation, OperationContext context, CancellationToken ct) =>
+        (await jobs.EnqueueAsync(new HeldMarkSeen(operation.Tenant), null, ct)).Map(q => q.JobId);
 }
 
 [Operation("probe.held_mark_seen", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -223,6 +220,129 @@ internal sealed class HeldMarkSeenHandler(IHeldMeters db) : IOperationHandler<He
         var seen = string.Join(",", await db.Meters.OrderBy(m => m.Name).Select(m => m.Name).ToListAsync(ct));
         db.Add(HeldMark.Of(operation.Tenant, context.Scope.Holder, $"job:{seen}"));
         return Unit.Value;
+    }
+}
+
+/// <summary>The same input as <see cref="HeldMarkSeen"/>, reaching every holder: what its operation may come to declare after it was queued.</summary>
+[Operation("probe.held_mark_every", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Holders = Holders.Any)]
+public sealed record HeldMarkEvery(string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldMarkEveryHandler(IHeldMeters db) : IOperationHandler<HeldMarkEvery, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(HeldMarkEvery operation, OperationContext context, CancellationToken ct)
+    {
+        var seen = string.Join(",", await db.Meters.OrderBy(m => m.Name).Select(m => m.Name).ToListAsync(ct));
+        db.Add(HeldMark.Of(operation.Tenant, context.Scope.Holder, $"every:{seen}"));
+        return Unit.Value;
+    }
+}
+
+/// <summary>The platform's own work for the holder its input names: marks what that holder sees.</summary>
+[Operation("probe.held_mark_for", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record HeldMarkFor(string Tenant, string? Holder) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    string? IHeldOperation.HolderKey => Holder;
+}
+
+internal sealed class HeldMarkForHandler(IHeldMeters db) : IOperationHandler<HeldMarkFor, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(HeldMarkFor operation, OperationContext context, CancellationToken ct)
+    {
+        var seen = string.Join(",", await db.Meters.OrderBy(m => m.Name).Select(m => m.Name).ToListAsync(ct));
+        db.Add(HeldMark.Of(operation.Tenant, context.Scope.Holder, $"for:{seen}"));
+        return Unit.Value;
+    }
+}
+
+[Operation("probe.held_enqueue_for", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record HeldEnqueueFor(string Tenant, string Holder) : IOperation<long>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldEnqueueForHandler(IJobs jobs) : IOperationHandler<HeldEnqueueFor, long>
+{
+    public async Task<Result<long>> HandleAsync(HeldEnqueueFor operation, OperationContext context, CancellationToken ct) =>
+        (await jobs.EnqueueAsync(new HeldMarkFor(operation.Tenant, operation.Holder), null, ct)).Map(q => q.JobId);
+}
+
+/// <summary>Enqueues, to run once, a job that's refused: one reaching every holder, or one reaching its own.</summary>
+[Operation("probe.held_enqueue_ending", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record HeldEnqueueEnding(Guid Id, string Tenant, bool Every) : IOperation<long>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldEnqueueEndingHandler(IJobs jobs) : IOperationHandler<HeldEnqueueEnding, long>
+{
+    public async Task<Result<long>> HandleAsync(HeldEnqueueEnding operation, OperationContext context, CancellationToken ct) =>
+        (operation.Every
+            ? await jobs.EnqueueAsync(new HeldRefusedEvery(operation.Id, operation.Tenant), new JobOptions(MaxAttempts: 1), ct)
+            : await jobs.EnqueueAsync(new HeldRefused(operation.Id, operation.Tenant), new JobOptions(MaxAttempts: 1), ct)).Map(q => q.JobId);
+}
+
+/// <summary>A job reaching every holder, refused, whose discard reaches its own holder's alone.</summary>
+[Operation("probe.held_refused_every", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Holders = Holders.Any, Errors = ["probe.refused"])]
+public sealed record HeldRefusedEvery(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation, IDiscardedAs<HeldDiscarded>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    public HeldDiscarded Discarded(JobDiscarded discarded) => new(Id, Tenant);
+}
+
+/// <summary>A job reaching its own holder's, refused, whose discard would reach every holder.</summary>
+[Operation("probe.held_refused", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["probe.refused"])]
+public sealed record HeldRefused(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation, IDiscardedAs<HeldDiscardedEvery>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    public HeldDiscardedEvery Discarded(JobDiscarded discarded) => new(Id, Tenant);
+}
+
+internal sealed class HeldRefusedEveryHandler : IOperationHandler<HeldRefusedEvery, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldRefusedEvery operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Error.Conflict("probe.refused", "Never."));
+}
+
+internal sealed class HeldRefusedHandler : IOperationHandler<HeldRefused, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldRefused operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Error.Conflict("probe.refused", "Never."));
+}
+
+[Operation("probe.held_discarded", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record HeldDiscarded(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.held_discarded_every", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Holders = Holders.Any)]
+public sealed record HeldDiscardedEvery(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldDiscardedHandler(IHeldMeters db) : IOperationHandler<HeldDiscarded, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldDiscarded operation, OperationContext context, CancellationToken ct)
+    {
+        db.Add(HeldMark.Of(operation.Tenant, context.Scope.Holder, $"discarded:{operation.Id}"));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class HeldDiscardedEveryHandler(IHeldMeters db) : IOperationHandler<HeldDiscardedEvery, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldDiscardedEvery operation, OperationContext context, CancellationToken ct)
+    {
+        db.Add(HeldMark.Of(operation.Tenant, context.Scope.Holder, $"discarded:{operation.Id}"));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }
 

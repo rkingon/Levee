@@ -623,12 +623,17 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         Result<WorkScope> Scope()
         {
             var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
+            if (!scoped.IsSuccess || job is null)
+            {
+                return scoped;
+            }
+            var at = scoped.Value;
+            // A row that kept no holder (queued before 0.17, or before targets) was authorized holding none, reaching no one else's.
+            var (holder, every) = (job.Target?.Holder, job.Target?.EveryHolder == true);
             // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
-            return scoped.IsSuccess && job?.Target is { } target
-                && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped
-                    // A discard holds its job's holder, and reaches every holder only where its job did.
-                    || (job.HolderKept && (scoped.Value.Holder != target.Holder
-                        || (job.Discarding ? scoped.Value.EveryHolder && !target.EveryHolder : scoped.Value.EveryHolder != target.EveryHolder))))
+            return job.Target is { } target && (at.Key != target.Key || at.Platform != target.Platform || at.Unscoped != target.Unscoped)
+                // A discard holds its job's holder, and reaches every holder only where its job did.
+                || at.Holder != holder || (job.Discarding ? at.EveryHolder && !every : at.EveryHolder != every)
                 ? Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
                     ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
                     : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.")
