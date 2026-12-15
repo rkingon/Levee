@@ -191,11 +191,13 @@ internal static partial class DevJobs
             (int)StuckAfter.TotalSeconds, truncated);
     }
 
-    /// <summary>Why a running job's rescue wasn't requested: the attempt the caller saw is no longer the one running, or it was heard from lately.</summary>
-    public static string RunningRefusal(long id, DateTimeOffset? seen, JobRow row)
+    /// <summary>Why a rescue wasn't requested: the job isn't running, the attempt asked after is no longer the one running, or it was heard from lately.</summary>
+    public static string RunningRefusal(long id, DateTimeOffset asked, JobRow row)
     {
         var job = id.ToString(CultureInfo.InvariantCulture);
-        return row.AttemptedAt != seen
+        return row.State != JobState.Running
+            ? $"Job {job} is {Of(row.State).ToString().ToLowerInvariant()} now, no longer running the attempt asked after, so nothing was done. Fix: dotnet levee dev jobs {job} reads it again; retry it from there if it's to run again."
+            : row.AttemptedAt != asked
             ? $"Job {job} started a new attempt since the one asked after, so no rescue was requested for it. Fix: dotnet levee dev jobs {job} reads it again; retry it once it's stuck."
             : $"Job {job} is running and was heard from (its attempt starting or a heartbeat) within {StuckAfter.TotalMinutes.ToString(CultureInfo.InvariantCulture)} minutes, "
               + "so it isn't stuck and no rescue was requested. Fix: retry it once dotnet levee dev jobs --stuck lists it; a Worker stopped while a run honors its token hands that run back as it stops.";
@@ -235,6 +237,9 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
     private (string Role, int Port, IOxbowClient Client)? _open;
     private (int Port, DateTimeOffset At)? _port;
 
+    /// <summary>The providers kept, each a client handed out.</summary>
+    internal int Kept => _built.Count;
+
     public async Task<IOxbowClient> OpenAsync(CancellationToken ct)
     {
         var roles = run.JobsRoles();
@@ -260,6 +265,16 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
                 return open.Client;
             }
             var source = NpgsqlDataSource.Create(DevDatabase.Connection(names, port, role));
+            try
+            {
+                await VerifyAsync(source, role, ct);
+            }
+            catch
+            {
+                // Refused or unreached, it was never handed out: a UI polling a refused queue would otherwise pile up pools.
+                await source.DisposeAsync();
+                throw;
+            }
             var services = new ServiceCollection().AddLogging().AddSingleton(source);
             services.AddOxbow(o =>
             {
@@ -268,7 +283,6 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
             });
             var provider = services.BuildServiceProvider();
             _built.Add(provider);
-            await VerifyAsync(source, role, ct);
             var client = provider.GetRequiredService<IOxbowClient>();
             _open = (role, port, client);
             return client;
@@ -380,7 +394,11 @@ internal static class DevJobsRoutes
         // Not bearer-only: the UI retries from a browser, held to the collector's origin and its session's antiforgery header.
         routes.MapPost("/jobs/{id:long}/retry", (long id, string? attemptedAt, CancellationToken ct) => AnswerAsync(collector, async client =>
         {
-            var asked = Seen(attemptedAt);
+            // An attempt named is a rescue of that attempt and nothing else: retried, a job that finished since would run again.
+            if (Seen(attemptedAt) is { } asked)
+            {
+                return Rescued(id, asked, await client.RequestRescueAsync(id, asked, DevJobs.StuckAfter, ct));
+            }
             JobRow? row;
             try
             {
@@ -391,21 +409,20 @@ internal static class DevJobsRoutes
                 return Refused(StatusCodes.Status409Conflict,
                     $"Job {id.ToString(CultureInfo.InvariantCulture)} wasn't retried: a live job holds the unique key it would take back. Fix: let that one finish, or cancel it, first.");
             }
-            // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt the caller saw.
-            DateTimeOffset? seen = null;
-            if (row is { State: JobState.Running, AttemptedAt: { } running })
-            {
-                seen = asked ?? running;
-                row = await client.RequestRescueAsync(id, seen.Value, DevJobs.StuckAfter, ct);
-            }
-            // What Oxbow answered decides it: the job can have started, moved on, or gone since it was last read.
-            return row is null ? Missing(id)
-                : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == seen
-                    ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
-                : row.State == JobState.Running ? Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, seen, row))
+            // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt running now.
+            return row is { State: JobState.Running, AttemptedAt: { } running }
+                ? Rescued(id, running, await client.RequestRescueAsync(id, running, DevJobs.StuckAfter, ct))
+                : row is null ? Missing(id)
                 : Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served);
         }, ct));
     }
+
+    /// <summary>What Oxbow answered a rescue decides it: the job can have started again, moved on, or gone since it was read.</summary>
+    private static IResult Rescued(long id, DateTimeOffset asked, JobRow? row) =>
+        row is null ? Missing(id)
+        : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == asked
+            ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
+        : Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, asked, row));
 
     private static async Task<IResult> AnswerAsync(DevCollector collector, Func<IOxbowClient, Task<IResult>> answer, CancellationToken ct)
     {

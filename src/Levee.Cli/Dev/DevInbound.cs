@@ -11,8 +11,9 @@ namespace Levee.Cli;
 
 /// <summary>
 /// A vendor's webhook replayed through a Host's own route: <c>POST /inbound/replay</c>, sent once to the one Development Host
-/// it's for, at the URL dev gave it, after the Host proved it holds the run's token. Signed there for the route's connection,
-/// or sent with the headers a fixture carries; either way the route, its root and its connection run as a vendor's POST would.
+/// it's for, at the URL dev gave it, on the connection the Host proved it holds the run's token on. Signed there for the
+/// route's connection, or sent with the headers a fixture carries; either way the route, its root and its connection run as
+/// a vendor's POST would.
 /// </summary>
 internal static partial class DevInbound
 {
@@ -23,6 +24,8 @@ internal static partial class DevInbound
     internal sealed record Replayed(string Host, string Route, int Status, string? Webhook, string? Signed, string? Message);
 
     private const int MaxHeaders = 32;
+
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     // What a fixture can't set: how the request is framed and addressed, and the replay's own mark.
     private static readonly HashSet<string> Framing = new(StringComparer.OrdinalIgnoreCase)
@@ -46,16 +49,12 @@ internal static partial class DevInbound
             {
                 return Refused(StatusCodes.Status400BadRequest, "A replay names its route and its body: {\"route\": \"/webhooks/<your-vendor>/<your-connection>\", \"body\": \"<base64>\"}.");
             }
-            using var handler = Handler();
-            var (status, message, replayed) = await ReplayAsync(replay, collector.Run.Launches(), collector.Token, handler, TimeProvider.System, http.RequestAborted);
+            var (status, message, replayed) = await ReplayAsync(replay, collector.Run.Launches(), collector.Token, TimeProvider.System, http.RequestAborted);
             return replayed is not null ? Results.Json(replayed, DevJson.Served) : Refused(status, message!);
         });
 
-    /// <summary>Never through a proxy nor after a redirect: a replay goes to the Host dev listed, or nowhere.</summary>
-    internal static SocketsHttpHandler Handler() => new() { UseProxy = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(2) };
-
     internal static async Task<(int Status, string? Message, Replayed? Replayed)> ReplayAsync(Replay replay, IReadOnlyList<DevLaunch> launches, string token,
-        HttpMessageHandler handler, TimeProvider time, CancellationToken ct)
+        TimeProvider time, CancellationToken ct)
     {
         if (Unroutable(replay.Route) is { } route)
         {
@@ -93,18 +92,32 @@ internal static partial class DevInbound
             return (StatusCodes.Status409Conflict, $"Several Hosts dotnet levee dev runs listen{Listed(hosts)}: a replay goes to one. Fix: --host {named[0].Name}.", null);
         }
         var host = named[0];
-        if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !Loopback(at))
+        if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !DevHostConnection.Loopback(at))
         {
             return (StatusCodes.Status400BadRequest, $"{host.Name} is listed at {host.Url}, which isn't on this machine's loopback: nothing is sent there.", null);
         }
-        using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
-        if (await HelloAsync(http, at, token, host.Name, ct) is { } unproven)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(Deadline);
+        var connection = new DevHostConnection();
+        using var http = new HttpClient(connection.Handler(Deadline), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        string? unproven;
+        try
+        {
+            unproven = await HelloAsync(http, at, token, host.Name, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            unproven = $"{host.Name} didn't answer at {at}: nothing was sent.";
+        }
+        if (unproven is not null)
         {
             return (StatusCodes.Status502BadGateway, unproven, null);
         }
+        var proven = connection.Written;
         var target = new Uri(at, replay.Route);
         var fixture = headers.Count > 0;
-        using var request = new HttpRequestMessage(HttpMethod.Post, target) { Content = new ByteArrayContent(body) };
+        using var request = DevHostConnection.Request(HttpMethod.Post, target);
+        request.Content = new ByteArrayContent(body);
         foreach (var (name, value) in headers)
         {
             if (!request.Headers.TryAddWithoutValidation(name, value))
@@ -122,10 +135,22 @@ internal static partial class DevInbound
         }
         request.Headers.TryAddWithoutValidation(DevReplay.Header,
             DevReplay.Mark(token, time.GetUtcNow(), DevReplay.Nonce(), at.Authority, target.PathAndQuery, fixture, body, headers.Select(h => KeyValuePair.Create(h.Name, h.Value))));
-        using var response = await http.SendAsync(request, ct);
-        var webhook = Value(response, DevReplay.WebhookAnswer);
-        return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
-            webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, ct) : null));
+        try
+        {
+            using var response = await http.SendAsync(request, deadline.Token);
+            var webhook = Value(response, DevReplay.WebhookAnswer);
+            return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
+                webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token) : null));
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            var why = e is OperationCanceledException ? $"No answer came within {Deadline.TotalSeconds:0} seconds" : $"{host.Name}'s connection closed";
+            // Once any of the replay's bytes left, the Host may have taken it: it's said so, and never sent again.
+            return connection.Written == proven
+                ? (StatusCodes.Status502BadGateway, $"{why} before the replay left, and no other connection is opened: nothing was sent. Fix: replay it again.", null)
+                : (e is OperationCanceledException ? StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway,
+                    $"{why} before its answer: {host.Name} may have taken the delivery. Fix: look for its call, dotnet levee dev trace, before replaying it again.", null);
+        }
     }
 
     private static async Task<string?> HelloAsync(HttpClient http, Uri at, string token, string name, CancellationToken ct)
@@ -135,10 +160,10 @@ internal static partial class DevInbound
         try
         {
             // At the root, naming no route or connection until the listener proves it's the Host.
-            using var asked = new HttpRequestMessage(new HttpMethod(DevReplay.HelloMethod), new Uri(at, $"/?c={challenge}"));
+            using var asked = DevHostConnection.Request(new HttpMethod(DevReplay.HelloMethod), new Uri(at, $"/?c={challenge}"));
             hello = await http.SendAsync(asked, ct);
         }
-        catch (HttpRequestException)
+        catch (Exception e) when (e is HttpRequestException or IOException)
         {
             return $"{name} isn't answering at {at}: nothing was sent. Fix: dotnet levee dev, with {name} up, then this again.";
         }
@@ -188,9 +213,6 @@ internal static partial class DevInbound
         }
         return null;
     }
-
-    private static bool Loopback(Uri at) =>
-        string.Equals(at.Host, "localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(at.Host, out var address) && IPAddress.IsLoopback(address));
 
     private static string Listed(List<DevRunnable> hosts) => hosts.Count == 0 ? "" : $" ({string.Join(", ", hosts.Select(h => h.Name))})";
 
