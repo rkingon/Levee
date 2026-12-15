@@ -511,16 +511,35 @@ public sealed class DevJobsTests : IAsyncLifetime
     {
         var run = new DevRun(_root);
         run.Add(new DevLaunch("one", DevProcess.Current, [], JobsRole: "jobs"));
-        // The container is the checkout's, but nothing answers at its port: every poll fails verifying.
-        await using var queues = new DevQueues(_root, run, new NoDocker(Inspected(DevDatabase.For(_root))));
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var cancelling = false;
+        List<NpgsqlDataSource> made = [];
+        // The container is the checkout's, but nothing answers at its port: every poll fails verifying, or is cancelled doing it.
+        await using var queues = new DevQueues(_root, run, new NoDocker(Inspected(DevDatabase.For(_root))), connection =>
+        {
+            if (cancelling)
+            {
+                cancelled.Cancel();
+            }
+            var source = NpgsqlDataSource.Create(connection);
+            made.Add(source);
+            return source;
+        });
 
         for (var poll = 0; poll < 3; poll++)
         {
             await Assert.ThrowsAnyAsync<NpgsqlException>(() => queues.OpenAsync(Ct));
             queues.Forget();
         }
+        cancelling = true;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queues.OpenAsync(cancelled.Token));
 
         Assert.Equal(0, queues.Kept);
+        Assert.Equal(4, made.Count);
+        foreach (var source in made)
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => source.OpenConnectionAsync(Ct).AsTask());
+        }
     }
 
     [Fact]

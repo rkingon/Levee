@@ -31,8 +31,6 @@ internal static partial class DevPlayground
 
     internal const int MaxAnswer = 1024 * 1024;
 
-    private const int MaxHello = 4096;
-
     private const int MaxClaims = 16;
 
     private const int MaxPasted = 16 * 1024;
@@ -112,7 +110,7 @@ internal static partial class DevPlayground
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            var (body, truncated) = await ReadAsync(response.Content, MaxAnswer, deadline.Token);
+            var (body, truncated) = await DevHostConnection.ReadAsync(response.Content, MaxAnswer, deadline.Token);
             return (StatusCodes.Status200OK, null, new Answer(host.Name, ask.Operation, (int)response.StatusCode, response.Content.Headers.ContentType?.ToString(), body, truncated));
         }
         catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
@@ -201,7 +199,7 @@ internal static partial class DevPlayground
                 return $"{name} at {at} has no Levee operations at {path} under dotnet levee dev: nothing was sent. Fix: name where it answers them, its "
                     + "o.Paths.Operations under any group it maps them in, and run the Host with dotnet levee dev in Development.";
             }
-            var (body, truncated) = await ReadAsync(answered.Content, MaxHello, ct);
+            var (body, truncated) = await DevHostConnection.ReadAsync(answered.Content, DevHostConnection.MaxHello, ct);
             if (answered.IsSuccessStatusCode && !truncated)
             {
                 using var json = JsonDocument.Parse(body);
@@ -221,20 +219,6 @@ internal static partial class DevPlayground
         }
         return DevReplay.Same(DevReplay.OperationsHello(token, challenge, at.Authority, asked.AbsolutePath), proof) ? null
             : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the run's token): nothing was sent. Fix: restart dotnet levee dev.";
-    }
-
-    /// <summary>At most <paramref name="cap"/> bytes, read as they come: a length the sender claims is never trusted.</summary>
-    internal static async Task<(string Text, bool Truncated)> ReadAsync(HttpContent content, int cap, CancellationToken ct)
-    {
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        var buffer = new byte[cap + 1];
-        var read = 0;
-        int n;
-        while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct)) > 0)
-        {
-            read += n;
-        }
-        return (Encoding.UTF8.GetString(buffer, 0, Math.Min(read, cap)), read > cap);
     }
 
     private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);

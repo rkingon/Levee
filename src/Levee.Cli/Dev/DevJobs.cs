@@ -225,7 +225,7 @@ internal interface IDevQueue
 /// checkout (its labels checked, its port read from docker as it is now, never from what a launch says), the role held
 /// to the worker's grants and nothing more before a row is read.
 /// </summary>
-internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker docker) : IDevQueue, IAsyncDisposable
+internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker docker, Func<string, NpgsqlDataSource>? sources = null) : IDevQueue, IAsyncDisposable
 {
     // A port docker reported stays believed this long, so a UI's polling doesn't ask docker on every request.
     private static readonly TimeSpan PortKept = TimeSpan.FromSeconds(10);
@@ -264,7 +264,7 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
             {
                 return open.Client;
             }
-            var source = NpgsqlDataSource.Create(DevDatabase.Connection(names, port, role));
+            var source = (sources ?? NpgsqlDataSource.Create)(DevDatabase.Connection(names, port, role));
             try
             {
                 await VerifyAsync(source, role, ct);

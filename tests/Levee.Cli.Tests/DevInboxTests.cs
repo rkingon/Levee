@@ -137,6 +137,23 @@ public sealed class DevInboxTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_hello_or_an_answer_is_read_to_its_cap_and_no_further()
+    {
+        await using var padded = await FakeHost.StartAsync(Token, helloPadding: DevHostConnection.MaxHello);
+        await using var endless = await FakeHost.StartAsync(Token, answersForever: true);
+
+        var (status, message, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", padded.Url))], Token, TimeProvider.System, Ct);
+        // A refusal whose body never ends is answered by its status, not waited out.
+        var (_, _, refused) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", endless.Url))], Token, TimeProvider.System, Ct)
+            .WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(502, status);
+        Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
+        Assert.Empty(padded.Posts);
+        Assert.Equal((400, null, null), (refused!.Status, refused.Webhook, refused.Message));
+    }
+
+    [Fact]
     public async Task A_fixtures_headers_go_as_they_are_each_under_the_mark()
     {
         await using var host = await FakeHost.StartAsync(Token);
@@ -253,7 +270,9 @@ public sealed class DevInboxTests : IAsyncLifetime
 
         public ConcurrentQueue<Post> Posts { get; } = new();
 
-        public static async Task<FakeHost> StartAsync(string token, bool closesAfterHello = false)
+        /// <param name="helloPadding">Characters of padding the hello's answer carries beside its proof.</param>
+        /// <param name="answersForever">Whether a replay's answer is a refusal whose body never ends.</param>
+        public static async Task<FakeHost> StartAsync(string token, bool closesAfterHello = false, int helloPadding = 0, bool answersForever = false)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
@@ -270,12 +289,28 @@ public sealed class DevInboxTests : IAsyncLifetime
                     {
                         http.Response.Headers.Connection = "close";
                     }
-                    await http.Response.WriteAsJsonAsync(new { proof = DevReplay.Hello(token, request.Query["c"].ToString(), request.Host.Value!) });
+                    await http.Response.WriteAsJsonAsync(new { proof = DevReplay.Hello(token, request.Query["c"].ToString(), request.Host.Value!), pad = new string(' ', helloPadding) });
                     return;
                 }
                 using var reader = new StreamReader(request.Body);
                 self!.Posts.Enqueue(new Post(request.Path + request.QueryString, http.Connection.Id, await reader.ReadToEndAsync(http.RequestAborted),
                     One(request, DevReplay.Header), One(request, "Stripe-Signature"), One(request, "Authorization")));
+                if (answersForever)
+                {
+                    http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    var chunk = new byte[16 * 1024];
+                    try
+                    {
+                        while (!http.RequestAborted.IsCancellationRequested)
+                        {
+                            await http.Response.Body.WriteAsync(chunk, http.RequestAborted);
+                        }
+                    }
+                    catch (Exception e) when (e is OperationCanceledException or IOException)
+                    {
+                    }
+                    return;
+                }
                 http.Response.StatusCode = StatusCodes.Status202Accepted;
                 http.Response.Headers[DevReplay.WebhookAnswer] = "AcmeHooks";
                 http.Response.Headers[DevReplay.SignedAnswer] = One(request, DevReplay.FixtureHeaders) is null ? "Standard Webhooks" : "fixture";
