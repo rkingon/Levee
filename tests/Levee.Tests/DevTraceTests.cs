@@ -146,14 +146,7 @@ public sealed class DevTraceTests
     public async Task A_jobs_attempt_is_one_record_from_its_worker_to_its_end_its_dispatch_in_it()
     {
         using var sink = new RecordingSink();
-        var spans = new ConcurrentQueue<Activity>();
-        using var levee = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == LeveeTelemetry.ActivitySourceName,
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStarted = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(levee);
+        using var spans = Traced.Start();
         var (traced, attempt) = Attempt(sink);
 
         using (DevCapture.Enter(traced))
@@ -168,7 +161,7 @@ public sealed class DevTraceTests
         Assert.Equal((traced.CallId, "enqueuer", DevCallKind.Job), (record.CallId, record.LinkedCallId, record.Kind));
         // Its scope the one the call ran in: a platform operation's, none.
         Assert.Equal(new DevPrincipal("ada", DevPrincipalKind.Member, null), record.Principal);
-        Assert.Equal(Assert.Single(spans, s => s.DisplayName == "probe.dev_outer").SpanId.ToHexString(), record.SpanId);
+        Assert.Equal(spans.Span("probe.dev_outer").SpanId.ToHexString(), record.SpanId);
         Assert.Equal(["select ?", "select ?"], record.Sql.Select(s => s.Text));
         Assert.Contains(record.Steps, s => s.Name == DevStepName.Handler);
         Assert.Equal(DevStatus.Ok, record.Outcome.Status);
