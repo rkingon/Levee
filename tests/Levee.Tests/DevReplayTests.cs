@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Levee.AspNetCore;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
@@ -123,14 +124,45 @@ public sealed class DevReplayTests
     [Fact]
     public async Task A_hello_is_answered_with_what_only_the_runs_token_makes()
     {
-        var context = new DefaultHttpContext { Request = { Method = "GET", Path = DevReplay.HelloPath, QueryString = new QueryString("?c=ch4llenge"), Host = new HostString("127.0.0.1:5100") } };
-        context.Response.Body = new MemoryStream();
+        var context = Hello("/");
 
         await DevWebhookReplay.HandleAsync(context, _ => Task.CompletedTask, Token, new FakeTimeProvider(Now));
 
         context.Response.Body.Position = 0;
         var proof = JsonDocument.Parse(context.Response.Body).RootElement.GetProperty("proof").GetString();
         Assert.Equal(DevReplay.Hello(Token, "ch4llenge", "127.0.0.1:5100"), proof);
+    }
+
+    [Fact]
+    public async Task A_hello_routed_to_the_operations_own_is_theirs_to_answer()
+    {
+        var context = Hello("/ops");
+        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(new HttpMethodMetadata([DevReplay.HelloMethod])), "hello"));
+        var ran = false;
+
+        await DevWebhookReplay.HandleAsync(context, _ => { ran = true; return Task.CompletedTask; }, Token, new FakeTimeProvider(Now));
+
+        Assert.True(ran);
+        Assert.Equal(0, context.Response.Body.Length);
+    }
+
+    [Fact]
+    public async Task A_request_of_the_apps_own_method_is_no_hello()
+    {
+        var context = Hello("/");
+        context.Request.Method = "GET";
+        var ran = false;
+
+        await DevWebhookReplay.HandleAsync(context, _ => { ran = true; return Task.CompletedTask; }, Token, new FakeTimeProvider(Now));
+
+        Assert.True(ran);
+    }
+
+    private static DefaultHttpContext Hello(string path)
+    {
+        var context = new DefaultHttpContext { Request = { Method = DevReplay.HelloMethod, Path = path, QueryString = new QueryString("?c=ch4llenge"), Host = new HostString("127.0.0.1:5100") } };
+        context.Response.Body = new MemoryStream();
+        return context;
     }
 
     private static DefaultHttpContext Request(string path, bool webhook, string? mark = null)

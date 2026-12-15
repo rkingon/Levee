@@ -145,9 +145,9 @@ public static class LeveeEndpointRouteBuilderExtensions
         if (endpoints.ServiceProvider.GetService<DevHandoff>() is { } handoff)
         {
             // Mapped in the group so a grouped mapping has it, and anonymous so the app's conventions on the group don't hide it.
-            group.MapGet(DevReplay.OperationsHelloPath, (string? c, HttpContext http) => c is not { Length: > 0 and <= 256 }
+            group.MapMethods("", [DevReplay.HelloMethod], (string? c, HttpContext http) => c is not { Length: > 0 and <= 256 }
                     ? Results.BadRequest()
-                    : Results.Json(new { proof = DevReplay.OperationsHello(handoff.Token, c, http.Request.Host.Value ?? "") }))
+                    : Results.Json(new { proof = DevReplay.OperationsHello(handoff.Token, c, http.Request.Host.Value ?? "", (http.Request.PathBase + http.Request.Path).ToUriComponent()) }))
                 .AllowAnonymous()
                 .ExcludeFromDescription();
         }

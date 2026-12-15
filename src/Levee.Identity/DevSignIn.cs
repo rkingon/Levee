@@ -104,8 +104,6 @@ internal sealed record DevExpected(string Client, string Callback, string Issuer
 /// </summary>
 internal sealed partial class DevSignIn : IDisposable
 {
-    public const string Path = "/_levee/dev/sign-in";
-
     /// <summary>The provider's host: <c>.invalid</c>, so nothing but this process's own wire ever answers it.</summary>
     public const string Host = "sign-in.levee.invalid";
 
@@ -279,7 +277,7 @@ internal sealed partial class DevSignIn : IDisposable
             return;
         }
         var root = http.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase;
-        var picker = root.Add(Path);
+        var picker = root.Add(IdentityEndpoints.Paths(http).DevSignIn);
         if (Refusal(http, to) is { } why)
         {
             LogRefused(_log, to.GetLeftPart(UriPartial.Path), why.ToString());
