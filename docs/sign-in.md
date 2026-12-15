@@ -351,6 +351,15 @@ Logins page says why: its provider isn't offered here now, or it's waiting to be
 ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)). A guest manages neither: it holds none, and signing up
 makes an account of its own.
 
+Removing a login there, or setting, resetting or changing the password on the Password page, moves the account's security
+stamp: every other browser's provider cookie fails its next check, and every refresh token issued before is refused at its
+next exchange. The browser that made the change stays signed in, its cookie written again as the same sign-in (its `sid`,
+when and how it was proved, its lifetime), the stamp alone new. A change whose cookie another browser outdated meanwhile
+changes nothing and shows its page again ("This page expired"); one whose sign-in was signed out in another tab meanwhile is
+made, and writes no cookie. A sign-in another tab makes while the change is on its way is written over, as a sign-in's own
+answer would be. Removing a passkey moves no stamp (Identity's own rule), so it ends no other sign-in. A page the app
+replaces is its own, handlers and all, and holds none of this.
+
 ## External logins the app supplies
 
 A scheme added at start is the composition's: one Google, one Microsoft. A tenant's own provider is the app's data, added

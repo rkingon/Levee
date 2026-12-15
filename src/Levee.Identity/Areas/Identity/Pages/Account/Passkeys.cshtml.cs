@@ -93,11 +93,12 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         {
             return await ShowAsync(null);
         }
-        if (!await accounts.RemoveAsync(user, new Accounts.Way.Passkey(credentialId), HttpContext.RequestAborted))
+        return await accounts.RemoveAsync(HttpContext, user, new Accounts.Way.Passkey(credentialId), HttpContext.RequestAborted) switch
         {
-            return await ShowAsync("This is the only way you have to sign in, so it stays.");
-        }
-        return RedirectToPage();
+            Removal.Kept => await ShowAsync(Accounts.LastWayIn),
+            Removal.Outdated => ExpiredForms.Again(this),
+            _ => RedirectToPage(),
+        };
     }
 
     /// <summary>
