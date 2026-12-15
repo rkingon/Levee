@@ -300,6 +300,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             Way.External l => await users.RemoveLoginAsync(user, l.Provider, l.Key),
             _ => IdentityResult.Failed(),
         };
+        // Identity moves the stamp for a login taken off but not a passkey; a passkey's removal ends the other sign-ins alike.
+        if (removed.Succeeded && way is Way.Passkey)
+        {
+            removed = await users.UpdateSecurityStampAsync(user);
+        }
         if (!removed.Succeeded)
         {
             return Outdated(removed) ? Removal.Outdated : Removal.Kept;
