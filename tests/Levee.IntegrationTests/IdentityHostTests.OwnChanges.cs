@@ -10,9 +10,9 @@ using Microsoft.Extensions.Options;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A person's own change of how their account signs in that moves its stamp (a login removed, a password set, reset or
-/// changed) ends every other sign-in of the account and keeps the browser that made it: its sign-in written again, the same
-/// one, the stamp alone new.
+/// A person's own change of how their account signs in that moves its stamp (a login or passkey removed, a password set,
+/// reset or changed) ends every other sign-in of the account and keeps the browser that made it: its sign-in written again,
+/// the same one, the stamp alone new.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -121,39 +121,27 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, theirs.StatusCode);
     }
 
-    /// <summary>Identity moves no stamp for a passkey taken off, so nothing is written and no other sign-in ends.</summary>
     [Fact]
-    public async Task Removing_a_passkey_moves_no_stamp_and_writes_no_cookie()
+    public async Task Removing_a_passkey_keeps_the_browser_that_removed_it_and_ends_every_other()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => m.Passkeys().ExternalLogins(), services: TestProviderAdded);
-        var key = Guid.NewGuid().ToString("N");
-        using var http = ExternalClient(app, key, "Ada");
-        var authenticator = new SoftwareAuthenticator("localhost");
-        using (await PasskeyAsync(http, "Identity/Account/Register", "PasskeyOptions", "Passkey", ("Name", "ada-" + key),
-            options => authenticator.Create(options, "https://localhost")))
+        await using var app = await HostAsync(db, m => Codes(m.Passkeys()));
+        var address = Address();
+        using var http = await CodeBrowserAsync(app, address);
+        using (await AddRenderedPasskeyAsync(http, await http.GetStringAsync("Identity/Account/Passkeys", Ct), new SoftwareAuthenticator("localhost")))
         {
         }
-        using (var added = await PostAsync(http, "Identity/Account/Logins", "Add", ("Provider", "Test")))
-        using (await http.GetAsync(added.Headers.Location!.ToString().TrimStart('/'), Ct))
-        {
-        }
-        var subject = (await HolderOfAsync(app, key))!;
-        var stamp = await StampOfAsync(app, subject);
-        string passkey;
-        using (var scope = app.Services.CreateScope())
-        {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-            passkey = Convert.ToBase64String((await users.GetPasskeysAsync((await users.FindByIdAsync(subject))!)).Single().CredentialId);
-        }
+        var subject = await AccountOfAsync(app, address);
+        var passkey = Convert.ToBase64String((await PasskeysOfAsync(app, subject)).Single().CredentialId);
+        using var other = await CodeBrowserAsync(app, address);
+        await SignedInAsync(other, "Identity/Account/Passkeys");
+        var before = TicketOf(app, http);
 
         using var removed = await PostAsync(http, "Identity/Account/Passkeys", "Remove", ("Id", passkey));
-        using var mine = await http.GetAsync("Identity/Account/Passkeys", Ct);
 
         Assert.Equal(HttpStatusCode.Redirect, removed.StatusCode);
-        Assert.False(WritesIdentitysCookie(removed));
-        Assert.Equal(stamp, await StampOfAsync(app, subject));
-        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        Assert.Empty(await PasskeysOfAsync(app, subject));
+        await AssertKeptAsync(app, http, before, removed, other, subject, "Identity/Account/Passkeys");
     }
 
     [Fact]
