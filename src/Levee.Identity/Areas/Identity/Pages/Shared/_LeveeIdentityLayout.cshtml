@@ -1,5 +1,6 @@
-@* The sign-in pages' one layout: ViewData["Title"] names the page, an optional "Head" section adds to its head. An app
-   restyles every page at once with a layout of its own at this path (Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml). *@
+@* The sign-in pages' one layout: ViewData["Title"] names the page, an optional "Head" section adds to its head, and a page
+   shown again for a form that expired (?expired=1) says so. An app restyles every page at once with a layout of its own at
+   this path (Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml), which says so too. *@
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -21,6 +22,10 @@
 <body>
     <main>
         <h1>@ViewData["Title"]</h1>
+        @if (ExpiredForms.Shown(Context))
+        {
+            <p role="alert">@ExpiredForms.Notice</p>
+        }
         @RenderBody()
     </main>
 </body>

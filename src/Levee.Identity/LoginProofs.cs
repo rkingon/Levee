@@ -35,20 +35,58 @@ internal static class LoginProofs
 
     /// <summary>
     /// <paramref name="returnUrl"/> bound to <paramref name="subject"/>'s sign-in <paramref name="session"/>, where it's this
-    /// provider's authorization request: the proof covers every other parameter it carries, and lasts as long as a fresh sign-in.
+    /// provider's authorization request, or a registration's offer of a passkey: the proof covers every other parameter the
+    /// request carries (the offer's, where it goes on to), and lasts as long as a fresh sign-in.
     /// </summary>
     public static string Bind(HttpContext http, string returnUrl, string subject, string session)
     {
-        var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
-        var path = query < 0 ? returnUrl : returnUrl[..query];
-        if (!SignInPages.Is(path, http.Request.PathBase.Add(IdentityEndpoints.Paths(http).Authorize)))
+        if (Bound(http, returnUrl, subject, session) is { } bound)
+        {
+            return bound;
+        }
+        var (path, parameters) = Split(returnUrl);
+        // The offer is the registration page's one wrapper around where it goes on to, made while passkeys are declared; the
+        // person's own passkeys page, signed in to from it, is that page still.
+        if (!SignInPages.IsRouted(nameof(LeveeIdentityPages.Passkeys), http.RequestServices.GetRequiredService<SignInMethods>(), thirdParty: false)
+            || !SignInPages.Is(path, http.Request.PathBase.Add(SignInPages.Of(http).Page(nameof(LeveeIdentityPages.Passkeys))))
+            || !parameters.Any(p => string.Equals(p.Key, "add", StringComparison.OrdinalIgnoreCase) && bool.TryParse(p.Value, out var add) && add)
+            || parameters.Where(p => string.Equals(p.Key, "returnUrl", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList() is not [{ Length: > 0 } onward])
         {
             return returnUrl;
         }
-        var parameters = QueryHelpers.ParseQuery(query < 0 ? "" : returnUrl[query..]).Where(p => p.Key != Parameter).ToList();
+        onward = Bound(http, onward, subject, session) ?? onward;
+        return path + QueryString.Create([KeyValuePair.Create("add", new StringValues("True")), KeyValuePair.Create("returnUrl", new StringValues(onward)),
+            KeyValuePair.Create(Parameter, new StringValues(Prove(http, subject, session, Offer(onward))))]);
+    }
+
+    /// <summary>Whether <paramref name="proof"/> names <paramref name="subject"/>'s sign-in <paramref name="session"/> for the passkey offer going on to <paramref name="returnUrl"/>, in time.</summary>
+    public static bool OfferHolds(HttpContext http, string subject, string session, string returnUrl, string proof) =>
+        Holds(http, subject, session, [.. Offer(returnUrl), KeyValuePair.Create(Parameter, new StringValues(proof))]);
+
+    private static KeyValuePair<string, StringValues>[] Offer(string returnUrl) => [KeyValuePair.Create("offer", new StringValues(returnUrl))];
+
+    /// <summary><paramref name="returnUrl"/> bound to the sign-in where it's this provider's authorization request; null otherwise.</summary>
+    private static string? Bound(HttpContext http, string returnUrl, string subject, string session)
+    {
+        var (path, parameters) = Split(returnUrl);
+        if (!SignInPages.Is(path, http.Request.PathBase.Add(IdentityEndpoints.Paths(http).Authorize)))
+        {
+            return null;
+        }
+        parameters = [.. parameters.Where(p => p.Key != Parameter)];
+        return path + QueryString.Create(parameters.Append(KeyValuePair.Create(Parameter, new StringValues(Prove(http, subject, session, parameters)))));
+    }
+
+    private static string Prove(HttpContext http, string subject, string session, IEnumerable<KeyValuePair<string, StringValues>> parameters)
+    {
         var until = Now(http) + Accounts.FreshFor;
-        var proof = Protector(http).Protect(JsonSerializer.Serialize(new[] { subject, session, Digest(parameters), until.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) }));
-        return path + QueryString.Create(parameters.Append(KeyValuePair.Create(Parameter, new StringValues(proof))));
+        return Protector(http).Protect(JsonSerializer.Serialize(new[] { subject, session, Digest(parameters), until.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) }));
+    }
+
+    private static (string Path, List<KeyValuePair<string, StringValues>> Parameters) Split(string address)
+    {
+        var query = address.IndexOf('?', StringComparison.Ordinal);
+        return (query < 0 ? address : address[..query], QueryHelpers.ParseQuery(query < 0 ? "" : address[query..]).ToList());
     }
 
     /// <summary>Whether the request's proof names <paramref name="subject"/>'s sign-in <paramref name="session"/>, for this very request, in time.</summary>

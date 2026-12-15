@@ -277,6 +277,51 @@ public sealed partial class SignInTests
         Assert.Equal((HttpStatusCode.OK, "no one"), (page.StatusCode, await page.Content.ReadAsStringAsync(Ct)));
     }
 
+    /// <summary>Whether <paramref name="response"/> deletes a session's credential cookie.</summary>
+    private bool DeletesCredential(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var set) && SetCookieHeaderValue.ParseList([.. set]).Any(c =>
+            c.Name.Value!.StartsWith(LeveeCookies.Name(LeveeCookies.Session, "Levee.Web.Tests.SignIn") + ".", StringComparison.Ordinal)
+            && c.Expires < _time.GetUtcNow());
+
+    [Fact]
+    public async Task A_session_signed_out_in_another_tab_is_no_one_at_the_next_request_its_cookie_kept_and_what_needs_someone_asks_for_a_sign_in()
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var left = await SendAsync("/leave", cookie, method: HttpMethod.Post);
+        using var page = await SendAsync("/anyone", cookie);
+        using var needs = await SendAsync("/me", cookie);
+        using var fragment = await SendAsync("/unauthenticated", cookie, htmx: true);
+
+        Assert.Equal(WebSessions.SignedOut, (await StateAsync(cookie))!.Ended);
+        Assert.Equal((HttpStatusCode.OK, "no one"), (page.StatusCode, await page.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(HttpStatusCode.Redirect, needs.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", needs.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.StartsWith("/sign-in?returnUrl=", fragment.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);
+        Assert.All(new[] { left, page, needs, fragment }, r => Assert.False(DeletesCredential(r)));
+    }
+
+    [Fact]
+    public async Task A_session_ended_as_a_request_used_it_keeps_its_cookie_and_once_the_moment_passes_is_no_one()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var ended = await WhileTimePassesAsync(SendAsync("/anyone", cookie));
+        _time.Advance(WebSessions.EndedFor);
+        using var later = await SendAsync("/anyone", cookie);
+
+        Assert.Equal(HttpStatusCode.Redirect, ended.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", ended.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.OK, "no one"), (later.StatusCode, await later.Content.ReadAsStringAsync(Ct)));
+        Assert.False(DeletesCredential(ended));
+        Assert.False(DeletesCredential(later));
+    }
+
     [Fact]
     public async Task Two_webs_on_one_path_whose_names_share_a_prefix_never_open_or_delete_each_others_sessions()
     {
