@@ -147,8 +147,8 @@ public sealed class RegisterState
 /// <summary>The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in.</summary>
 public sealed class PasskeysState
 {
-    internal PasskeysState(string? error, bool adding, PostTarget add, IReadOnlyList<PasskeyForm> passkeys, string? notNow) =>
-        (Error, Adding, Add, Passkeys, NotNow) = (error, adding, add, passkeys, notNow);
+    internal PasskeysState(string? error, bool adding, PostTarget? add, IReadOnlyList<PasskeyForm> passkeys, string? notNow, string? signInAgain) =>
+        (Error, Adding, Add, Passkeys, NotNow, SignInAgain) = (error, adding, add, passkeys, notNow, signInAgain);
 
     /// <summary>Why the last change didn't happen; null otherwise.</summary>
     public string? Error { get; }
@@ -156,14 +156,20 @@ public sealed class PasskeysState
     /// <summary>Sent here to make one just after the account was made.</summary>
     public bool Adding { get; }
 
-    /// <summary>A new passkey, a button alone, with <see cref="PasskeyScript"/> on the page.</summary>
-    public PostTarget Add { get; }
+    /// <summary>A new passkey, a button alone, with <see cref="PasskeyScript"/> on the page. Null where <see cref="SignInAgain"/>.</summary>
+    public PostTarget? Add { get; }
 
-    /// <summary>The account's passkeys.</summary>
+    /// <summary>The account's passkeys; none where <see cref="SignInAgain"/>.</summary>
     public IReadOnlyList<PasskeyForm> Passkeys { get; }
 
     /// <summary>Where the person goes on to without one, while <see cref="Adding"/>; null otherwise.</summary>
     public string? NotNow { get; }
+
+    /// <summary>
+    /// A registration's offer, opened after another account signed in on this browser: where the person signs in again to go
+    /// on, the page's one way on, <see cref="Error"/> saying so, and nothing of the account signed in offered; null otherwise.
+    /// </summary>
+    public string? SignInAgain { get; }
 }
 
 /// <summary>One of the account's passkeys.</summary>

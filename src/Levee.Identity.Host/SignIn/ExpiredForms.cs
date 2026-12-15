@@ -14,7 +14,8 @@ namespace Levee.Identity;
 /// <summary>
 /// A form on the sign-in pages whose antiforgery token no longer holds (another tab signed in or out since it rendered, the
 /// browser's cookie gone) is the page it was on again, its token fresh and <see cref="Notice"/> shown, never a blank 400:
-/// a post is never replayed, so the person sends it again. A script's request (its token in the header) is told to reload.
+/// a post is never replayed, so the person sends it again. A script's request (its token in the header, or a passkey's
+/// options) is told to reload.
 /// </summary>
 internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
 {
@@ -55,7 +56,7 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
     {
         var http = context.HttpContext;
         var header = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.HeaderName;
-        if (!http.Request.HasFormContentType || header is not null && http.Request.Headers.ContainsKey(header))
+        if (!http.Request.HasFormContentType || header is not null && http.Request.Headers.ContainsKey(header) || Scripted(context, page))
         {
             return null;
         }
@@ -95,6 +96,23 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
             "/Account/Device" => Shown(http, url, page, new { user_code = Posted("user_code") }),
             _ => Shown(http, url, page, new { }),
         };
+    }
+
+    /// <summary>
+    /// A passkey's options on Levee's own page, which only <see cref="PasskeyScript"/> asks: it posts the form's fields, its
+    /// token among them under whatever name the Host gives it, and no header, so a page shown again would reach it as JSON that
+    /// isn't. The handler is named as Razor Pages selects it.
+    /// </summary>
+    private static bool Scripted(ResultExecutingContext context, string page)
+    {
+        if (context.ActionDescriptor is not CompiledPageActionDescriptor { ModelTypeInfo: { } model } || model.Assembly != typeof(ExpiredForms).Assembly)
+        {
+            return false;
+        }
+        var handler = Convert.ToString(context.RouteData.Values["handler"], System.Globalization.CultureInfo.InvariantCulture) is { Length: > 0 } routed ? routed
+            : context.HttpContext.Request.Query.TryGetValue("handler", out var asked) ? asked[0] : null;
+        return page is "/Account/Login" or "/Account/Register" && string.Equals(handler, "PasskeyOptions", StringComparison.OrdinalIgnoreCase)
+            || page == "/Account/Passkeys" && string.Equals(handler, "Options", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Path(string address) => address.IndexOfAny(['?', '#']) is var end and >= 0 ? address[..end] : address;

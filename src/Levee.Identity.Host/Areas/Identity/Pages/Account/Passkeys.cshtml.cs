@@ -131,8 +131,12 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
         return Page();
     }
 
-    public object State() => new PasskeysState(Error, Add,
-        AppPages.Passkey(HttpContext, Url.Page("Passkeys", "Add"), "create", Url.Page("Passkeys", "Options"), ("ReturnUrl", ReturnUrl)),
-        [.. Passkeys.Select(p => new PasskeyForm(p.Name, p.CreatedAt, AppPages.Form(HttpContext, Url.Page("Passkeys", "Remove"), ("Id", Convert.ToBase64String(p.CredentialId)))))],
-        Add && ReturnUrl != "/" ? ReturnUrl : null);
+    // An outdated offer is the sign-in again alone, as Levee's page is: nothing of the account signed in since is offered in its place.
+    public object State() => Outdated
+        ? new PasskeysState(OutdatedText, false, null, [], null, Url.Page("Login", new { returnUrl = ReturnUrl }))
+        : new PasskeysState(Error, Add,
+            AppPages.Passkey(HttpContext, Url.Page("Passkeys", "Add"), "create", Url.Page("Passkeys", "Options"),
+                [("Add", Add ? "true" : "false"), .. Add ? [(LoginProofs.Parameter, Proved)] : Array.Empty<(string, string?)>(), ("ReturnUrl", ReturnUrl)]),
+            [.. Passkeys.Select(p => new PasskeyForm(p.Name, p.CreatedAt, AppPages.Form(HttpContext, Url.Page("Passkeys", "Remove"), ("Id", Convert.ToBase64String(p.CredentialId)))))],
+            Add && ReturnUrl != "/" ? ReturnUrl : null, null);
 }

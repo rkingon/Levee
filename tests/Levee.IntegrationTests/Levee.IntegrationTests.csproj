@@ -26,6 +26,8 @@
     <!-- dotnet levee dev inbound, run as the tool runs it, against a Host of the suite's. -->
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" Aliases="cli" />
     <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+    <!-- An app's own Razor Page at a sign-in page's path, compiled by the Razor SDK this project isn't built with. -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.AccountPages/Levee.Fixtures.AccountPages.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" />

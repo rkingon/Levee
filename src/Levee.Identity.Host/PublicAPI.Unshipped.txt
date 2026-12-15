@@ -414,11 +414,12 @@ Levee.Identity.PasskeyForm.Remove.get -> Levee.Web.PostTarget!
 Levee.Identity.PasskeyScript
 Levee.Identity.PasskeyScript.PasskeyScript() -> void
 Levee.Identity.PasskeysState
-Levee.Identity.PasskeysState.Add.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeysState.Add.get -> Levee.Web.PostTarget?
 Levee.Identity.PasskeysState.Adding.get -> bool
 Levee.Identity.PasskeysState.Error.get -> string?
 Levee.Identity.PasskeysState.NotNow.get -> string?
 Levee.Identity.PasskeysState.Passkeys.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!
+Levee.Identity.PasskeysState.SignInAgain.get -> string?
 Levee.Identity.PasswordState
 Levee.Identity.PasswordState.AsksCurrent.get -> bool
 Levee.Identity.PasswordState.ByCode.get -> bool
