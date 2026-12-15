@@ -242,7 +242,7 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
         {
             throw new DevQueueRefused(StatusCodes.Status404NotFound,
                 "No dotnet levee dev running for this checkout made a database with jobs, so there's no queue to read. "
-                + "Fix: run dotnet levee dev with the Host that runs jobs, given dev's database (no --no-database, no Postgres:Host of its own).");
+                + "Fix: run dotnet levee dev with the Host that runs jobs, given dev's database (no --no-database, no server of its own).");
         }
         if (roles is not [var role])
         {

@@ -66,7 +66,8 @@ internal static class Hot
                 : tenants[worker % count];
 
             using var sampling = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var sampler = Task.Run(() => SampleLocksAsync(database, sampling.Token), sampling.Token);
+            // Its own cancellation ends the sampling and returns what it saw; anything else it hits fails the run, never a measured zero.
+            var sampler = Task.Run(() => SampleLocksAsync(database, sampling.Token), CancellationToken.None);
             var run = await Driver.RunAsync(concurrency, warmup, duration, async (worker, n, token) =>
             {
                 var tenant = TenantOf(worker);
@@ -97,7 +98,7 @@ internal static class Hot
                 }
             }, ct);
             await sampling.CancelAsync();
-            var (waiters, longest) = await sampler.ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : (0L, TimeSpan.Zero), TaskScheduler.Default);
+            var (waiters, longest) = await sampler;
             rows.AddRange(run.Summaries().Select(s => (IReadOnlyList<string>)[name, s.Op, .. Markdown.Timed(s)]));
             locks.Add([name, Markdown.Number(waiters), Markdown.Latency(longest)]);
 

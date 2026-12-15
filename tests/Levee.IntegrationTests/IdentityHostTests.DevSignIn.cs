@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Web;
+using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
@@ -10,9 +11,11 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 
 namespace Levee.IntegrationTests;
 
@@ -71,14 +74,51 @@ public sealed partial class IdentityHostTests
     /// <summary>Where the dev provider's page is unless the Host moves it (<c>o.Paths.DevSignIn</c>).</summary>
     private const string PickerPath = "/dev/sign-in";
 
+    /// <param name="before">What the app registers before sign-in's, beside the Sample's context.</param>
     private Task<Microsoft.AspNetCore.Builder.WebApplication> DevHostAsync(Database db, Action<IServiceCollection> services, Action<SignInMethods>? methods = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<Microsoft.AspNetCore.Builder.WebApplication>? map = null, string? pathBase = null,
-        Action<LeveeIdentityOptions>? identity = null) =>
+        Action<LeveeIdentityOptions>? identity = null, Action<IServiceCollection>? before = null) =>
         HostAsync(db, methods ?? (m => m.Passwords().ExternalLogins()), identity: o =>
         {
             o.Variables = Handed;
             identity?.Invoke(o);
-        }, services: services, environment: "Development", settings: settings, map: map, pathBase: pathBase);
+        }, services: services, environment: "Development", settings: settings, map: map, pathBase: pathBase, context: before is null ? null : s =>
+        {
+            s.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            s.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
+            before(s);
+        });
+
+    /// <summary>What an app's own authentication service and options factory were asked for.</summary>
+    private sealed class AppSaw
+    {
+        public int Challenges;
+
+        public System.Collections.Concurrent.ConcurrentDictionary<Type, bool> Built { get; } = new();
+    }
+
+    private sealed class AppAuthentication(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
+        Microsoft.Extensions.Options.IOptions<AuthenticationOptions> options, AppSaw saw) : AuthenticationService(schemes, handlers, transform, options)
+    {
+        public override Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+        {
+            Interlocked.Increment(ref saw.Challenges);
+            return base.ChallengeAsync(context, scheme, properties);
+        }
+    }
+
+    private sealed class AppOptionsFactory<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
+        IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<TOptions>> setups, IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<TOptions>> posts,
+        IEnumerable<Microsoft.Extensions.Options.IValidateOptions<TOptions>> validations, AppSaw saw)
+        : Microsoft.Extensions.Options.OptionsFactory<TOptions>(setups, posts, validations)
+        where TOptions : class
+    {
+        protected override TOptions CreateInstance(string name)
+        {
+            saw.Built[typeof(TOptions)] = true;
+            return base.CreateInstance(name);
+        }
+    }
 
     /// <summary>The picker's handle a challenge's redirect names, or fails.</summary>
     private static string Picker(HttpResponseMessage challenged, string root = "", string path = PickerPath)
@@ -290,6 +330,31 @@ public sealed partial class IdentityHostTests
         Assert.NotNull(await LoginHolderAsync(app, name, "kim@tenant.test"));
         Assert.DoesNotContain(ProviderNet.Reached, r => r.StartsWith(provider.Authority, StringComparison.Ordinal));
         Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task An_apps_own_authentication_service_and_options_factory_still_answer_under_dev_and_its_scheme_is_stood_in()
+    {
+        var db = await DatabaseAsync();
+        var saw = new AppSaw();
+        await using var app = await DevHostAsync(db, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+            services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("app-client", "app-secret"));
+        }, before: services =>
+        {
+            services.AddSingleton(saw);
+            services.AddScoped<IAuthenticationService, AppAuthentication>();
+            services.AddTransient(typeof(Microsoft.Extensions.Options.IOptionsFactory<>), typeof(AppOptionsFactory<>));
+        });
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+
+        Picker(challenged);
+        Assert.Equal(1, saw.Challenges);
+        Assert.True(saw.Built.ContainsKey(typeof(AuthenticationOptions)));
+        Assert.True(saw.Built.ContainsKey(typeof(GoogleOptions)));
     }
 
     [Fact]
