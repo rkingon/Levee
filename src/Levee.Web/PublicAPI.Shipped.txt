@@ -126,7 +126,6 @@ Levee.Web.DevelopmentSignInField.Label.get -> string!
 Levee.Web.DevelopmentSignInField.Name.get -> string!
 Levee.Web.DevelopmentSignInField.Value.get -> string?
 static Levee.Web.LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
-const Levee.Web.LeveeDevelopmentSignIn.Path = "/_levee/sign-in" -> string!
 const Levee.Web.LeveeDevelopmentSignIn.Scheme = "LeveeDevelopmentSignIn" -> string!
 Levee.Web.LeveeEvents
 static readonly Levee.Web.LeveeEvents.Toast -> Levee.Web.HxEvent<Levee.Web.ToastDetail!>!
@@ -316,18 +315,94 @@ Levee.Web.LeveeSignInOptions.Recheck.get -> System.TimeSpan
 Levee.Web.LeveeSignInOptions.Recheck.set -> void
 Levee.Web.LeveeSignInOptions.SessionLifetime.get -> System.TimeSpan
 Levee.Web.LeveeSignInOptions.SessionLifetime.set -> void
-const Levee.Web.LeveeSignIn.SignOutPath = "/_levee/sign-out" -> string!
 static Levee.Web.LeveeSignIn.AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
 static Levee.Web.LeveeSignIn.MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static Levee.Web.LeveeSignIn.SignInAsGuest(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.Web.LeveeSignIn.LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?
-const Levee.Web.LeveeSignIn.GuestLinkPath = "/_levee/guest/link" -> string!
-const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!
-const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!
-Levee.Web.LeveeSignInOptions.SignInPath.get -> string!
-Levee.Web.LeveeSignInOptions.SignInPath.set -> void
 static Levee.Web.LeveeSignIn.SignOut(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.Web.LeveeSignIn.SignInAsGuestAsync(this Microsoft.AspNetCore.Http.HttpContext! http, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!
 Levee.Web.HxRegion.Rendered.get -> bool
 Levee.Web.HxRegion.Rendered.set -> void
 static Levee.Web.HtmxResponseExtensions.RefreshRegion(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.FragmentUrl region) -> Microsoft.AspNetCore.Http.HttpResponse!
+Levee.Web.GuestKey
+Levee.Web.GuestKey.GuestKey() -> void
+Levee.Web.IWebSessionStore
+Levee.Web.IWebSessionStore.ReadAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Web.WebSessionRecord?>!
+Levee.Web.IWebSessionStore.RevokingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
+Levee.Web.IWebSessionStore.WriteAsync(string! key, string? expected, Levee.Web.WebSessionRecord! record, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.Web.WebSessionRecord
+Levee.Web.WebSessionRecord.<Clone>$() -> Levee.Web.WebSessionRecord!
+Levee.Web.WebSessionRecord.Deconstruct(out string! Version, out System.ReadOnlyMemory<byte> State, out System.DateTimeOffset Expires, out bool Revoking) -> void
+Levee.Web.WebSessionRecord.Equals(Levee.Web.WebSessionRecord? other) -> bool
+Levee.Web.WebSessionRecord.Expires.get -> System.DateTimeOffset
+Levee.Web.WebSessionRecord.Expires.init -> void
+Levee.Web.WebSessionRecord.Revoking.get -> bool
+Levee.Web.WebSessionRecord.Revoking.init -> void
+Levee.Web.WebSessionRecord.State.get -> System.ReadOnlyMemory<byte>
+Levee.Web.WebSessionRecord.State.init -> void
+Levee.Web.WebSessionRecord.Version.get -> string!
+Levee.Web.WebSessionRecord.Version.init -> void
+Levee.Web.WebSessionRecord.WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires, bool Revoking = false) -> void
+const Levee.Web.GuestKey.Field = "idempotency-key" -> string!
+override Levee.Web.WebSessionRecord.Equals(object? obj) -> bool
+override Levee.Web.WebSessionRecord.GetHashCode() -> int
+override Levee.Web.WebSessionRecord.ToString() -> string!
+static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
+static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
+Levee.Web.LeveeSignInOptions.ProviderRevokesRotatedTokens.get -> bool
+Levee.Web.LeveeSignInOptions.ProviderRevokesRotatedTokens.set -> void
+Levee.Web.DevelopmentSignInState
+Levee.Web.DevelopmentSignInState.Error.get -> string?
+Levee.Web.DevelopmentSignInState.Fields.get -> System.Collections.Generic.IReadOnlyList<Levee.Web.DevelopmentSignInField!>!
+Levee.Web.DevelopmentSignInState.SignIn.get -> Levee.Web.PostTarget!
+Levee.Web.DevelopmentSignInState.SignOut.get -> Levee.Web.PostTarget?
+Levee.Web.DevelopmentSignInState.SignedInAs.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
+Levee.Web.LeveePage<TState>
+Levee.Web.LeveePage<TState>.LeveePage() -> void
+Levee.Web.LeveePage<TState>.State.get -> TState!
+Levee.Web.LeveePage<TState>.State.set -> void
+Levee.Web.LeveeWebOptions.Pages.get -> Levee.Web.LeveeWebPages!
+Levee.Web.LeveeWebOptions.Paths.get -> Levee.Web.LeveeWebPaths!
+Levee.Web.LeveeWebPages
+Levee.Web.LeveeWebPages.DevelopmentSignIn<TPage>() -> void
+Levee.Web.LeveeWebPages.SessionUnavailable<TPage>() -> void
+Levee.Web.LeveeWebPages.SignInFailed<TPage>() -> void
+Levee.Web.LeveeWebPages.SignOut<TPage>() -> void
+Levee.Web.LeveeWebPaths
+Levee.Web.LeveeWebPaths.Assets.get -> string!
+Levee.Web.LeveeWebPaths.Assets.set -> void
+Levee.Web.LeveeWebPaths.Continue.get -> string!
+Levee.Web.LeveeWebPaths.Continue.set -> void
+Levee.Web.LeveeWebPaths.DevelopmentAssets.get -> string!
+Levee.Web.LeveeWebPaths.DevelopmentAssets.set -> void
+Levee.Web.LeveeWebPaths.Guest.get -> string!
+Levee.Web.LeveeWebPaths.Guest.set -> void
+Levee.Web.LeveeWebPaths.LiveRecheck.get -> string!
+Levee.Web.LeveeWebPaths.LiveRecheck.set -> void
+Levee.Web.LeveeWebPaths.SignIn.get -> string!
+Levee.Web.LeveeWebPaths.SignIn.set -> void
+Levee.Web.LeveeWebPaths.SignOut.get -> string!
+Levee.Web.LeveeWebPaths.SignOut.set -> void
+Levee.Web.PostForm
+Levee.Web.PostForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.PostForm.AdditionalAttributes.set -> void
+Levee.Web.PostForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+Levee.Web.PostForm.ChildContent.set -> void
+Levee.Web.PostForm.PostForm() -> void
+Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
+Levee.Web.PostForm.To.set -> void
+Levee.Web.PostTarget
+Levee.Web.SessionUnavailableState
+Levee.Web.SessionUnavailableState.FinishSignIn.get -> string?
+Levee.Web.SessionUnavailableState.SignOut.get -> string?
+Levee.Web.SessionUnavailableState.TraceId.get -> string!
+Levee.Web.SessionUnavailableState.TryAgain.get -> string?
+Levee.Web.SignInFailedState
+Levee.Web.SignInFailedState.FinishSignIn.get -> string?
+Levee.Web.SignInFailedState.Refused.get -> bool
+Levee.Web.SignInFailedState.SignOut.get -> string?
+Levee.Web.SignInFailedState.TraceId.get -> string!
+Levee.Web.SignInFailedState.TryAgain.get -> string?
+Levee.Web.SignOutState
+Levee.Web.SignOutState.Continue.get -> string?
+Levee.Web.SignOutState.SignOut.get -> Levee.Web.PostTarget?

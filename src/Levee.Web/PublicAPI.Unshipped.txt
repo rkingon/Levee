@@ -1,82 +1,19 @@
 #nullable enable
-*REMOVED*const Levee.Web.LeveeSignIn.GuestLinkPath = "/_levee/guest/link" -> string!
-Levee.Web.GuestKey
-Levee.Web.GuestKey.GuestKey() -> void
-Levee.Web.IWebSessionStore
-Levee.Web.IWebSessionStore.ReadAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Web.WebSessionRecord?>!
-Levee.Web.IWebSessionStore.RevokingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
-Levee.Web.IWebSessionStore.WriteAsync(string! key, string? expected, Levee.Web.WebSessionRecord! record, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
-Levee.Web.WebSessionRecord
-Levee.Web.WebSessionRecord.<Clone>$() -> Levee.Web.WebSessionRecord!
-Levee.Web.WebSessionRecord.Deconstruct(out string! Version, out System.ReadOnlyMemory<byte> State, out System.DateTimeOffset Expires, out bool Revoking) -> void
-Levee.Web.WebSessionRecord.Equals(Levee.Web.WebSessionRecord? other) -> bool
-Levee.Web.WebSessionRecord.Expires.get -> System.DateTimeOffset
-Levee.Web.WebSessionRecord.Expires.init -> void
-Levee.Web.WebSessionRecord.Revoking.get -> bool
-Levee.Web.WebSessionRecord.Revoking.init -> void
-Levee.Web.WebSessionRecord.State.get -> System.ReadOnlyMemory<byte>
-Levee.Web.WebSessionRecord.State.init -> void
-Levee.Web.WebSessionRecord.Version.get -> string!
-Levee.Web.WebSessionRecord.Version.init -> void
-Levee.Web.WebSessionRecord.WebSessionRecord(string! Version, System.ReadOnlyMemory<byte> State, System.DateTimeOffset Expires, bool Revoking = false) -> void
-const Levee.Web.GuestKey.Field = "idempotency-key" -> string!
-override Levee.Web.WebSessionRecord.Equals(object? obj) -> bool
-override Levee.Web.WebSessionRecord.GetHashCode() -> int
-override Levee.Web.WebSessionRecord.ToString() -> string!
-static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
-static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
 Levee.Web.LeveeConsent
 Levee.Web.LeveeConsentEndpointRouteBuilderExtensions
 static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
 static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
-Levee.Web.LeveeSignInOptions.ProviderRevokesRotatedTokens.get -> bool
-Levee.Web.LeveeSignInOptions.ProviderRevokesRotatedTokens.set -> void
-Levee.Web.DevelopmentSignInState
-Levee.Web.DevelopmentSignInState.Error.get -> string?
-Levee.Web.DevelopmentSignInState.Fields.get -> System.Collections.Generic.IReadOnlyList<Levee.Web.DevelopmentSignInField!>!
-Levee.Web.DevelopmentSignInState.SignIn.get -> Levee.Web.PostTarget!
-Levee.Web.DevelopmentSignInState.SignOut.get -> Levee.Web.PostTarget?
-Levee.Web.DevelopmentSignInState.SignedInAs.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
-Levee.Web.LeveeWebOptions.Pages.get -> Levee.Web.LeveeWebPages!
-Levee.Web.LeveeWebOptions.Paths.get -> Levee.Web.LeveeWebPaths!
-Levee.Web.LeveeWebPages
-Levee.Web.LeveeWebPages.DevelopmentSignIn<TPage>() -> void
-Levee.Web.LeveeWebPages.SessionUnavailable<TPage>() -> void
-Levee.Web.LeveeWebPages.SignInFailed<TPage>() -> void
-Levee.Web.LeveeWebPages.SignOut<TPage>() -> void
-Levee.Web.LeveeWebPaths
-Levee.Web.LeveeWebPaths.Assets.get -> string!
-Levee.Web.LeveeWebPaths.Assets.set -> void
-Levee.Web.LeveeWebPaths.Continue.get -> string!
-Levee.Web.LeveeWebPaths.Continue.set -> void
-Levee.Web.LeveeWebPaths.DevelopmentAssets.get -> string!
-Levee.Web.LeveeWebPaths.DevelopmentAssets.set -> void
-Levee.Web.LeveeWebPaths.Guest.get -> string!
-Levee.Web.LeveeWebPaths.Guest.set -> void
-Levee.Web.LeveeWebPaths.LiveRecheck.get -> string!
-Levee.Web.LeveeWebPaths.LiveRecheck.set -> void
-Levee.Web.LeveeWebPaths.SignIn.get -> string!
-Levee.Web.LeveeWebPaths.SignIn.set -> void
-Levee.Web.LeveeWebPaths.SignOut.get -> string!
-Levee.Web.LeveeWebPaths.SignOut.set -> void
-Levee.Web.SessionUnavailableState
-Levee.Web.SessionUnavailableState.FinishSignIn.get -> string?
-Levee.Web.SessionUnavailableState.SignOut.get -> string?
-Levee.Web.SessionUnavailableState.TraceId.get -> string!
-Levee.Web.SessionUnavailableState.TryAgain.get -> string?
-Levee.Web.SignInFailedState
-Levee.Web.SignInFailedState.FinishSignIn.get -> string?
-Levee.Web.SignInFailedState.Refused.get -> bool
-Levee.Web.SignInFailedState.SignOut.get -> string?
-Levee.Web.SignInFailedState.TraceId.get -> string!
-Levee.Web.SignInFailedState.TryAgain.get -> string?
-Levee.Web.SignOutState
-Levee.Web.SignOutState.Continue.get -> string?
-Levee.Web.SignOutState.SignOut.get -> Levee.Web.PostTarget?
-*REMOVED*Levee.Web.LeveeSignInOptions.SignInPath.get -> string!
-*REMOVED*Levee.Web.LeveeSignInOptions.SignInPath.set -> void
-*REMOVED*const Levee.Web.LeveeDevelopmentSignIn.Path = "/_levee/sign-in" -> string!
-*REMOVED*const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!
-*REMOVED*const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!
-*REMOVED*const Levee.Web.LeveeSignIn.SignOutPath = "/_levee/sign-out" -> string!
 Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void
+*REMOVED*Levee.Web.LeveePage<TState>
+*REMOVED*Levee.Web.LeveePage<TState>.LeveePage() -> void
+*REMOVED*Levee.Web.LeveePage<TState>.State.get -> TState!
+*REMOVED*Levee.Web.LeveePage<TState>.State.set -> void
+*REMOVED*Levee.Web.PostForm
+*REMOVED*Levee.Web.PostForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+*REMOVED*Levee.Web.PostForm.AdditionalAttributes.set -> void
+*REMOVED*Levee.Web.PostForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+*REMOVED*Levee.Web.PostForm.ChildContent.set -> void
+*REMOVED*Levee.Web.PostForm.PostForm() -> void
+*REMOVED*Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
+*REMOVED*Levee.Web.PostForm.To.set -> void
+*REMOVED*Levee.Web.PostTarget
