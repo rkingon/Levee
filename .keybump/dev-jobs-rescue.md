@@ -4,7 +4,7 @@ bump: minor
 
 ## Upgrading
 - **Oxbow 1.2.0:** `Levee.Oxbow` and `Levee.Testing` take it; an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or
-  `Oxbow.DataProtection` pins 1.2.0. No schema change.
+  `Oxbow.DataProtection` pins 1.2.0. No schema change ([deploying](docs/deploying.md#from-015-to-016)).
 
 ## Levee.Cli
 - **`dotnet levee dev jobs retry <id>` rescues a stuck job:** a running one quiet for two minutes is asked of Oxbow's
