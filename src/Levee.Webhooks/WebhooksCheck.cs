@@ -31,14 +31,25 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
             }
         }
         var schema = db.LeveeSchemaName();
-        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-                $"select exists (select from pg_catalog.pg_trigger where tgname = '{WebhooksSchema.Trigger}' and tgenabled <> 'D' and tgrelid = to_regclass('{schema}.{LeveeSchema.AuditTable}')) as \"Value\""))
-            .SingleAsync(ct))
+        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(Triggered(schema))).SingleAsync(ct))
         {
             problems.Add(WebhookChecks.WebhooksUntriggered.Format(schema));
         }
         return problems;
     }
+
+    /// <summary>
+    /// The audit's trigger as <see cref="WebhooksSchema"/> makes it: firing in an ordinary session (origin or always, never a
+    /// replica's alone), the module's function, after each row inserted as it's inserted (no constraint trigger, deferred to the
+    /// commit, when the audit's event setting is a later record's), with no condition, column list or argument. One that
+    /// says otherwise records nothing for some writes, however it's named.
+    /// </summary>
+    internal static string Triggered(string schema) => $"""
+        select exists (select from pg_catalog.pg_trigger t
+          where t.tgrelid = to_regclass('{schema}.{LeveeSchema.AuditTable}') and t.tgname = '{WebhooksSchema.Trigger}'
+            and t.tgenabled in ('O', 'A') and t.tgfoid = coalesce(to_regprocedure('{schema}.levee_webhook_recorded()'), 0)
+            and t.tgtype = {WebhooksSchema.TriggerType} and t.tgqual is null and t.tgattr::text = '' and t.tgnargs = 0 and t.tgconstraint = 0) as "Value"
+        """;
 
     public async Task<IReadOnlyList<string>> IsolationAsync(DbContext db, CancellationToken ct)
     {
@@ -77,21 +88,28 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
             yield return WebhookChecks.WebhookDeliveryMisdeclared.Format(name, why);
         }
         var due = new WebhookDue(Guid.CreateVersion7(), "probe:scope");
-        var made = delivery.Make(due);
-        if (made.GetType() != delivery.Operation)
+        if (Unmade(delivery, delivery.Make(due), due) is { } unmade)
         {
-            yield return WebhookChecks.WebhookDeliveryUnmade.Format(name, $"is made as {made.GetType().Name}");
-        }
-        else if (made is not IScopedOperation scoped || scoped.ScopeKey != due.Scope)
-        {
-            yield return WebhookChecks.WebhookDeliveryUnmade.Format(name, "isn't made to run in the delivery's scope, its ScopeKey the delivery's Scope");
+            yield return WebhookChecks.WebhookDeliveryUnmade.Format(name, unmade);
         }
     }
+
+    /// <summary>
+    /// Why <paramref name="made"/> wouldn't open <paramref name="due"/>: another operation, another scope, or held to a holder
+    /// (a webhook is the whole scope's); null when it would. Asked at start and again at each send, since what's made may
+    /// depend on the delivery.
+    /// </summary>
+    internal static string? Unmade(WebhookDeliverer delivery, IOperation<Unit> made, WebhookDue due) =>
+        made.GetType() != delivery.Operation ? $"is made as {made.GetType().Name}"
+        : made is not IScopedOperation scoped || scoped.ScopeKey != due.Scope ? "isn't made to run in the delivery's scope, its ScopeKey the delivery's Scope"
+        : made is IHeldOperation { HolderKey.Length: > 0 } ? "is made held to a holder (IHeldOperation's HolderKey), where a webhook is the whole scope's"
+        : null;
 
     private static string? Misdeclared(OperationDescriptor descriptor) =>
         !descriptor.Internal ? "isn't Internal, so a caller other than Levee's job could send it"
         : descriptor.Platform || descriptor.Unscoped || descriptor.CallerScoped || descriptor.Level != ScopeLevel.Partition || !typeof(IScopedOperation).IsAssignableFrom(descriptor.InputType)
             ? "doesn't run in its input's scope, which is the delivery's"
+        : descriptor.Holders == Holders.Any ? "reaches every holder's rows (Holders = Holders.Any), where a webhook is the whole scope's, so it could never open its delivery"
         : descriptor.Effects != Effects.External ? "isn't declared Effects.External alone: it sends, and writes nothing"
         : null;
 

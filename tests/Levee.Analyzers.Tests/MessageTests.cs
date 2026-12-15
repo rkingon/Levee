@@ -141,6 +141,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_webhooks_function_called_by_hand_is_told_IWebhooks_reaches_it()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE004" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("row-level security", StringComparison.Ordinal))
+            .MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("a tenant's webhooks (levee_webhook_*)", message, StringComparison.Ordinal);
+        Assert.Contains("a tenant's webhooks are managed through IWebhooks and sent by Levee's job", Fix("LEVEE004", "row-level security"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_web_is_named_where_it_reaches_the_platform_and_takes_the_clock()
     {
         Assert.Contains("a Client or a Web sends its operations through the LeveeClient", Fix("LEVEE002", "it may reference only"),

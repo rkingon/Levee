@@ -6,8 +6,8 @@ namespace Levee.Invitations;
 
 /// <summary>
 /// An invitation's delivery, held as the Host starts, beside the module's schema: the app's operation in the catalog and
-/// handled, internal and of no one's scope, the address it's made with carried to it and kept out of the audit, and jobs to
-/// enqueue it with.
+/// handled, internal and of no one's scope, one a job may run, the address it's made with carried to it and kept out of the
+/// audit, and jobs to enqueue it with.
 /// </summary>
 internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, OperationCatalog catalog, IServiceProviderIsService known, IServiceProvider services)
     : IModuleCheck
@@ -30,6 +30,10 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, Ope
             else if (!descriptor.Internal || !descriptor.Unscoped || descriptor.Platform)
             {
                 problems.Add(InvitationChecks.DeliveryMisdeclared.Format(name, declared));
+            }
+            else if (Queued.Refusal(name, descriptor.Idempotency, descriptor.Streams) is { } unqueued)
+            {
+                problems.Add(InvitationChecks.DeliveryUnqueued.Format(name, declared, unqueued));
             }
             else if (Unmarked(delivery, declared == nameof(InvitationOptions.DeliverToParents) ? ScopeLevel.Parent : ScopeLevel.Partition) is { } why)
             {

@@ -214,3 +214,134 @@ internal sealed class ListHookDeliveriesHandler(IWebhooks webhooks) : IOperation
         Result<IReadOnlyList<HookDeliveryView>>.Success([.. (await webhooks.DeliveriesAsync(operation.Endpoint, ct))
             .Select(d => new HookDeliveryView(d.Id, d.Event, d.Message, d.State.ToString(), d.Attempts, d.LastOutcome))]);
 }
+
+[Operation("hooks_probe.platform", "staff", Summary = "A write of the platform's.", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformHookWrite(string Body) : IOperation<Unit>;
+
+[Operation("hooks_probe.unscoped", "member", Summary = "A write in no one's scope.", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record UnscopedHookWrite(string Body) : IOperation<Unit>;
+
+[Operation("hooks_probe.every_holder", "member", Summary = "A write reaching every holder's rows.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Holders = Holders.Any)]
+public sealed record EveryHolderHookWrite(string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("hooks_probe.parent", "member", Summary = "A write at a parent's level.", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ParentHookWrite(string Organization) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+/// <summary>Runs in its caller's scope and only acts outside the platform: still audited, so still the tenant's to be sent.</summary>
+[Operation("hooks_probe.called", "member", Summary = "Calls a vendor in its caller's scope.", CallerScoped = true, Effects = Effects.External,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record CalledHook(string Body) : IOperation<Unit>;
+
+/// <summary>A delivery whose handler, on the call <see cref="HookGate"/> holds, waits after its send has been answered and before its attempt is recorded.</summary>
+[Operation("hooks_probe.deliver_gated", "webhooks", Summary = "Sends one recorded event, held open once.", Internal = true, Effects = Effects.External,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record DeliverHookGated(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+/// <summary>A delivery made held to a holder of the scope, which a webhook never is.</summary>
+[Operation("hooks_probe.deliver_held", "webhooks", Summary = "Sends one recorded event as a holder.", Internal = true, Effects = Effects.External,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record DeliverHookHeld(Guid Delivery, string Scope, string? Holder) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+
+    string? IHeldOperation.HolderKey => Holder;
+}
+
+[Operation("hooks_probe.deliver_every_holder", "webhooks", Summary = "Sends one recorded event reaching every holder.", Internal = true, Effects = Effects.External,
+    Idempotency = Idempotency.Idempotent, Holders = Holders.Any)]
+public sealed record DeliverHookEveryHolder(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+/// <summary>Holds the <see cref="DeliverHookGated"/> call it's set for, until the test lets it go.</summary>
+internal static class HookGate
+{
+    private static int _calls;
+    private static int _at;
+
+    /// <summary>How long a test waits for the held call: a worker that faults before it fails the test rather than hanging it.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    public static TaskCompletionSource Entered { get; private set; } = new();
+
+    public static TaskCompletionSource Released { get; private set; } = new();
+
+    public static void HoldCall(int at)
+    {
+        _calls = 0;
+        _at = at;
+        Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public static async Task PassAsync(CancellationToken ct)
+    {
+        if (Interlocked.Increment(ref _calls) == _at)
+        {
+            Entered.TrySetResult();
+            await Released.Task.WaitAsync(ct);
+        }
+    }
+}
+
+internal sealed class PlatformHookWriteHandler : IOperationHandler<PlatformHookWrite, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(PlatformHookWrite operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class UnscopedHookWriteHandler : IOperationHandler<UnscopedHookWrite, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(UnscopedHookWrite operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class EveryHolderHookWriteHandler : IOperationHandler<EveryHolderHookWrite, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(EveryHolderHookWrite operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class ParentHookWriteHandler : IOperationHandler<ParentHookWrite, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ParentHookWrite operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class CalledHookHandler : IOperationHandler<CalledHook, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(CalledHook operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+internal sealed class DeliverHookGatedHandler(IWebhooks webhooks) : IOperationHandler<DeliverHookGated, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DeliverHookGated operation, OperationContext context, CancellationToken ct)
+    {
+        var sent = await webhooks.SendAsync(operation.Delivery, ct);
+        await HookGate.PassAsync(ct);
+        return sent;
+    }
+}
+
+internal sealed class DeliverHookHeldHandler(IWebhooks webhooks) : IOperationHandler<DeliverHookHeld, Unit>
+{
+    public static int Entered;
+
+    public Task<Result<Unit>> HandleAsync(DeliverHookHeld operation, OperationContext context, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Entered);
+        return webhooks.SendAsync(operation.Delivery, ct);
+    }
+}
+
+internal sealed class DeliverHookEveryHolderHandler(IWebhooks webhooks) : IOperationHandler<DeliverHookEveryHolder, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(DeliverHookEveryHolder operation, OperationContext context, CancellationToken ct) => webhooks.SendAsync(operation.Delivery, ct);
+}

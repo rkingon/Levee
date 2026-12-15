@@ -1031,7 +1031,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
 - **Its email is the app's.** `o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...)))` names the
   app's internal, unscoped operation, its address `[property: Personal]` and its send id made there, of the invitation and
-  its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation
+  its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation (so one a job
+  can't run, `Idempotency.None` or a stream, refuses the start, from either option)
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
   (`invite.InvitedBy` names them), and the policy grants it to that sender alone:

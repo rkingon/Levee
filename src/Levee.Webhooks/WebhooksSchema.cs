@@ -16,7 +16,13 @@ internal sealed class WebhooksSchema : ModuleSchema
 
     public const string AttemptTable = "levee_webhook_attempt";
 
+    /// <summary>The schema's version: 2 keeps a replay asked for while an attempt is on the wire until that attempt has settled.</summary>
+    public const int Version = 2;
+
     public const string Trigger = "levee_webhook_record";
+
+    /// <summary>The trigger's <c>pg_trigger.tgtype</c>: for each row (1), on insert (4), after it (no before bit).</summary>
+    public const int TriggerType = 5;
 
     /// <summary>How long a delivery is kept once it was last sent or failed, before the job's sweep removes it with its attempts.</summary>
     public const string Kept = "30 days";
@@ -75,8 +81,10 @@ internal sealed class WebhooksSchema : ModuleSchema
           last_outcome text,
           sent_at timestamptz,
           ended_at timestamptz,
+          replay_pending boolean not null default false,
           unique (endpoint, message)
         );
+        alter table {{schema}}.{{DeliveryTable}} add column if not exists replay_pending boolean not null default false;
         create index if not exists {{DeliveryTable}}_due on {{schema}}.{{DeliveryTable}} (next_at) where state = 'pending';
         create index if not exists {{DeliveryTable}}_recorded on {{schema}}.{{DeliveryTable}} (endpoint, recorded_at desc);
         revoke all on table {{schema}}.{{DeliveryTable}} from public;
@@ -224,12 +232,15 @@ internal sealed class WebhooksSchema : ModuleSchema
               where d.endpoint = p_endpoint and d.scope = {{schema}}.levee_webhook_scope(false)
               order by d.recorded_at desc, d.message desc limit 100;
           end $$;
-        -- The scope's delivery sent again, as it was recorded, its attempts renewed.
+        -- The scope's delivery sent again, as it was recorded, its attempts renewed: at once where no attempt holds it, else once
+        -- the attempt holding it has settled, been given back or lost its claim, so the attempt already on the wire is recorded.
+        -- One statement: a claim taken as it runs is the one it reads. A claimed delivery is always pending, never sent or ended.
         create or replace function {{schema}}.levee_webhook_replay(p_delivery uuid) returns boolean language plpgsql volatile security definer
           set search_path = {{schema}}, pg_temp
           as $$
           begin
-            update {{schema}}.{{DeliveryTable}} d set state = 'pending', budget = 0, next_at = now(), claim = null, claimed_until = null, sent_at = null, ended_at = null
+            update {{schema}}.{{DeliveryTable}} d set state = 'pending', sent_at = null, ended_at = null, replay_pending = d.claim is not null,
+                budget = case when d.claim is null then 0 else d.budget end, next_at = case when d.claim is null then now() else d.next_at end
               where d.id = p_delivery and d.scope = {{schema}}.levee_webhook_scope(true);
             return found;
           end $$;
@@ -277,7 +288,8 @@ internal sealed class WebhooksSchema : ModuleSchema
               where d.id = p_delivery and d.scope = v_scope and e.scope = v_scope and d.state = 'pending' and d.claim = p_claim
                 and d.claimed_until > now() and e.off_at is null;
           end $$;
-        -- Up to p_limit deliveries due, each claimed for p_lease under a claim of its own; and what's long ended swept.
+        -- Up to p_limit deliveries due, each claimed for p_lease under a claim of its own (one whose lease lapsed with a replay
+        -- pending starts that replay); and what's long ended swept.
         create or replace function {{schema}}.levee_webhook_due(p_limit integer, p_lease interval)
           returns table (o_id uuid, o_scope text, o_claim uuid) language plpgsql volatile security definer
           set search_path = {{schema}}, pg_temp
@@ -290,7 +302,8 @@ internal sealed class WebhooksSchema : ModuleSchema
             delete from {{schema}}.{{EndpointTable}} e where e.retired_at is not null
               and not exists (select 1 from {{schema}}.{{DeliveryTable}} d where d.endpoint = e.id);
             return query
-              update {{schema}}.{{DeliveryTable}} d set claim = gen_random_uuid(), claimed_until = now() + p_lease
+              update {{schema}}.{{DeliveryTable}} d set claim = gen_random_uuid(), claimed_until = now() + p_lease,
+                  budget = case when d.replay_pending then 0 else d.budget end, replay_pending = false
                 where d.id in (
                   select o.id from {{schema}}.{{DeliveryTable}} o join {{schema}}.{{EndpointTable}} e on e.id = o.endpoint
                     where o.state = 'pending' and o.next_at <= now() and (o.claimed_until is null or o.claimed_until <= now()) and e.off_at is null
@@ -299,7 +312,7 @@ internal sealed class WebhooksSchema : ModuleSchema
           end $$;
         -- A claimed attempt's end, once, under its claim: false for a claim no longer the delivery's. A receiver's failure counts
         -- toward turning its endpoint off; the platform's (refused, unsent) doesn't. Past p_attempts since its write or its replay,
-        -- the delivery has failed.
+        -- the delivery has failed. A replay asked for while it was on the wire starts once it's recorded, its budget fresh.
         create or replace function {{schema}}.levee_webhook_attempted(p_delivery uuid, p_claim uuid, p_outcome text, p_ok boolean, p_receiver boolean,
           p_attempts integer, p_retry interval, p_off_after integer)
           returns boolean language plpgsql volatile security definer set search_path = {{schema}}, pg_temp
@@ -321,29 +334,34 @@ internal sealed class WebhooksSchema : ModuleSchema
             if p_ok then
               update {{schema}}.{{DeliveryTable}} set state = 'sent', sent_at = now(), ended_at = now() where id = p_delivery;
               update {{schema}}.{{EndpointTable}} set failures = 0 where id = v_endpoint;
-              return true;
+            else
+              update {{schema}}.{{DeliveryTable}} set state = case when v_budget >= p_attempts then 'failed' else 'pending' end,
+                  ended_at = case when v_budget >= p_attempts then now() end,
+                  next_at = now() + least(p_retry * power(2, greatest(v_budget - 1, 0)), interval '{{LongestWait}}')
+                where id = p_delivery;
+              if p_receiver then
+                update {{schema}}.{{EndpointTable}} e set failures = e.failures + 1 where e.id = v_endpoint returning e.failures into v_failures;
+                update {{schema}}.{{EndpointTable}} e set off_at = now(),
+                    off_reason = 'turned off after ' || v_failures || ' failed attempts in a row, the last ' || p_outcome
+                  where e.id = v_endpoint and e.off_at is null and v_failures >= p_off_after;
+              end if;
             end if;
-            update {{schema}}.{{DeliveryTable}} set state = case when v_budget >= p_attempts then 'failed' else 'pending' end,
-                ended_at = case when v_budget >= p_attempts then now() end,
-                next_at = now() + least(p_retry * power(2, greatest(v_budget - 1, 0)), interval '{{LongestWait}}')
-              where id = p_delivery;
-            if p_receiver then
-              update {{schema}}.{{EndpointTable}} e set failures = e.failures + 1 where e.id = v_endpoint returning e.failures into v_failures;
-              update {{schema}}.{{EndpointTable}} e set off_at = now(),
-                  off_reason = 'turned off after ' || v_failures || ' failed attempts in a row, the last ' || p_outcome
-                where e.id = v_endpoint and e.off_at is null and v_failures >= p_off_after;
-            end if;
+            update {{schema}}.{{DeliveryTable}} set state = 'pending', budget = 0, next_at = now(), sent_at = null, ended_at = null, replay_pending = false
+              where id = p_delivery and replay_pending;
             return true;
           end $$;
         revoke all on function {{schema}}.levee_webhook_open(uuid, uuid) from public;
         revoke all on function {{schema}}.levee_webhook_due(integer, interval) from public;
-        -- A claim given back unattempted (its endpoint turned off since, its claim lapsed): its budget untouched, due again.
+        -- A claim given back unattempted (its endpoint turned off since, its claim lapsed): its budget untouched, due again; a
+        -- replay asked for meanwhile starts, its budget fresh.
         create or replace function {{schema}}.levee_webhook_release(p_delivery uuid, p_claim uuid) returns boolean language plpgsql volatile security definer
           set search_path = {{schema}}, pg_temp
           as $$
           begin
             perform {{schema}}.levee_webhook_sender(true);
-            update {{schema}}.{{DeliveryTable}} d set claim = null, claimed_until = null where d.id = p_delivery and d.claim = p_claim;
+            update {{schema}}.{{DeliveryTable}} d set claim = null, claimed_until = null, replay_pending = false,
+                budget = case when d.replay_pending then 0 else d.budget end, next_at = case when d.replay_pending then now() else d.next_at end
+              where d.id = p_delivery and d.claim = p_claim;
             return found;
           end $$;
         revoke all on function {{schema}}.levee_webhook_attempted(uuid, uuid, text, boolean, boolean, integer, interval, integer) from public;

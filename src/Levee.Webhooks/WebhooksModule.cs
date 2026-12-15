@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Oxbow;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Webhooks.WebhooksModule), Levee.Webhooks.WebhooksModule.ModuleName, 1)]
+[assembly: Levee.LeveeModule(typeof(Levee.Webhooks.WebhooksModule), Levee.Webhooks.WebhooksModule.ModuleName, Levee.Webhooks.WebhooksSchema.Version)]
 [assembly: Levee.LeveeCredential(typeof(Levee.Webhooks.WebhookSecret))]
 
 namespace Levee.Webhooks;

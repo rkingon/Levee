@@ -162,6 +162,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// </summary>
     public string? Within { get; set; }
 
+    /// <summary>With <see cref="Within"/>, the partition's whole scope too: refused where it would hold a holder or reach every holder's rows.</summary>
+    public bool Whole { get; set; }
+
     /// <summary>Null while no transaction opened; rolled back from its opening until the store confirms otherwise.</summary>
     public TransactionOutcome? Transaction { get; private set; }
 

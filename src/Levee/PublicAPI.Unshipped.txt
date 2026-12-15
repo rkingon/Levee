@@ -105,6 +105,7 @@ Levee.WebhookDeliveryState
 Levee.WebhookDeliveryState.Failed = 2 -> Levee.WebhookDeliveryState
 Levee.WebhookDeliveryState.Pending = 0 -> Levee.WebhookDeliveryState
 Levee.WebhookDeliveryState.Sent = 1 -> Levee.WebhookDeliveryState
+Levee.WebhookDeliveryState.Unknown = 3 -> Levee.WebhookDeliveryState
 Levee.WebhookEndpoint
 Levee.WebhookEndpoint.<Clone>$() -> Levee.WebhookEndpoint!
 Levee.WebhookEndpoint.Deconstruct(out System.Guid Id, out string! Origin, out System.Collections.Generic.IReadOnlyList<string!>! Events, out System.DateTimeOffset SubscribedAt, out System.DateTimeOffset? OffAt, out string? OffReason) -> void
