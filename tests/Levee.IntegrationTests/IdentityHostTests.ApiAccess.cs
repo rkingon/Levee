@@ -453,7 +453,7 @@ public sealed partial class IdentityHostTests
         using var browser = Client(app);
         var id = await UserAsync(app, "jo@example.test", "Correct-horse-12");
         await SignInAsync(browser, "jo@example.test", "Correct-horse-12");
-        var device = new Levee.Client.LeveeDeviceSignIn(Client(app), cli);
+        using var device = new Levee.Client.LeveeDeviceSignIn(new Uri("https://localhost/"), cli, app.GetTestServer().CreateHandler());
 
         var code = (await device.StartAsync(Ct)).Value;
         var waiting = device.WaitAsync(code, Ct);

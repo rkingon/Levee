@@ -37,7 +37,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
     [BindProperty]
     public string? Credential { get; set; }
 
-    public void OnGet() => ReturnUrl = Addresses.Local(ReturnUrl);
+    public void OnGet() => ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {
@@ -45,7 +45,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
         CodeChannel? channel = methods.Email is not null ? CodeChannel.Email : methods.Sms is not null ? CodeChannel.Sms : null;
         var address = channel is { } via ? Addresses.Normalize(via, Name) : null;
@@ -110,7 +110,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return NotFound();
         }
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity: { } entity } || Name?.Trim() is not { Length: > 0 } name)
@@ -147,7 +147,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
             case SignedIn.Unadmitted:

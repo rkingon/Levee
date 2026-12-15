@@ -399,7 +399,7 @@ what's still missing as Levee's gap.
 ### Another service, a CLI or a web calling the platform
 
 - `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog (in a web, LeveeWebCatalog: every Contracts project it references, a module's too), then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
-- `LeveeDeviceSignIn`: new LeveeDeviceSignIn(http, "&lt;your-device-client>") (http.BaseAddress the Host): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire. ([Sign-in: A device](../sign-in.md#a-device))
+- `LeveeDeviceSignIn`: using var device = new LeveeDeviceSignIn(new Uri("https://&lt;your-host>/"), "&lt;your-device-client>"): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire. ([Sign-in: A device](../sign-in.md#a-device))
 
 ### Data about a person (a name, a phone number, an email)
 
@@ -498,7 +498,7 @@ what's still missing as Levee's gap.
 
 ### Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)
 
-- `LeveeHealthEndpointRouteBuilderExtensions`: app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, and the app's own, AddHealthChecks().AddCheck&lt;T>(...)). Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows. ([Deploying: A Host's health](../deploying.md#a-hosts-health))
+- `LeveeHealthEndpointRouteBuilderExtensions`: app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, and the app's own, AddHealthChecks().AddCheck&lt;T>(...)); either moved where the app composes, o.Paths.Live, o.Paths.Ready. Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows. ([Deploying: A Host's health](../deploying.md#a-hosts-health))
 
 ### Who changed a record, and when
 

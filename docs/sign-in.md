@@ -1451,12 +1451,13 @@ An app on [an external provider](#an-external-provider) reads them from its own 
 
 ## The pages
 
-The sign-in pages are Levee's own Razor Pages under `/Identity/Account`, each routed only where a declared method needs
+The sign-in pages are Levee's own Razor Pages under `/Identity/Account` (`o.Paths.Account` moves them all, `o.Paths.Pages`
+one at a time, and an app's own page at a page's area path moves with it), each routed only where a declared method needs
 it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logins, Logout, Lockout
 and AccessDenied, and SignedOut, where a sign-out lands that named nowhere to return ([Signing out](#signing-out)). Each form carries its antiforgery token, each field its label. They share one layout,
 `Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
 `Head` section; a page of the provider's own (a device's verification, a consent) takes it too, and so does
-`ProviderError`, the view a browser is shown for an error at `connect/authorize` or `connect/endsession` that can't go
+`ProviderError`, the view a browser is shown for an error at the authorization or end-session endpoint that can't go
 back to its client (an unknown client id, a redirect not registered): the error, its description and the request's trace
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
 ([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
@@ -1464,8 +1465,9 @@ is answered OpenIddict's plain text, and an error that can go back to the client
 
 A page goes on to the return address it was given only where it's root-relative and the browser reads it as this site's:
 `/`, not then `/` or `\`, and no control character anywhere (a browser drops a tab or a newline, so `/`, a tab, `/` is
-another host), as ASP.NET's `IsLocalUrl` refuses them, and never `~/`, which only ASP.NET reads as its root. Any other
-goes home, `/`, never an error ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)).
+another host), as ASP.NET's `IsLocalUrl` refuses them, and never `~/`, which only ASP.NET reads as its root; under a
+mount, only beneath it, read as the browser reads it (a `..` or a `\` that would leave it doesn't). Any other goes home,
+the mount's root, never an error ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)).
 
 A client that knows who's arriving says so with the authorization's `login_hint` (an email, or a phone number its `+`
 encoded as `%2B`): the Login page prefills the code field of its kind, for a code method the Host declares, and does
@@ -1937,16 +1939,19 @@ and who may send it, the words it's issued, `AdmitsParentClients`' read, and whi
 
 A CLI or a TV signs a person in by the device authorization grant: it asks `connect/device` for a code, shows the person
 the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. `Levee.Client`'s
-`LeveeDeviceSignIn` is the device's side: it asks for `offline_access` (a refresh token; no `openid`, since the device
-needs no identity token), waits at the interval the provider gives, slower when it's asked to and after a poll that
-didn't arrive, and answers the person's tokens, `device.denied` or `device.expired`:
+`LeveeDeviceSignIn` is the device's side, given the provider's address (its mount included): it finds the endpoints in the
+provider's discovery there, asks for `offline_access` (a refresh token; no `openid`, since the device needs no identity
+token), waits at the interval the provider gives, slower when it's asked to and after a poll that didn't arrive, and
+answers the person's tokens, `device.denied` or `device.expired`. It follows no redirect and sends nothing outside the
+provider's mount, so a refresh token reaches the provider alone; a handler of the device's own (a proxy's) is its third
+argument, refused if it follows redirects:
 
 <!-- snippet: device-sign-in -->
 ```csharp
 // A CLI signing its person in: the code shown, the person's answer waited for, their token the client's bearer from then on.
-public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, TextWriter screen, CancellationToken ct)
+public static async Task<Result<DeviceTokens>> SignInAsync(Uri host, TextWriter screen, CancellationToken ct)
 {
-    var device = new LeveeDeviceSignIn(host, "notes-cli");
+    using var device = new LeveeDeviceSignIn(host, "notes-cli"); // the provider's address, its mount included
     var code = await device.StartAsync(ct);
     if (!code.IsSuccess)
     {
@@ -2743,6 +2748,9 @@ leads are later; it's pending until its first token, as any client is, and read 
 - **The certificates:** the deployment's, several while one replaces another.
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
+- **Where it answers:** each endpoint and page at its default (OpenIddict's `/connect/*`, Identity's `/Identity/Account`) or
+  a path of the app's (`o.Paths`), under whatever the Host is mounted at
+  ([behind a proxy](deploying.md#behind-a-proxy-in-a-sub-folder)).
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
 - **What a credential is written with:** each kind's lead, and the ones it moved off (`o.CredentialLeads(...)`).
 - **Which tenant's clients are issued a token:** `o.SignIn.AdmitsClients(...)`, the app's read in the client's scope (a

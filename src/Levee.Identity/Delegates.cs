@@ -63,7 +63,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're a member of no partition a client could act in.");
         }
         var id = await store.AskAsync(subject, clientId, original, [.. partitions.Select(p => p.Partition)], ct);
-        return Results.Redirect(http.Request.PathBase + ThirdParty.ConsentPage + QueryString.Create("id", id.ToString()));
+        return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
     private async Task<IResult> AnswerAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,

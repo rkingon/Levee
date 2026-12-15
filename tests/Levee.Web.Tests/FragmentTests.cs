@@ -268,9 +268,32 @@ public sealed class FragmentTests
         Assert.Equal(200, http.Response.StatusCode);
     }
 
-    private static async Task<string> RenderAsync<TComponent>(Dictionary<string, object?> parameters) where TComponent : IComponent
+    [Fact]
+    public async Task Under_a_mount_every_url_a_component_writes_is_beneath_it_and_a_writes_refresh_names_the_same()
     {
-        await using var services = new ServiceCollection().BuildServiceProvider();
+        var region = await RenderAsync<HxRegion>(new() { ["Get"] = List }, "/app");
+        var form = await RenderAsync<HxForm>(new() { ["Post"] = Save }, "/app");
+        var button = await RenderAsync<HxButton>(new() { ["Post"] = Save }, "/app");
+        var live = await RenderAsync<HxLive>(new() { ["Stream"] = "/acme/notes/live" }, "/app");
+        var answered = Http.Context(htmx: true);
+        answered.Request.PathBase = "/app";
+        answered.Response.RefreshRegion(List);
+        await Http.StartAsync(answered);
+
+        Assert.Contains("hx-get=\"/app/acme/notes/list\"", region, StringComparison.Ordinal);
+        Assert.Contains("hx-post=\"/app/acme/notes\"", form, StringComparison.Ordinal);
+        Assert.Contains("action=\"/app/acme/notes\"", form, StringComparison.Ordinal);
+        Assert.Contains("hx-post=\"/app/acme/notes\"", button, StringComparison.Ordinal);
+        Assert.Contains("sse-connect=\"/app/acme/notes/live\"", live, StringComparison.Ordinal);
+        Assert.Contains("\"/app/acme/notes/list\"", answered.Response.Headers["HX-Trigger"].ToString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RenderAsync<TComponent>(Dictionary<string, object?> parameters, string? mount = null) where TComponent : IComponent
+    {
+        await using var services = new ServiceCollection().AddSingleton<Microsoft.AspNetCore.Http.IHttpContextAccessor>(new Microsoft.AspNetCore.Http.HttpContextAccessor
+        {
+            HttpContext = mount is null ? null : new Microsoft.AspNetCore.Http.DefaultHttpContext { Request = { PathBase = mount } },
+        }).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
         return await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<TComponent>(ParameterView.FromDictionary(parameters))).ToHtmlString());

@@ -91,4 +91,7 @@ public sealed class LeveeOptions
     }
 
     internal CredentialLeads Leads { get; private set; } = new();
+
+    /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
+    public LeveePaths Paths { get; } = new();
 }

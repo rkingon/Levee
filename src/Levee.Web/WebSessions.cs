@@ -1875,7 +1875,7 @@ internal sealed class IdentitySessionStore(IOptionsMonitor<OpenIdConnectOptions>
 
     public async Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
     {
-        var answer = await AskAsync("web/session", ct, ("key", key));
+        var answer = await AskAsync("levee_web_session_endpoint", ct, ("key", key));
         if (answer.TryGetProperty("record", out var record) && record.ValueKind == JsonValueKind.Object)
         {
             return new(record.GetProperty("version").GetString()!, Convert.FromBase64String(record.GetProperty("state").GetString()!),
@@ -1893,21 +1893,29 @@ internal sealed class IdentitySessionStore(IOptionsMonitor<OpenIdConnectOptions>
     /// </summary>
     public async Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, string? ends, CancellationToken ct)
     {
-        var answer = await AskAsync("web/session/write", ct, ("key", key), ("expected", expected ?? ""), ("version", record.Version),
+        var answer = await AskAsync("levee_web_session_write_endpoint", ct, ("key", key), ("expected", expected ?? ""), ("version", record.Version),
             ("state", Convert.ToBase64String(record.State.Span)), ("expires", record.Expires.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)),
             ("ends", ends ?? ""));
         return answer.TryGetProperty("written", out var written) && written.ValueKind == JsonValueKind.True;
     }
 
-    private async Task<JsonElement> AskAsync(string path, CancellationToken ct, params (string Key, string Value)[] fields)
+    private async Task<JsonElement> AskAsync(string endpoint, CancellationToken ct, params (string Key, string Value)[] fields)
     {
         var options = oidc.Get(OpenIdConnectDefaults.AuthenticationScheme);
         var provider = new Provider(options, logs.CreateLogger(typeof(LeveeSignIn)), environment.IsDevelopment());
-        var asked = await provider.AskAsync(c => Uri.TryCreate(c.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, path).AbsoluteUri : null, ct, fields);
+        // Unread (discovery unreachable) is a failure to retry; read and naming none is a provider that keeps no sessions.
+        bool? named = null;
+        string? Find(Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration configuration)
+        {
+            var found = Provider.Named(configuration, endpoint);
+            named = found is not null;
+            return found;
+        }
+        var asked = await provider.AskAsync(Find, ct, fields);
         return asked switch
         {
             { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } body } => body,
-            { Status: StatusCodes.Status404NotFound } => throw new NoSessionStoreException(
+            _ when asked.Status == StatusCodes.Status404NotFound || asked.Status == 0 && named == false => throw new NoSessionStoreException(
                 "The web's identity provider keeps no sessions for it (it isn't Levee.Identity, or one from before 0.15). Fix: point Identity:Authority at Levee.Identity "
                 + "upgraded to this release, or register the web's own store, builder.Services.AddSingleton<IWebSessionStore, YourStore>(), over anything its replicas share "
                 + "with an atomic compare-and-swap."),

@@ -11,7 +11,7 @@ public sealed class CodeFlowTests
     [Fact]
     public void Two_flows_challenged_in_the_same_millisecond_each_keep_and_read_their_own()
     {
-        using var services = new ServiceCollection().AddSingleton(TimeProvider.System).AddDataProtection().Services.BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton(TimeProvider.System).AddSingleton(new Levee.Identity.LeveeIdentityOptions()).AddDataProtection().Services.BuildServiceProvider();
         var at = DateTimeOffset.UtcNow;
         var (first, second) = (Guid.CreateVersion7(at), Guid.CreateVersion7(at));
         var keeping = new DefaultHttpContext { RequestServices = services };

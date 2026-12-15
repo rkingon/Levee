@@ -6,6 +6,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Notes</title>
+    @* The web's own address, its mount included: every relative link and form on the page (settings, try) is beneath it. *@
+    <base href="@($"{Http?.Request.PathBase}/")" />
     @* The brand's roles before the stylesheet that reads them, so the first paint has both. *@
     <ThemeVariables Theme="Brand.Theme" />
     <ViteAssets />
@@ -27,6 +29,8 @@
 
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [CascadingParameter] private HttpContext? Http { get; set; }
 
     /// <summary>A page of links alone (Levee's sign-in pages): the browser's antiforgery cookie isn't its to replace, so no form.</summary>
     [Parameter] public bool Plain { get; set; }

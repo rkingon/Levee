@@ -126,4 +126,27 @@ internal static class Addresses
             && !url.AsSpan().ContainsAnyInRange('\u007F', '\u009F')
             ? url
             : "/";
+
+    /// <summary>
+    /// As <see cref="Local(string?)"/>, held to the provider's own mount: a return outside it (a web's beside it on the same
+    /// origin, the origin's root) is the mount's root instead, so the provider never sends a browser out of its own pages.
+    /// </summary>
+    public static string Local(HttpContext http, string? returnUrl)
+    {
+        var mount = http.Request.PathBase;
+        var root = mount.HasValue ? mount.ToUriComponent() + "/" : "/";
+        var local = Local(returnUrl);
+        if (!mount.HasValue)
+        {
+            return local;
+        }
+        var end = local.IndexOfAny(['?', '#']);
+        var path = PathString.FromUriComponent(end < 0 ? local : local[..end]);
+        // A browser resolves a dot segment, and reads \ as /, before it asks: /auth/../app and /auth\..\app are /app. The mount is
+        // compared as the proxy forwarded it, exactly, since the proxy's own match may be case-sensitive; and the path goes on
+        // written from what it decodes to, so a spelling the browser keeps (%61uth) and a proxy matches literally can't leave it;
+        // one that still decodes further (%252e%252e) is a dot segment to the browser.
+        return path.StartsWithSegments(mount, StringComparison.Ordinal) && path.Value!.IndexOfAny(['\\', '%']) < 0
+            && !path.Value.Split('/').Any(s => s is "." or "..") ? path.ToUriComponent() + (end < 0 ? "" : local[end..]) : root;
+    }
 }

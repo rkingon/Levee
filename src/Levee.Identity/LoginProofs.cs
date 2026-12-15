@@ -41,7 +41,7 @@ internal static class LoginProofs
     {
         var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
         var path = query < 0 ? returnUrl : returnUrl[..query];
-        if (!string.Equals(path, $"{http.Request.PathBase}/{IdentityEndpoints.Authorize}", StringComparison.OrdinalIgnoreCase))
+        if (!SignInPages.Is(path, http.Request.PathBase.Add(IdentityEndpoints.Paths(http).Authorize)))
         {
             return returnUrl;
         }

@@ -45,6 +45,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `CredentialOpeningTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running. |
 | `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state. |
 | `AppVersion` | `string?` | `EventFacts.EntryVersion()` | The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too. |
+| `Paths` | `LeveePaths` | `new()` | Where the Host maps what Levee serves over HTTP: its operations and its health. |
 
 ## Levee.EntityFrameworkCore
 
@@ -86,7 +87,8 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 |---|---|---|---|
 | `AccessTokenLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(15)` | How long an access token is honored: a web refreshes it before then with its refresh token. |
 | `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
-| `Issuer` | `Uri?` |  | The issuer tokens name; null takes the Host's own address, as each request reaches it. |
+| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it. |
+| `Paths` | `LeveeIdentityPaths` | `new()` | Where each of the provider's endpoints and pages is. |
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
 | `SignIn` | `SignInMethods` | `new()` | How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing. |
 
@@ -96,7 +98,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Prefix` | `string` | `"/ops"` | Where the platform maps its operations: `MapLeveeOperations`'s prefix. |
+| `Prefix` | `string` | `"/ops"` | Where the platform maps its operations (its `o.Paths.Operations`), beneath the client's `BaseAddress`, which names where the platform is mounted (`https://example.com/api/`). |
 | `Retries` | `int` | `2` | How many times a transient failure (`Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`External`) is harmless to repeat, as it declares (`Idempotent`, LEVEE105). |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromMilliseconds(200)` | The wait before the first retry, doubled each time, unless the failure says when to come back. |
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |

@@ -53,25 +53,25 @@ public sealed class ViteAssets : IComponent
         head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-antiforgery\" content=\"{Encoded(Antiforgery.GetAntiforgeryToken()?.Value ?? "")}\" data-header=\"{LeveeAntiforgery.Header}\" />");
         if (Environment.IsDevelopment())
         {
-            Link(head, "stylesheet", ViteLayout.DevBase + ViteLayout.Styles);
+            Link(head, "stylesheet", Mounted(ViteLayout.DevBase + ViteLayout.Styles));
             Prefetching(head, Options.Value);
-            Script(head, ViteLayout.DevBase + "@vite/client");
-            Script(head, ViteLayout.DevBase + ViteLayout.Script);
+            Script(head, Mounted(ViteLayout.DevBase + "@vite/client"));
+            Script(head, Mounted(ViteLayout.DevBase + ViteLayout.Script));
             return head.ToString();
         }
         var manifest = Services.GetRequiredService<ViteManifest>();
         var script = manifest.Entry(ViteLayout.Script);
-        Link(head, "stylesheet", manifest.Entry(ViteLayout.Styles).File);
+        Link(head, "stylesheet", Mounted(manifest.Entry(ViteLayout.Styles).File));
         foreach (var href in script.Styles)
         {
-            Link(head, "stylesheet", href);
+            Link(head, "stylesheet", Mounted(href));
         }
         Prefetching(head, Options.Value);
         foreach (var href in script.Preloads)
         {
-            Link(head, "modulepreload", href);
+            Link(head, "modulepreload", Mounted(href));
         }
-        Script(head, script.File);
+        Script(head, Mounted(script.File));
         return head.ToString();
     }
 
@@ -117,6 +117,8 @@ public sealed class ViteAssets : IComponent
 
     private static void Script(StringBuilder head, string src) =>
         head.Append(CultureInfo.InvariantCulture, $"<script type=\"module\" src=\"{Encoded(src)}\"></script>");
+
+    private string Mounted(string path) => Hx.Mounted(null, Services, path);
 
     private static string Encoded(string value) => HtmlEncoder.Default.Encode(value);
 }

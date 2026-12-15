@@ -76,6 +76,8 @@ The layout, the root component every page renders inside:
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Notes</title>
+    @* The web's own address, its mount included: every relative link and form on the page (settings, try) is beneath it. *@
+    <base href="@($"{Http?.Request.PathBase}/")" />
     @* The brand's roles before the stylesheet that reads them, so the first paint has both. *@
     <ThemeVariables Theme="Brand.Theme" />
     <ViteAssets />
@@ -97,6 +99,8 @@ The layout, the root component every page renders inside:
 
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [CascadingParameter] private HttpContext? Http { get; set; }
 
     /// <summary>A page of links alone (Levee's sign-in pages): the browser's antiforgery cookie isn't its to replace, so no form.</summary>
     [Parameter] public bool Plain { get; set; }
@@ -559,11 +563,12 @@ its `package.json`, `pnpm-workspace.yaml` and `pnpm-lock.yaml` (`corepack enable
 file they link ([startup checks](reference/startup-checks.md#webs)). Where Vite runs, its port and how long the host
 waits for it are [`LeveeWebOptions`](reference/options.md#leveeweboptions).
 
-Both are Levee's paths, served ahead of the app's whole pipeline, its routing, sign-in and middleware included:
-`/_vite/` in Development, `/dist/` everywhere else, where only the build answers (`.vite/`, its manifest, never). A page
-whose route begins with parameters (`/{org}/{project}/{mode}`) never matches what it links, its `[Authorize]` never
-challenges it and the app's middleware never reads it as a page; a route of the app's own under either is never reached.
-Nor does the app's response compression see them: compress them at the proxy or CDN in front of the web ([the
+Both are Levee's paths, served before any sign-in or middleware of the app's: `/_vite/` in Development, ahead of the
+whole pipeline, and `/dist/` everywhere else, where only the build answers (`.vite/`, its manifest, never), beneath the
+web's mount as routing finds it, its literal prefix outranking any page's parameters, and answered at once. A page whose
+route begins with parameters (`/{org}/{project}/{mode}`) never matches what it links, its `[Authorize]` never challenges
+it and the app's middleware never reads it as a page; a route of the app's own under either is never reached. Nor does
+the app's response compression see them: compress them at the proxy or CDN in front of the web ([the
 decision](decisions/a-webs-assets-ahead-of-its-routes.md)).
 
 The Vite project, `ui/` beside the project file:
@@ -952,9 +957,9 @@ centred over the page, and works the same.
 <nav id="account-menu" popover style="position-anchor: --account-menu"
      class="anchored rounded-card bg-card p-2 text-card-foreground shadow-card">
     <ul class="flex flex-col gap-1">
-        <li><a href="/settings" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Settings</a></li>
+        <li><a href="settings" class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Settings</a></li>
         @* A link that does something as it's followed is never fetched ahead of it. *@
-        <li><a href="/sign-out" data-no-prefetch class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Sign out</a></li>
+        <li><a href="sign-out" data-no-prefetch class="block rounded-control px-3 py-1 hover:bg-accent hover:text-accent-foreground">Sign out</a></li>
     </ul>
 </nav>
 ```
@@ -1604,7 +1609,7 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
     var partition = http.User.FindFirstValue("sub")!;
     // The form's key is the note's id and its write's key: the form sent again after its answer was lost writes it once.
     return LeveeResults.Answer(await platform.SendAsync(new CreateNote(key, partition, "My first note"), key.ToString(), ct),
-        _ => Results.Redirect($"/{partition}/notes"));
+        _ => Results.LocalRedirect($"~/{partition}/notes"));
 });
 ```
 <!-- end-snippet -->
@@ -1630,12 +1635,12 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
 ```csharp
 // Where the sign-in lands: the app's own rule, checked once the person signed in, never in the sign-in decision. Someone in
 // no tenant isn't signed in here: signed out, the provider's session with the web's, and sent on.
-app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) => await platform.SendAsync(new MyTenants(), ct) switch
+app.MapGet("/welcome", async (HttpContext http, LeveeClient platform, CancellationToken ct) => await platform.SendAsync(new MyTenants(), ct) switch
 {
     // The platform not answering is no answer about the person: the page says so, and nobody is signed out.
     { IsSuccess: false } failed => LeveeResults.Failure(failed.Error!),
-    { Value.Count: > 0 } => Results.Redirect("/notes"),
-    _ => LeveeSignIn.SignOut("/no-tenant"),
+    { Value.Count: > 0 } => Results.LocalRedirect("~/notes"),
+    _ => LeveeSignIn.SignOut($"{http.Request.PathBase}/no-tenant"),
 });
 ```
 <!-- end-snippet -->
@@ -1656,7 +1661,7 @@ app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) => awa
     case null:
         @* The first write makes the guest, on the web's own server: browsing makes none. The form's key makes it once, however
            often the form is sent. *@
-        <form method="post" action="/try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
+        <form method="post" action="try"><AntiforgeryToken /><GuestKey /><button class="rounded-control border border-input px-3 py-1">Try it first</button></form>
         break;
 }
 ```
