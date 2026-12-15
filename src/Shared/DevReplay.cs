@@ -23,14 +23,12 @@ internal static class DevReplay
 
     public const string SignedAnswer = "Levee-Dev-Signed";
 
-    /// <summary>Asked of a Host before a replay's bytes go to it: it answers <see cref="Hello"/>, which only a holder of the run's token can.</summary>
-    public const string HelloPath = "/_levee/dev/hello";
-
     /// <summary>
-    /// The operations' own hello, under their prefix: what the collector's playground asks before a credential goes to a
-    /// Host, so a Host whose <c>/ops</c> isn't Levee's operations, or isn't this run's, never sees one.
+    /// How the collector asks a Host to prove it holds the run's token before anything else goes to it: a method of its own,
+    /// so the hello takes no path of the app's and runs none of its routes. A webhook's is asked at the Host's root, naming
+    /// no route or connection; the operations' at their own path, where the Host answers with <see cref="OperationsHello"/>.
     /// </summary>
-    public const string OperationsHelloPath = "_levee/dev/hello";
+    public const string HelloMethod = "LEVEE-DEV-HELLO";
 
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(60);
 
@@ -66,9 +64,9 @@ internal static class DevReplay
     public static string Hello(string token, string challenge, string authority) =>
         Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"hello\n{challenge}\n{authority.ToLowerInvariant()}")));
 
-    /// <summary>Apart from <see cref="Hello"/>, so a webhook route's answer never stands for the operations'.</summary>
-    public static string OperationsHello(string token, string challenge, string authority) =>
-        Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"ops-hello\n{challenge}\n{authority.ToLowerInvariant()}")));
+    /// <summary>Apart from <see cref="Hello"/>, so a webhook route's answer never stands for the operations', and bound to the path they answer at.</summary>
+    public static string OperationsHello(string token, string challenge, string authority, string path) =>
+        Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"ops-hello\n{challenge}\n{authority.ToLowerInvariant()}\n{path}")));
 
     public static bool Same(string expected, string? offered) =>
         offered is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(offered));

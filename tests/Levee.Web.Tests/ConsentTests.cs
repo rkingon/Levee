@@ -270,6 +270,24 @@ public sealed partial class ConsentTests : IAsyncDisposable
             _sent.Skip(2).Select(s => JsonDocument.Parse(s.Body).RootElement.GetProperty("callback").GetProperty("state").GetString()));
     }
 
+    [Theory]
+    [InlineData("/app/acme/things", "code=c-1&state=s-1", "/app/acme/things")]
+    [InlineData("/app/acme/things", "error=access_denied&state=s-1", "/app/acme/things")]
+    [InlineData("/application/things", "code=c-1&state=s-1", "/app/")]
+    [InlineData("/app/../other", "code=c-1&state=s-1", "/app/")]
+    [InlineData("/acme/things", "error=access_denied&state=s-1", "/app/")]
+    [InlineData(null, "code=c-1&state=s-1", "/app/")]
+    public async Task A_web_mounted_below_the_root_sends_the_browser_back_beneath_its_mount(string? returnUrl, string query, string back)
+    {
+        var web = await WebAsync("/app");
+        var (_, cookie) = await BeginAsync(web, returnUrl);
+
+        using var returned = await CallbackAsync(web, cookie, query);
+
+        Assert.Equal(HttpStatusCode.Redirect, returned.StatusCode);
+        Assert.Equal(back, returned.Headers.Location!.OriginalString);
+    }
+
     [Fact]
     public async Task A_web_mounted_below_the_root_binds_its_callbacks_whole_path()
     {

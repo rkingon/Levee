@@ -441,7 +441,8 @@ second consent begun in another tab leaves the first's) carrying the `state`, it
 protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor.
 `MapLeveeConsent` maps the callback: it answers 400 and sends nothing unless the callback carries one `state` and one code or
 error, arrives on the path the attempt named, and its `state` is this browser's, compared in constant time; then it sends the
-finish and sends the browser back to where it began, a local address as the browser reads it, else home. A vendor's
+finish and sends the browser back to where it began: a local address as the browser reads it, beneath the app's mount
+(its path base, so under `/app` the address is `/app/...`), else the mount's root. A vendor's
 `error` (a member who said no) sends the browser back with nothing sent. A key ring or a store that didn't answer
 (`provider.credential_unavailable`, `store.unavailable`) leaves the cookie for the same link to be tried again, which is
 safe whatever was spent: the store takes an attempt once, and a retry of one taken says to begin again. Anything else says

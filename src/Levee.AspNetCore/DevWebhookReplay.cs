@@ -43,7 +43,9 @@ internal static class DevWebhookReplay
     internal static async Task HandleAsync(HttpContext context, RequestDelegate next, string token, TimeProvider time)
     {
         var request = context.Request;
-        if (HttpMethods.IsGet(request.Method) && request.Path == DevReplay.HelloPath && context.GetEndpoint() is null)
+        // The operations' hello is an endpoint of theirs; every other is the webhook replay's.
+        if (string.Equals(request.Method, DevReplay.HelloMethod, StringComparison.Ordinal)
+            && context.GetEndpoint()?.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains(DevReplay.HelloMethod) != true)
         {
             var challenge = request.Query["c"].ToString();
             await (challenge.Length is 0 or > 256

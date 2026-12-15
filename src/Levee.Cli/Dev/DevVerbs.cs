@@ -177,10 +177,10 @@ internal static partial class DevVerbs
             [var one] => one,
             var many => throw new CliException($"dotnet levee dev signin takes one web, and was given {string.Join(' ', many)}. Fix: dotnet levee dev signin <your-web> --as {who}."),
         });
-        var path = args.Option("path") ?? "/_levee/sign-in";
+        var path = args.Option("path") ?? "/sign-in";
         if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal))
         {
-            throw new CliException($"--path {path} isn't a path of the web's. Fix: --path /<your-sign-in-path>, as the web's LeveeSignInOptions.SignInPath names it.");
+            throw new CliException($"--path {path} isn't a path of the web's. Fix: --path /<your-sign-in-path>, as the web's o.Paths.SignIn names it.");
         }
         var bound = args.Option("client") ?? ClientOf(web.Project);
         var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,

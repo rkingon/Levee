@@ -2077,6 +2077,7 @@ there to write it with.
 
 - `Account { get; set; } -> string!`: Where the sign-in pages are (`{Account}/Login`, `{Account}/Code`, a device's approval at `{Account}/Device`): every page of the Identity area, an app's own restyled page among them.
 - `Authorize { get; set; } -> string!`: The authorization endpoint, where a browser is sent to sign in.
+- `DevSignIn { get; set; } -> string!`: Where Levee's dev provider asks who signs in (`{DevSignIn}/{handle}`), standing in for an external scheme's provider under `dotnet levee dev` in Development alone: a Host deployed as it always is maps nothing here.
 - `Device { get; set; } -> string!`: The device authorization endpoint.
 - `EndSession { get; set; } -> string!`: The end-session endpoint, where a web sends a browser to sign out.
 - `External { get; set; } -> string!`: Where a tenant's own provider answers (`{External}/{scheme}`), each supplied scheme's callback.
@@ -2206,8 +2207,8 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeConsent`**: A user's consent at a vendor, the browser's side, in a Host with no web: begun by a form's POST and finished at the callback `LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent` maps, each sent as the caller the Host makes from the browser's own session, never a bearer token a browser doesn't send.
 
-- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it.
-- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it.
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, a path beneath the Host's mount as the browser reads it, else the mount's root.
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as `caller` makes the browser's session, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, a path beneath the Host's mount as the browser reads it, else the mount's root.
 
 **`Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a Host part.
 
@@ -2977,7 +2978,7 @@ there to write it with.
 
 **`Levee.Web.LeveeConsent`**: A user's consent at a vendor, the browser's side: begun by a form's POST that sends the app's begin operation, and finished at the callback `LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent` maps. The authorization request, the attempt and its PKCE verifier are the platform's; this web only binds the browser to the attempt.
 
-- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as the signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, judged local as the browser reads it, else home.
+- `static Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: The answer to a form's POST that begins a consent: its antiforgery token checked, `begin` sent as the signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it comes back to `returnUrl`, a path beneath the web's mount as the browser reads it, else the mount's root.
 
 **`Levee.Web.LeveeConsentEndpointRouteBuilderExtensions`**: Maps a consent's callback in a web.
 

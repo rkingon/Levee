@@ -20,7 +20,8 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class DevPlayground
 {
-    internal sealed record Ask(string? Host, string? Operation, JsonElement? Input, IReadOnlyList<Claim>? Claims, string? Token);
+    /// <param name="Path">Where the Host answers its operations (its <c>o.Paths.Operations</c>, under any group it's mapped in): <see cref="Prefix"/> unless named.</param>
+    internal sealed record Ask(string? Host, string? Operation, JsonElement? Input, IReadOnlyList<Claim>? Claims, string? Token, string? Path = null);
 
     internal sealed record Claim(string? Name, string? Value);
 
@@ -66,6 +67,12 @@ internal static partial class DevPlayground
         {
             return (StatusCodes.Status400BadRequest, $"'{operation}' isn't an operation's name. Fix: name one as the catalog does, notes.create.", null);
         }
+        var path = ask.Path ?? Prefix;
+        if ((AppPaths.Problem(path) ?? (path.Length > 256 ? "it's longer than a path is here" : null)) is { } problem)
+        {
+            return (StatusCodes.Status400BadRequest, $"'{path}' isn't where a Host answers its operations: {problem}. "
+                + "Fix: name the Host's o.Paths.Operations, under any group it's mapped in: /ops unless it moved them.", null);
+        }
         var (credential, unfit) = Credential(ask);
         if (unfit is not null)
         {
@@ -90,13 +97,13 @@ internal static partial class DevPlayground
         deadline.CancelAfter(Deadline);
         var connection = new OneConnection();
         using var http = new HttpClient(connection.Handler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
-        if (await ProvenAsync(http, at, token, host.Name, deadline.Token) is { } unproven)
+        if (await ProvenAsync(http, at, path, token, host.Name, deadline.Token) is { } unproven)
         {
             return (StatusCodes.Status502BadGateway, unproven, null);
         }
         var proven = connection.Written;
         using var request = new HttpRequestMessage(ask.Operation is null ? HttpMethod.Get : HttpMethod.Post,
-            new Uri(at, ask.Operation is null ? Prefix : $"{Prefix}/{Uri.EscapeDataString(ask.Operation)}"))
+            new Uri(at, ask.Operation is null ? path : $"{path}/{Uri.EscapeDataString(ask.Operation)}"))
         {
             Version = HttpVersion.Version11,
             VersionPolicy = HttpVersionPolicy.RequestVersionExact,
@@ -184,11 +191,12 @@ internal static partial class DevPlayground
         }
     }
 
-    /// <summary>Null where what answers at <paramref name="at"/> is the run's Host with Levee's operations at <see cref="Prefix"/>; else why nothing was sent.</summary>
-    private static async Task<string?> ProvenAsync(HttpClient http, Uri at, string token, string name, CancellationToken ct)
+    /// <summary>Null where what answers at <paramref name="at"/> is the run's Host with Levee's operations at <paramref name="path"/>; else why nothing was sent.</summary>
+    private static async Task<string?> ProvenAsync(HttpClient http, Uri at, string path, string token, string name, CancellationToken ct)
     {
         var challenge = DevReplay.Nonce();
-        using var hello = new HttpRequestMessage(HttpMethod.Get, new Uri(at, $"{Prefix}/{DevReplay.OperationsHelloPath}?c={challenge}"))
+        var asked = new Uri(at, $"{path}?c={challenge}");
+        using var hello = new HttpRequestMessage(new HttpMethod(DevReplay.HelloMethod), asked)
         {
             Version = HttpVersion.Version11,
             VersionPolicy = HttpVersionPolicy.RequestVersionExact,
@@ -197,10 +205,10 @@ internal static partial class DevPlayground
         try
         {
             using var answered = await http.SendAsync(hello, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (answered.StatusCode == HttpStatusCode.NotFound)
+            if (answered.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
-                return $"{name} at {at} has no Levee operations at {Prefix} under dotnet levee dev: nothing was sent. Fix: app.MapLeveeOperations(...) at {Prefix}, "
-                    + "and run the Host with dotnet levee dev in Development.";
+                return $"{name} at {at} has no Levee operations at {path} under dotnet levee dev: nothing was sent. Fix: name where it answers them, its "
+                    + "o.Paths.Operations under any group it maps them in, and run the Host with dotnet levee dev in Development.";
             }
             var (body, truncated) = await ReadAsync(answered.Content, MaxHello, ct);
             if (answered.IsSuccessStatusCode && !truncated)
@@ -220,7 +228,7 @@ internal static partial class DevPlayground
         catch (JsonException)
         {
         }
-        return DevReplay.Same(DevReplay.OperationsHello(token, challenge, at.Authority), proof) ? null
+        return DevReplay.Same(DevReplay.OperationsHello(token, challenge, at.Authority, asked.AbsolutePath), proof) ? null
             : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the run's token): nothing was sent. Fix: restart dotnet levee dev.";
     }
 

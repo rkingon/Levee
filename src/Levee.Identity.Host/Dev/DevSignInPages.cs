@@ -17,13 +17,13 @@ namespace Levee.Identity;
 /// </summary>
 internal static class DevSignInPages
 {
-    public static void Map(IEndpointRouteBuilder endpoints)
+    public static void Map(IEndpointRouteBuilder endpoints, string path)
     {
-        endpoints.MapGet(DevSignIn.Path + "/refused", (HttpContext http, string? why) =>
+        endpoints.MapGet(path + "/refused", (HttpContext http, string? why) =>
             Page(http, StatusCodes.Status400BadRequest, "Not signed in", Enum.TryParse<DevSignIn.Refused>(why, out var refused) ? Said(refused) : Said(DevSignIn.Refused.Unmarked)))
             .AllowAnonymous().ExcludeFromDescription();
-        endpoints.MapGet(DevSignIn.Path + "/{handle}", ShowAsync).AllowAnonymous().ExcludeFromDescription();
-        endpoints.MapPost(DevSignIn.Path + "/{handle}", PickedAsync).AllowAnonymous().ExcludeFromDescription().DisableAntiforgery();
+        endpoints.MapGet(path + "/{handle}", ShowAsync).AllowAnonymous().ExcludeFromDescription();
+        endpoints.MapPost(path + "/{handle}", PickedAsync).AllowAnonymous().ExcludeFromDescription().DisableAntiforgery();
     }
 
     private static async Task<IResult> ShowAsync(HttpContext http, string handle, DevSignIn provider, DevSignInCollector collector, ExternalSchemes schemes)
@@ -183,7 +183,7 @@ internal static class DevSignInPages
         _ => "This redirect to Levee's dev provider isn't a challenge Levee made, so it isn't answered. Start again from the app.",
     };
 
-    private static string PickerOf(HttpContext http) => (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + DevSignIn.Path;
+    private static string PickerOf(HttpContext http) => (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + IdentityEndpoints.Paths(http).DevSignIn;
 
     /// <summary>A page of the provider's: nothing cached, sent on, framed or run; styled only by its own sheet.</summary>
     private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false)

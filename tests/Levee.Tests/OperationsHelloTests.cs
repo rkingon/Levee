@@ -58,9 +58,12 @@ public sealed class OperationsHelloTests : IAsyncDisposable
 
     private static Principal? Anyone(HttpContext http) => new AnonymousPrincipal();
 
-    private static async Task<string?> ProofAsync(HttpClient client, string challenge = "ch4llenge")
+    private static Task<HttpResponseMessage> HelloAsync(HttpClient client, string pathAndQuery) =>
+        client.SendAsync(new HttpRequestMessage(new HttpMethod(DevReplay.HelloMethod), pathAndQuery), Ct);
+
+    private static async Task<string?> ProofAsync(HttpClient client, string path = "/ops", string challenge = "ch4llenge")
     {
-        var answer = await client.GetAsync($"/ops/_levee/dev/hello?c={challenge}", Ct);
+        using var answer = await HelloAsync(client, $"{path}?c={challenge}");
         if (!answer.IsSuccessStatusCode || answer.Content.Headers.ContentType?.MediaType != "application/json")
         {
             return null;
@@ -75,10 +78,11 @@ public sealed class OperationsHelloTests : IAsyncDisposable
 
         var proof = await ProofAsync(client);
 
-        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost"), proof);
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/ops"), proof);
         Assert.NotEqual(DevReplay.Hello(Token, "ch4llenge", "localhost"), proof);
-        Assert.NotEqual(DevReplay.OperationsHello("another", "ch4llenge", "localhost"), proof);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/ops/_levee/dev/hello", Ct)).StatusCode);
+        Assert.NotEqual(DevReplay.OperationsHello("another", "ch4llenge", "localhost", "/ops"), proof);
+        Assert.NotEqual(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/api/ops"), proof);
+        Assert.Equal(HttpStatusCode.BadRequest, (await HelloAsync(client, "/ops")).StatusCode);
     }
 
     [Fact]
@@ -86,7 +90,7 @@ public sealed class OperationsHelloTests : IAsyncDisposable
     {
         var client = await HostAsync(handed: false, app => app.MapLeveeOperations(Anyone));
 
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ops/_levee/dev/hello?c=x", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await HelloAsync(client, "/ops?c=x")).StatusCode);
     }
 
     [Fact]
@@ -98,13 +102,13 @@ public sealed class OperationsHelloTests : IAsyncDisposable
             app.MapFallback(() => Results.Text("the app's"));
         });
 
-        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost"), await ProofAsync(client));
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/ops"), await ProofAsync(client));
         // The group's own routes are held to what the app put on it.
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ops", Ct)).StatusCode);
     }
 
     [Fact]
-    public async Task Operations_at_another_prefix_answer_there_and_not_at_ops()
+    public async Task Operations_at_another_path_answer_there_and_not_at_ops()
     {
         var client = await HostAsync(handed: true, app =>
         {
@@ -113,6 +117,6 @@ public sealed class OperationsHelloTests : IAsyncDisposable
         }, o => o.Paths.Operations = "/api/ops");
 
         Assert.Null(await ProofAsync(client));
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/ops/_levee/dev/hello?c=x", Ct)).StatusCode);
+        Assert.Equal(DevReplay.OperationsHello(Token, "ch4llenge", "localhost", "/api/ops"), await ProofAsync(client, "/api/ops"));
     }
 }
