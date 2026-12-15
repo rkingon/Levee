@@ -50,6 +50,9 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>The key the action was handed (<c>WithIdempotencyKey</c>), which the vendor's is made of; an <see cref="Acts.Once"/> action's marker's.</summary>
     public string? Handed => handed;
 
+    /// <summary>The headers its action set, in order: never its key's, its send id's or its credential's, which go on apart.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers => headers;
+
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
 

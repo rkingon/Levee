@@ -271,19 +271,22 @@ dotnet levee dev --record zip_lookup            # through to the vendor once per
 dotnet levee dev --scenario acme=rate_limited   # the stand-in [StandIn(typeof(AcmeApi), Scenario = "rate_limited")] names
 ```
 
-Each flag repeats, one way per provider; a provider no Host the run starts in Development declares refuses the run. The
+Each flag repeats, one way per provider; a provider no Host the run starts in Development declares, as its build compiled
+it (read once the run has built, or from the build there is under `--no-build`), refuses the run. The
 choices go to each Host dev runs in Development as `LEVEE_DEV_PROVIDERS`, never to a web, and are refused in a launch
 profile; a Host handed them outside Development refuses to start, as does one handed a scenario its provider doesn't
 declare.
 
-`--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request (its method,
-its path and query without credentials, its body without the members its record marks `[Secret]`, its connection and its
-key): a request answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only
-an answer the action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members
-and anything named like a credential replaced, and only where the action still reads it so; one read by its own read, a
-stream, a record holding JSON it doesn't model (`JsonElement`, extension data), or one its replacements leave unreadable
-(a number named like a token) is passed through and not kept, the log saying why. An answer past the provider's cap fails
-as it would unrecorded. No request header is ever kept. A
+`--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request, named by a
+hash of what its action sends the vendor (its method, its path and query without credentials, the headers it sets, its
+connection, its key, and its body as the wire wrote it without the members its record marks `[Secret]`): a request
+answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only an answer the
+action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members and anything
+named like a credential replaced, and only where the action's own read takes it, before and after; one read by its own
+read, a stream, a record holding JSON it doesn't model (`JsonElement`, extension data), an empty body for a record, or
+one its replacements leave unreadable (a number named like a token) is passed through for the action to read as sent and
+not kept, the log saying why. An answer past the provider's cap fails as it would unrecorded. No request header is ever
+kept. A
 stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
 to record it.
 

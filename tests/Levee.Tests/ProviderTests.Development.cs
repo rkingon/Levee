@@ -286,6 +286,114 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task An_answer_whose_record_refuses_its_secrets_marker_is_read_as_sent_and_not_kept()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            var token = Guid.NewGuid().ToString();
+            _transport.Then(HttpStatusCode.OK, $$"""{"token":"{{token}}"}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.Equal(token, (await vendor.LeaseAsync(Ct)).Value.Token);
+            Assert.Empty(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            Assert.Contains(_logs.Written, w => w.Contains("no longer Lease", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_empty_answer_to_a_record_is_the_actions_to_refuse_and_isnt_kept()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, "");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, (await vendor.LookupAsync("p", Ct)).Error!.Code);
+            Assert.Empty(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_header_the_action_sets_names_its_recording()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"en","price":1}""").Then(HttpStatusCode.OK, """{"part_number":"fr","price":1}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            var english = await vendor.PriceHeadedAsync("Accept-Language", "en", Ct);
+            var french = await vendor.PriceHeadedAsync("Accept-Language", "fr", Ct);
+            var again = await vendor.PriceHeadedAsync("Accept-Language", "en", Ct);
+
+            Assert.Equal(("en", "fr", "en"), (english.Value.PartNumber, french.Value.PartNumber, again.Value.PartNumber));
+            Assert.Equal(2, _transport.Sent.Count);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_body_names_its_recording_as_the_wire_wrote_it_but_for_a_secret_that_rotates()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"utc","price":1}""").Then(HttpStatusCode.OK, """{"part_number":"plus_two","price":1}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+            var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+            var utc = await vendor.SignedAsync(new Signed("p", at, "assertion-1"), Ct);
+            var plusTwo = await vendor.SignedAsync(new Signed("p", at.ToOffset(TimeSpan.FromHours(2)), "assertion-1"), Ct);
+            var rotated = await vendor.SignedAsync(new Signed("p", at, "assertion-2"), Ct);
+
+            Assert.Equal(("utc", "plus_two", "utc"), (utc.Value.PartNumber, plusTwo.Value.PartNumber, rotated.Value.PartNumber));
+            Assert.Equal(2, _transport.Sent.Count);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_shipped_provider_inheriting_an_action_that_isnt_a_delivery_needs_its_stand_in_to_start()
+    {
+        var services = Services(more: s =>
+        {
+            s.AddSingleton<IHostEnvironment>(new HostIn("Development"));
+            s.AddSingleton(new DevProviderVariables(_ => null));
+            Shipped<LettersAndLookups>(s, "https://letters.test/");
+            Shipped<LettersOnly>(s, "https://letters-only.test/");
+        });
+
+        var problem = Assert.Single(await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct));
+        Assert.StartsWith("letters_and_lookups is answered by a stand-in", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>The provider registered as one a shipping project declares: a test project's never needs a stand-in.</summary>
+    private static void Shipped<TClient>(IServiceCollection services, string address)
+        where TClient : class
+    {
+        services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address));
+        var registered = services.Single(d => d.ImplementationInstance is ProviderRegistration { Client: var client } && client == typeof(TClient));
+        services.Remove(registered);
+        services.AddSingleton(((ProviderRegistration)registered.ImplementationInstance!) with { Ships = true });
+    }
+
+    [Fact]
     public async Task A_recorded_answer_past_the_cap_that_names_no_length_fails_as_it_would_unrecorded()
     {
         var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
@@ -355,10 +463,7 @@ public sealed partial class ProviderTests
         {
             s.AddSingleton<IHostEnvironment>(new HostIn("Development"));
             s.AddSingleton(new DevProviderVariables(_ => null));
-            s.AddLeveeProvider<Letters>(http => http.BaseAddress = new Uri("https://letters.test/"));
-            var registered = s.Single(d => d.ImplementationInstance is ProviderRegistration { Client: var client } && client == typeof(Letters));
-            s.Remove(registered);
-            s.AddSingleton(((ProviderRegistration)registered.ImplementationInstance!) with { Ships = true });
+            Shipped<Letters>(s, "https://letters.test/");
         });
 
         Assert.Empty(await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct));
@@ -470,6 +575,38 @@ internal sealed class Letters(ProviderClient<Letters> letters)
     public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
         letters.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
 }
+
+/// <summary>A lookup several of a vendor's clients send, which each inherits as its own action.</summary>
+internal abstract class Lookups<TClient>(ProviderClient<TClient> client)
+    where TClient : class
+{
+    protected ProviderClient<TClient> Client { get; } = client;
+
+    [ProviderAction("addresses.lookup", Acts.Reads)]
+    public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) => Client.SendAsync<Quote>(ProviderRequest.Get($"addresses/{part}"), ct);
+}
+
+/// <summary>A provider declaring a delivery and inheriting a lookup, which a stand-in answers.</summary>
+[Provider("letters_and_lookups", Dev = DevUses.StandIn)]
+internal sealed class LettersAndLookups(ProviderClient<LettersAndLookups> letters) : Lookups<LettersAndLookups>(letters)
+{
+    [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
+        Client.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
+}
+
+/// <summary>A delivery several of a vendor's clients send.</summary>
+internal abstract class Mailing<TClient>(ProviderClient<TClient> client)
+    where TClient : class
+{
+    [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
+        client.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
+}
+
+/// <summary>A provider whose every action, inherited, is a delivery: its capture answers it.</summary>
+[Provider("letters_only", Dev = DevUses.StandIn)]
+internal sealed class LettersOnly(ProviderClient<LettersOnly> letters) : Mailing<LettersOnly>(letters);
 
 /// <summary>A pixel's beacon, dropped in Development: a Unit action whose read takes only a 204, which a drop answers as sent all the same.</summary>
 [Provider("beacon", Dev = DevUses.Drop)]

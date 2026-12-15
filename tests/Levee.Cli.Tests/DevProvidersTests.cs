@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -42,7 +45,8 @@ public sealed class DevProvidersTests : IDisposable
     {
         var (host, site) = App();
 
-        var chosen = Dev.Providers(Flags("--off", "acme", "--record", "zip_lookup", "--scenario", "zip_lookup=slow"), [host, site], _ => null);
+        var chosen = Dev.Providers(Flags("--off", "acme", "--record", "zip_lookup", "--scenario", "zip_lookup=slow"));
+        Dev.Undeclared(chosen, new HashSet<string>(["acme", "zip_lookup"]));
 
         Assert.Equal("acme=off;zip_lookup=record;zip_lookup:scenario=slow".Split(';').Order(StringComparer.Ordinal),
             chosen.Written().Split(';').Order(StringComparer.Ordinal));
@@ -51,20 +55,63 @@ public sealed class DevProvidersTests : IDisposable
     [Fact]
     public void A_provider_no_host_the_run_starts_declares_refuses_the_run_naming_those_that_are()
     {
-        var (host, site) = App();
-
-        var refused = Assert.Throws<CliException>(() => Dev.Providers(Flags("--off", "zip_lookpu"), [host, site], _ => null));
+        var refused = Assert.Throws<CliException>(() => Dev.Undeclared(Dev.Providers(Flags("--off", "zip_lookpu")), new HashSet<string>(["acme", "zip_lookup"])));
 
         Assert.Contains("zip_lookpu: no Host this run starts in Development declares it", refused.Message, StringComparison.Ordinal);
         Assert.Contains("acme, zip_lookup", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void A_provider_declared_only_by_a_host_run_in_another_environment_refuses_the_run()
+    public void Only_a_host_the_run_starts_in_development_declares_for_it()
     {
         var (host, site) = App();
 
-        Assert.Throws<CliException>(() => Dev.Providers(Flags("--real", "acme"), [host, site], name => name == Dev.AspNetCoreEnvironment ? "Staging" : null));
+        Assert.Equal([host], Dev.Declaring([host, site], _ => null));
+        Assert.Empty(Dev.Declaring([host, site], name => name == Dev.AspNetCoreEnvironment ? "Staging" : null));
+    }
+
+    [Fact]
+    public void What_a_build_declares_is_what_it_compiled()
+    {
+        // A constant another provider's name shares the last part of, a declaration commented away and one in a string: only the compiled attribute counts.
+        var built = Compile("App.Adapters", """
+            [assembly: Levee.LeveeRole("Adapter")]
+
+            namespace App.Adapters;
+
+            internal static class Billing { public const string Name = "billing"; }
+
+            internal static class Shipping { public const string Name = "shipping"; }
+
+            [Levee.Http.Provider(Billing.Name)]
+            internal sealed class BillingApi;
+
+            // [Levee.Http.Provider("ghost")]
+            internal sealed class Retired
+            {
+                private const string Said = "[Levee.Http.Provider(\"kept\")]";
+            }
+            """);
+
+        Assert.Equal(["billing"], Dev.DeclaredIn(new CatalogCommand.Build(built, null)));
+    }
+
+    /// <summary><paramref name="source"/> built as <paramref name="name"/>.dll beside the Levee assemblies it names, as a Host's output holds them.</summary>
+    private string Compile(string name, string source)
+    {
+        var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
+        string[] levee = [typeof(Levee.LeveeRoleAttribute).Assembly.Location, typeof(Levee.Http.ProviderAttribute).Assembly.Location];
+        foreach (var dll in levee)
+        {
+            File.Copy(dll, Path.Combine(output, Path.GetFileName(dll)), overwrite: true);
+        }
+        var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source)],
+            [.. Generated.Framework(Generated.Runtime), .. levee.Select(dll => MetadataReference.CreateFromFile(dll))],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var path = Path.Combine(output, name + ".dll");
+        var emitted = compilation.Emit(path);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        return path;
     }
 
     [Theory]
@@ -73,16 +120,14 @@ public sealed class DevProvidersTests : IDisposable
     [InlineData("--scenario", "acme", "--scenario", "acme")]
     public void Two_ways_for_one_provider_are_refused(params string[] flags)
     {
-        var (host, site) = App();
-
-        Assert.Throws<CliException>(() => Dev.Providers(Flags(flags), [host, site], _ => null));
+        Assert.Throws<CliException>(() => Dev.Providers(Flags(flags)));
     }
 
     [Fact]
     public void No_choice_writes_nothing_but_every_host_in_development_is_handed_the_recordings()
     {
         var (host, site) = App();
-        var none = Dev.Providers(Flags(), [host, site], _ => null);
+        var none = Dev.Providers(Flags());
         var start = new System.Diagnostics.ProcessStartInfo();
         start.Environment[DevProviders.Variable] = "stale=off";
 
@@ -96,7 +141,7 @@ public sealed class DevProvidersTests : IDisposable
     public void A_web_and_a_host_in_another_environment_are_handed_none_of_it()
     {
         var (host, site) = App();
-        var chosen = Dev.Providers(Flags("--off", "acme"), [host, site], _ => null);
+        var chosen = Dev.Providers(Flags("--off", "acme"));
 
         foreach (var (runnable, inherited) in new (Dev.Runnable, Func<string, string?>)[] { (site, _ => null), (host, name => name == Dev.AspNetCoreEnvironment ? "Staging" : null) })
         {
@@ -109,33 +154,6 @@ public sealed class DevProvidersTests : IDisposable
             Assert.False(start.Environment.ContainsKey(DevProviders.Variable));
             Assert.False(start.Environment.ContainsKey(DevProviders.RecordingsVariable));
         }
-    }
-
-    [Fact]
-    public void A_provider_named_by_a_constant_is_declared_and_one_commented_away_isnt()
-    {
-        var (host, site) = App();
-        File.WriteAllText(Path.Combine(_dir, "App.Adapters", "Billing.cs"), """
-            internal static class Names
-            {
-                public const string Billing = "billing";
-            }
-
-            [Provider(Names.Billing)]
-            internal sealed class BillingApi;
-
-            // [Provider("ghost")]
-            /* [Provider("phantom")] */
-            internal sealed class Retired
-            {
-                private const string Said = "// [Provider(\"kept\")] is a string, not a comment";
-            }
-            """);
-
-        var declared = Dev.Declared([host.Project]);
-
-        Assert.Equal(["acme", "billing", "zip_lookup"], declared.Order(StringComparer.Ordinal));
-        Assert.Throws<CliException>(() => Dev.Providers(Flags("--off", "ghost"), [host, site], _ => null));
     }
 
     [Fact]

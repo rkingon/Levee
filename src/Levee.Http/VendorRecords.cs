@@ -21,6 +21,26 @@ internal static class VendorRecords
         }
     }
 
+    /// <summary>
+    /// <paramref name="body"/> read as <paramref name="type"/>, one of the vendor's records, by the provider's strict wire: the
+    /// one read an action's answer and a recording of it are both held to. Null where it isn't one, with what refused it
+    /// (the wire's refusal, a converter's, a record's constructor refusing a value) where something did.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever reading a vendor's body throws is the body refused.")]
+    public static object? Read(byte[] body, Type type, System.Text.Json.JsonSerializerOptions wire, out Exception? refused)
+    {
+        try
+        {
+            refused = null;
+            return System.Text.Json.JsonSerializer.Deserialize(body, type, wire);
+        }
+        catch (Exception e)
+        {
+            refused = e;
+            return null;
+        }
+    }
+
     private static readonly ConcurrentDictionary<Type, string?> Forms = new();
 
     /// <summary>A body sent as a form: every member the wire writes one value (<see cref="VendorBodies.FormValue"/>), as LEVEE023 holds it.</summary>

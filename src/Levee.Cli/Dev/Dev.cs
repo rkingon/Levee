@@ -34,7 +34,7 @@ internal static partial class Dev
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
         NoProfileHandoff(chosen);
-        var providers = Providers(args, chosen, Environment.GetEnvironmentVariable);
+        var providers = Providers(args);
         var ports = Origins(DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder),
             args.Flag("named-origins"));
         DevPorts.Remember(root, ports, chosen);
@@ -106,6 +106,8 @@ internal static partial class Dev
                 return built.Code;
             }
         }
+        // As built: what a Host declares is what its compiled assemblies say, never its source's text.
+        await HoldToDeclaredAsync(providers, chosen, Environment.GetEnvironmentVariable, stop.Token);
         var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         string? jobsRole = null;
         if (database is not null && roles is not null)
