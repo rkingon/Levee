@@ -197,14 +197,17 @@ internal static partial class SignIn
                 return new(Step, $"no code delivered ({(int)sent.StatusCode})");
             }
         }
+        string proved;
         using (var verified = await PostAsync(http, "Identity/Account/Code", "Verify", ct, ("Code", SentCodes.Last[address])))
         {
-            if (verified.Headers.Location?.ToString() != back)
+            // The way back is the authorization request bound to the sign-in it just wrote, its proof beside the request's own parameters.
+            if (verified.Headers.Location?.ToString() is not { } to || to.Split('?')[0] != back.Split('?')[0])
             {
                 return new(Step, $"the code wasn't taken ({(int)verified.StatusCode})");
             }
+            proved = to;
         }
-        using var coded = await http.GetAsync(back.TrimStart('/'), ct);
+        using var coded = await http.GetAsync(proved.TrimStart('/'), ct);
         if (coded.Headers.Location is not { } toWeb || !toWeb.ToString().StartsWith(Web, StringComparison.Ordinal))
         {
             return new(Step, $"no code back to the web ({(int)coded.StatusCode})");

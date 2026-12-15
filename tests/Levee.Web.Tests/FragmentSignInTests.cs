@@ -135,13 +135,20 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             ["Identity:ClientSecret"] = "web-secret",
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
+        builder.Services.AddSingleton<IWebSessionStore>(new MemorySessions(_time));
+        builder.Services.AddAppSignIn();
         builder.Services.AddLeveeWeb(o =>
         {
             o.RunVite = false;
             live?.Invoke(o);
         });
         // Refreshed near its expiry alone unless a test says otherwise, so a test says when.
-        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck ?? TimeSpan.FromHours(1));
+        builder.Services.AddAppSignIn();
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
+        {
+            o.Recheck = recheck ?? TimeSpan.FromHours(1);
+            o.ProviderRevokesRotatedTokens = true;
+        });
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
         {
             o.Backchannel = new HttpClient(new Provider(async request =>
@@ -236,7 +243,8 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     /// <summary>Whether a response clears the session's cookie.</summary>
     private static bool Clears(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var set)
-        && SetCookieHeaderValue.ParseList([.. set]).Any(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Expires < DateTimeOffset.UtcNow);
+        && SetCookieHeaderValue.ParseList([.. set]).Any(c => (c.Name.Value!.StartsWith(".Levee.Session.", StringComparison.Ordinal) || c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal))
+            && c.Expires < DateTimeOffset.UtcNow);
 
     private enum As
     {
@@ -307,12 +315,12 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         using var insecure = await SendAsync("/acme/notes/held", cookie, page: "http://web.test/acme/notes");
 
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
         // Both, and htmx would reload the page it just left, as no one.
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
         Assert.True(Clears(fragment));
-        Assert.Equal("/_levee/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
-        Assert.Equal("/_levee/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
         Assert.Empty(_platform.Sent);
     }
 
@@ -325,7 +333,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         using var fragment = await SendAsync("/app/acme/notes/held", cookie, page: "https://web.test/app/acme/notes");
 
-        Assert.Equal("/app/_levee/sign-in?returnUrl=%2Fapp%2Facme%2Fnotes", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/app/sign-in?returnUrl=%2Fapp%2Facme%2Fnotes", fragment.Headers.GetValues("HX-Redirect").Single());
     }
 
     [Fact]
@@ -333,14 +341,28 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     {
         await WebAsync();
 
-        using var signedOut = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page);
-        using var signedIn = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
-        using var elsewhere = await SendAsync("/_levee/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page);
+        // A browser that sent no antiforgery cookie takes one step of the web's own first; the challenge goes on from there.
+        using var signedOut = await ContinuedAsync(await SendAsync("/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page));
+        using var signedIn = await SendAsync("/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
+        using var elsewhere = await ContinuedAsync(await SendAsync("/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page));
 
         Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal("/acme/notes", signedIn.Headers.Location!.ToString());
         Assert.StartsWith("https://identity.test/connect/authorize", elsewhere.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The same-site step a sign-in answered taken, as the browser's refresh to its address does, its cookie with it.</summary>
+    private async Task<HttpResponseMessage> ContinuedAsync(HttpResponseMessage step)
+    {
+        using (step)
+        {
+            Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+            var page = await step.Content.ReadAsStringAsync(Ct);
+            var at = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "content=\"0;url=([^\"]+)\"").Groups[1].Value);
+            Assert.StartsWith("/sign-in/continue?state=", at, StringComparison.Ordinal);
+            return await SendAsync(at, string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])), As.Page);
+        }
     }
 
     [Fact]
@@ -447,12 +469,13 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
         // A token whose expiry no one said was refreshed as the first stream opened too.
         Assert.Equal(deadline == Deadline.RecheckWithNoExpiry ? 2 : 1, _asked.Count);
-        Assert.All(_asked, asked => Assert.Contains("refresh_token=first-refresh", asked, StringComparison.Ordinal));
+        Assert.Contains("refresh_token=first-refresh", _asked[0], StringComparison.Ordinal);
+        // The second refresh presents what the first published.
+        Assert.All(_asked.Skip(1), asked => Assert.Contains("refresh_token=next-refresh", asked, StringComparison.Ordinal));
 
-        // The refresh token the reopened stream's cookie rotated to is the one the session spends next.
-        var rotated = Cookies(reopened.Headers.GetValues("Set-Cookie"));
+        // The refresh token the reopened stream published is the one the session spends next, with the same cookie.
         _time.Advance(TimeSpan.FromMinutes(15));
-        using var next = await SendAsync("/acme/notes/held", rotated);
+        using var next = await SendAsync("/acme/notes/held", cookie);
         Assert.Equal(HttpStatusCode.OK, next.StatusCode);
         Assert.Contains("refresh_token=next-refresh", _asked[^1], StringComparison.Ordinal);
     }
@@ -514,7 +537,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         using var refreshed = await SendAsync("/acme/notes/held", cookie);
         _time.Advance(TimeSpan.FromSeconds(5));
 
-        var body = await (await SendAsync("/live", Cookies(refreshed.Headers.GetValues("Set-Cookie")), As.Stream)).Content.ReadAsStringAsync(Ct);
+        var body = await (await SendAsync("/live", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
 
         Assert.Contains("event: notes", body, StringComparison.Ordinal);
         Assert.Equal(2, _asked.Count);
@@ -536,7 +559,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         using var refreshed = await SendAsync("/acme/notes/held", cookie);
         _time.Advance(TimeSpan.FromMilliseconds(4250));
 
-        var body = await (await SendAsync("/live?levee-reopened=1", Cookies(refreshed.Headers.GetValues("Set-Cookie")), As.Stream)).Content.ReadAsStringAsync(Ct);
+        var body = await (await SendAsync("/live?levee-reopened=1", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
 
         Assert.Contains("event: notes", body, StringComparison.Ordinal);
         Assert.Single(_asked);
@@ -557,83 +580,6 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (held.StatusCode, due.StatusCode));
         Assert.Equal((0, 1), (unasked, _asked.Count));
         Assert.Equal(["first-access", "next-access"], Bearers("/ops/notes.list"));
-    }
-
-    /// <summary>
-    /// A rolling deploy, a 0.11.0 replica beside this one: the browser's cookie keeps its session on both, as it begins, once
-    /// this replica refreshes it, and once that one does, which rewrites its seconds and leaves their tick behind.
-    /// </summary>
-    [Fact]
-    public async Task A_session_holds_on_a_replica_of_0_11_0_beside_this_one_whichever_refreshes_it()
-    {
-        var recheck = TimeSpan.FromSeconds(5);
-        await WebAsync(recheck: recheck);
-        _time.Advance(TimeSpan.FromMilliseconds(750));
-        var begun = await RefreshableAsync();
-        var asBegun = Eleven(begun, recheck);
-        _time.Advance(TimeSpan.FromMilliseconds(5500));
-        using var refreshed = await SendAsync("/acme/notes/held", begun);
-        var ours = Cookies(refreshed.Headers.GetValues("Set-Cookie"));
-        var asOurs = Eleven(ours, recheck);
-        _time.Advance(TimeSpan.FromMilliseconds(5500));
-        var asDue = Eleven(ours, recheck);
-        var theirs = ElevenRefreshes(ours, "eleven-access");
-        var asTheirs = Eleven(theirs, recheck);
-        // Short of a recheck after 0.11.0's refresh, though well past this replica's, whose tick it left behind.
-        _time.Advance(TimeSpan.FromMilliseconds(3750));
-
-        using var after = await SendAsync("/acme/notes/held", theirs);
-
-        Assert.Equal(("kept", "kept", "due", "kept"), (asBegun, asOurs, asDue, asTheirs));
-        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
-        Assert.Single(_asked);
-        Assert.Equal(["next-access", "eleven-access"], Bearers("/ops/notes.list"));
-    }
-
-    private CookieAuthenticationOptions CookieOptions =>
-        _web!.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
-
-    private AuthenticationTicket Ticket(string cookie)
-    {
-        var http = new DefaultHttpContext();
-        http.Request.Headers.Cookie = cookie;
-        return CookieOptions.TicketDataFormat.Unprotect(CookieOptions.CookieManager.GetRequestCookie(http, CookieOptions.Cookie.Name!))
-            ?? throw new InvalidOperationException("The cookie isn't a session.");
-    }
-
-    /// <summary>
-    /// What a 0.11.0 replica's validation makes of the cookie now, as its <c>Times</c> reads it: ended, due a refresh, or kept
-    /// as it is.
-    /// </summary>
-    private string Eleven(string cookie, TimeSpan recheck)
-    {
-        var properties = Ticket(cookie).Properties;
-        var now = _time.GetUtcNow();
-        var expires = properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue;
-        var refreshed = properties.Items.TryGetValue("levee.refreshed", out var r) && long.TryParse(r, CultureInfo.InvariantCulture, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue;
-        var ends = properties.Items.TryGetValue("levee.session_ends", out var d) && long.TryParse(d, CultureInfo.InvariantCulture, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue;
-        return now >= ends || properties.GetTokenValue("access_token") is not { Length: > 0 } ? "ended"
-            : expires - now > LeveeSignIn.NearExpiry(expires - refreshed) && now - refreshed < recheck ? "kept"
-            : "due";
-    }
-
-    /// <summary>The cookie as a 0.11.0 replica renews it on a refresh answered now: its tokens and its refresh in Unix seconds, every other item as it was.</summary>
-    private string ElevenRefreshes(string cookie, string access)
-    {
-        var ticket = Ticket(cookie);
-        var properties = ticket.Properties;
-        var now = _time.GetUtcNow();
-        var ends = DateTimeOffset.FromUnixTimeSeconds(long.Parse(properties.Items["levee.session_ends"]!, CultureInfo.InvariantCulture));
-        properties.StoreTokens([
-            new AuthenticationToken { Name = "access_token", Value = access },
-            new AuthenticationToken { Name = "refresh_token", Value = properties.GetTokenValue("refresh_token")! },
-            new AuthenticationToken { Name = "expires_at", Value = now.AddSeconds(900).ToString("o", CultureInfo.InvariantCulture) },
-        ]);
-        properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
-        var http = new DefaultHttpContext();
-        CookieOptions.CookieManager.AppendResponseCookie(http, CookieOptions.Cookie.Name!, CookieOptions.TicketDataFormat.Protect(ticket), CookieOptions.Cookie.Build(http));
-        return Cookies(http.Response.Headers.SetCookie);
     }
 
     /// <summary>
@@ -660,8 +606,8 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         _time.Advance(TimeSpan.FromMinutes(3));
         await ChangeAsync();
         await ReadAsync(body, said, s => s.Contains("event: levee:recheck", StringComparison.Ordinal) && Pushes(s) == 2);
-        var token = System.Text.RegularExpressions.Regex.Match(said.ToString(), @"event: levee:recheck\ndata: /_levee/live/recheck\?token=([\w-]+)\n").Groups[1].Value;
-        using var answered = await SendAsync($"{LiveCaller.RecheckPath}?token={token}", another, As.Page);
+        var token = System.Text.RegularExpressions.Regex.Match(said.ToString(), @"event: levee:recheck\ndata: /live/recheck\?token=([\w-]+)\n").Groups[1].Value;
+        using var answered = await SendAsync($"{AppSignIn.LiveRecheck}?token={token}", another, As.Page);
         await ChangeAsync();
         await ReadAsync(body, said, s => Pushes(s) == 3);
         _time.Advance(TimeSpan.FromMinutes(2));
@@ -872,7 +818,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
         Assert.Equal("text/event-stream", stream.Content.Headers.ContentType!.MediaType);
-        Assert.Equal("event: levee:sign-in\ndata: /_levee/sign-in\n\n", await stream.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("event: levee:sign-in\ndata: /sign-in\n\n", await stream.Content.ReadAsStringAsync(Ct));
         Assert.True(Clears(stream));
         Assert.Empty(_platform.Sent);
     }
@@ -885,11 +831,11 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         _time.Advance(TimeSpan.FromMinutes(59));
 
         // A token this replica never asked: the stream it's for is held by another.
-        using var recheck = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", cookie, As.Page);
-        using var signedIn = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", await SessionAsync(), As.Page);
+        using var recheck = await SendAsync(AppSignIn.LiveRecheck + "?token=elsewhere", cookie, As.Page);
+        using var signedIn = await SendAsync(AppSignIn.LiveRecheck + "?token=elsewhere", await SessionAsync(), As.Page);
 
         Assert.Equal(HttpStatusCode.Unauthorized, recheck.StatusCode);
-        Assert.Equal("/_levee/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
+        Assert.Equal("/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
         // Said to the runtime with no body, so an app's status pages leave it as it is.
         Assert.Equal(0, recheck.Content.Headers.ContentLength);
         Assert.True(Clears(recheck));

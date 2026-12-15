@@ -45,6 +45,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `CredentialOpeningTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running. |
 | `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state. |
 | `AppVersion` | `string?` | `EventFacts.EntryVersion()` | The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too. |
+| `Paths` | `LeveePaths` | `new()` | Where the Host maps what Levee serves over HTTP: its operations and its health. |
 
 ## Levee.EntityFrameworkCore
 
@@ -86,7 +87,8 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 |---|---|---|---|
 | `AccessTokenLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(15)` | How long an access token is honored: a web refreshes it before then with its refresh token. |
 | `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
-| `Issuer` | `Uri?` |  | The issuer tokens name; null takes the Host's own address, as each request reaches it. |
+| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it. |
+| `Paths` | `LeveeIdentityPaths` | `new()` | Where each of the provider's endpoints and pages is. |
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
 | `SignIn` | `SignInMethods` | `new()` | How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing. |
 
@@ -96,7 +98,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Prefix` | `string` | `"/ops"` | Where the platform maps its operations: `MapLeveeOperations`'s prefix. |
+| `Prefix` | `string` | `"/ops"` | Where the platform maps its operations (its `o.Paths.Operations`), beneath the client's `BaseAddress`, which names where the platform is mounted (`https://example.com/api/`). |
 | `Retries` | `int` | `2` | How many times a transient failure (`Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`External`) is harmless to repeat, as it declares (`Idempotent`, LEVEE105). |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromMilliseconds(200)` | The wait before the first retry, doubled each time, unless the failure says when to come back. |
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
@@ -111,15 +113,17 @@ What of a web's sign-in is the app's to choose; the rest is composed by `AddLeve
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes. |
-| `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner. |
-| `SignInPath` | `string` | `LeveeSignIn.SignInPath` | Where Levee sends a browser to sign in (a session's end, a live page's, a sign-in that didn't finish), under the web's path base, and where `MapLeveeSignIn` answers it: a path of the web's own, `/_levee/sign-in` unless the app names one (`/login`). |
+| `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session lasts at most: its refresh token's lifetime at the provider ends it sooner. |
+| `ProviderRevokesRotatedTokens` | `bool` |  | Over a session store of the web's own (a provider other than Levee.Identity), required: the app's word that its provider, asked to revoke a refresh token at its revocation endpoint, ends every refresh token rotated from it too (OAuth 2.0's refresh token family, RFC 9700 §4.14.2), or never rotates one. A rotation whose answer a replica received and lost before the store kept it (the replica stopped) is ended only so: another replica revokes the token it replaced. A web over Levee.Identity needs none; its store's own write ends a sign-in. |
 
 ### LeveeWebOptions
 
-A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.
+A web's settings. Its `Pages` are the app's to name; every other has the conventional default, a path a plain one of the web's, which a web sets only to move away from it.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
+| `Paths` | `LeveeWebPaths` | `new()` | Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move. |
+| `Pages` | `LeveeWebPages` | `new()` | The pages a person reads that Levee.Web answers with, each the app's own component: none has a default. |
 | `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
 | `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |
 | `VitePort` | `int` |  | The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts. |

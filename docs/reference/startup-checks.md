@@ -597,6 +597,30 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 The quota … is declared differently by the operations that share it (…), so whose limit a call is held to would depend on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.
 ```
 
+### Not a path
+
+```text wrap
+AddLeveeOperations' o.Paths.… is …, and …: each of the Host's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, or one beneath the operations', so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: compose them before it builds, builder.Services.AddLeveeOperations(builder.Configuration), and map after.
+```
+
 ### Unfit
 
 ```text wrap
@@ -860,13 +884,19 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one the two take in turn; what holds one while it takes another is admitted one fewer at once than the pool, so under that a consent's turn waits out the sweep's whole run. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent or web refresh to run at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld
 
 ```text wrap
 The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
+```
+
+### Pool under two
+
+```text wrap
+The … login's data source pools … connection for sign-in, and a web's refresh holds one in its session's turn while its checks take another, so every refresh would wait out Npgsql's timeout and fail. Fix: a Maximum Pool Size of 2 or more on the data source registered for it (its builder's ConnectionStringBuilder.MaxPoolSize, or Maximum Pool Size in its connection string); where Postgres:Logins:…:MaxConnections holds it, 3 or more, one kept beside an operation's.
 ```
 
 ## Product events
@@ -1008,7 +1038,7 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/<your-mount>/"); o.ThirdPartyClients(); }).
 ```
 
 ### Lifetime too short
@@ -1172,10 +1202,46 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
+### Document taken
+
+```text wrap
+… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
+### Not a path
+
+```text wrap
+AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+```
+
+### Overlapping
+
+```text wrap
+AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
 ### Pooled
 
 ```text wrap
 Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
+```
+
+### Shared
+
+```text wrap
+AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+```
+
+### Shared moved
+
+```text wrap
+AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+```
+
+### Taken
+
+```text wrap
+AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ## Subscriptions
@@ -1418,6 +1484,12 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 The web's Vite manifest (…) links …, which isn't in …: a page would ask for it and get a 404. Fix: deploy wwwroot/dist whole, as the publish that wrote the manifest built it.
 ```
 
+### Callback taken
+
+```text wrap
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+```
+
 ### Entry missing
 
 ```text wrap
@@ -1472,16 +1544,52 @@ This web runs its Vite with Node.js, which isn't on the PATH the host runs with 
 This web runs its Vite with Node.js …, older than Vite supports. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.
 ```
 
+### Page missing
+
+```text wrap
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+```
+
+### Path not local
+
+```text wrap
+LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Routing, the browser and Levee each read the address it names, so it's root-relative, not the root, with no query, fragment, escape, route template, dot segment or trailing slash. Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
+### Path taken
+
+```text wrap
+LeveeWebPaths.… answers …, which … answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+```
+
 ### Pnpm missing
 
 ```text wrap
 This web's packages are pnpm's (…), and neither pnpm nor corepack, which provides it, is on the PATH the host runs with, so its Vite can't be installed. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a later one), or install pnpm 10 (npm install -g pnpm@10), then start dotnet watch again.
 ```
 
+### Rotation undeclared
+
+```text wrap
+This web keeps its sessions in a store of its own (…), over a provider other than Levee.Identity, and hasn't said that the provider, asked to revoke a refresh token, ends every refresh token rotated from it: a rotated token a replica received and lost before the store kept it would live on, with nothing left to end it. Fix: once the provider's revocation endpoint is confirmed to end a token's family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.
+```
+
+### Sign in unmapped
+
+```text wrap
+This web registers its sign-in (…) and never maps it, so nothing answers the paths it sends a browser to (its sign-in, its sign-out, a sign-in's same-site step). Fix: map it after UseAuthentication and UseAuthorization: app.…();
+```
+
 ### Ui missing
 
 ```text wrap
 This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the web's paths in a host that registers none of what it maps, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: register it before the app builds, …, and map after.
 ```
 
 ### Vite exited

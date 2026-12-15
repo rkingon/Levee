@@ -168,5 +168,26 @@ describe('levee()', () => {
         rmSync(levees, { recursive: true, force: true });
       }
     });
+
+    it('serves them under the base the host moved Vite to', async () => {
+      const ui = join(fixtures, 'images', 'App.Site', 'ui');
+      const levees = join(ui, '.levee');
+      mkdirSync(levees, { recursive: true });
+      writeFileSync(join(levees, 'images.json'), JSON.stringify({ images: images.map((image) => ({ ...image, file: join('..', '..', '..', image.file) })) }));
+      process.env.LEVEE_VITE_BASE = '/_dev/vite/';
+      const server = await createServer({ root: ui, configFile: false, logLevel: 'silent', plugins: [levee()], server: { port: 0 } });
+      try {
+        await server.listen();
+        const { port } = /** @type {import('node:net').AddressInfo} */ (server.httpServer.address());
+        assert.equal(server.config.base, '/_dev/vite/');
+        const asked = await fetch(`http://127.0.0.1:${port}/_dev/vite/@levee/images/App.Web/Components/${encodeURIComponent('ticket #1.png')}`);
+        assert.equal(asked.status, 200);
+        assert.equal(asked.headers.get('content-type'), 'image/png');
+      } finally {
+        delete process.env.LEVEE_VITE_BASE;
+        await server.close();
+        rmSync(levees, { recursive: true, force: true });
+      }
+    });
   });
 });

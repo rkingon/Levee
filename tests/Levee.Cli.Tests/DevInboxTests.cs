@@ -142,6 +142,8 @@ public sealed class DevInboxTests : IAsyncLifetime
         Assert.Null(replayed);
         Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
         Assert.Empty(impostor.Posts);
+        // Nothing of the route or its connection reaches a listener before it proves it's the Host.
+        Assert.StartsWith("/?c=", Assert.Single(impostor.Hellos), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -218,10 +220,10 @@ public sealed class DevInboxTests : IAsyncLifetime
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!;
-            if (request.Method == HttpMethod.Get && uri.AbsolutePath == DevReplay.HelloPath)
+            if (request.Method.Method == DevReplay.HelloMethod)
             {
                 var challenge = uri.Query.TrimStart('?')[2..];
-                Hellos.Add(challenge);
+                Hellos.Add(uri.PathAndQuery);
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new { proof = DevReplay.Hello(token, challenge, uri.Authority) }), Encoding.UTF8, "application/json"),

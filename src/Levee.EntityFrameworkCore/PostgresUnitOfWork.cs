@@ -11,7 +11,8 @@ namespace Levee.EntityFrameworkCore;
 /// <summary>
 /// Levee's start checks in <see cref="Microsoft.Extensions.Hosting.IHostedLifecycleService.StartingAsync"/>: after start's
 /// options validation and before any hosted service starts, so a Host that would refuse its first operation neither serves
-/// a request nor works a queue, and its start fails with the fix.
+/// a request nor works a queue, and its start fails with the fix. What only its built endpoints show, once it has started
+/// (<see cref="StartedChecks"/>).
 /// </summary>
 internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Extensions.Hosting.IHostedLifecycleService
 {
@@ -19,7 +20,7 @@ internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Ext
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => StartedChecks.RunAsync(services);
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -226,6 +227,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     private (IdempotencyKey Key, string? Result)? _kept;
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
+
+    // An advisory lock: no table, no grant, and the server's own ordering, so every replica's writes queue behind one move.
+    public async Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
+            $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", "levee.guest\n" + guest), ct);
 
     public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
 

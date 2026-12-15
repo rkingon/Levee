@@ -70,7 +70,7 @@ public sealed partial class IdentityHostTests
         }
         Assert.Equal(1L, await CodesToAsync(db, held));
         Assert.Equal(0L, await CodesToAsync(db, unknown));
-        Assert.Equal("/Identity/Account/Code", openSent.Headers.Location?.ToString());
+        Assert.Equal("/Identity/Account/Code", openSent.Headers.Location?.ToString().Split('?')[0]);
         Assert.Equal(1L, await CodesToAsync(db, open));
         Assert.Equal("/", made.Headers.Location?.ToString());
         Assert.Equal("/somewhere", madeThere.Headers.Location?.ToString());
@@ -198,7 +198,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
         Assert.Contains("ExternalLogin", callback.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Null(holder);
-        Assert.Equal("/Identity/Account/Code", texted.Headers.Location?.ToString());
+        Assert.Equal("/Identity/Account/Code", texted.Headers.Location?.ToString().Split('?')[0]);
         Assert.Equal(codes, await CodesToAsync(db, address));
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
     }

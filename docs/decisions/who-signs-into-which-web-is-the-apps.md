@@ -26,8 +26,9 @@ How it reaches 0.9.1's ways in, since every token Levee issues is held to it:
   with it, as a person's session ends; a decision that can't answer refuses nothing for good.
 - **A native app's guest grant:** asked as a guest's attempt for the native client before anything is counted or made,
   and again at each refresh; a refusal starts no guest.
-- **A native guest's proof into the browser:** asked nothing itself, since it issues no token; the browser signs in as
-  that guest only to be promoted, and the token that sign-in issues is asked as any person's is.
+- **A native guest's proof into the browser:** asked nothing itself, since it issues no token; the browser signed in as
+  that guest only to be promoted, and the token that sign-in issued was asked as any person's is. Gone since 0.15.0 with the
+  proof ([a guest moved only by its web's sign-in](a-guest-moved-only-by-its-webs-sign-in.md)).
 
 Not taken: asking the member's `Decides` as if the connector were one of the app's own webs (`attempt.Client` alone): a
 client id fetched from a metadata document or registered dynamically isn't one the app can list ahead, so the attempt says

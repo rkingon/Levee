@@ -26,6 +26,9 @@ spelling signs into no account holding the other, found before its claim or by i
 An email in another case is one mailbox, kept lower-cased and compared so. Every Host compares by Identity's own normalizer,
 refused at start where it's replaced, so the Tool and sign-in find one holder. Seed once every Host runs 0.13.0: an
 earlier Host decides a guest's promotion without the claim.
+Since 0.15.0 no guest becomes the account its address names (it's merged into an account of its own), so the claim reads
+the confirmed holder alone, and nothing is refused the Tool for a guest
+([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)).
 
 The Tool holds a data source, not the Host's sign-in, so it's the Host that holds a persona to its methods: the address's
 form names a code method, and a Host that doesn't declare it sends no code by it, so that persona has no way in. A seed's

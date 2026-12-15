@@ -134,7 +134,9 @@ internal static partial class DevInbound
         HttpResponseMessage hello;
         try
         {
-            hello = await http.GetAsync(new Uri(at, $"{DevReplay.HelloPath}?c={challenge}"), ct);
+            // At the root, naming no route or connection until the listener proves it's the Host.
+            using var asked = new HttpRequestMessage(new HttpMethod(DevReplay.HelloMethod), new Uri(at, $"/?c={challenge}"));
+            hello = await http.SendAsync(asked, ct);
         }
         catch (HttpRequestException)
         {
@@ -142,7 +144,7 @@ internal static partial class DevInbound
         }
         using (hello)
         {
-            if (hello.StatusCode == HttpStatusCode.NotFound)
+            if (hello.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
                 return $"{name} at {at} has no webhook route a replay reaches: nothing was sent. Fix: map the route on the app, app.MapLeveeWebhook<<YourSource>>(\"/webhooks/<your-vendor>/{{connection}}\"), "
                     + "not only in a route group, and run the Host with dotnet levee dev in Development.";

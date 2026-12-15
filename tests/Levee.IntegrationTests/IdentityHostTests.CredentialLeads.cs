@@ -192,7 +192,7 @@ public sealed partial class IdentityHostTests
         var undeclared = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db,
             identity: o => o.ThirdPartyClients(t => t.DynamicRegistration()),
             levee: o => o.CredentialLeads(new CredentialLeads { RegisteredClients = new("sample_"), ApiKeys = new("samplek_") })));
-        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("registers clients at connect/register (DynamicRegistration())", "third_party_client", "ThirdPartyClients"),
+        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("registers clients at /connect/register (DynamicRegistration())", "third_party_client", "ThirdPartyClients"),
             undeclared.Message, StringComparison.Ordinal);
     }
 

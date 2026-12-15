@@ -444,7 +444,7 @@ async function signin() {
       `Armed by dotnet levee dev signin: the next sign-in${armed.arm.scheme ? ` with ${armed.arm.scheme}` : ''}${armed.arm.tenant ? ` of ${armed.arm.tenant}` : ''} is ${armed.arm.as}, without the page, until ${when(armed.expires)}. `,
       h('button', { onclick: async () => { try { await change('DELETE', '/signin/arm'); } catch (e) { if (!(e instanceof Refusal && e.status === 404)) throw e; } route(); } }, 'Disarm')) : null,
     webs.length === 0 ? h('p', { class: 'muted' }, 'No web runs under dotnet levee dev yet.') : h('table', null, webs.map((w) => {
-      const path = h('input', { value: '/_levee/sign-in', size: 24, 'aria-label': `${w.name}'s sign-in path` });
+      const path = h('input', { value: '/sign-in', size: 24, 'aria-label': `${w.name}'s sign-in path` });
       const said = h('span');
       return h('tr', null,
         h('td', null, w.name), h('td', { class: 'mono' }, w.url),
@@ -463,10 +463,14 @@ async function signin() {
 async function playground(params) {
   const { callable } = await run();
   if (callable.length === 0) {
-    return show(h('h1', null, 'Playground'), h('p', { class: 'muted' }, 'No Host dotnet levee dev runs in Development listens, so there\'s no /ops to call.'));
+    return show(h('h1', null, 'Playground'), h('p', { class: 'muted' }, 'No Host dotnet levee dev runs in Development listens, so there are no operations to call.'));
   }
   const host = callable.find((x) => x.name === params.get('host')) ?? callable[0];
   const identity = host.signsIn;
+  // A Host that moved its operations (o.Paths.Operations, or a group they're mapped in) is named once, and kept.
+  const pathKey = `levee.playground.path.${host.name}`;
+  const path = h('input', { class: 'mono', size: 16, value: localStorage.getItem(pathKey) ?? '/ops', 'aria-label': `where ${host.name} answers its operations` });
+  path.addEventListener('change', () => localStorage.setItem(pathKey, path.value.trim()));
   const operation = h('input', { class: 'mono', size: 40, placeholder: 'notes.create', value: params.get('operation') ?? '', list: 'operations' });
   const options = h('datalist', { id: 'operations' });
   const input = h('textarea', { placeholder: '{ }', spellcheck: 'false' });
@@ -501,9 +505,9 @@ async function playground(params) {
         answer.replaceChildren(refusal(`The input isn't JSON: ${e.message}`));
         return;
       }
-      body = { host: host.name, operation: operation.value.trim(), input: parsed, ...credential() };
+      body = { host: host.name, path: path.value.trim(), operation: operation.value.trim(), input: parsed, ...credential() };
     } else {
-      body = { host: host.name, ...credential() };
+      body = { host: host.name, path: path.value.trim(), ...credential() };
     }
     try {
       const a = await change('POST', '/playground', body);
@@ -537,11 +541,11 @@ async function playground(params) {
 
   show(
     h('h1', null, 'Playground'),
-    h('p', null, `Runs an operation on ${host.name} through its own /ops: its authentication, its principal, its access policy, as a client of it would.`),
+    h('p', null, `Runs an operation on ${host.name} through its own operations' route: its authentication, its principal, its access policy, as a client of it would.`),
     h('div', { class: 'bar' },
       callable.length > 1 ? h('label', null, 'Host', h('select', { onchange: (e) => { location.hash = `#/playground${query({ host: e.target.value })}`; } },
         callable.map((x) => h('option', { value: x.name, selected: x.name === host.name }, x.name)))) : h('span', null, 'Host ', h('strong', null, host.name)),
-      h('span', { class: 'muted mono' }, host.url)),
+      h('span', { class: 'muted mono' }, host.url), h('label', null, 'Operations at ', path)),
     h('h2', null, 'As'),
     identity
       ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in). `, token)

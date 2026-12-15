@@ -68,12 +68,6 @@ internal static class ThirdParty
 
     public const string ResourceProperty = "levee_resource";
 
-    public const string Register = "connect/register";
-
-    public const string ConsentPage = "/Identity/Account/Consent";
-
-    public const string ConsentsPage = "/Identity/Account/Consents";
-
     public const string ProtectedResource = "/.well-known/oauth-protected-resource";
 
     /// <summary>The consent's own fields on the authorization request it posts back.</summary>

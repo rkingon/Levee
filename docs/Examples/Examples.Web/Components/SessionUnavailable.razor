@@ -1,0 +1,21 @@
+@inherits LeveePage<SessionUnavailableState>
+<Shell Plain="true">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Not available just now</h1>
+        @if (State.FinishSignIn is { } finish)
+        {
+            <p>The sign-in you started hasn't finished, and nothing you made is lost. Finish it, or sign out of this browser to start again.</p>
+            <p><a href="@finish" data-no-prefetch class="underline">Finish signing in</a></p>
+            <p><a href="@State.SignOut" data-no-prefetch class="underline">Sign out</a></p>
+        }
+        else
+        {
+            <p>Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.</p>
+            @if (State.TryAgain is { } again)
+            {
+                <p><a href="@again" data-no-prefetch class="underline">Try again</a></p>
+            }
+        }
+        <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
+    </main>
+</Shell>

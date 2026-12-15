@@ -16,8 +16,8 @@ bump: minor
   outside Development, or handed half of it, refuses to start.
 
 ## Levee.Web
-- **A web's host forwards no cookie to its Vite in Development:** a large sign-in cookie no longer has Vite answer
-  `431` for every module.
+- **A web's host forwards no cookie to its Vite in Development:** the site's cookies grown large no longer have Vite
+  answer `431` for every module.
 
 ## Docs
 - **[Developing locally](docs/dev.md):** the collector, and what stands in under `dotnet levee dev` for what the app

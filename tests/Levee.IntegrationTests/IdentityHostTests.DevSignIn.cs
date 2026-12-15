@@ -68,17 +68,24 @@ public sealed partial class IdentityHostTests
         also?.Invoke(services);
     };
 
+    /// <summary>Where the dev provider's page is unless the Host moves it (<c>o.Paths.DevSignIn</c>).</summary>
+    private const string PickerPath = "/dev/sign-in";
+
     private Task<Microsoft.AspNetCore.Builder.WebApplication> DevHostAsync(Database db, Action<IServiceCollection> services, Action<SignInMethods>? methods = null,
-        IReadOnlyDictionary<string, string?>? settings = null, Action<Microsoft.AspNetCore.Builder.WebApplication>? map = null, string? pathBase = null) =>
-        HostAsync(db, methods ?? (m => m.Passwords().ExternalLogins()), identity: o => o.Variables = Handed, services: services, environment: "Development",
-            settings: settings, map: map, pathBase: pathBase);
+        IReadOnlyDictionary<string, string?>? settings = null, Action<Microsoft.AspNetCore.Builder.WebApplication>? map = null, string? pathBase = null,
+        Action<LeveeIdentityOptions>? identity = null) =>
+        HostAsync(db, methods ?? (m => m.Passwords().ExternalLogins()), identity: o =>
+        {
+            o.Variables = Handed;
+            identity?.Invoke(o);
+        }, services: services, environment: "Development", settings: settings, map: map, pathBase: pathBase);
 
     /// <summary>The picker's handle a challenge's redirect names, or fails.</summary>
-    private static string Picker(HttpResponseMessage challenged, string root = "")
+    private static string Picker(HttpResponseMessage challenged, string root = "", string path = PickerPath)
     {
         Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
         var location = challenged.Headers.Location!.OriginalString;
-        Assert.StartsWith(root + DevSignIn.Path + "/", location, StringComparison.Ordinal);
+        Assert.StartsWith(root + path + "/", location, StringComparison.Ordinal);
         Assert.DoesNotContain("refused", location, StringComparison.Ordinal);
         return location;
     }
@@ -210,8 +217,8 @@ public sealed partial class IdentityHostTests
         rebound.Headers.Add("Origin", "https://rebound.example");
         using var challenged = await http.SendAsync(rebound, Ct);
 
-        Assert.Equal($"{DevSignIn.Path}/refused?why=Unmarked", unmarked.Headers.Location?.OriginalString);
-        Assert.Equal($"{DevSignIn.Path}/refused?why=Host", challenged.Headers.Location?.OriginalString);
+        Assert.Equal($"{PickerPath}/refused?why=Unmarked", unmarked.Headers.Location?.OriginalString);
+        Assert.Equal($"{PickerPath}/refused?why=Host", challenged.Headers.Location?.OriginalString);
     }
 
     [Fact]
@@ -316,6 +323,54 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_picker_the_Host_moves_is_where_it_moved_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()), pathBase: "/auth", identity: o => o.Paths.DevSignIn = "/local/who");
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var picker = Picker(challenged, "/auth", "/local/who");
+        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        using var levees = await http.GetAsync("auth" + PickerPath + "/anything", Ct);
+
+        Assert.Contains($"path={picker}", string.Join(';', challenged.Headers.GetValues("Set-Cookie")), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("https://localhost/auth/signin-google", picked.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Equal(HttpStatusCode.NotFound, levees.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_page_answering_where_the_picker_would_is_refused_only_where_the_picker_is_mapped()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => DevHostAsync(db, Google(new ArmedCollector()),
+            identity: o => o.Paths.Pages.Login = PickerPath + "/login"));
+        await using var deployed = await HostAsync(db, m => m.Passwords(), identity: o => o.Paths.Pages.Login = PickerPath + "/login");
+        // The path itself, or one deeper, is never the picker's to answer.
+        await using var beside = await DevHostAsync(db, Google(new ArmedCollector()), identity: o => (o.Paths.Pages.Login, o.Paths.Pages.Code) = (PickerPath, PickerPath + "/code/x"));
+
+        Assert.Contains("o.Paths.DevSignIn (/dev/sign-in) meets o.Paths.Pages.Login (/dev/sign-in/login)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_at_the_pickers_literal_path_is_refused_as_the_Host_starts_only_where_the_picker_is_mapped()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => DevHostAsync(db, Google(new ArmedCollector()),
+            map: app => app.MapGet(PickerPath + "/refused", () => "the app's")));
+        await using var deployed = await HostAsync(db, m => m.Passwords(), map: app => app.MapGet(PickerPath + "/refused", () => "the app's"));
+        // A literal path beside the picker's parameter is routing's to choose, never a clash.
+        await using var beside = await DevHostAsync(db, Google(new ArmedCollector()), map: app => app.MapGet(PickerPath + "/mine", () => "the app's"));
+
+        Assert.Contains($"AddLeveeIdentity's o.Paths.DevSignIn answers {PickerPath}/refused, and the app's own endpoint 'HTTP: GET {PickerPath}/refused' is mapped there too",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o => o.Paths.DevSignIn = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_start_scheme_it_cant_stand_in_for_refuses_the_start_unless_the_setting_names_it_real()
     {
         var db = await DatabaseAsync();
@@ -337,7 +392,7 @@ public sealed partial class IdentityHostTests
         await using var plain = await HostAsync(db, m => m.Passwords().ExternalLogins(), environment: "Development",
             services: s => s.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("real-client", "real-secret")));
         using var http = Client(plain);
-        using var page = await http.GetAsync(DevSignIn.Path.TrimStart('/') + "/anything", Ct);
+        using var page = await http.GetAsync(PickerPath.TrimStart('/') + "/anything", Ct);
 
         Assert.Contains("outside Development", refused.Message, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
@@ -355,7 +410,7 @@ public sealed class DevSignInJudgments
     [InlineData("/Identity/Account/Logins?handler=Callback", null)]
     [InlineData(null, null)]
     public void A_challenges_web_is_the_client_of_the_authorize_request_it_returns_to(string? redirect, string? client) =>
-        Assert.Equal(client, DevChallenges.WebClient(redirect));
+        Assert.Equal(client, DevChallenges.WebClient(redirect, new LeveeIdentityPaths().Authorize));
 
     [Fact]
     public void A_form_names_an_email_or_a_subject_its_own_claims_never_the_providers()

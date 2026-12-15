@@ -29,5 +29,8 @@
   <ItemGroup>
     <!-- The dev records' wire, fixed: the Host's writer and the collector's reader are each held to it, not to each other. -->
     <None Include="../Fixtures/Dev/*.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A test web's sign-in paths and pages, as an app names them. -->
+    <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
+    <Using Include="Levee.Fixtures" />
   </ItemGroup>
 </Project>

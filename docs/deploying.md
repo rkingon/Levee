@@ -170,7 +170,22 @@ row handed to a step, an inbound root, an OAuth grant), and its proof refuses th
 from the moment the Tool commits. In order:
 
 1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
-   (the orchestrator scaled to zero, or the old deployment deleted).
+   (the orchestrator scaled to zero, or the old deployment deleted). A guest's merge 0.14 decided and didn't finish is
+   finished there first, since 0.15 moves a guest's work only at the end of its web's sign-in and finishes nothing 0.14
+   decided (`select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null
+   and deleted_at is null` returns none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at
+   Error as too old to send is an operator's to settle under 0.14. The Tool checks it before anything is migrated, its
+   first step, so a refusal leaves every schema as 0.14 has it and 0.14 can be started again to finish them; sign-in's
+   migration refuses the same, naming each guest:
+
+<!-- snippet: tool-check-upgrade -->
+```csharp
+// Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+// running release's, so that release can go on running.
+await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+```
+<!-- end-snippet -->
+
 2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
    leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
    processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
@@ -180,7 +195,34 @@ from the moment the Tool commits. In order:
    their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
-3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
+   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
+   0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
+   through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
+   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web that signs in names
+   the pages its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Pages.SignOut<...>()`, `SignInFailed`,
+   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), each rendered in the web's layout (below),
+   or it doesn't start; it answers at
+   `/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest` and `/live/recheck` unless `o.Paths` moves one, and
+   `/_levee/...` answers nothing from 0.15, so a link or test naming it names the web's own path. A provider's client
+   registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
+   the OpenID Connect handler's, not Levee's) ([Webs](web.md#a-page-levees-sign-in-answers-with)). A guest's link and a native app's
+   handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
+   ([Sign-in](sign-in.md#guests)).
+
+A 0.14 web's document is its `App.razor` (the `<html>`, its head and `<Routes />` in its body), and a page its sign-in
+answers with renders inside the web's layout component (`<Shell>`, as `levee new` and `generate web` write it), which a
+0.14 web doesn't have, so the pages don't compile (RZ10012, `Shell` not found). The document moves into
+`Components/Shell.razor`: `@ChildContent` where `<Routes />` was, a `[Parameter] public RenderFragment? ChildContent`,
+its `<base href>` the request's path base, and a parameter for whatever else its pages pass it (the docs' layout takes
+`Plain`, leaving its forms out of a page of links alone: [the layout](web.md#you-write)). `App.razor` then renders the
+routed pages inside it:
+
+<!-- snippet: web-app -->
+```razor
+<Shell><Routes /></Shell>
+```
+<!-- end-snippet -->
 
 ## Every replica
 
@@ -189,10 +231,12 @@ from the moment the Tool commits. In order:
   protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
   itself opens nothing another sealed.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
-  its cookie ([Webs](web.md#signing-in)): about 10 KB, which ASP.NET Core splits into chunks of 4 KB (`<name>C1`,
-  `<name>C2`, ...). The browser sends them in one `Cookie` header, and the web sets them in a response's `Set-Cookie`
-  headers, both past a proxy's default 8 KB: nginx answers a signed-in request `400 Request Header Or Cookie Too Large`,
-  or a sign-in `502` (`upstream sent too big header`). Raise both, in nginx:
+  its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
+  still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request
+  deletes it, past a proxy's default 8 KB: nginx answers it `400 Request Header Or Cookie Too Large`, and the request
+  never reaches the web to delete it. Keep the limit raised after the upgrade for at least a session's lifetime
+  (`SessionLifetime`, 14 days); 0.14 wrote its cookie for as long as the browser runs, so one left open longer still sends
+  it, and once the limit is lowered that browser recovers by clearing the site's cookies. In nginx:
 
   ```nginx
   large_client_header_buffers 4 16k;  # a request's Cookie header
@@ -201,9 +245,10 @@ from the moment the Tool commits. In order:
   ```
 
   A load balancer or ingress in front sets its own header limit the same way.
-- **One public origin, with Levee.Identity.** A token names the origin it was issued at as its issuer, and a Host takes
-  only its own issuer's: replicas behind one address share it, and two reached at different addresses (two development
-  ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` on `AddLeveeIdentity`).
+- **One public address, with Levee.Identity.** A token names the address it was issued at as its issuer, its mount
+  included, and a Host takes only its own issuer's: replicas behind one address share it, and two reached at different
+  addresses (two development ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` on
+  `AddLeveeIdentity`).
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
@@ -316,6 +361,103 @@ Nothing refuses a hand-mapped `MapHealthChecks` or an app's check that reads a t
 which refuses every query but its probe outside an operation. **You decide:** where the probes answer and who reaches
 them, and the app's own checks, for what Levee doesn't reach.
 
+## Behind a proxy, in a sub-folder
+
+A Host or a web can be mounted under a path of a site (`https://example.com/auth`, `https://example.com/app`) by a proxy
+that takes the mount off the path and says what it was in `X-Forwarded-Prefix`. Each app trusts that proxy, and only it,
+to name the visitor, the scheme, the host and the mount, first in its pipeline
+([the decision](decisions/every-route-at-the-apps-path-under-its-mount.md)):
+
+<!-- snippet: behind-a-proxy -->
+```csharp
+// First in the pipeline: the proxy alone names the visitor, the scheme, the host and the mount (the prefix it took off the
+// path), and every redirect, cookie, form and URL Levee writes is beneath that mount from then on.
+public static WebApplication BehindTheProxy(this WebApplication app, IPAddress proxy, string host)
+{
+    var forwarded = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
+            | ForwardedHeaders.XForwardedPrefix,
+    };
+    forwarded.KnownProxies.Add(proxy);
+    forwarded.AllowedHosts.Add(host);
+    app.UseForwardedHeaders(forwarded);
+    return app;
+}
+```
+<!-- end-snippet -->
+
+From then on every redirect, cookie path, form action, fragment and stream URL, built asset, discovery document and
+token issuer is beneath the mount, and a return address outside it (the site's root, the other app's mount, a `..` that
+leaves it) goes to the mount's root instead. Every path Levee maps is the app's to move, its default kept unless it does;
+each is refused as the Host composes when it isn't a path of its own (a template, a query, a trailing `/`, `..`) or when
+it would answer another's requests, and as it starts when an endpoint of the app's own is mapped at the same literal path on
+a method both take (a `GET /health/live` of its own beside `MapLeveeHealth()`, a route at OpenIddict's `/connect/token`), its
+message naming the override (a route of the app's with a parameter, or held to a host, is left to routing); a call
+that maps them in a host that composes no Levee operations (`AddLeveeOperations`) is refused as it maps:
+
+<!-- snippet: host-paths -->
+```csharp
+// Where the Host answers its operations and its probes, where the app composes its operations.
+public static void HostPaths(LeveeOptions o)
+{
+    o.Paths.Operations = "/api";   // /ops unless moved; a client's LeveeClientOptions.Prefix names the same
+    o.Paths.Live = "/healthz";     // /health/live unless moved
+    o.Paths.Ready = "/readyz";     // /health/ready unless moved
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: identity-paths -->
+```csharp
+// The provider's address under its mount, and any of its paths moved from OpenIddict's and Identity's own.
+public static void IdentityPaths(LeveeIdentityOptions o)
+{
+    o.Issuer = new Uri("https://example.com/auth"); // tokens name it, and every URL discovery tells is beneath it
+    o.Paths.Token = "/oauth/token";                 // /connect/token unless moved, and each other endpoint the same
+    o.Paths.Account = "/account";                   // every sign-in page beneath it, /Identity/Account unless moved
+    o.Paths.Pages.Login = "/sign-in";               // a page moved on its own
+}
+```
+<!-- end-snippet -->
+
+- **A web's own links and redirects are the app's:** its layout writes the mount into the page,
+  `<base href="@($"{Http?.Request.PathBase}/")" />` as the scaffold's does, and a link or form relative to it (`href="settings"`,
+  `action="try"`) stays beneath it, where one from the root (`/settings`) leaves; a redirect of its own is
+  `Results.LocalRedirect("~/notes")`, and a return it hands Levee carries the mount (`$"{http.Request.PathBase}/no-tenant"`).
+- **A web finds the provider's own endpoints in its discovery** (`levee_guest_merge_endpoint`, `levee_web_session_endpoint`
+  and their siblings), so a web's `Identity:Authority` is the provider's address, mount included
+  (`https://example.com/auth/`), and nothing else is configured when the provider moves a path.
+- **A client is pointed at the platform's address, mount included** (`http.BaseAddress = new Uri("https://example.com/api/")`):
+  `LeveeClient` sends beneath it, at its `Prefix`, and `LeveeDeviceSignIn` asks the provider's discovery there for its
+  endpoints, sending nothing to a document that names another issuer.
+- **The documents a client finds the provider by** are where their specifications put them. OpenID Connect's is beneath
+  the issuer, so the mount: `/auth/.well-known/openid-configuration`. OAuth's authorization server metadata (RFC 8414) and
+  a protected resource's (RFC 9728) are at the site's root, the issuer's or the resource's path after the well-known one:
+  `/.well-known/oauth-authorization-server/auth`, `/.well-known/oauth-protected-resource/auth/mcp`, which a resource's
+  `401` names. The proxy forwards those to the Host as they are, the mount left in; the Host answers them with `o.Issuer`
+  set (the first needs it: without one, the Host learns its mount only from a request, so the proxy rewrites it to
+  `/auth/.well-known/oauth-authorization-server` instead). In nginx, where a location's own `proxy_set_header` drops
+  every one it would inherit, so each location sets them all, and a prefix a client sent is never passed on:
+
+  ```nginx
+  # forwarded.conf
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Host $host;
+
+  location /auth/ { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /auth; proxy_pass http://identity/; }
+  location /app/  { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /app;  proxy_pass http://web/; }
+  location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)/auth(/|$) {
+    include forwarded.conf; proxy_set_header X-Forwarded-Prefix ""; proxy_pass http://identity;
+  }
+  ```
+- **A proxy may take the mount off or leave it in.** Taken off and named (`X-Forwarded-Prefix`), as above; left in the
+  path, the app takes it off itself, `app.UsePathBase("/app")` then `app.UseRouting()`, first after the forwarded headers.
+  Either way a web's built assets answer beneath the mount (`/app/dist/...`) before any page, sign-in or middleware of
+  the app's reads them. Development runs each app at the root of its own address (`levee dev` gives each one), never
+  under a mount.
+
 ## A start check of the app's own
 
 A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
@@ -361,6 +503,9 @@ or its fix throws as it's made, and every problem refuses the start in one refus
   naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
   Behind a pooler in transaction mode, a session held on it (a signal listener, Oxbow's LISTEN, a drain's or sign-in's
   lock) refuses to start too ([behind a pooler](#behind-a-pooler)).
+- The Host's composition: a path Levee maps (`o.Paths` on `AddLeveeOperations` and `AddLeveeIdentity`) that isn't one of
+  the Host's own, or that would answer another's requests, is refused, naming the override
+  ([startup checks](reference/startup-checks.md)).
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).
@@ -368,7 +513,7 @@ or its fix throws as it's made, and every problem refuses the start in one refus
 ## Your choice
 
 The base image, the registry, the orchestrator and how the release task runs; where the key ring is kept and what
-protects its keys; where the settings and secrets come from. Where the probes answer (`MapLeveeHealth("/<your-prefix>")`)
+protects its keys; where the settings and secrets come from. Where the probes answer (`o.Paths.Live`, `o.Paths.Ready`)
 and who reaches them (`.AllowAnonymous()` for an orchestrator, `.RequireAuthorization()`, a port of their own); the
 app's own checks. Whether the operations go through a pooler, and which logins it fronts (`PoolMode`).
 

@@ -37,6 +37,10 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     public async Task<IActionResult> OnGetAsync(string? answered)
     {
+        if (await GuestAsync())
+        {
+            return Challenge(IdentityConstants.ApplicationScheme);
+        }
         if (answered is not null)
         {
             Answered = answered == "allowed" ? "The device is signed in. You can close this page." : "The device wasn't signed in.";
@@ -65,13 +69,17 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     public async Task<IActionResult> OnPostAsync(string? approve)
     {
+        if (await GuestAsync())
+        {
+            return Challenge(IdentityConstants.ApplicationScheme);
+        }
         if (!Tried() || await PendingAsync() is not { } pending)
         {
             Refused = "That code isn't one waiting for approval. Check it, or start again on the device.";
             return Page();
         }
         AuthenticationProperties Answered(bool allowed) =>
-            new() { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (allowed ? "allowed" : "denied") };
+            new() { RedirectUri = Request.PathBase + SignInPages.Of(HttpContext).Device + "?answered=" + (allowed ? "allowed" : "denied") };
         if (approve != "yes")
         {
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
@@ -114,6 +122,10 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         }
         return (id, await applications.GetLocalizedDisplayNameAsync(application) ?? id, [.. principal.GetScopes()]);
     }
+
+    // A guest approves no device: its browser signs in as a person first, back here with the device's code, the guest left as it is.
+    private async Task<bool> GuestAsync() =>
+        User.FindFirst(identity.Value.ClaimsIdentity.UserIdClaimType)?.Value is { } subject && await guests.FindAsync(subject, HttpContext.RequestAborted) is { Live: true };
 
     // Counted before OpenIddict read the code (DeviceCodeTries), so a guess past the limit costs no lookup.
     private bool Tried() => !DeviceCodeTries.TooMany(HttpContext);

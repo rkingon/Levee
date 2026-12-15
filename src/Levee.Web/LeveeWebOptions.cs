@@ -1,8 +1,17 @@
 namespace Levee.Web;
 
-/// <summary>A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.</summary>
+/// <summary>
+/// A web's settings. Its <see cref="Pages"/> are the app's to name; every other has the conventional default, a path a plain
+/// one of the web's, which a web sets only to move away from it.
+/// </summary>
 public sealed class LeveeWebOptions
 {
+    /// <summary>Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move.</summary>
+    public LeveeWebPaths Paths { get; } = new();
+
+    /// <summary>The pages a person reads that Levee.Web answers with, each the app's own component: none has a default.</summary>
+    public LeveeWebPages Pages { get; } = new();
+
     /// <summary>The web's Vite project, relative to its content root.</summary>
     public string Ui { get; set; } = "ui";
 

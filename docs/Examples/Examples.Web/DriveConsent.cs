@@ -51,7 +51,7 @@ internal static class DriveConsentEndpoints
                 return Results.BadRequest();
             }
             var consented = await platform.SendAsync(new ConsentDrive(started.Connection, started.Tenant, started.Attempt, code, started.Verifier), ct);
-            return consented.IsSuccess ? Results.Redirect($"/{started.Tenant}/drive/{started.Connection}") : Results.Problem("The Drive wasn't connected.");
+            return consented.IsSuccess ? Results.LocalRedirect($"~/{started.Tenant}/drive/{started.Connection}") : Results.Problem("The Drive wasn't connected.");
         });
         return app;
     }

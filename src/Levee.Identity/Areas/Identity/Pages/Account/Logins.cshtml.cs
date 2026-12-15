@@ -91,11 +91,16 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return Challenge();
         }
-        if (Provider is null || Key is null || !await accounts.RemoveAsync(user, new Accounts.Way.External(Provider, Key), HttpContext.RequestAborted))
+        if (Provider is null || Key is null)
         {
-            return await ShowAsync("This is the only way you have to sign in, so it stays.");
+            return await ShowAsync(null);
         }
-        return RedirectToPage();
+        return await accounts.RemoveAsync(HttpContext, user, new Accounts.Way.External(Provider, Key), HttpContext.RequestAborted) switch
+        {
+            Removal.Kept => await ShowAsync(Accounts.LastWayIn),
+            Removal.Outdated => ExpiredForms.Again(this),
+            _ => RedirectToPage(),
+        };
     }
 
     /// <summary>The person signed in, never a guest.</summary>
