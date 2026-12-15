@@ -193,12 +193,53 @@ public sealed class StandInTests
         Assert.Empty(output.Errors);
     }
 
-    [Fact]
-    public async Task A_test_projects_provider_is_held_to_nothing()
+    [Theory]
+    [InlineData("UnitTest")]
+    [InlineData("PipelineTest")]
+    [InlineData("BrowserTest")]
+    [InlineData("TestSupport")]
+    public async Task A_test_projects_provider_is_held_to_nothing_and_has_no_stand_in_interface(string role)
     {
-        var output = await Compile(Zip, role: "Test");
+        var output = await Compile(Zip, role: role);
 
         Assert.DoesNotContain(output.Errors, e => e.Id is "LEVEE205" or "LEVEE206" or "LEVEE207");
+        Assert.DoesNotContain(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.StandIns.g.cs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_way_none_of_the_six_name_fails_the_build_stand_in_or_not()
+    {
+        var output = await Compile(Zip.Replace("[Provider(\"zip_lookup\")]", "[Provider(\"zip_lookup\", Dev = (DevUses)42)]", StringComparison.Ordinal) + "\n" + ZipStandIn);
+
+        Assert.Contains("ZipApi ([Provider(\"zip_lookup\")]) declares (DevUses)42, which isn't one of the six ways",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE205").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_public_providers_stand_in_interface_over_its_internal_records_builds()
+    {
+        var output = await Compile(Zip.Replace("internal sealed class ZipApi", "public sealed class ZipApi", StringComparison.Ordinal)
+            .Replace("public Task<Result<ZipPlace>> FindAsync", "internal Task<Result<ZipPlace>> FindAsync", StringComparison.Ordinal)
+            .Replace("[Provider(\"zip_lookup\")]", "[Provider(\"zip_lookup\", Dev = DevUses.Off)]", StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("internal interface IZipApiStandIn", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stand_in_registered_by_hand_through_its_generated_registration_is_refused()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn + """
+
+            public static class Wiring
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    IZipApiStandIn.AddStandIn<ZipStandIn>(services, "named");
+            }
+            """);
+
+        Assert.Contains("IZipApiStandIn.AddStandIn registers a stand-in by hand",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE020").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Theory]

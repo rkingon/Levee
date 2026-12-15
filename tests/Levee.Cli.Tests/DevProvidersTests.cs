@@ -112,6 +112,33 @@ public sealed class DevProvidersTests : IDisposable
     }
 
     [Fact]
+    public void A_provider_named_by_a_constant_is_declared_and_one_commented_away_isnt()
+    {
+        var (host, site) = App();
+        File.WriteAllText(Path.Combine(_dir, "App.Adapters", "Billing.cs"), """
+            internal static class Names
+            {
+                public const string Billing = "billing";
+            }
+
+            [Provider(Names.Billing)]
+            internal sealed class BillingApi;
+
+            // [Provider("ghost")]
+            /* [Provider("phantom")] */
+            internal sealed class Retired
+            {
+                private const string Said = "// [Provider(\"kept\")] is a string, not a comment";
+            }
+            """);
+
+        var declared = Dev.Declared([host.Project]);
+
+        Assert.Equal(["acme", "billing", "zip_lookup"], declared.Order(StringComparer.Ordinal));
+        Assert.Throws<CliException>(() => Dev.Providers(Flags("--off", "ghost"), [host, site], _ => null));
+    }
+
+    [Fact]
     public void A_launch_profile_that_chooses_providers_is_refused()
     {
         var (host, _) = App("""

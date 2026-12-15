@@ -97,11 +97,11 @@ internal sealed partial class ProviderCall
     public Func<CancellationToken, Task>? Reach { get; init; }
 
     /// <summary>
-    /// How Development answered it (<see cref="ProviderDev"/>): <c>captured</c> (a stand-in's, a delivery's or a drop's
-    /// answer), <c>passedThrough</c> (recorded on its way to the vendor), <c>refused</c> (off, or no answer to give); null
-    /// where nothing of Development's met it, which is the vendor's own path.
+    /// How Development answered it (<see cref="ProviderDev"/>): captured (a stand-in's, a delivery's, a drop's or a recording's
+    /// answer), passed through (sent on to the vendor, its answer recorded), refused (off, or no answer to give); null where
+    /// nothing of Development's met it, which is the vendor's own path.
     /// </summary>
-    public string? DevDisposition { get; set; }
+    public DevDisposition? DevDisposition { get; set; }
 
     /// <summary>
     /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a

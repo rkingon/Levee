@@ -274,11 +274,13 @@ profile; a Host handed them outside Development refuses to start, as does one ha
 declare.
 
 `--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request (its method,
-its path and query without credentials, its body without credential-like fields, its connection and its key): a request
-answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only an answer the
-action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members and anything
-named like a credential replaced; one read by its own read, a stream, or a record holding JSON it doesn't model
-(`JsonElement`, extension data) is passed through and not kept, the log saying why. No request header is ever kept. A
+its path and query without credentials, its body without the members its record marks `[Secret]`, its connection and its
+key): a request answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only
+an answer the action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members
+and anything named like a credential replaced, and only where the action still reads it so; one read by its own read, a
+stream, a record holding JSON it doesn't model (`JsonElement`, extension data), or one its replacements leave unreadable
+(a number named like a token) is passed through and not kept, the log saying why. An answer past the provider's cap fails
+as it would unrecorded. No request header is ever kept. A
 stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
 to record it.
 

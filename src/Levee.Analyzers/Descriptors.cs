@@ -1052,7 +1052,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor DevUndeclared = Rule(
         "LEVEE205", "A provider declares what it uses in dev",
-        "{0} ([Provider(\"{1}\")]) {2}, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
+        "{0} ([Provider(\"{1}\")]) {2}: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
         + "Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action; "
         + "[Provider(\"{1}\", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; "
         + "Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; "

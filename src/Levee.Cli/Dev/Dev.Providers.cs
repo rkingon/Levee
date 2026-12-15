@@ -74,23 +74,42 @@ internal static partial class Dev
                 pending.Push(referenced);
             }
         }
-        var declared = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var directory in projects.Select(p => Path.GetDirectoryName(p)!))
-        {
-            foreach (var file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
+        // Read before the build (a run may skip it), so from the source: its comments out, so a declaration commented away isn't
+        // one, and a name given by a constant (Provider(Names.Billing)) read as the constant's string.
+        var sources = projects.Select(p => Path.GetDirectoryName(p)!)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
                 .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj")))
+            .Distinct(StringComparer.Ordinal)
+            .Select(f => Uncommented(File.ReadAllText(f)))
+            .ToList();
+        var constants = sources.SelectMany(s => ConstantDeclared().Matches(s)).ToLookup(m => m.Groups["id"].Value, m => m.Groups["value"].Value, StringComparer.Ordinal);
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match match in sources.SelectMany(s => ProviderDeclared().Matches(s)))
+        {
+            if (match.Groups["name"].Success)
             {
-                foreach (Match match in ProviderDeclared().Matches(File.ReadAllText(file)))
-                {
-                    declared.Add(match.Groups["name"].Value);
-                }
+                declared.Add(match.Groups["name"].Value);
+            }
+            else
+            {
+                declared.UnionWith(constants[match.Groups["id"].Value]);
             }
         }
         return declared;
     }
 
-    [GeneratedRegex("""\[\s*(?:Levee\.Http\.)?Provider(?:Attribute)?\s*\(\s*"(?<name>[^"]+)"\s*[,)]""")]
+    /// <summary><paramref name="source"/> with its comments blanked, its strings kept as written.</summary>
+    private static string Uncommented(string source) =>
+        CommentOrString().Replace(source, m => m.Value.StartsWith('/') ? new string(' ', m.Length) : m.Value);
+
+    [GeneratedRegex("""@"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|//[^\n]*|/\*[\s\S]*?\*/""")]
+    private static partial Regex CommentOrString();
+
+    [GeneratedRegex("""\[\s*(?:Levee\.Http\.)?Provider(?:Attribute)?\s*\(\s*(?:"(?<name>[^"]+)"|(?:@?\w+\s*\.\s*)*(?<id>\w+))\s*[,)]""")]
     private static partial Regex ProviderDeclared();
+
+    [GeneratedRegex("""\bconst\s+string\s+(?<id>\w+)\s*=\s*"(?<value>[^"\\]+)"\s*;""")]
+    private static partial Regex ConstantDeclared();
 
     /// <summary>
     /// Sets the run's provider choices, and where the checkout keeps recorded answers, on a Host dev runs in Development, and
