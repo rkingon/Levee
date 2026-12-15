@@ -11,5 +11,3 @@ bump: patch
   (`Error`) and offers only signing in again; `Add` is null and no passkey is listed then.
 - **A passkey's options asked by `<PasskeyScript />` with an expired token are answered "This page expired. Reload it and
   try again.",** never a page shown again where the script reads JSON.
-- **Removing a login on the Logins page keeps the browser that removed it signed in,** its cookie issued again as a
-  password's change does; every other session still ends.

@@ -570,7 +570,7 @@ web's mount as routing finds it, its literal prefix outranking any page's parame
 app's to move where the web composes, `AddLeveeWeb(o => o.Paths.Assets = "/static/web")` (and `o.Paths.DevelopmentAssets`
 for Vite's), the build still written to `wwwroot/dist`. A page whose route begins with parameters (`/{org}/{project}/{mode}`)
 never matches what it links, its `[Authorize]` never challenges it and the app's middleware never reads it as a page; a
-route of the app's own beneath the prefix this environment serves refuses the web's start, naming where to move it. Nor does
+literal route of the app's own beneath the prefix this environment serves refuses the web's start, naming where to move it. Nor does
 the app's response compression see them: compress them at the proxy or CDN in front of the web ([the
 decision](decisions/a-webs-assets-ahead-of-its-routes.md)).
 
@@ -1569,9 +1569,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   `/guest`, a live page's recheck at `/live/recheck` and its built assets at `/dist` (Vite's at `/_vite` in Development).
   Each mapping refuses to start with one that isn't a literal path of the web's own (a query, a route template, a dot
   segment, a trailing slash, the root) or one another answers already (another of them, the provider's callbacks), and the
-  web refuses to start where an endpoint of the app's own answers one too (a `GET /sign-in` of its own beside
-  `MapLeveeSignIn()`, a route at its OpenID Connect callback, one beneath the assets' prefix), saying where to move it
-  ([startup checks](reference/startup-checks.md#webs)).
+  web refuses to start where an endpoint of the app's own is mapped at one of them, its route the same literal path on a
+  method both take (a `GET /sign-in` of its own beside `MapLeveeSignIn()`, a route at its OpenID Connect callback, one
+  beneath the assets' prefix), saying where to move it ([startup checks](reference/startup-checks.md#webs)); a route of the
+  app's with a parameter, a constraint or a catch-all, or one held to a host, is left to routing.
   A sign-in registered and never mapped is refused at start too. A person signed in goes straight back to its `returnUrl`; a guest signs in from it, carrying
   what it made. A `returnUrl` is the browser's address, the path base with it: one that isn't a root-relative path of the
   web's own (another host, `//`, `/\`, `~/`, a control character, a dot segment, a path outside the web's path base) is the

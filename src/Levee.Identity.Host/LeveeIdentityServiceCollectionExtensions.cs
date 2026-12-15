@@ -341,6 +341,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
     /// </summary>
     private static async Task StampAsync(CookieValidatePrincipalContext context)
     {
+        PresentedCookie.Keep(context.HttpContext, context.Principal);
         var services = context.HttpContext.RequestServices;
         var options = services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
         var now = (options.TimeProvider ?? services.GetRequiredService<TimeProvider>()).GetUtcNow();

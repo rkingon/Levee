@@ -188,7 +188,10 @@ internal static class ResourceMetadata
 {
     private static readonly string[] Header = ["header"];
 
-    private static readonly LeveeRoute Route = IdentityPathChecks.Document("RFC 9728");
+    private static readonly LeveeRoute Route = IdentityPathChecks.Document("RFC 9728", services =>
+        services.GetService<ThirdPartyResources>()?.All.SelectMany(r => new[] { r.Path, Uri.UnescapeDataString(r.Uri.AbsolutePath) })
+            .Select(p => p.Trim('/')).Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => (IReadOnlyDictionary<string, string>)new Dictionary<string, string> { ["path"] = p }) ?? []);
 
     public static void Map(IEndpointRouteBuilder endpoints)
     {

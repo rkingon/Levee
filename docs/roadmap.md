@@ -99,8 +99,8 @@ project held as the project is (its agents, its sources and destinations, each w
   the Host composes sign-in, in its own layout, Levee keeping the handlers
   ([its decision](decisions/sign-in-pages-are-the-apps-components.md)).
 - **Every route 0.17 maps at the app's path:** a module's, a consent's and a dev feature's, each a plain default the app
-  moves where it composes that part, under its mount, and nothing under `/_levee/`; every one held apart from the
-  others and from the app's own by one check as the Host starts
+  moves where it composes that part, under its mount, and nothing under `/_levee/`; an app's endpoint at the very literal
+  path of one Levee names refused by one check as the Host starts, a route with a parameter left to routing
   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md);
   [one check for every route](decisions/one-check-for-every-route-levee-maps.md)).
 - **Upgrading from 0.16:** every table, row and queued job kept, in the steps

@@ -114,8 +114,8 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
 }
 
 /// <summary>
-/// <see cref="StartedChecks"/> run once the Host has started and every endpoint is mapped (a webhook's route among them), by
-/// whichever runner the Host has first: a Host with a source may compose no unit of work's package that runs them.
+/// <see cref="StartedChecks"/> run once the Host has started and every endpoint is mapped (a probe's path beside the app's
+/// own), by whichever runner the Host has first: a Host with a source may compose no unit of work's package that runs them.
 /// </summary>
 internal sealed class StartedChecksRun(IServiceProvider services) : IHostedLifecycleService
 {

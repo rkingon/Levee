@@ -115,6 +115,14 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
             || page == "/Account/Passkeys" && string.Equals(handler, "Options", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A post the browser's cookie outdated as it was answered (another tab, or another browser, moved the account's stamp since
+    /// it was sent): its page again, as a token that no longer holds is answered, changing nothing. A browser holding the newer
+    /// sign-in sees the page; one signed out is asked to sign in.
+    /// </summary>
+    public static IActionResult Again(PageModel model) =>
+        new SeeOther(Shown(model.HttpContext, model.Url, model.PageContext.ActionDescriptor.ViewEnginePath, new { }));
+
     private static string Path(string address) => address.IndexOfAny(['?', '#']) is var end and >= 0 ? address[..end] : address;
 
     private static string Shown(HttpContext http, IUrlHelper url, string page, object values)

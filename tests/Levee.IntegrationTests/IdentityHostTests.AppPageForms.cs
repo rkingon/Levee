@@ -190,7 +190,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_passkey_offered_on_registering_by_code_through_the_apps_pages_is_added_and_goes_on_and_another_sign_in_outdates_it()
+    public async Task A_passkey_offered_on_registering_by_code_through_the_apps_pages_is_added_and_goes_on_its_removal_ends_other_sign_ins_and_another_sign_in_outdates_it()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Codes(m.Passkeys()), identity: o =>
@@ -211,8 +211,14 @@ public sealed partial class IdentityHostTests
         var add = RenderedForm(offer, "id", "add");
         using var added = await CeremonyAsync(http, add, "create", null, options => authenticator.Create(options, Browser));
         var made = (await PasskeysOfAsync(app, await AccountOfAsync(app, ada))).Count;
+        using var elsewhere = Client(app);
+        using (await SendCodeAsync(elsewhere, ada))
+        using (await VerifyAsync(elsewhere, ada))
+        {
+        }
         using var removed = await SubmitAsync(http, RenderedForm(await http.GetStringAsync("Identity/Account/Passkeys", Ct), "id", "remove0"), Browser);
         var remaining = await http.GetStringAsync("Identity/Account/Passkeys", Ct);
+        using var endedElsewhere = await elsewhere.GetAsync("Identity/Account/Passkeys", Ct);
         // Another account signs in on this browser, and has a passkey of its own: the offer, opened again, is no longer this
         // person's to take up, nor a way to the account signed in now.
         using (await SendCodeAsync(http, bea))
@@ -233,6 +239,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1, made);
         Assert.Equal(HttpStatusCode.Redirect, removed.StatusCode);
         Assert.Empty(await PasskeysOfAsync(app, await AccountOfAsync(app, ada)));
+        Assert.Equal("/Identity/Account/Login", At(endedElsewhere).AbsolutePath);
         Assert.Contains("<h1>App passkeys</h1>", remaining, StringComparison.Ordinal);
         Assert.DoesNotContain("remove0", remaining, StringComparison.Ordinal);
         Assert.Single(await PasskeysOfAsync(app, await AccountOfAsync(app, bea)));

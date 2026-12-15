@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 
 [assembly: Levee.LeveeModuleHost("inbound")]
@@ -45,7 +46,8 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
-        if (!pattern.Contains("{connection}", StringComparison.Ordinal))
+        // Parsed, so an escaped {{connection}}, a literal, isn't taken for it.
+        if (RoutePatternFactory.Parse(pattern).GetParameter("connection") is null)
         {
             throw new ArgumentException(WebhookChecks.NoConnection.Format(pattern, typeof(TSource).Name), nameof(pattern));
         }
@@ -63,17 +65,6 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 ? WebhookChecks.RootUnnamed.Format(pattern, typeof(TSource).Name, string.Join(", ", keyed.Select(r => r.Name)))
                 : WebhookChecks.RootUnknown.Format(pattern, typeof(TSource).Name, root, string.Join(", ", keyed.Select(r => r.Name))));
         }
-        HostPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeWebhook));
-        var named = typeof(TSource).Name;
-        var rooted = root is null ? "" : $", \"{root}\"";
-        var route = new LeveeRoute($"moved by app.MapLeveeWebhook<{named}>(\"/webhooks/<vendor>/{{connection}}\"{rooted})",
-            (path, theirs) => WebhookChecks.Taken.Format(path, named, theirs, rooted))
-        {
-            // A row's connection is its key as written; the app's own Connect may take any.
-            Takes = source.Options.Connect is null
-                ? new Dictionary<string, Func<string, bool>> { ["connection"] = c => Guid.TryParseExact(c, "D", out _) }
-                : new Dictionary<string, Func<string, bool>>(),
-        };
         DevWebhookReplay.Attach(endpoints);
         return endpoints.MapPost(pattern, async (string connection, HttpContext http) =>
         {
@@ -112,7 +103,7 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 InboundAnswer.Unknown or InboundAnswer.Unverified => Results.StatusCode(StatusCodes.Status401Unauthorized),
                 _ => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
             };
-        }).ExcludeFromDescription().WithMetadata(new WebhookRoute(typeof(TSource), root), route);
+        }).ExcludeFromDescription().WithMetadata(new WebhookRoute(typeof(TSource), root));
     }
 }
 
@@ -129,10 +120,6 @@ internal static class WebhookChecks
     public static readonly RunTimeCheck RootUnknown = new("Inbound",
         "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
         + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
-
-    public static readonly StartupCheck Taken = new("Inbound",
-        "The webhook {0} for {1} answers what {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
-        + "Fix: map the webhook at a route of its own, app.MapLeveeWebhook<{1}>(\"/webhooks/<vendor>/{{connection}}\"{3}), or move the other.");
 
     public static readonly RunTimeCheck NotAWebhook = new("Inbound",
         "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "

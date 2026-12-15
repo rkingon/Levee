@@ -353,8 +353,8 @@ public sealed partial class SignInTests
         else
         {
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => mapping);
-            Assert.StartsWith($"LeveeWebPaths.SignIn is {path}, which ", refused.Message, StringComparison.Ordinal);
-            Assert.Contains(" answers already, so one of them would never run. Fix: ", refused.Message, StringComparison.Ordinal);
+            Assert.StartsWith($"LeveeWebPaths.SignIn answers {path}, which ", refused.Message, StringComparison.Ordinal);
+            Assert.Contains(" answers too, so a request there reaches only one of them, or neither. Fix: ", refused.Message, StringComparison.Ordinal);
         }
     }
 }

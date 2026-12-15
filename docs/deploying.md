@@ -261,10 +261,10 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    Levee port (an endpoint's subscription, a key, a membership, a job it enqueues) is refused as it calls it: it declares
    `Effects.Write` ([its decision](decisions/a-change-held-to-a-declared-write.md)). Levee's dev sign-in page is
    `/dev/sign-in` (`o.Paths.DevSignIn`), and nothing of 0.17's answers under `/_levee/`
-   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)). A Host whose own endpoint, or another of
-   Levee's, ties with a webhook's route or takes its requests doesn't start, naming both moves
-   ([one check for every route](decisions/one-check-for-every-route-levee-maps.md)). A web that maps a consent's
-   callback (`MapLeveeConsent`) doesn't start until it names the page a refusal answers with
+   ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)). A webhook's route is left to routing: one
+   mapped where the operations' `POST {name}` takes the same requests (`/ops/{connection}`) is answered ambiguous at its
+   first delivery, so map it apart ([one check for every route](decisions/one-check-for-every-route-levee-maps.md)). A
+   web that maps a consent's callback (`MapLeveeConsent`) doesn't start until it names the page a refusal answers with
    (`o.Pages.ConsentRefused<...>()`), and its begin's route is marked `.DisableAntiforgery()`, the begin checking the
    form's token itself, so an expired form reaches that page ([its decision](decisions/a-consents-refusal-is-the-apps-page.md)).
 4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee017`):
@@ -454,8 +454,9 @@ From then on every redirect, cookie path, form action, fragment and stream URL, 
 token issuer is beneath the mount, and a return address outside it (the site's root, the other app's mount, a `..` that
 leaves it) goes to the mount's root instead. Every path Levee maps is the app's to move, its default kept unless it does;
 each is refused as the Host composes when it isn't a path of its own (a template, a query, a trailing `/`, `..`) or when
-it would answer another's requests, and as it starts when an endpoint of the app's own answers one too (a `GET /health/live`
-of its own beside `MapLeveeHealth()`, a route at OpenIddict's `/connect/token`), its message naming the override; a call
+it would answer another's requests, and as it starts when an endpoint of the app's own is mapped at the same literal path on
+a method both take (a `GET /health/live` of its own beside `MapLeveeHealth()`, a route at OpenIddict's `/connect/token`), its
+message naming the override (a route of the app's with a parameter, or held to a host, is left to routing); a call
 that maps them in a host that composes no Levee operations (`AddLeveeOperations`) is refused as it maps:
 
 <!-- snippet: host-paths -->

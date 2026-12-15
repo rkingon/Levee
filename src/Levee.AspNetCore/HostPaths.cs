@@ -16,13 +16,12 @@ internal static class HostPaths
         + "builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck Taken = new("Operations",
-        "AddLeveeOperations' o.Paths.{0} answers {1}, which {2} answers too, so one of them would never run, or neither would (an ambiguous match). "
-        + "Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\"), or move the other.");
+        "AddLeveeOperations' o.Paths.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
+        + "Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\"), or move the app's.");
 
     /// <summary>An endpoint the Host maps at <c>o.Paths.</c><paramref name="name"/>, as its metadata.</summary>
     public static LeveeRoute Route(string name, Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>>? values = null) =>
-        new($"moved by builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{name} = \"/<your-path>\")",
-            (path, theirs) => HostPaths.Taken.Format(name, path, theirs), values);
+        new((path, theirs) => HostPaths.Taken.Format(name, path, theirs), values);
 
     public static readonly StartupCheck Uncomposed = new("Operations",
         "{0} maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own "

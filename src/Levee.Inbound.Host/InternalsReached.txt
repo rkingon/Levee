@@ -25,22 +25,14 @@ Levee.InboundSource
 Levee.InboundSource.Options
 Levee.InboundSource.Webhook
 Levee.InboundSource.WebhookRoot(string)
-Levee.LeveeRoute
-Levee.LeveeRoute.LeveeRoute(string, System.Func<string, string, string>, System.Func<System.IServiceProvider, System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyDictionary<string, string>>>)
-Levee.LeveeRoute.Takes
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
-Levee.StartupCheck
-Levee.StartupCheck.Format(params object[])
-Levee.StartupCheck.StartupCheck(string, string)
 
 [Levee.AspNetCore]
 Levee.AspNetCore.DevReplayed
 Levee.AspNetCore.DevReplayed.Fixture
 Levee.AspNetCore.DevWebhookReplay
 Levee.AspNetCore.DevWebhookReplay.Attach(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)
-Levee.AspNetCore.HostPaths
-Levee.AspNetCore.HostPaths.CheckedOnceStarted(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, string)
 Levee.AspNetCore.WebhookRoute
 Levee.AspNetCore.WebhookRoute.WebhookRoute(System.Type, string)
