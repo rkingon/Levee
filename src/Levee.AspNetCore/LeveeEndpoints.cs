@@ -89,7 +89,7 @@ public static class LeveeEndpointRouteBuilderExtensions
             }
             var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
-        }).WithMetadata(OperationsSend.Instance, operations);
+        }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);

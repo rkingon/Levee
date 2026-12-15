@@ -55,19 +55,6 @@ internal interface IHeldSocket
     Task<SocketAnswer> AcceptAsync(string eventId, ReadOnlyMemory<byte> body, string? cursor, CancellationToken ct);
 }
 
-/// <summary>
-/// What the inbound Host side checks of its routes once the Host has started, when every endpoint is mapped under its groups:
-/// each webhook's mapping adds its check, and the module runs them as the Host starts. Each check once per key.
-/// </summary>
-internal sealed class WebhookRoutesAtStart
-{
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<object, Func<string?>> _checks = new();
-
-    public void Add(object key, Func<string?> check) => _checks.TryAdd(key, check);
-
-    public IReadOnlyList<string> Problems() => [.. _checks.Values.Select(c => c()).OfType<string>().Distinct(StringComparer.Ordinal)];
-}
-
 /// <summary>A Host with a source needs the inbound module composed: nothing else keeps, polls or processes a delivery.</summary>
 internal sealed class InboundComposedAtStart : ILeveeStartCheck
 {

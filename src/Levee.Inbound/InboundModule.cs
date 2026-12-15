@@ -40,8 +40,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<InboundPoller>();
         services.TryAddSingleton<InboundSocketHolder>();
         services.TryAddSingleton<IInboundDriver, InboundDriver>();
-        services.TryAddSingleton<WebhookRoutesAtStart>();
-        services.AddHostedService<WebhookRoutesChecked>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, StartedChecksRun>());
         StartChecks.Add(services, InboundAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InboundAtStartChecks>());
     }
@@ -114,15 +113,17 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
     }
 }
 
-/// <summary>The checks the Host side added as it mapped its webhooks, run once the Host has started and every endpoint is mapped.</summary>
-internal sealed class WebhookRoutesChecked(WebhookRoutesAtStart routes) : IHostedLifecycleService
+/// <summary>
+/// <see cref="StartedChecks"/> run once the Host has started and every endpoint is mapped (a webhook's route among them), by
+/// whichever runner the Host has first: a Host with a source may compose no unit of work's package that runs them.
+/// </summary>
+internal sealed class StartedChecksRun(IServiceProvider services) : IHostedLifecycleService
 {
     public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StartedAsync(CancellationToken cancellationToken) =>
-        routes.Problems() is { Count: > 0 } problems ? throw new InvalidOperationException(string.Join(" ", problems)) : Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => StartedChecks.RunAsync(services);
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

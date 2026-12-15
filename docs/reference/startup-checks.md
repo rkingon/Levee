@@ -425,12 +425,6 @@ The inbound source … holds its connections open from …, whose table … is i
 The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, after the app's migrations, install Levee's modules, LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
-### Operations tie
-
-```text wrap
-The webhook … for … ties with the operations' …: a POST matches both alike (the same segments, order and hosts), so routing would refuse a delivery as ambiguous. Fix: map the webhook apart from the operations, app.MapLeveeWebhook<…>("/webhooks/<vendor>/{connection}"), or move the operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.Operations = "/<your-path>").
-```
-
 ### Root column unmapped
 
 ```text wrap
@@ -471,6 +465,12 @@ The inbound sources … connect from an aggregate root, but no store of Levee's 
 
 ```text wrap
 The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
+```
+
+### Taken
+
+```text wrap
+The webhook … for … answers what … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: map the webhook at a route of its own, app.MapLeveeWebhook<…>("/webhooks/<vendor>/{connection}"…), or move the other.
 ```
 
 ### Uncomposed
@@ -662,7 +662,7 @@ AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, o
 ### Taken
 
 ```text wrap
-AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the other.
 ```
 
 ### Uncomposed
@@ -1329,7 +1329,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Document taken
 
 ```text wrap
-… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map the app's at a path of its own; a client finds the provider by this one.
+… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map that endpoint at a path of its own; a client finds the provider by this one.
 ```
 
 ### Not a path
@@ -1365,7 +1365,7 @@ AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the sa
 ### Taken
 
 ```text wrap
-AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
+AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the other.
 ```
 
 ### Uncomposed
@@ -1679,7 +1679,7 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 ### Callback taken
 
 ```text wrap
-OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map that endpoint at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
 ```
 
 ### Entry missing

@@ -198,13 +198,13 @@ Levee.SocketAnswer.Superseded
 Levee.SocketAnswer.Unavailable
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartedChecks
+Levee.StartedChecks.RunAsync(System.IServiceProvider)
 Levee.StartupCheck
 Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)
 Levee.Telemetry
 Levee.Telemetry.Delivery(string, string, Microsoft.Extensions.Logging.ILogger)
-Levee.WebhookRoutesAtStart
-Levee.WebhookRoutesAtStart.Problems()
 Levee.WorkScope.EveryHolder
 Levee.WorkScope.PartitionSeparator
 

@@ -109,7 +109,8 @@ public sealed class LeveeWebPaths
             || subtree && AppPaths.Within(other, path) || otherSubtree && AppPaths.Within(path, other));
 
     /// <summary>A path of the web's that an endpoint Levee maps answers, as that endpoint's metadata.</summary>
-    internal static LeveeRoute Route(string name) => new((path, theirs) => WebChecks.PathTaken.Format(name, path, theirs));
+    internal static LeveeRoute Route(string name) =>
+        new($"moved by builder.Services.AddLeveeWeb(o => o.Paths.{name} = \"/<your-path>\")", (path, theirs) => WebChecks.PathTaken.Format(name, path, theirs));
 
     /// <summary>
     /// Refuses, once the Host has built its endpoints, one of the app's answering what <paramref name="mapping"/> maps, or a
@@ -127,7 +128,8 @@ public sealed class LeveeWebPaths
 
     /// <summary>OpenID Connect's callbacks, which its handler answers before any endpoint.</summary>
     internal static IEnumerable<RouteClashes.Answered> CallbacksAnswered(IServiceProvider services) =>
-        Callbacks(services).Select(c => new RouteClashes.Answered(new LeveeRoute((path, theirs) => WebChecks.CallbackTaken.Format(c.Name, path, theirs)), c.Path, Subtree: false));
+        Callbacks(services).Select(c => new RouteClashes.Answered(
+            new LeveeRoute($"OpenID Connect's {c.Name}, where its handler's options put it", (path, theirs) => WebChecks.CallbackTaken.Format(c.Name, path, theirs)), c.Path, Subtree: false));
 
     /// <summary>The assets' prefix this environment serves, every path beneath it: the build's, or Vite's in Development.</summary>
     internal static IEnumerable<RouteClashes.Answered> AssetsAnswered(IServiceProvider services)
