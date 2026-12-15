@@ -104,12 +104,31 @@ public sealed partial class IdentityHostTests
         return location;
     }
 
-    private static async Task<HttpResponseMessage> PickAsync(HttpClient http, string picker, string origin = "https://localhost", params (string Key, string Value)[] fields)
+    /// <summary>The picker's page, as the browser the challenge redirected there shows it: once, since each showing asks the collector.</summary>
+    private static async Task<string> ShownAsync(HttpClient http, string picker)
+    {
+        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
+        return await TextAsync(page);
+    }
+
+    /// <summary>As a browser submits the form <paramref name="shown"/> holds: with its token, and Origin null, the page sending no referrer.</summary>
+    private static Task<HttpResponseMessage> PickAsync(HttpClient http, string picker, string shown, string? origin = "null", params (string Key, string Value)[] fields) =>
+        PostPickAsync(http, picker, origin, [(DevSignInPages.FormField, FormTokenOf(shown) ?? throw new InvalidOperationException($"No form token on the page: {shown}")), .. fields]);
+
+    private static async Task<HttpResponseMessage> PostPickAsync(HttpClient http, string picker, string? origin, params (string Key, string Value)[] fields)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, picker.TrimStart('/')) { Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))) };
-        request.Headers.Add("Origin", origin);
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
         return await http.SendAsync(request, Ct);
     }
+
+    private static string? FormTokenOf(string page) => FormToken().Match(page) is { Success: true } m ? m.Groups[1].Value : null;
+
+    [GeneratedRegex("<input type=hidden name=form value=\"([^\"]+)\">")]
+    private static partial Regex FormToken();
 
     /// <summary>Through the callback the picker sent the browser to, then the page the external sign-in lands on.</summary>
     private static async Task<HttpResponseMessage> CalledBackFromPickerAsync(HttpClient http, HttpResponseMessage picked, string callback)
@@ -141,7 +160,7 @@ public sealed partial class IdentityHostTests
         var picker = Picker(challenged);
         using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
         var shown = await TextAsync(page);
-        using var picked = await PickAsync(http, picker, fields: [("email", "Ada@Example.com"), ("name", "Ada Lovelace"), ("claims", "hd=example.com")]);
+        using var picked = await PickAsync(http, picker, shown, fields: [("email", "Ada@Example.com"), ("name", "Ada Lovelace"), ("claims", "hd=example.com")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-google");
         using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
@@ -176,13 +195,13 @@ public sealed partial class IdentityHostTests
         using var again = Client(app);
         using var challengedAgain = await PostAsync(again, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var pickerAgain = Picker(challengedAgain);
-        using var offered = await again.GetAsync(pickerAgain.TrimStart('/'), Ct);
-        using var picked = await PickAsync(again, pickerAgain, fields: [("pick", "0")]);
+        var offered = await ShownAsync(again, pickerAgain);
+        using var picked = await PickAsync(again, pickerAgain, offered, fields: [("pick", "0")]);
         using var signedIn = await CalledBackFromPickerAsync(again, picked, "https://localhost/signin-google");
 
         Assert.Null(collector.Armed);
         Assert.NotNull(await LoginHolderAsync(app, "Google", "grace@example.com"));
-        Assert.Contains("grace@example.com", await TextAsync(offered), StringComparison.Ordinal);
+        Assert.Contains("grace@example.com", offered, StringComparison.Ordinal);
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
     }
 
@@ -197,16 +216,30 @@ public sealed partial class IdentityHostTests
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var picker = Picker(challenged);
         using var elsewhere = await stranger.GetAsync(picker.TrimStart('/'), Ct);
-        using var crossOrigin = await PickAsync(http, picker, "https://evil.example", ("email", "ada@example.com"));
-        using var nobody = await PickAsync(http, picker, fields: [("email", "")]);
-        using var reserved = await PickAsync(http, picker, fields: [("email", "ada@example.com"), ("claims", "sub=someone-else")]);
-        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
-        using var again = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        var shown = await ShownAsync(http, picker);
+        using var crossOrigin = await PickAsync(http, picker, shown, "https://evil.example", ("email", "ada@example.com"));
+        // Same-site, so the binding cookie would ride it: only the origin and the token tell it from the page's own.
+        using var sameSite = await PickAsync(http, picker, shown, "http://localhost:5999", ("email", "ada@example.com"));
+        using var untokened = await PostPickAsync(http, picker, "null", ("email", "ada@example.com"));
+        using var noOrigin = await PostPickAsync(http, picker, null, ("email", "ada@example.com"));
+        using var otherChallenge = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var otherPicker = Picker(otherChallenge);
+        using var anotherPages = await PickAsync(http, picker, await ShownAsync(http, otherPicker), "null", ("email", "ada@example.com"));
+        using var nobody = await PickAsync(http, picker, shown, fields: [("email", "")]);
+        var problem = await TextAsync(nobody);
+        using var reserved = await PickAsync(http, picker, shown, fields: [("email", "ada@example.com"), ("claims", "sub=someone-else")]);
+        // Corrected on the form the refusal sent back, as a person would.
+        using var picked = await PickAsync(http, picker, problem, fields: [("email", "ada@example.com")]);
+        using var again = await PostPickAsync(http, picker, "null", (DevSignInPages.FormField, FormTokenOf(shown)!), ("email", "ada@example.com"));
 
         Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, crossOrigin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, sameSite.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, untokened.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noOrigin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, anotherPages.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, nobody.StatusCode);
-        Assert.Contains("Name who signs in", await TextAsync(nobody), StringComparison.Ordinal);
+        Assert.Contains("Name who signs in", problem, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, reserved.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, picked.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
@@ -261,7 +294,8 @@ public sealed partial class IdentityHostTests
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "acme-sso"), ("ReturnUrl", "/"));
-        using var picked = await PickAsync(http, Picker(challenged), fields: [("subject", "00u-kim"), ("email", "kim@acme.test"), ("claims", "groups=admins\ngroups=staff")]);
+        var picker = Picker(challenged);
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("subject", "00u-kim"), ("email", "kim@acme.test"), ("claims", "groups=admins\ngroups=staff")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-acme-sso");
 
         Assert.NotNull(said);
@@ -293,12 +327,12 @@ public sealed partial class IdentityHostTests
 
         using var challenged = await ChallengeAsync(http, name);
         var picker = Picker(challenged);
-        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
-        using var picked = await PickAsync(http, picker, fields: [("email", "kim@tenant.test")]);
+        var page = await ShownAsync(http, picker);
+        using var picked = await PickAsync(http, picker, page, fields: [("email", "kim@tenant.test")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, $"https://localhost/signin-external/{name}");
         using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
-        Assert.Contains(provider.Authority, await TextAsync(page), StringComparison.Ordinal);
+        Assert.Contains(provider.Authority, page, StringComparison.Ordinal);
         Assert.Equal("/", made.Headers.Location?.ToString());
         Assert.Equal(provider.Authority, await BoundAsync(db, name));
         Assert.NotNull(await LoginHolderAsync(app, name, "kim@tenant.test"));
@@ -370,7 +404,8 @@ public sealed partial class IdentityHostTests
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
-        using var picked = await PickAsync(http, Picker(challenged, "/auth"), fields: [("email", "ada@example.com")]);
+        var picker = Picker(challenged, "/auth");
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("email", "ada@example.com")]);
 
         Assert.Equal("https://localhost/auth/signin-google", picked.Headers.Location!.GetLeftPart(UriPartial.Path));
     }
@@ -384,7 +419,7 @@ public sealed partial class IdentityHostTests
 
         using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var picker = Picker(challenged, "/auth", "/local/who");
-        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("email", "ada@example.com")]);
         using var levees = await http.GetAsync("auth" + PickerPath + "/anything", Ct);
 
         Assert.Contains($"path={picker}", string.Join(';', challenged.Headers.GetValues("Set-Cookie")), StringComparison.OrdinalIgnoreCase);
