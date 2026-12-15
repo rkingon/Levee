@@ -27,6 +27,8 @@ internal static partial class DevInbound
 
     private const int MaxMessage = 64 * 1024;
 
+    private static readonly TimeSpan MessageWait = TimeSpan.FromSeconds(5);
+
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     // What a fixture can't set: how the request is framed and addressed, and the replay's own mark.
@@ -142,7 +144,7 @@ internal static partial class DevInbound
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var webhook = Value(response, DevReplay.WebhookAnswer);
             return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
-                webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token) : null));
+                webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token, ct) : null));
         }
         catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
@@ -224,16 +226,22 @@ internal static partial class DevInbound
     private static string? Value(HttpResponseMessage response, string header) =>
         response.Headers.TryGetValues(header, out var values) ? string.Join(",", values) : null;
 
-    /// <summary>The route's refusal, where it said one in JSON within <see cref="MaxMessage"/> bytes; anything else isn't read further.</summary>
-    private static async Task<string?> MessageAsync(HttpResponseMessage response, CancellationToken ct)
+    /// <summary>
+    /// The route's refusal, where it said one in JSON within <see cref="MaxMessage"/> bytes and <see cref="MessageWait"/>;
+    /// anything else isn't read further. It's a courtesy beside the status already received, so a body that stalls, breaks
+    /// or runs out the replay's deadline costs the message alone; only the caller's own <paramref name="ct"/> stops the replay.
+    /// </summary>
+    private static async Task<string?> MessageAsync(HttpResponseMessage response, CancellationToken deadline, CancellationToken ct)
     {
-        var (body, truncated) = await DevHostConnection.ReadAsync(response.Content, MaxMessage, ct);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadline);
+        wait.CancelAfter(MessageWait);
         try
         {
+            var (body, truncated) = await DevHostConnection.ReadAsync(response.Content, MaxMessage, wait.Token);
             return !truncated && JsonDocument.Parse(body).RootElement is { ValueKind: JsonValueKind.Object } answer
                 && answer.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String ? message.GetString() : null;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or IOException or HttpRequestException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
             return null;
         }

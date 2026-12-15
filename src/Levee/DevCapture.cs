@@ -114,7 +114,7 @@ internal sealed class DevCapture
     /// a job's attempt dispatches is recorded into it (<see cref="DevAttempt"/>), and <see cref="EndRun"/> alone ends it.
     /// </summary>
     public static DevCapture? Run(DevSink? sink, DevCallKind kind, string name, string entry, Principal? principal, string? scope, DateTimeOffset at,
-        string? linked = null)
+        string? linked = null, DevJobRun? job = null)
     {
         if (sink is null)
         {
@@ -125,6 +125,7 @@ internal sealed class DevCapture
             activity?.SpanId.ToHexString())
         {
             LinkedCallId = linked,
+            Job = job,
         };
     }
 
@@ -135,6 +136,9 @@ internal sealed class DevCapture
 
     /// <summary>The call running where this one was dispatched from, if any.</summary>
     public string? ParentCallId { get; }
+
+    /// <summary>For a job's attempt (or a process's), which job and attempt it is: the one key its row's errors are joined by.</summary>
+    public DevJobRun? Job { get; init; }
 
     public string Operation { get; private set; }
 
@@ -355,7 +359,7 @@ internal sealed class DevCapture
                 enqueued = [.. _enqueued];
             }
             _sink.Offer(new DevTrace(CallId, TraceId, SpanId, LinkedCallId, Operation, Kind, Entry, _principal, StartedAt, elapsed.TotalMilliseconds,
-                steps, sql, enqueued, outcome()) { ParentCallId = ParentCallId });
+                steps, sql, enqueued, outcome()) { ParentCallId = ParentCallId, Job = Job });
         }
         catch (Exception)
         {
