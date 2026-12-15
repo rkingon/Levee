@@ -1149,7 +1149,7 @@ internal static partial class Run
             job.Bound?.Hold(principal);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
             var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy,
-                new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata), HolderKept = JobTarget.KeepsHolder(attempt.Metadata), Attempt = dev }, ct);
+                new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata) ?? job.Ending?.Scope, Attempt = dev }, ct);
             return result.IsSuccess ? null : Ending(result.Error);
         });
     }

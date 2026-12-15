@@ -159,7 +159,7 @@ public interface IScopedPrincipal
     Shape = "The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, \"<YourHolderColumn>\") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication (\"agent:<id>\"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey). Never a holder filter in a handler, nor the holder in the scope key.",
     Index = "an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`",
     Doc = "docs/postgres.md#A holder inside a scope")]
-public interface IHeldPrincipal
+public interface IHeldPrincipal : IScopedPrincipal
 {
     /// <summary>The holder, opaque to Levee (<c>agent:42</c>), compared exactly with the holder column's text; blank holds none.</summary>
     string Holder { get; }

@@ -44,7 +44,10 @@ is one more part of "where", never a filter in a handler.
 ## Compatibility
 
 - **Jobs queued before 0.17** have no holder and run holding none, as they did, restored as before. One whose restorer now
-  hands back a held principal doesn't run (`HolderUnrestored`): it was authorized holding none.
+  hands back a held principal doesn't run (`HolderUnrestored`): it was authorized holding none. Its row is read as holding
+  none and reaching no other holder's rows, whether or not it kept a target (where it didn't, its end's target is its
+  partition, if it has one): one whose operation has since come to reach every holder (`Holders.Any`), or whose input now
+  names a holder, is refused `scope.violation`, and only a caller holding none, or reaching every holder, cancels it.
 - **Idempotency records** from before hold `''` and `every_holder = false`, so they replay to the caller holding none that
   made them; the primary key gains `holder` in place. Once markers likewise.
 - **Credentials, endpoints and grants sealed before 0.17** keep their purposes wherever their row holds none, and open as
@@ -62,7 +65,8 @@ is one more part of "where", never a filter in a handler.
 - **C2 (vendor consent):** seal the attempt and the PKCE verifier under the grant's `OAuthGrantKey` (its `Holder` is the
   row's, as Levee loaded it, null for none) through `OAuthGrants.Purposes`, and make the key with
   `AuthorizationCode.Key`, which refuses another holder's call and every holder's. Disconnect stays every holder's.
-- **C3 (resource credentials):** a key issued to a holder makes its caller an `IHeldPrincipal` in its scope; everything
+- **C3 (resource credentials):** a key issued to a holder makes its caller an `IHeldPrincipal` (itself an `IScopedPrincipal`;
+  a blank scope is still refused as it runs) in its scope; everything
   above (cache, keys, records, jobs, opening) follows from `HeldBy(principal)`. Nothing else to carry.
 - **D1 (inbound):** `InboundRootIsolation.ProveAsync(held: true)` proves a held table and returns its holder column
   (`RootIsolation.Holder`); `HeldOpen.Refusal` is the use check; `DeliveryBound`, job args, the cache key and process

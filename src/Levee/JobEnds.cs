@@ -73,10 +73,11 @@ internal sealed record JobRun
 
     public bool Discarding { get; init; }
 
+    /// <summary>
+    /// Where it was authorized: as its row kept it, or its end did for a row from before targets were kept, null where neither
+    /// did. Its holder none for one from before 0.17.0.
+    /// </summary>
     public WorkScope? Target { get; init; }
-
-    /// <summary>Whether <see cref="Target"/>'s holder is the one its row kept: a job queued before 0.17.0 kept none, and isn't compared by it.</summary>
-    public bool HolderKept { get; init; }
 }
 
 /// <summary>

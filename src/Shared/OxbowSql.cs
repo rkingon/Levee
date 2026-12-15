@@ -314,8 +314,8 @@ internal static class OxbowSql
             if not coalesce({schema}.levee_platform() or (target <> '' and target = {schema}.levee_scope()), false) then
               return null;
             end if;
-            -- And to the holder it was authorized holding, where its row kept one: a sibling's job is no job to it.
-            if found_job.metadata ? '{TargetHolder}' and coalesce(current_setting('levee.holders', true), '') <> 'any'
+            -- And to the holder it was authorized holding, none for a row from before holders were kept: a sibling's job is no job to it.
+            if coalesce(current_setting('levee.holders', true), '') <> 'any'
                and (coalesce(found_job.metadata ->> '{TargetHolder}', '') <> coalesce(current_setting('levee.holder', true), '')
                     or found_job.metadata ->> '{TargetHolders}' = 'any') then
               return null;

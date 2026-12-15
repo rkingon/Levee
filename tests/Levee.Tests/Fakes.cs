@@ -15,13 +15,16 @@ public sealed record Key(string Subject, string Tenant) : Principal(Subject), IS
 }
 
 /// <summary>An app's agent inside a tenant: its credentials carry the scope and its holder there.</summary>
-public sealed record Agent(string Subject, string Tenant, string Holder) : Principal(Subject), IScopedPrincipal, IHeldPrincipal
+public sealed record Agent(string Subject, string Tenant, string Holder) : Principal(Subject), IHeldPrincipal
 {
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
-/// <summary>A holder whose credentials carry no scope it's inside.</summary>
-public sealed record Unbound(string Subject, string Holder) : Principal(Subject), IHeldPrincipal;
+/// <summary>A holder whose credentials carry a blank scope: inside none.</summary>
+public sealed record Unbound(string Subject, string Holder) : Principal(Subject), IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => "";
+}
 
 /// <summary>A caller whose own scope can change while a call of theirs runs, granted wherever it is.</summary>
 public sealed record Moving(string Subject) : Principal(Subject), IScopedPrincipal

@@ -434,7 +434,7 @@ internal static class JobTarget
 
     /// <summary>
     /// Null for a row that names none (queued before it was kept); anything but a key or no one's reads as the platform's. Its
-    /// holder as the row names it, none for a row from before holders were kept (<see cref="KeepsHolder"/>).
+    /// holder as the row names it, none and no every-holder reach for a row from before holders were kept.
     /// </summary>
     public static WorkScope? Read(JsonElement metadata) =>
         metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.Target, out var target)
@@ -446,10 +446,6 @@ internal static class JobTarget
                 EveryHolder = metadata.TryGetProperty(OxbowSql.TargetHolders, out var holders) && holders.ValueKind == JsonValueKind.String && holders.GetString() == "any",
             }
             : null;
-
-    /// <summary>Whether the row names the holder it was authorized holding: every one queued from 0.17.0 does.</summary>
-    public static bool KeepsHolder(JsonElement metadata) =>
-        metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.TargetHolder, out _);
 
     /// <summary>
     /// Whether a cancel was asked of the job since it was last made to run again: one a rescue let run again before the cancel
