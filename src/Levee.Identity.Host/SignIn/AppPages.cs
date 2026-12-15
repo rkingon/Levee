@@ -40,7 +40,8 @@ internal sealed class AppPages(string page, Type? component) : IResultFilter
             {
                 nameof(LeveeIdentityPageComponents.Lockout) => new LockoutState(),
                 nameof(LeveeIdentityPageComponents.AccessDenied) => new AccessDeniedState(),
-                _ => new SignedOutState(),
+                nameof(LeveeIdentityPageComponents.SignedOut) => new SignedOutState(),
+                _ => throw new InvalidOperationException($"The {page} page has no state to render the app's component with."),
             },
         };
         context.Result = new Rendered(component, state, result.StatusCode ?? context.HttpContext.Response.StatusCode);
@@ -57,17 +58,18 @@ internal sealed class AppPages(string page, Type? component) : IResultFilter
 
     /// <summary>A form to <paramref name="action"/>, a page's handler's address as <c>Url.Page</c> wrote it, its mount included.</summary>
     public static PostTarget Form(HttpContext http, string? action, params (string Name, string? Value)[] fields) =>
-        PostTarget.Form(http, action ?? throw new InvalidOperationException("A sign-in page's handler has no route."),
-            fields.Select(f => KeyValuePair.Create(f.Name, f.Value ?? "")));
+        PostTarget.Form(http, Routed(action), fields.Select(f => KeyValuePair.Create(f.Name, f.Value ?? "")));
 
     /// <summary>
     /// A passkey's form: the hidden field its ceremony writes the credential to, and the attributes <see cref="PasskeyScript"/>
     /// reads, <paramref name="mode"/> <c>get</c> or <c>create</c> and where its options are asked.
     /// </summary>
     public static PostTarget Passkey(HttpContext http, string? action, string mode, string? options, params (string Name, string? Value)[] fields) =>
-        PostTarget.Form(http, action ?? throw new InvalidOperationException("A sign-in page's handler has no route."),
-            [new("Credential", ""), .. fields.Select(f => KeyValuePair.Create(f.Name, f.Value ?? ""))],
-            [new("data-passkey", mode), new("data-options", options ?? "")]);
+        PostTarget.Form(http, Routed(action), [new("Credential", ""), .. fields.Select(f => KeyValuePair.Create(f.Name, f.Value ?? ""))],
+            [new("data-passkey", mode), new("data-options", Routed(options))]);
+
+    // Every handler a page's form posts to is one of the pages' own, routed wherever the page is.
+    private static string Routed(string? address) => address ?? throw new InvalidOperationException("A sign-in page's handler has no route.");
 }
 
 /// <summary>
