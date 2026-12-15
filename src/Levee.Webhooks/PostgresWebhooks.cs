@@ -106,7 +106,7 @@ internal sealed class PostgresWebhooks(DbContext db, CurrentOperation current, W
     }
 
     // A Host reads an install newer than itself while a rollout runs both, so a state added later is shown as unknown, never as one it isn't.
-    internal static WebhookDeliveryState StateOf(string state) => state switch
+    private static WebhookDeliveryState StateOf(string state) => state switch
     {
         "pending" => WebhookDeliveryState.Pending,
         "sent" => WebhookDeliveryState.Sent,

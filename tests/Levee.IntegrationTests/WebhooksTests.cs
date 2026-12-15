@@ -506,8 +506,8 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
     private Task<string> AttemptsAsync(Guid delivery) => postgres.TextAsync(
         "select string_agg(n || ':' || outcome || ':' || receiver, ',' order by n) from levee_webhook_attempt where delivery = $1", delivery);
 
-    private Task<Guid> DeliveryAsync(Guid endpoint) =>
-        postgres.TextAsync("select id::text from levee_webhook_delivery where endpoint = $1", endpoint).ContinueWith(t => Guid.Parse(t.Result), TaskScheduler.Default);
+    private async Task<Guid> DeliveryAsync(Guid endpoint) =>
+        Guid.Parse(await postgres.TextAsync("select id::text from levee_webhook_delivery where endpoint = $1", endpoint));
 
     /// <summary>
     /// A replay asked for while an attempt is on the wire waits for it: the attempt is recorded, its endpoint's answer kept,
