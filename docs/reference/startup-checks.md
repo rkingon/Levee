@@ -1202,24 +1202,6 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
-### Pooled
-
-```text wrap
-Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
-```
-
-## Subscriptions
-
-### Pool under two
-
-```text wrap
-The data source AddLeveePostgres<…> was handed to listen on pools … connection, and the LISTEN holds it for as long as the Host runs, so readiness's probe of it waits for one that never comes. Fix: leave its pool at two or more: LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>") without a Maximum Pool Size, or o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2.
-```
-
-### Pooled
-
-```text wrap
-Signals are listened for on …, the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: it hands the backend to another client between transactions, and the LISTEN goes with it, so no subscription hears a change. Fix: listen on a login reached at Postgres itself, the same database: AddLeveePostgres<…>(listen: _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>")), its settings under Postgres:Logins:<YourDirectLogin> with no PoolMode and its Host and Port Postgres's own, not the pooler's.
 ### Document taken
 
 ```text wrap
@@ -1238,6 +1220,12 @@ AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is 
 AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
 ```
 
+### Pooled
+
+```text wrap
+Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
+```
+
 ### Shared
 
 ```text wrap
@@ -1254,6 +1242,20 @@ AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the sa
 
 ```text wrap
 AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
+```
+
+## Subscriptions
+
+### Pool under two
+
+```text wrap
+The data source AddLeveePostgres<…> was handed to listen on pools … connection, and the LISTEN holds it for as long as the Host runs, so readiness's probe of it waits for one that never comes. Fix: leave its pool at two or more: LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>") without a Maximum Pool Size, or o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2.
+```
+
+### Pooled
+
+```text wrap
+Signals are listened for on …, the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: it hands the backend to another client between transactions, and the LISTEN goes with it, so no subscription hears a change. Fix: listen on a login reached at Postgres itself, the same database: AddLeveePostgres<…>(listen: _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "<YourDirectLogin>")), its settings under Postgres:Logins:<YourDirectLogin> with no PoolMode and its Host and Port Postgres's own, not the pooler's.
 ```
 
 ## Vendor calls

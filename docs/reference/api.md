@@ -1861,6 +1861,7 @@ there to write it with.
 
 - `Account { get; set; } -> string!`: Where the sign-in pages are (`{Account}/Login`, `{Account}/Code`, a device's approval at `{Account}/Device`): every page of the Identity area, an app's own restyled page among them.
 - `Authorize { get; set; } -> string!`: The authorization endpoint, where a browser is sent to sign in.
+- `DevSignIn { get; set; } -> string!`: Where Levee's dev provider asks who signs in (`{DevSignIn}/{handle}`), standing in for an external scheme's provider under `dotnet levee dev` in Development alone: a Host deployed as it always is maps nothing here.
 - `Device { get; set; } -> string!`: The device authorization endpoint.
 - `EndSession { get; set; } -> string!`: The end-session endpoint, where a web sends a browser to sign out.
 - `External { get; set; } -> string!`: Where a tenant's own provider answers (`{External}/{scheme}`), each supplied scheme's callback.
