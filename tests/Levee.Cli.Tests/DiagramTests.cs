@@ -261,11 +261,19 @@ public sealed class DiagramTests
                     public static void Flush() { }
                 }
 
+                public interface IAddressBook
+                {
+                    void Find();
+                }
+
                 [Levee.Http.Provider("letters", Dev = Levee.Http.DevUses.StandIn)]
-                public sealed class LettersApi : Lookups
+                public sealed class LettersApi : Lookups, IAddressBook
                 {
                     [Levee.Http.ProviderAction("letters.send", Levee.Http.Acts.ByKey), Levee.Http.Delivers(Levee.Http.DeliveryChannel.Email)]
                     public void Send() { }
+
+                    [Levee.Http.ProviderAction("addresses.find", Levee.Http.Acts.Reads)]
+                    void IAddressBook.Find() { }
                 }
 
                 [Levee.Http.Provider("mail", Dev = Levee.Http.DevUses.StandIn)]
@@ -279,7 +287,7 @@ public sealed class DiagramTests
 
             var vendors = ArchModelReader.Vendors([.. CatalogCommand.Types(context.LoadFromAssemblyPath(built))]);
 
-            // The inherited read is the provider's action, as a send from it finds; an inherited static isn't, as a send from it doesn't.
+            // The inherited read is the provider's action, as a send from it finds; an inherited static or an explicit implementation isn't, as a send from either doesn't.
             var letters = vendors.Single(v => v.Provider == "letters");
             Assert.Equal(["addresses.lookup", "letters.send"], letters.Actions.Select(a => a.Name));
             Assert.Equal(DevUse.StandIn, letters.DevChoice.Value!.Uses);

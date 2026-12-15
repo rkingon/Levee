@@ -373,10 +373,14 @@ internal sealed partial class ProviderDev
         // From the bytes as the vendor sent them, held to the record's contract: no getter of the record's runs again.
         try
         {
-            var node = JsonNode.Parse(body);
-            LeveeJson.Mask(node, type, call.Provider.Wire, personal: true, pruned: true);
-            Scrub(node);
-            saved = Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null");
+            var masked = LeveeJson.Mask(JsonNode.Parse(body), type, call.Provider.Wire, personal: true, pruned: true);
+            if (masked.Unaccounted)
+            {
+                ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, $"what {type.Name}'s values are marked can't all be told from it");
+                return null;
+            }
+            Scrub(masked.Node);
+            saved = Encoding.UTF8.GetBytes(masked.Node?.ToJsonString() ?? "null");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -452,10 +456,12 @@ internal sealed partial class ProviderDev
             // From the bytes as written, held to the record's contract: no getter of the record's runs again.
             try
             {
-                var node = JsonNode.Parse(body.Bytes);
-                LeveeJson.Mask(node, type, call.Provider.Wire, personal: true, pruned: false);
-                Scrub(node);
-                return node?.ToJsonString() ?? "null";
+                var masked = LeveeJson.Mask(JsonNode.Parse(body.Bytes), type, call.Provider.Wire, personal: true, pruned: false);
+                if (!masked.Unaccounted)
+                {
+                    Scrub(masked.Node);
+                    return masked.Node?.ToJsonString() ?? "null";
+                }
             }
             catch (JsonException)
             {
@@ -590,12 +596,13 @@ internal sealed partial class ProviderDev
     }
 
     /// <summary>
-    /// The address the request leaves for, resolved under the provider's base: a path credential as its slot, as written, and a
-    /// query credential, the pair its placement appended last, left out. Nothing of a header's credential is in it to leave out.
+    /// The HTTP request's target, resolved under the provider's base, as it leaves (no fragment, which never does): a path
+    /// credential as its slot, as written, and a query credential, the pair its placement appended last, left out. Nothing of
+    /// a header's credential is in it to leave out.
     /// </summary>
     private static string Address(ProviderSnapshot request)
     {
-        var address = request.Shown.AbsoluteUri;
+        var address = request.Shown.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
         if (request.Credential is { Place: CredentialPlace.Query } inQuery)
         {
             var placed = $"{Uri.EscapeDataString(inQuery.Single.Name)}={Uri.EscapeDataString(inQuery.Single.Value)}";
@@ -632,15 +639,15 @@ internal sealed partial class ProviderDev
                 {
                     names[name] = "";
                 }
-                if (!LeveeJson.Mask(names, type, wire, personal: false, pruned: false))
+                if (!LeveeJson.Mask(names, type, wire, personal: false, pruned: false).Marked)
                 {
                     return body.Bytes;
                 }
                 var secret = names.Where(n => n.Value?.GetValue<string>().Length > 0).Select(n => n.Key).ToHashSet(StringComparer.Ordinal);
                 return Encoding.UTF8.GetBytes(string.Join('&', fields.Select(f => secret.Contains(f.Name) ? $"{f.Pair.Split('=', 2)[0]}=" : f.Pair)));
             }
-            var node = JsonNode.Parse(body.Bytes);
-            return LeveeJson.Mask(node, type, wire, personal: false, pruned: false) ? Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null") : body.Bytes;
+            var masked = LeveeJson.Mask(JsonNode.Parse(body.Bytes), type, wire, personal: false, pruned: false);
+            return masked.Marked ? Encoding.UTF8.GetBytes(masked.Node?.ToJsonString() ?? "null") : body.Bytes;
         }
         catch (JsonException)
         {
