@@ -160,12 +160,18 @@ public sealed partial class IdentityHostTests
         using (await VerifyAsync(http, address))
         {
         }
+        using var elsewhere = Client(app);
+        using (await SendCodeAsync(elsewhere, address))
+        using (await VerifyAsync(elsewhere, address))
+        {
+        }
 
         using var adding = await SubmitAsync(http, RenderedForm(await http.GetStringAsync("Identity/Account/Logins", Ct), "id", "Add0.Form"), Browser);
         using var back = await http.GetAsync(adding.Headers.Location!.ToString().TrimStart('/'), Ct);
         var added = await HolderOfAsync(app, key);
         using var removed = await SubmitAsync(http, RenderedForm(await http.GetStringAsync("Identity/Account/Logins", Ct), "id", "Logins0.Remove"), Browser);
         using var afterwards = await http.GetAsync("Identity/Account/Logins", Ct);
+        using var endedElsewhere = await elsewhere.GetAsync("Identity/Account/Logins", Ct);
         var password = await http.GetStringAsync("Identity/Account/Password", Ct);
         using var saved = await SubmitAsync(http, RenderedForm(password, "id", nameof(PasswordState.Save)), Browser, ("Password", "Correct-horse-9"));
         using var other = Client(app);
@@ -176,6 +182,7 @@ public sealed partial class IdentityHostTests
         Assert.Null(await HolderOfAsync(app, key));
         Assert.Equal(HttpStatusCode.OK, afterwards.StatusCode);
         Assert.DoesNotContain("Logins0.Remove", await afterwards.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal("/Identity/Account/Login", At(endedElsewhere).AbsolutePath);
         Assert.Contains("<h1>App Password</h1>", password, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         var who = await SendAsync(other, "identity.whoami", new { }, tokens.GetProperty("access_token").GetString());
@@ -206,11 +213,15 @@ public sealed partial class IdentityHostTests
         var made = (await PasskeysOfAsync(app, await AccountOfAsync(app, ada))).Count;
         using var removed = await SubmitAsync(http, RenderedForm(await http.GetStringAsync("Identity/Account/Passkeys", Ct), "id", "remove0"), Browser);
         var remaining = await http.GetStringAsync("Identity/Account/Passkeys", Ct);
-        // Another account signs in on this browser: the offer, opened again, is no longer this person's to take up.
+        // Another account signs in on this browser, and has a passkey of its own: the offer, opened again, is no longer this
+        // person's to take up, nor a way to the account signed in now.
         using (await SendCodeAsync(http, bea))
         using (await VerifyAsync(http, bea))
         {
         }
+        using var beasAdded = await CeremonyAsync(http, RenderedForm(await http.GetStringAsync("Identity/Account/Passkeys", Ct), "id", "add"), "create", null,
+            options => new SoftwareAuthenticator("localhost").Create(options, Browser));
+        var beas = await http.GetStringAsync("Identity/Account/Passkeys", Ct);
         var outdated = await http.GetStringAsync(offered.PathAndQuery.TrimStart('/'), Ct);
 
         Assert.Equal("/Identity/Account/Passkeys", offered.AbsolutePath);
@@ -224,6 +235,8 @@ public sealed partial class IdentityHostTests
         Assert.Empty(await PasskeysOfAsync(app, await AccountOfAsync(app, ada)));
         Assert.Contains("<h1>App passkeys</h1>", remaining, StringComparison.Ordinal);
         Assert.DoesNotContain("remove0", remaining, StringComparison.Ordinal);
+        Assert.Single(await PasskeysOfAsync(app, await AccountOfAsync(app, bea)));
+        Assert.Contains("id=\"remove0\"", beas, StringComparison.Ordinal);
         Assert.Contains(Levee.Identity.Pages.Account.PasskeysModel.OutdatedText, outdated, StringComparison.Ordinal);
         Assert.Contains("""<a id="again" href="/Identity/Account/Login?returnUrl=%2Fafter">""", outdated, StringComparison.Ordinal);
         Assert.DoesNotContain("not-now", outdated, StringComparison.Ordinal);
@@ -323,31 +336,47 @@ public sealed partial class IdentityHostTests
                 ("Code", Outbox.Last(address)));
             Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
         }
-        // As the script asks: the form's fields as the browser's FormData sends them, no header.
-        async Task<HttpResponseMessage> OptionsAsync(AppForm form, Func<string, string>? spelled = null)
-        {
-            using var body = new MultipartFormDataContent();
-            foreach (var (name, value) in form.Hidden)
-            {
-                body.Add(new StringContent(value), name);
-            }
-            return await http.PostAsync((spelled ?? (a => a))(form.Attributes["data-options"]).TrimStart('/'), body, Ct);
-        }
-
         var login = RenderedForm(await http.GetStringAsync("Identity/Account/Login", Ct), "id", "passkey");
         await SignInAsync();
-        using var signingIn = await OptionsAsync(login);
+        using var signingIn = await ScriptOptionsAsync(http, login);
         // Razor Pages names a handler in any case.
-        using var spelled = await OptionsAsync(login, a => a.Replace("PasskeyOptions", "passkeyoptions", StringComparison.Ordinal));
+        using var spelled = await ScriptOptionsAsync(http, login, a => a.Replace("PasskeyOptions", "passkeyoptions", StringComparison.Ordinal));
         var adding = RenderedForm(await http.GetStringAsync("Identity/Account/Passkeys", Ct), "data-passkey", "create");
         await SignInAsync();
-        using var added = await OptionsAsync(adding);
+        using var added = await ScriptOptionsAsync(http, adding);
 
         foreach (var options in new[] { signingIn, spelled, added })
         {
             Assert.Equal(HttpStatusCode.BadRequest, options.StatusCode);
             Assert.Equal("This page expired. Reload it and try again.", await options.Content.ReadAsStringAsync(Ct));
         }
+    }
+
+    [Fact]
+    public async Task A_registrations_passkey_options_its_script_asks_with_an_outdated_token_say_to_reload()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => m.Passwords().Passkeys());
+        using var http = Client(app);
+        var registering = RenderedForm(await http.GetStringAsync("Identity/Account/Register", Ct), "data-passkey", "create");
+        await UserAsync(app, "eve@example.test", "Correct-horse-5");
+        await SignInAsync(http, "eve@example.test", "Correct-horse-5");
+
+        using var options = await ScriptOptionsAsync(http, registering);
+
+        Assert.Equal(HttpStatusCode.BadRequest, options.StatusCode);
+        Assert.Equal("This page expired. Reload it and try again.", await options.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>A passkey's options asked as its script asks: the form's fields as the browser's FormData sends them, no header.</summary>
+    private static async Task<HttpResponseMessage> ScriptOptionsAsync(HttpClient http, AppForm form, Func<string, string>? spelled = null)
+    {
+        using var body = new MultipartFormDataContent();
+        foreach (var (name, value) in form.Hidden)
+        {
+            body.Add(new StringContent(value), name);
+        }
+        return await http.PostAsync((spelled ?? (a => a))(form.Attributes["data-options"]).TrimStart('/'), body, Ct);
     }
 
     [Fact]
@@ -365,11 +394,16 @@ public sealed partial class IdentityHostTests
         var page = await http.GetStringAsync("locked", Ct);
         using var answered = await SubmitAsync(http, RenderedForm(page, "id", "own"), Browser);
         var said = await answered.Content.ReadAsStringAsync(Ct);
+        // The app's own sign-in page, whose handler shares a name with Levee's passkey options: an outdated form of it is its
+        // page again, as any form of the app's is, never a script's answer.
+        using var outdated = await SubmitAsync(http, "/Identity/Account/Login?handler=PasskeyOptions", [KeyValuePair.Create("__RequestVerificationToken", "a-token-from-before")], Browser);
 
         Assert.Contains("<body data-app-razor-page>", page, StringComparison.Ordinal);
         Assert.Contains("An app-owned lockout page.", page, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
         Assert.Contains("An app-owned lockout handler.", said, StringComparison.Ordinal);
         Assert.DoesNotContain("App Lockout", page + said, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.SeeOther, outdated.StatusCode);
+        Assert.Equal(("/Identity/Account/Login", "1"), (At(outdated).AbsolutePath, HttpUtility.ParseQueryString(At(outdated).Query)["expired"]));
     }
 }
