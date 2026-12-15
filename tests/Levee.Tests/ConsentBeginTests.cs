@@ -18,6 +18,7 @@ public sealed class ConsentBeginTests : IDisposable
 
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
     private readonly OAuthGrantsInMemory _ledger;
+    private readonly HeldLedger _held;
     private readonly TokenWire _tokens = new();
     private readonly ScriptedWire _api = new();
     private readonly ServiceProvider _services;
@@ -28,6 +29,7 @@ public sealed class ConsentBeginTests : IDisposable
     public ConsentBeginTests()
     {
         _ledger = new OAuthGrantsInMemory(_time);
+        _held = new HeldLedger(_ledger);
         _services = Compose(o =>
         {
             o.Scope = "files.read offline_access";
@@ -51,7 +53,7 @@ public sealed class ConsentBeginTests : IDisposable
         services.AddSingleton<TimeProvider>(_time);
         services.AddSingleton(new ConsentingSettings(authorize ?? new Uri("https://auth.drive.test/oauth/authorize?tenant=common"), new Uri("https://auth.drive.test/oauth/token"),
             "app", "s3cret", new Uri("https://app.test/drive/callback")));
-        services.AddSingleton<IOAuthGrantLedger>(_ledger);
+        services.AddSingleton<IOAuthGrantLedger>(_held);
         services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
         services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
         services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("drive_authorization_code"), _tokens);
@@ -84,11 +86,25 @@ public sealed class ConsentBeginTests : IDisposable
 
     private static readonly Principal Ada = new Member("ada", null);
 
+    // Well short of the store's own fifteen seconds: a lookup that answers only when they run out isn't the caller's.
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+
     private Task<Result<OAuthConsentRequest>> BeginAsync(Principal? caller = null, ServiceProvider? services = null) =>
         InAsync(caller ?? Ada, grant => (services ?? _services).GetRequiredService<AuthorizationCode<DriveApi>>().BeginAsync(grant, Ct), Effects.Write);
 
     private Task<Result<Unit>> FinishAsync(OAuthConsentRequest begun, string code, Principal? caller = null, string? state = null) =>
         InAsync(caller ?? Ada, _ => _services.GetRequiredService<AuthorizationCode<DriveApi>>().FinishAsync(new OAuthConsentCallback(begun.Scope, state ?? begun.State, code), Ct));
+
+    /// <summary>A finish sent with the caller's own token, and as a job's with <paramref name="deadline"/>.</summary>
+    private Task<Result<Unit>> FinishAsync(OAuthConsentRequest begun, string code, CancellationToken ct, DateTimeOffset? deadline = null) =>
+        InAsync(Ada, async _ =>
+        {
+            var call = (OperationContext)AmbientOperation.Current!;
+            using (AmbientOperation.Enter(new OperationContext(call.Principal, call.Descriptor, call.Scope, call.Now) { Unit = call.Unit, Deadline = deadline }))
+            {
+                return await _services.GetRequiredService<AuthorizationCode<DriveApi>>().FinishAsync(new OAuthConsentCallback(begun.Scope, begun.State, code), ct);
+            }
+        });
 
     private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
         .Select(p => p.Split('=', 2)).ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
@@ -138,6 +154,138 @@ public sealed class ConsentBeginTests : IDisposable
         Assert.True(ada.IsSuccess, ada.Error?.Message);
         Assert.Equal(LeveeErrors.ProviderConsentUnknown, replayed.Error?.Code);
         Assert.Contains("code=code-4", Assert.Single(_tokens.Sent).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finish_its_caller_leaves_during_the_lookup_spends_nothing_and_the_same_callback_finishes_after()
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+        var read = _held.HoldRead();
+        using var leaving = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var finishing = FinishAsync(begun, "code-1", leaving.Token);
+        await read.Reached.Task.WaitAsync(Ct);
+        await leaving.CancelAsync();
+
+        // Answered while the store still hasn't: the lookup is the caller's, not the store's own fifteen seconds.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => finishing.WaitAsync(Watchdog, Ct));
+        read.Open.TrySetResult();
+        Assert.Equal(0, _held.Spends);
+        Assert.Empty(_tokens.Sent);
+        var again = await FinishAsync(begun, "code-1");
+        Assert.True(again.IsSuccess, again.Error?.Message);
+        Assert.Single(_tokens.Sent);
+    }
+
+    [Theory]
+    [InlineData(5, 6, LeveeErrors.JobDeadlinePassed)]
+    [InlineData(15, 16, LeveeErrors.JobDeadlinePassed)]
+    [InlineData(null, 16, LeveeErrors.StoreUnavailable)]
+    public async Task A_lookup_past_its_deadline_or_the_stores_time_spends_nothing_and_the_same_callback_finishes_after(int? deadline, int advance, string code)
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+        var read = _held.HoldRead();
+
+        var finishing = FinishAsync(begun, "code-1", Ct, deadline is { } seconds ? _time.GetUtcNow().AddSeconds(seconds) : null);
+        await read.Reached.Task.WaitAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(advance));
+        var late = await finishing.WaitAsync(Watchdog, Ct);
+        read.Open.TrySetResult();
+
+        Assert.Equal(code, late.Error?.Code);
+        Assert.Equal(0, _held.Spends);
+        Assert.Empty(_tokens.Sent);
+        var again = await FinishAsync(begun, "code-1");
+        Assert.True(again.IsSuccess, again.Error?.Message);
+        Assert.Single(_tokens.Sent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_finish_whose_caller_leaves_or_deadline_passes_after_a_lookup_that_answered_spends_nothing(bool deadline)
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+        using var leaving = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        // A store that answers regardless as the caller leaves: only the check before the spend stands between them.
+        _held.AfterRead(deadline ? () => _time.Advance(TimeSpan.FromSeconds(6)) : leaving.Cancel);
+
+        var finishing = FinishAsync(begun, "code-1", leaving.Token, deadline ? _time.GetUtcNow().AddSeconds(5) : null);
+
+        if (deadline)
+        {
+            Assert.Equal(LeveeErrors.JobDeadlinePassed, (await finishing).Error?.Code);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => finishing);
+        }
+        Assert.Equal(0, _held.Spends);
+        Assert.Empty(_tokens.Sent);
+        var again = await FinishAsync(begun, "code-1");
+        Assert.True(again.IsSuccess, again.Error?.Message);
+    }
+
+    [Fact]
+    public async Task A_spend_whose_store_didnt_answer_after_its_caller_left_is_answered_as_possibly_spent()
+    {
+        var begun = (await BeginAsync()).Value;
+        var spend = _held.HoldFinish();
+        using var leaving = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var finishing = FinishAsync(begun, "code-1", leaving.Token);
+        await spend.Reached.Task.WaitAsync(Ct);
+        await leaving.CancelAsync();
+        spend.Open.TrySetCanceled(Ct);
+        var silent = await finishing;
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, silent.Error?.Code);
+        Assert.Contains("may be recorded spent", silent.Error!.Message, StringComparison.Ordinal);
+        Assert.Empty(_tokens.Sent);
+    }
+
+    [Fact]
+    public async Task A_finish_whose_deadline_passes_while_its_code_is_spent_sends_no_exchange_and_the_code_stays_spent()
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+        var spend = _held.HoldFinish();
+
+        var finishing = FinishAsync(begun, "code-1", Ct, _time.GetUtcNow().AddSeconds(5));
+        await spend.Reached.Task.WaitAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(6));
+        spend.Open.TrySetResult();
+        var late = await finishing;
+
+        Assert.Equal(LeveeErrors.JobDeadlinePassed, late.Error?.Code);
+        Assert.Empty(_tokens.Sent);
+        Assert.Equal(LeveeErrors.ProviderConsentUnknown, (await FinishAsync(begun, "code-1")).Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_finish_its_caller_leaves_once_the_code_is_being_spent_is_exchanged_and_kept()
+    {
+        _tokens.Issues("a-1", "r-1");
+        var begun = (await BeginAsync()).Value;
+        var spend = _held.HoldFinish();
+        using var leaving = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var finishing = FinishAsync(begun, "code-1", leaving.Token);
+        await spend.Reached.Task.WaitAsync(Ct);
+        await leaving.CancelAsync();
+        spend.Open.TrySetResult();
+        var finished = await finishing;
+        _api.Json(System.Net.HttpStatusCode.OK, """{"count":3}""");
+        var files = await InAsync(Ada, grant => _services.GetRequiredService<DriveApi>().FilesAsync(grant, Ct));
+
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+        Assert.Single(_tokens.Sent);
+        Assert.Equal(3, files.Value.Count);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+        Assert.Equal(LeveeErrors.ProviderConsentUnknown, (await FinishAsync(begun, "code-1")).Error?.Code);
     }
 
     [Fact]
@@ -261,6 +409,78 @@ public sealed class ConsentBeginTests : IDisposable
         var problems = await AuthorizationCodeAtStart.Instance.ProblemsAsync(services, Ct);
 
         Assert.Contains(problems, p => p.Contains("name the same redirect URI path, /drive/callback", StringComparison.Ordinal));
+    }
+}
+
+/// <summary>A ledger whose next lookup or spend waits at a gate until it's let go or its token is cancelled, as a store that's slow to answer.</summary>
+internal sealed class HeldLedger(IOAuthGrantLedger ledger) : IOAuthGrantLedger
+{
+    private Gate? _read;
+    private Gate? _finish;
+
+    public sealed record Gate(TaskCompletionSource Reached, TaskCompletionSource Open)
+    {
+        public static Gate New() => new(new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        public async Task PassAsync(CancellationToken ct)
+        {
+            Reached.TrySetResult();
+            await Open.Task.WaitAsync(ct);
+        }
+    }
+
+    private int _spends;
+
+    private Action? _afterRead;
+
+    /// <summary>How many spends reached the ledger.</summary>
+    public int Spends => Volatile.Read(ref _spends);
+
+    public Gate HoldRead() => _read = Gate.New();
+
+    /// <summary><paramref name="then"/> run once, after the next lookup answered.</summary>
+    public void AfterRead(Action then) => _afterRead = then;
+
+    public Gate HoldFinish() => _finish = Gate.New();
+
+    public bool Durable => ledger.Durable;
+
+    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
+        ledger.BeginConsentAsync(key, codeDigest, call, ct);
+
+    public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct) =>
+        ledger.EndConsentAsync(key, turn, tokens, call, ct);
+
+    public Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct) =>
+        ledger.DecideAsync(key, ask, lease, skew, call, ct);
+
+    public Task<OAuthHanded> HandAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct) => ledger.HandAsync(key, generation, call, ct);
+
+    public Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) => ledger.DisconnectAsync(key, call, ct);
+
+    public Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct) =>
+        ledger.BeginAttemptAsync(key, attempt, call, ct);
+
+    public async Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _read, null) is { } gate)
+        {
+            await gate.PassAsync(ct);
+        }
+        var found = await ledger.ReadAttemptAsync(provider, stateDigest, subject, call, ct);
+        Interlocked.Exchange(ref _afterRead, null)?.Invoke();
+        return found;
+    }
+
+    public async Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+        CancellationToken ct)
+    {
+        Interlocked.Increment(ref _spends);
+        if (Interlocked.Exchange(ref _finish, null) is { } gate)
+        {
+            await gate.PassAsync(ct);
+        }
+        return await ledger.FinishAttemptAsync(key, attempt, subject, codeDigest, call, ct);
     }
 }
 

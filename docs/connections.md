@@ -436,13 +436,19 @@ disconnect is either before it (no attempt) or fences it. Its verifier is sealed
 and never leaves the platform: not to the web, not to the browser.
 
 The web binds the browser to the attempt. A form POSTs to the route that answers `LeveeConsent.Begin` (its antiforgery token
-checked), which sends the connect operation, sets a cookie carrying the attempt's `state`, its scope and where to come back
-to, protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor.
+checked), which sends the connect operation, sets a cookie of the attempt's own (named by a digest of its `state`, so a
+second consent begun in another tab leaves the first's) carrying the `state`, its scope and where to come back to,
+protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor.
 `MapLeveeConsent` maps the callback: it answers 400 and sends nothing unless the callback carries one `state` and one code or
 error, arrives on the path the attempt named, and its `state` is this browser's, compared in constant time; then it sends the
 finish and sends the browser back to where it began, a local address as the browser reads it, else home. A vendor's
-`error` (a member who said no) sends the browser back with nothing sent. Only a key ring that didn't answer leaves the
-cookie for the same link to be tried again; anything else says to begin again.
+`error` (a member who said no) sends the browser back with nothing sent. A key ring or a store that didn't answer
+(`provider.credential_unavailable`, `store.unavailable`) leaves the cookie for the same link to be tried again, which is
+safe whatever was spent: the store takes an attempt once, and a retry of one taken says to begin again. Anything else says
+to begin again, and forgets that attempt's cookie alone. The finish reads the attempt under its caller's cancellation and
+its job's deadline: one that leaves, or runs out, before the attempt is taken spends nothing, and a lookup the store didn't
+answer in time is `store.unavailable` with nothing spent. Once the attempt is being taken, the spend and the exchange run
+whatever the caller does.
 
 <!-- snippet: consent-web -->
 ```csharp

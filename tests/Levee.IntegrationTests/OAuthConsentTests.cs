@@ -157,6 +157,34 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal("https://app.test/drive/callback", exchange["redirect_uri"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Two_consents_begun_in_one_browser_each_finish_once_in_either_order(bool firstFirst)
+    {
+        var app = await HostAsync();
+        var ada = await BrowserAsync(app, $"ada@{_tenant}");
+        using var first = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}/connect");
+        using var second = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}/connect");
+        var callbacks = new[] { first, second }.Select(b => $"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(b))}").ToArray();
+        if (!firstFirst)
+        {
+            Array.Reverse(callbacks);
+        }
+
+        using var earlier = await ada.GetAsync(callbacks[0], Ct);
+        using var later = await ada.GetAsync(callbacks[1], Ct);
+        using var earlierAgain = await ada.GetAsync(callbacks[0], Ct);
+        using var laterAgain = await ada.GetAsync(callbacks[1], Ct);
+        var firstDirect = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, StateOf(first), Code())), new Member($"ada@{_tenant}", _tenant));
+        var secondDirect = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, StateOf(second), Code())), new Member($"ada@{_tenant}", _tenant));
+
+        Assert.Equal((HttpStatusCode.Redirect, HttpStatusCode.Redirect), (earlier.StatusCode, later.StatusCode));
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (earlierAgain.StatusCode, laterAgain.StatusCode));
+        Assert.Equal((LeveeErrors.ProviderConsentUnknown, LeveeErrors.ProviderConsentUnknown), (firstDirect.Error?.Code, secondDirect.Error?.Code));
+        Assert.Equal(2, Exchanges);
+    }
+
     [Fact]
     public async Task Another_browsers_or_another_members_callback_finishes_nothing_and_leaves_the_attempt_for_its_member()
     {
