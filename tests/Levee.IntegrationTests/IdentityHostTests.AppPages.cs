@@ -128,10 +128,10 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>A form as the page rendered it: where it posts, its other attributes, and what it carries.</summary>
-    private sealed record Rendered(string Action, IReadOnlyDictionary<string, string> Attributes, IReadOnlyList<KeyValuePair<string, string>> Hidden);
+    private sealed record AppForm(string Action, IReadOnlyDictionary<string, string> Attributes, IReadOnlyList<KeyValuePair<string, string>> Hidden);
 
     /// <summary>The form of <paramref name="html"/> whose <paramref name="attribute"/> is <paramref name="value"/>, its attributes read in any order.</summary>
-    private static Rendered RenderedForm(string html, string attribute, string value)
+    private static AppForm RenderedForm(string html, string attribute, string value)
     {
         foreach (Match form in FormElement().Matches(html))
         {
@@ -159,7 +159,7 @@ public sealed partial class IdentityHostTests
     private static partial Regex AttributePair();
 
     /// <summary><paramref name="form"/> submitted as a browser submits it, with the fields the person filled in, from <paramref name="origin"/>.</summary>
-    private static async Task<HttpResponseMessage> SubmitAsync(HttpClient http, Rendered form, string origin, params (string Name, string Value)[] filled) =>
+    private static async Task<HttpResponseMessage> SubmitAsync(HttpClient http, AppForm form, string origin, params (string Name, string Value)[] filled) =>
         await SubmitAsync(http, form.Action, [.. form.Hidden, .. filled.Select(f => KeyValuePair.Create(f.Name, f.Value))], origin);
 
     private static async Task<HttpResponseMessage> SubmitAsync(HttpClient http, string action, IEnumerable<KeyValuePair<string, string>> fields, string origin)
@@ -199,10 +199,13 @@ public sealed partial class IdentityHostTests
         var back = password.Hidden.Single(h => h.Key == "ReturnUrl").Value;
         Assert.StartsWith("/auth/oauth/authorize?", back, StringComparison.Ordinal);
 
-        // Levee's handler holds the form to its token, as it holds its own page's.
+        // Levee's handler holds the form to its token, as it holds its own page's: a post without one signs no one in, and is
+        // the app's page again, marked expired.
         using var forged = await SubmitAsync(http, password.Action, [.. password.Hidden.Where(h => h.Key != "__RequestVerificationToken"),
             KeyValuePair.Create("Name", "ada@example.test"), KeyValuePair.Create("Password", "Correct-horse-1")], Site);
-        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        Assert.Equal(HttpStatusCode.SeeOther, forged.StatusCode);
+        var again = new Uri(new Uri("https://localhost"), forged.Headers.Location!);
+        Assert.Equal(("/auth/sign-in", "1"), (again.AbsolutePath, HttpUtility.ParseQueryString(again.Query)["expired"]));
         using var signedIn = await SubmitAsync(http, password, Site, ("Name", "ada@example.test"), ("Password", "Correct-horse-1"));
         Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
         Assert.StartsWith(back, signedIn.Headers.Location!.ToString(), StringComparison.Ordinal);
@@ -284,7 +287,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal("ada", (await FindAsync(app, who.Body.GetProperty("subject").GetString()!))!.UserName);
 
         // As the script runs it: the form's own fields posted for its options, the credential written into its field, the form posted.
-        static async Task<HttpResponseMessage> CeremonyAsync(HttpClient http, Rendered form, string mode, (string, string)? typed, Func<JsonElement, string> authenticate)
+        static async Task<HttpResponseMessage> CeremonyAsync(HttpClient http, AppForm form, string mode, (string, string)? typed, Func<JsonElement, string> authenticate)
         {
             Assert.Equal(mode, form.Attributes["data-passkey"]);
             Assert.Contains(form.Hidden, h => h.Key == "Credential");

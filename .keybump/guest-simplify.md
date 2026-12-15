@@ -10,8 +10,8 @@ bump: minor
 - **Guest links and native handoff are gone:** `LeveeSignIn.GuestLinkPath` (`/_levee/guest/link`) is removed from the
   public API, with the provider's `Identity/Account/Guest`, `GuestReturn` and `GuestHandoff` pages, `GuestReturn.js` and
   `connect/guest/proof`; remove links to them. A native app's guest stays its own: its person signs in through the system
-  browser without it. `/_levee/guest?resume=1`, which a web's failure page once linked, goes back where it was going and
-  starts nothing. The provider writes no cookie for a guest it starts for a web (`SignInAsGuest`): the web's session holds it.
+  browser without it. `/_levee/guest?resume=1`, which a web's failure page once linked, is mapped by nothing: Levee has no
+  path of its own, so a link to it is answered as any unknown path of the app's. The provider writes no cookie for a guest it starts for a web (`SignInAsGuest`): the web's session holds it.
 - **Run `LeveeIdentitySetup.CheckUpgradeAsync(owner, ct)` first in the Tool,** before the app's own migrations: it refuses
   an upgrade this release can't finish (a guest's merge 0.14 decided and didn't finish) while every schema is still the
   running release's, so that release can go on running. A fresh install passes
@@ -36,7 +36,7 @@ bump: minor
 - **A sign-in carries a guest a first form made and never got the answer of:** begun with no session, it's given that
   guest back and merges it; a person's callback finds a guest claimed or made since its challenge and writes nothing, its
   try carrying the guest.
-- **A sign-in begun from another site takes one step of the web's own first** (`/_levee/sign-in/continue`, its challenge
+- **A sign-in begun from another site takes one step of the web's own first** (`/sign-in/continue`, `o.Paths.Continue`, its challenge
   protected, the app's handler not run again), so the browser's Strict antiforgery cookie is read; a browser with none is
   given its first.
 - **A sign-out ends what the session holds as it's written,** read again across a sign-in's mark or move, and a sign-out

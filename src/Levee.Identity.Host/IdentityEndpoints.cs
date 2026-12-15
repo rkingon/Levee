@@ -70,19 +70,19 @@ public static class IdentityEndpoints
             IdentityPathChecks.Beside(options, host);
         }
         endpoints.MapRazorPages();
-        endpoints.MapMethods(paths.Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);
-        endpoints.MapPost(paths.Token, (Delegate)TokenAsync);
-        endpoints.MapPost(paths.GuestMerge, (Delegate)GuestMerges.MergeAsync);
-        endpoints.MapPost(paths.GuestEnd, (Delegate)GuestMerges.EndAsync);
-        endpoints.MapPost(paths.WebSession, (Delegate)WebSessions.ReadAsync);
-        endpoints.MapPost(paths.WebSessionWrite, (Delegate)WebSessions.WriteAsync);
-        endpoints.MapMethods(paths.EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
+        endpoints.MapMethods(paths.Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Authorize)));
+        endpoints.MapPost(paths.Token, (Delegate)TokenAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Token)));
+        endpoints.MapPost(paths.GuestMerge, (Delegate)GuestMerges.MergeAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.GuestMerge)));
+        endpoints.MapPost(paths.GuestEnd, (Delegate)GuestMerges.EndAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.GuestEnd)));
+        endpoints.MapPost(paths.WebSession, (Delegate)WebSessions.ReadAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.WebSession)));
+        endpoints.MapPost(paths.WebSessionWrite, (Delegate)WebSessions.WriteAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.WebSessionWrite)));
+        endpoints.MapMethods(paths.EndSession, ["GET", "POST"], (Delegate)EndSessionAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.EndSession)));
         if (options.ThirdParty is { } thirdParty)
         {
             ResourceMetadata.Map(endpoints);
             if (thirdParty.Registers)
             {
-                endpoints.MapPost(paths.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
+                endpoints.MapPost(paths.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous().WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Register)));
             }
         }
         // Only where dotnet levee dev handed the Host its collector, in Development: never a route of a Host deployed as it always is.
@@ -91,6 +91,7 @@ public static class IdentityEndpoints
             IdentityPathChecks.Picker(options);
             DevSignInPages.Map(endpoints, paths.DevSignIn);
         }
+        RouteClashes.CheckOnceStarted(endpoints, nameof(MapLeveeIdentity), _ => IdentityPathChecks.Answered(options));
         return endpoints;
     }
 

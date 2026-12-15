@@ -136,6 +136,15 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
         {
             options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
         }
+        // Levee's pages, and an app's own in their place, are the provider's routes: any other endpoint at one is the app's own.
+        foreach (var (name, _) in paths.Pages.All)
+        {
+            options.Conventions.AddAreaPageApplicationModelConvention(Area, "/Account/" + name, model =>
+            {
+                model.EndpointMetadata.Add(IdentityPathChecks.Endpoint("Pages." + name));
+                model.Filters.Add(ExpiredForms.Instance);
+            });
+        }
         // Shown once the cookie's gone, whatever the Host's fallback policy asks of its other endpoints.
         options.Conventions.AllowAnonymousToAreaPage(Area, "/Account/SignedOut");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");

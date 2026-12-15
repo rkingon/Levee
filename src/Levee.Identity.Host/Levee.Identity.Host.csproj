@@ -27,4 +27,8 @@
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Each package that maps endpoints refuses an app's that answers what it does. -->
+    <Compile Include="../Shared/RouteClashes.cs" Link="RouteClashes.cs" />
+  </ItemGroup>
 </Project>

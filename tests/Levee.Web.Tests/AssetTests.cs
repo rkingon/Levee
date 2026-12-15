@@ -201,15 +201,55 @@ public sealed class AssetTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_route_of_the_apps_own_beneath_the_builds_prefix_never_takes_a_file_of_the_build()
+    public async Task A_route_of_the_apps_own_beneath_the_builds_prefix_is_refused_as_the_web_starts_with_where_to_move_it()
     {
         Built();
-        using var client = await WebAsync("Production", map: app => app.MapGet("/dist/version", () => "the app's").RequireAuthorization());
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync("Production", map: app => app.MapGet("/dist/version", () => "the app's")));
+
+        Assert.Contains("LeveeWebPaths.Assets is /dist, which the app's own endpoint 'HTTP: GET /dist/version' answers", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o => o.Paths.Assets = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_app_that_serves_dist_itself_moves_the_builds_prefix_and_keeps_its_own()
+    {
+        Built();
+        using var client = await WebAsync("Production", o => o.Paths.Assets = "/static/web", map: app =>
+        {
+            app.MapGet("/dist/version", () => "the app's").AllowAnonymous();
+            app.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()).AllowAnonymous();
+        });
         using var signedOut = SignedOut(client);
 
+        var head = await signedOut.GetStringAsync("/head", Ct);
         using var version = await signedOut.GetAsync("/dist/version", Ct);
 
-        Assert.Equal((HttpStatusCode.OK, "v1"), (version.StatusCode, await version.Content.ReadAsStringAsync(Ct)));
+        Assert.Contains("src=\"/static/web/assets/main-1.js\"", head, StringComparison.Ordinal);
+        Assert.Contains("href=\"/static/web/assets/main-2.css\"", head, StringComparison.Ordinal);
+        Assert.Equal("built", await AssetAsync(client, "/static/web/assets/main-1.js"));
+        Assert.Equal((HttpStatusCode.OK, "the app's"), (version.StatusCode, await version.Content.ReadAsStringAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task In_development_vite_moved_answers_at_its_prefix_and_its_hmr_websocket_there_too()
+    {
+        var vite = await ViteAsync("/_dev/vite");
+        using var client = await WebAsync("Development", o => (o.VitePort, o.Paths.DevelopmentAssets) = (vite, "/_dev/vite"), map: app =>
+            app.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()).AllowAnonymous());
+        using var signedOut = SignedOut(client);
+
+        var head = await signedOut.GetStringAsync("/head", Ct);
+        using var hmr = new ClientWebSocket();
+        hmr.Options.AddSubProtocol("vite-hmr");
+        await hmr.ConnectAsync(new UriBuilder(client.BaseAddress!) { Scheme = "ws", Path = "/_dev/vite/" }.Uri, Ct);
+        await hmr.SendAsync("hi"u8.ToArray(), WebSocketMessageType.Text, true, Ct);
+        var buffer = new byte[256];
+        var read = await hmr.ReceiveAsync(buffer, Ct);
+
+        Assert.Contains("src=\"/_dev/vite/@vite/client\"", head, StringComparison.Ordinal);
+        Assert.Equal("vite /_dev/vite/src/main.css", await AssetAsync(client, "/_dev/vite/src/main.css"));
+        Assert.Equal("/_dev/vite/ hi", Encoding.UTF8.GetString(buffer, 0, read.Count));
     }
 
     private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null, bool mounted = false, string? pathBase = null,
@@ -265,7 +305,7 @@ public sealed class AssetTests : IAsyncDisposable
     }
 
     /// <summary>Vite's dev server as the proxy reaches it: answering only under its base, the HMR socket only by Vite's subprotocol.</summary>
-    private async Task<int> ViteAsync()
+    private async Task<int> ViteAsync(string under = "/_vite")
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -275,7 +315,7 @@ public sealed class AssetTests : IAsyncDisposable
         vite.Run(async http =>
         {
             var target = http.Request.Path + http.Request.QueryString;
-            if (!http.Request.Path.StartsWithSegments("/_vite"))
+            if (!http.Request.Path.StartsWithSegments(under))
             {
                 http.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

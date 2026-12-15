@@ -42,10 +42,10 @@ public sealed class ViteTests : IDisposable
 
         var script = manifest.Entry("src/main.ts");
 
-        Assert.Equal("/dist/assets/main-1.js", script.File);
-        Assert.Equal(["/dist/assets/main-3.css"], script.Styles);
-        Assert.Equal(["/dist/assets/shared-2.js"], script.Preloads);
-        Assert.Equal("/dist/assets/main-5.css", manifest.Entry("src/main.css").File);
+        Assert.Equal("assets/main-1.js", script.File);
+        Assert.Equal(["assets/main-3.css"], script.Styles);
+        Assert.Equal(["assets/shared-2.js"], script.Preloads);
+        Assert.Equal("assets/main-5.css", manifest.Entry("src/main.css").File);
     }
 
     [Fact]

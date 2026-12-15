@@ -67,6 +67,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         StartChecks.Add(services, SchemeSecretsAtStart.Instance);
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
         StartChecks.Add(services, IdentityPoolAtStart.Instance);
+        RouteClashes.Register(services);
         if (options.ThirdParty is { Registers: true })
         {
             CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), $"registers clients at {paths.Register} (DynamicRegistration())"));

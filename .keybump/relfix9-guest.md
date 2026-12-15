@@ -6,7 +6,7 @@ bump: patch
 - **A guest a browser's claim holds is never written over by a person's sign-in:** a callback that finds the browser's guest
   claim naming a live guest, presented since the callback left included, writes nothing, and its try (or any sign-in the
   browser begins presenting no session) gives that guest back and carries it into the merge.
-- **Every challenge that can install a session takes the same-site step,** a guest's start (`/_levee/guest`) included; a guest's
+- **Every challenge that can install a session takes the same-site step,** a guest's start (`/guest`, `o.Paths.Guest`) included; a guest's
   start whose browser holds a guest already is that guest, nothing asked of the provider. A continuation is checked as its own
   browser's before anything else: any other is the step taken again, what the app asked kept, and a browser that keeps no cookie
   through two steps is the page to try again, never a session bound to no browser.

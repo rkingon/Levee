@@ -97,7 +97,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
             new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
         services.AddOptions<VersionedOperations>().ValidateOnStart();
-        // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting and settings record, at a
+        // Beside the unit of work's own checks: every port's setting and settings record, at a
         // Host's start, before anything listens.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
         services.AddOptions<PortSettings>().ValidateOnStart();

@@ -132,6 +132,7 @@ public static partial class LeveeSignIn
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();
         authentication.Services.TryAddSingleton<WebSessions>();
         authentication.Services.AddHostedService<PendingRevocations>();
+        RouteClashes.Register(authentication.Services);
         authentication.Services.TryAddSingleton<Mapped>();
         authentication.Services.AddHostedService<SignInMapped>();
         authentication.Services.Configure<AuthenticationOptions>(o =>
@@ -271,11 +272,17 @@ public static partial class LeveeSignIn
         }
         var paths = LeveeWebPaths.Of(services);
         // A browser that's no one signs out too: one whose last sign-in's answer was lost is how it lets another person sign in.
-        endpoints.MapPost(paths.SignOut, SignOutAsync).AllowAnonymous();
-        endpoints.MapGet(paths.SignOut, (string? returnUrl, string? step, HttpContext http) => SignOutPageAsync(http, returnUrl, step)).AllowAnonymous();
-        endpoints.MapGet(paths.SignIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
-        endpoints.MapGet(paths.Continue, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous();
-        endpoints.MapGet(paths.Guest, (string? returnUrl) => new GuestResult(returnUrl)).AllowAnonymous();
+        endpoints.MapPost(paths.SignOut, SignOutAsync).AllowAnonymous().WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignOut)));
+        endpoints.MapGet(paths.SignOut, (string? returnUrl, string? step, HttpContext http) => SignOutPageAsync(http, returnUrl, step)).AllowAnonymous()
+            .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignOut)));
+        endpoints.MapGet(paths.SignIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous()
+            .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignIn)));
+        endpoints.MapGet(paths.Continue, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous()
+            .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.Continue)));
+        endpoints.MapGet(paths.Guest, (string? returnUrl) => new GuestResult(returnUrl)).AllowAnonymous()
+            .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.Guest)));
+        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeSignIn), services.GetService<LeveeSignInOptions>() is not null, "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration)",
+            LeveeWebPaths.CallbacksAnswered);
         return endpoints;
     }
 
@@ -1097,7 +1104,7 @@ public static partial class LeveeSignIn
         // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
         // carried on the way (a consent, a draft) again; a guest's start as a guest's; anyone else's as a sign-in.
         var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
-        var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && started is { } at && IsLocal(at)
+        var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && Beneath(started, http.Request) is { } at
             ? at
             : http.Request.PathBase + (properties?.Items.ContainsKey(GuestParameter) == true ? paths.Guest : paths.SignIn) + back;
         // The browser's work went to whoever signed in on it before, whose answer never arrived: until they sign in again or the
@@ -1118,11 +1125,7 @@ public static partial class LeveeSignIn
     {
         var paths = LeveeWebPaths.Of(http.RequestServices);
         var request = http.Request;
-        var back = HttpMethods.IsGet(request.Method) ? Back(request)
-            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) && IsLocal(referer.PathAndQuery)
-                && Mounted(referer.AbsolutePath, request)
-                ? referer.PathAndQuery
-                : Local(null, request);
+        var back = HttpMethods.IsGet(request.Method) ? Back(request) : Local(Referer(request), request);
         var returning = QueryString.Create("returnUrl", back);
         var state = await GuestMerge.OutstandingAsync(http)
             ? new SessionUnavailableState(tryAgain: null, $"{request.PathBase}{paths.SignIn}{returning}", $"{request.PathBase}{paths.SignOut}{returning}", Trace(http))
@@ -1189,23 +1192,20 @@ public static partial class LeveeSignIn
         {
             return null;
         }
-        var started = HttpMethods.IsGet(request.Method)
-            ? Back(request)
-            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request)
-                && Mounted(referer.AbsolutePath, request)
-                ? referer.PathAndQuery
-                : null;
+        var started = HttpMethods.IsGet(request.Method) ? Back(request) : Beneath(Referer(request), request);
         // Kept in the provider's state, which travels in the redirect's URL.
-        return started is { Length: <= 2048 } && IsLocal(started) ? started : null;
+        return started is { Length: <= 2048 } ? started : null;
     }
+
+    /// <summary>The page of this origin whose form sent <paramref name="request"/>, its <c>Referer</c>'s path and query; null for another origin's.</summary>
+    private static string? Referer(HttpRequest request) =>
+        Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) ? referer.PathAndQuery : null;
 
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
     private static bool SameOrigin(Uri page, HttpRequest request) =>
         string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
-
-    internal static bool Mounted(string path, HttpRequest request) => MountedAddress.Within(path, request);
 
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString, request);
 
@@ -1222,6 +1222,8 @@ public static partial class LeveeSignIn
     internal static bool IsLocal(string url) => ReturnAddress.IsLocal(url);
 
     internal static string Local(string? returnUrl, HttpRequest request) => MountedAddress.Local(returnUrl, request);
+
+    internal static string? Beneath(string? url, HttpRequest request) => MountedAddress.Beneath(url, request);
 }
 
 /// <summary>
@@ -1347,8 +1349,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
         && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
-        && LeveeSignIn.IsLocal(page.PathAndQuery) && LeveeSignIn.Mounted(page.AbsolutePath, request)
-            ? page.PathAndQuery
+            ? LeveeSignIn.Local(page.PathAndQuery, request)
             : $"{request.PathBase}/";
 
     public Task<AuthenticateResult> AuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());

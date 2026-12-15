@@ -92,3 +92,6 @@ project held as the project is (its agents, its sources and destinations, each w
   grant, never in the browser.
 - **A credential issued as a resource:** a key whose caller is what it was issued for (a source, an agent), held to its
   scope, its holder and its access words, so a write takes the resource from its caller, never from its input.
+- **Levee.Identity's pages, the app's own components:** Login, Consent and every page the provider renders named where
+  the Host composes sign-in, in its own layout, Levee keeping the handlers
+  ([its decision](decisions/sign-in-pages-are-the-apps-components.md)).

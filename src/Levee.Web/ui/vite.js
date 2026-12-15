@@ -21,7 +21,10 @@ import { checkBudget, checkCssImport, checkModule, format, own, pageTags, script
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Where the host links and serves them (Levee.Web's ViteLayout holds the same). */
-const layout = { script: 'src/main.ts', styles: 'src/main.css', buildBase: '/dist/', devBase: '/_vite/' };
+const layout = { script: 'src/main.ts', styles: 'src/main.css', build: 'dist' };
+
+/** Where pages reach Vite in development: where the host says (its o.Paths.DevelopmentAssets), Levee's default run alone. */
+const devBase = () => process.env.LEVEE_VITE_BASE || '/_vite/';
 
 /** The shared projects' elements by tag, which the runtime's loader imports (runtime/virtual.d.ts). */
 const sharedElements = 'virtual:levee/shared-elements';
@@ -53,11 +56,11 @@ export default function levee(options = {}) {
       if (!build) exitWithHost();
       return {
         // Relative once built, so a stylesheet's url() and a chunk's import resolve beside the file, under whatever the web is mounted at.
-        base: build ? './' : layout.devBase,
+        base: build ? './' : devBase(),
         resolve: { alias: [{ find: /^levee$/, replacement: join(here, 'runtime', 'index.ts') }] },
         server: { host: '127.0.0.1', port, strictPort: port !== undefined, fs: { allow: [searchForWorkspaceRoot(root), ...shared] } },
         build: {
-          outDir: join(webRoot, layout.buildBase.replaceAll('/', '')),
+          outDir: join(webRoot, layout.build),
           emptyOutDir: true,
           manifest: true,
           rolldownOptions: {
@@ -155,10 +158,10 @@ export default function levee(options = {}) {
   const images = {
     name: 'levee:images',
     configureServer(server) {
-      // Before Vite's own middleware, which would strip its base: the host forwards /_vite/@levee/images/<key> as it is.
+      // Before Vite's own middleware, which would strip its base: the host forwards <base>@levee/images/<key> as it is.
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0];
-        const prefix = [`${layout.devBase}${imagePath}`, `/${imagePath}`].find((p) => path.startsWith(p));
+        const prefix = [`${devBase()}${imagePath}`, `/${imagePath}`].find((p) => path.startsWith(p));
         if (prefix === undefined) return next();
         let key;
         try {

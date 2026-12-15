@@ -36,6 +36,8 @@
     <!-- A consent's browser side, shared with a Host part's. -->
     <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
     <Compile Include="../Shared/MountedAddress.cs" Link="MountedAddress.cs" />
+    <!-- Each package that maps endpoints refuses an app's that answers what it does. -->
+    <Compile Include="../Shared/RouteClashes.cs" Link="RouteClashes.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

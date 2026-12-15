@@ -61,6 +61,7 @@ public static class LeveeServiceCollectionExtensions
     private static IServiceCollection Add(IServiceCollection services, OperationCatalog catalog, LeveeOptions options)
     {
         RequestSpans.Listen();
+        StartedChecks.Register(services);
         // Checked here: a detached teller has no caller to throw to.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CredentialOpeningTimeout, TimeSpan.Zero, nameof(LeveeOptions.CredentialOpeningTimeout));
         services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals, [.. catalog.AccessWords]));

@@ -7,8 +7,11 @@ bump: major
   o.Pages.SignOut<SignOut>(); o.Pages.SignInFailed<SignInFailed>(); o.Pages.SessionUnavailable<SessionUnavailable>(); })`,
   and `o.Pages.DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each page is a component of the web's,
   `@inherits LeveePage<SignOutState>` (`SignInFailedState`, `SessionUnavailableState`, `DevelopmentSignInState`), in its
-  own layout, its forms `<PostForm To="@State.SignOut">`; `dotnet levee generate web` writes all four, and the start's
-  refusal shows the shape. `/_levee/...` answers nothing: the web answers at `/sign-in`, `/sign-out`, `/sign-in/continue`,
+  own layout, its forms `<PostForm To="@State.SignOut">`; `dotnet levee generate web` writes all four for a new web, and the
+  start's refusal shows the shape. A 0.14 web's document is its `App.razor`, so it has no layout for them (`<Shell>`
+  answers RZ10012): the document moves into `Components/Shell.razor`, `@ChildContent` where `<Routes />` was under a
+  `[Parameter] public RenderFragment? ChildContent`, and `App.razor` becomes `<Shell><Routes /></Shell>`
+  ([deploying](docs/deploying.md#from-014-to-015)). `/_levee/...` answers nothing: the web answers at `/sign-in`, `/sign-out`, `/sign-in/continue`,
   `/guest` and `/live/recheck` unless `o.Paths` moves one, so a link or test that named `/_levee/...` names the web's own
   path ([decision](docs/decisions/an-apps-routes-are-its-own.md)).
 - **`LeveeSignIn.SignInPath`, `SignOutPath`, `GuestPath`, `LeveeDevelopmentSignIn.Path` and `LeveeSignInOptions.SignInPath`
@@ -35,5 +38,7 @@ bump: major
   `Shell.razor`, the document `App.razor` now renders.
 
 ## Docs
-- **An app owns every URL and every page its people see,** in the principles and AGENTS.md; the web guide's
-  [A page Levee's sign-in answers with](docs/web.md#a-page-levees-sign-in-answers-with).
+- **An app owns every URL and every page its people see,** in the principles and AGENTS.md: a web's pages are its own
+  components (the web guide's [A page Levee's sign-in answers with](docs/web.md#a-page-levees-sign-in-answers-with));
+  Levee.Identity's are still the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0
+  makes them the app's components ([decision](docs/decisions/an-identity-page-the-apps-own-component.md)).
