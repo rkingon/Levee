@@ -41,8 +41,8 @@ internal sealed class StartedChecks
 /// <summary>
 /// An endpoint Levee maps, as its metadata (or a path Levee answers before any endpoint): its refusal of an endpoint of the
 /// app's that answers it too, a <see cref="StartupCheck"/>'s message naming the setting that moves it, given the path and the
-/// app's endpoint. A route with parameters names the values it's asked with (an operation's name), so an app's route that
-/// takes one of them, and only one, is found.
+/// app's endpoint. A route with parameters names the values it's asked with (an operation's name, a resource's path), each
+/// making it a literal path an app's endpoint may be mapped at too; one that names none is never compared.
 /// </summary>
 internal sealed class LeveeRoute(Func<string, string, string> refusal, Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>>? values = null)
 {

@@ -207,7 +207,7 @@ public sealed class AssetTests : IAsyncDisposable
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync("Production", map: app => app.MapGet("/dist/version", () => "the app's")));
 
-        Assert.Contains("LeveeWebPaths.Assets is /dist, which the app's own endpoint 'HTTP: GET /dist/version' answers", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveeWebPaths.Assets answers /dist/version, which the app's own endpoint 'HTTP: GET /dist/version' answers", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Assets = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
     }
 

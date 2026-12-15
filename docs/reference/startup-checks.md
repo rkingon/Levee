@@ -600,7 +600,7 @@ AddLeveeOperations' o.Paths.… (…) meets o.Paths.… (…): the same route, o
 ### Taken
 
 ```text wrap
-AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
+AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
 ```
 
 ### Uncomposed
@@ -1175,7 +1175,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Document taken
 
 ```text wrap
-… is where … puts the provider's document, which … answers too, so one of them would never run. Fix: map the app's at a path of its own; a client finds the provider by this one.
+… is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
 ```
 
 ### Not a path
@@ -1205,7 +1205,7 @@ AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the sa
 ### Taken
 
 ```text wrap
-AddLeveeIdentity's o.… is …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
+AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
 ## Vendor calls
@@ -1485,7 +1485,7 @@ LeveeWebPaths.… is '…', which isn't a literal path of the web's own: …. Ro
 ### Path taken
 
 ```text wrap
-LeveeWebPaths.… is …, which … answers already, so one of them would never run. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
+LeveeWebPaths.… answers …, which … answers too, so a request there reaches only one of them, or neither. Fix: move it to a path of its own where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.… = "/<your-path>").
 ```
 
 ### Pnpm missing
