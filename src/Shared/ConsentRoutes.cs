@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee;
@@ -15,12 +17,20 @@ namespace Levee;
 /// attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
 /// anything is sent, on the path the attempt named, and the browser sent back to a local address beneath the mount alone.
 /// </summary>
-internal static class ConsentRoutes
+internal static partial class ConsentRoutes
 {
     private const string Purpose = "Levee.Consent.v1";
 
-    /// <summary>The begin: a POST whose antiforgery token holds, the begin operation sent, and the browser sent on to the vendor.</summary>
-    public static async Task<IResult> BeginAsync(HttpContext http, string? returnUrl, Func<Task<Result<OAuthConsentRequest>>> begin)
+    /// <summary>A form whose token no longer holds: Levee can't show the app's page again, and a reload of this answer would post the same token.</summary>
+    public const string Expired = "This form expired. Go back to the page it was on, reload it, and connect again.";
+
+    public const string SignIn = "Sign in to connect it.";
+
+    /// <summary>
+    /// The begin: a POST whose antiforgery token holds, the begin operation sent, and the browser sent on to the vendor. With
+    /// <paramref name="scheme"/>, the session it acts for is that scheme's, and the token is checked for it.
+    /// </summary>
+    public static async Task<IResult> BeginAsync(HttpContext http, string? returnUrl, Func<Task<Result<OAuthConsentRequest>>> begin, string? scheme = null)
     {
         if (!HttpMethods.IsPost(http.Request.Method))
         {
@@ -29,13 +39,23 @@ internal static class ConsentRoutes
         var antiforgery = http.RequestServices.GetService<IAntiforgery>()
             ?? throw new InvalidOperationException("A consent is begun by a form's POST, its antiforgery token checked, and no antiforgery is registered here. "
                 + "Fix: register it where the Host composes, services.AddAntiforgery(), and render its token in the form that begins.");
+        if (scheme is not null)
+        {
+            // A token is good for the user it was rendered for: the session's, never the default scheme's (a bearer token's) caller.
+            if ((await http.AuthenticateAsync(scheme)).Principal is not { } session)
+            {
+                return Page(http, StatusCodes.Status401Unauthorized, SignIn);
+            }
+            http.User = session;
+        }
         try
         {
             await antiforgery.ValidateRequestAsync(http);
         }
-        catch (AntiforgeryValidationException)
+        catch (AntiforgeryValidationException e)
         {
-            return Results.BadRequest();
+            FormRefused(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Consent"), $"{http.Request.PathBase}{http.Request.Path}", e.Message, Trace(http));
+            return Page(http, StatusCodes.Status400BadRequest, Expired);
         }
         var begun = await begin();
         if (!begun.IsSuccess)
@@ -125,5 +145,13 @@ internal static class ConsentRoutes
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose).ToTimeLimitedDataProtector();
 
     private static IResult Page(HttpContext http, int status, string message) =>
-        Results.Text($"{message} (trace {System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier})", "text/plain", Encoding.UTF8, status);
+        Results.Text($"{message} (trace {Trace(http)})", "text/plain", Encoding.UTF8, status);
+
+    private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier;
+
+    [LoggerMessage(LogLevel.Warning, EventName = "ConsentFormRefused",
+        Message = "A consent's begin at {Path} was refused, nothing begun: its form's antiforgery token didn't hold ({Reason}) (trace {Trace}). "
+            + "A token holds only for the user it was rendered for. Fix: render the begin's form on a page that requires the session the begin acts for "
+            + "(in a Host, RequireAuthorization naming LeveeIdentitySession.Scheme), after that sign-in.")]
+    private static partial void FormRefused(ILogger logger, string path, string reason, string trace);
 }

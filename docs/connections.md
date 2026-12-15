@@ -438,11 +438,14 @@ and never leaves the platform: not to the web, not to the browser.
 The web binds the browser to the attempt. A form POSTs to the route that answers `LeveeConsent.Begin` (its antiforgery token
 checked), which sends the connect operation, sets a cookie of the attempt's own (named by a digest of its `state`, so a
 second consent begun in another tab leaves the first's) carrying the `state`, its scope and where to come back to,
-protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor.
+protected and until the attempt ends, sent only to the callback's path, and sends the browser to the vendor. A token that
+doesn't hold (a form rendered before its person signed in, or for someone else) begins nothing: it answers 400, `This form
+expired. Go back to the page it was on, reload it, and connect again.`, and logs why (`Levee.Consent`, `ConsentFormRefused`).
 `MapLeveeConsent` maps the callback: it answers 400 and sends nothing unless the callback carries one `state` and one code or
 error, arrives on the path the attempt named, and its `state` is this browser's, compared in constant time; then it sends the
 finish and sends the browser back to where it began: a local address as the browser reads it, beneath the app's mount
-(its path base, so under `/app` the address is `/app/...`), else the mount's root. A vendor's
+(its path base, so under `/app` the address is `/app/...`, which is why the return is written from `http.Request.PathBase`),
+else the mount's root. A vendor's
 `error` (a member who said no) sends the browser back with nothing sent. A key ring or a store that didn't answer
 (`provider.credential_unavailable`, `store.unavailable`) leaves the cookie for the same link to be tried again, which is
 safe whatever was spent: the store takes an attempt once, and a retry of one taken says to begin again. Anything else says
@@ -456,9 +459,10 @@ whatever the caller does.
 // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}"));
+    // The form's POST (its antiforgery token checked): the connect operation sent, the browser on to Acme, and back to the
+    // page as the browser reads it, under the web's mount.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"));
 
     // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
@@ -468,21 +472,51 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 <!-- end-snippet -->
 
 An app with no web maps the same two routes in its Host (or a Host part), from `Levee.AspNetCore`, each sent as the caller the
-browser's own session makes (Identity's cookie): a vendor's redirect carries no bearer token. The Host registers antiforgery
-(`services.AddAntiforgery()`), which the begin's POST is checked by:
+browser's own session makes: a vendor's redirect carries no bearer token. Where its people sign in on Levee's pages, the
+session is `LeveeIdentitySession.Scheme`: Identity's cookie, held as a sign-in is (its stamp as it is now, not locked out, not
+a guest's account), in a person's token's claims, so the app's generated `LeveeSignIn.Principal` makes its person, the
+sign-in's `sid` included. Only a route that names the scheme reads it; the operations keep their bearer tokens. The Host
+registers antiforgery (`services.AddAntiforgery()`), which the begin's POST is checked by, for that session:
 
 <!-- snippet: consent-host -->
 ```csharp
 // The browser's session is the caller (Identity's cookie, never a bearer token a browser doesn't send), and the routes are the web's.
-public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app, Func<HttpContext, ValueTask<Principal?>> session)
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"/{tenant}/drive/{connection}", session));
-    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), session);
+    // The page with the form: it requires the session, so the token it renders is the one the begin checks.
+    app.MapGet("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection, HttpContext http, IAntiforgery antiforgery) =>
+    {
+        var token = antiforgery.GetAndStoreTokens(http);
+        var action = HtmlEncoder.Default.Encode($"{http.Request.PathBase}/{tenant}/drive/{connection}/connect");
+        return Results.Content($"""
+            <form method="post" action="{action}">
+              <input type="hidden" name="{HtmlEncoder.Default.Encode(token.FormFieldName)}" value="{HtmlEncoder.Default.Encode(token.RequestToken!)}">
+              <button>Connect Drive</button>
+            </form>
+            """, "text/html");
+    }).RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
+
+    // Back to that page, as the browser reads it: under the Host's mount.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}",
+            LeveeIdentitySession.Scheme, LeveeSignIn.Principal));
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal);
     return app;
 }
 ```
 <!-- end-snippet -->
+
+The page with the form requires the session (`RequireAuthorization` naming the scheme), so the token it renders is the one
+the begin checks, and no one signed in is sent to the sign-in page, under the mount. A token holds for the person it was
+rendered for, as this scheme names them (`sub`), not for one sign-in of theirs: one from a page of the provider's (which
+names them otherwise), or rendered before signing in, is refused as expired. The begin takes its inputs from its route, as
+above: a begin that binds the form (`[FromForm]`) is also checked by ASP.NET's antiforgery middleware (`UseAntiforgery`)
+before the begin reads the session, against the bearer scheme's no one, so it's marked `.DisableAntiforgery()`, the begin
+checking the token itself. No one signed in there is answered 401 by the begin and the callback, with nothing
+begun or finished. The app's sign-in decision (`o.SignIn.Decides`) isn't asked: it decides who signs into a client, and the
+Host's own route is none. The cookie proves the account; the connect operation's access policy decides whether it may connect.
+A Host whose browsers sign in some other way passes a delegate of its own instead
+(`Func<HttpContext, ValueTask<Principal?>>`), whose token is checked for the request's user.
 
 A connection that's the tenant's (a workspace's install) is begun the same way, by whoever its connect operation's access
 word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by that holder alone;
