@@ -65,6 +65,29 @@ public sealed class LeveeModuleAttribute(Type module, string name, int schema = 
     public Type[] Provides { get; set; } = [];
 }
 
+/// <summary>
+/// A port of Levee's core a module of Levee's own provides, and the package that composes it: what the build names where an
+/// app takes the port and composes no provider of it (LEVEE235). Each module's <c>Provides</c> agrees with it, as a test holds.
+/// </summary>
+[AttributeUsage(AttributeTargets.Interface)]
+internal sealed class ProvidedByModuleAttribute(string package) : Attribute
+{
+    public string Package { get; } = package;
+}
+
+/// <summary>
+/// A module of Levee's own configured on <see cref="LeveeOptions"/>: its extension's name and the package declaring it, which
+/// the build names where an app calls it with the package unreferenced (LEVEE235). Each module's extensions agree with it, as
+/// a test holds.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+internal sealed class ModuleOptionsAttribute(string method, string package) : Attribute
+{
+    public string Method { get; } = method;
+
+    public string Package { get; } = package;
+}
+
 /// <summary>Generated: a Levee module the composition root composes, by name and schema version, which the CLI reads from its build.</summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 [EditorBrowsable(EditorBrowsableState.Never)]

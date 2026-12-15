@@ -22,9 +22,10 @@ public sealed class ApiAccessModule : LeveeModule, ISchemaModule
 
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
+        // Replacing core's refusals, whichever is registered first.
+        services.Replace(ServiceDescriptor.Scoped<IApiKeys, PostgresApiKeys>());
+        services.Replace(ServiceDescriptor.Scoped<IRegisteredClients, PostgresRegisteredClients>());
         // TryAdd: a store registered before the composition (a test's own) is the one read.
-        services.TryAddScoped<IApiKeys, PostgresApiKeys>();
-        services.TryAddScoped<IRegisteredClients, PostgresRegisteredClients>();
         services.TryAddScoped<IApiKeyStore, PostgresApiKeyStore>();
         services.TryAddScoped<IRegisteredClientStore, PostgresRegisteredClientStore>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, ApiAccessAtStart>());

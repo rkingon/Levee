@@ -167,6 +167,137 @@ public sealed class LeveeModuleTests
         Assert.Contains("LEVEE235", (await Composing(impostor)).Ids);
     }
 
+    /// <summary>As a consumer's root reads a project it references: its reference assembly, its internal types left out.</summary>
+    private static PortableExecutableReference Interface(Probe.Output output)
+    {
+        using var image = new MemoryStream();
+        var emitted = output.Compilation.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true, includePrivateMembers: false));
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    /// <summary>
+    /// A port a module provides, taken by what the generator registers, is composed with a module providing it: by its name in
+    /// the build, whatever the root can see of the project taking it.
+    /// </summary>
+    [Fact]
+    public async Task A_port_a_module_provides_is_composed_with_a_provider_of_it_and_refused_without_one()
+    {
+        var contracts = await Compile("Contracts", "Acme.Contracts", """
+            namespace Acme.Contracts;
+            [Operation("hooks.list", "member")]
+            public sealed record ListHooks(string Workspace) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            [Operation("keys.list", "member")]
+            public sealed record ListKeys(string Workspace) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            [Operation("plans.list", "member")]
+            public sealed record ListPlans(string Workspace) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            """);
+        var application = await Compile("Application", "Acme.Application", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Acme.Contracts;
+            namespace Acme.Application;
+            internal sealed class ListHooksHandler(IWebhooks webhooks) : IOperationHandler<ListHooks, int>
+            {
+                public async Task<Result<int>> HandleAsync(ListHooks operation, OperationContext context, CancellationToken ct) => (await webhooks.ListAsync(ct)).Count;
+            }
+            internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKeys, int>
+            {
+                public async Task<Result<int>> HandleAsync(ListKeys operation, OperationContext context, CancellationToken ct) => (await keys.ListAsync(ct)).Count;
+            }
+            internal sealed class Unregistered(IStaff staff) { }
+            internal sealed class ListPlansHandler : IOperationHandler<ListPlans, int>
+            {
+                public ListPlansHandler() { }
+                private ListPlansHandler(IPlans plans) { }
+                public Task<Result<int>> HandleAsync(ListPlans operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(0);
+            }
+            """, contracts.Reference());
+        var webhooks = await Compile("", "Levee.Webhooks", """
+            [assembly: LeveeModule(typeof(Levee.Webhooks.WebhooksModule), "webhooks", 0, Provides = [typeof(IWebhooks)])]
+            namespace Levee.Webhooks;
+            public sealed class WebhooksModule : LeveeModule { }
+            """);
+        MetadataReference[] app = [contracts.Reference(), Interface(application)];
+
+        var without = await Compile("Composition", "Acme.Composition", Root, app);
+        var with = await Compile("Composition", "Acme.Composition", Root, [.. app, webhooks.Reference()]);
+
+        Assert.Equal(
+            [
+                "Acme.Composition composes what takes IApiKeys (Acme.Application.ListKeysHandler), and no module of Levee's it composes provides IApiKeys",
+                "Acme.Composition composes what takes IWebhooks (Acme.Application.ListHooksHandler), and no module of Levee's it composes provides IWebhooks",
+            ],
+            without.Errors.Where(d => d.Id == "LEVEE235").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split(", so every call")[0]).Order(StringComparer.Ordinal));
+        Assert.Contains("Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.ApiAccess\" />)",
+            without.Errors.Single(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IApiKeys", StringComparison.Ordinal)).GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        Assert.Single(with.Errors, d => d.Id == "LEVEE235");
+        Assert.DoesNotContain(with.Errors, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IWebhooks", StringComparison.Ordinal));
+    }
+
+    /// <summary>A module's options configured with its package unreferenced: the compiler can't name the package, so LEVEE235 does.</summary>
+    [Theory]
+    [InlineData("o => o.Webhooks(w => { })", "Webhooks", "Levee.Webhooks")]
+    [InlineData("o => o.Membership(m => { }).Staff()", "Staff", "Levee.Identity")]
+    public async Task A_modules_options_without_its_package_are_told_the_reference(string configure, string method, string package)
+    {
+        var composition = await Compile("Composition", "Acme.Composition", $$"""
+            namespace Acme.Composition;
+            internal static class Composed
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    services.AddLevee(new OperationCatalog([]), {{configure}});
+            }
+            """);
+
+        var refused = composition.Errors.Where(d => d.Id == "LEVEE235").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Contains(refused, m => m.StartsWith($"Acme.Composition configures LeveeOptions.{method}, the options of Levee's module in {package}, and doesn't reference {package}",
+            StringComparison.Ordinal));
+        Assert.Contains("CS1061", composition.Ids);
+    }
+
+    [Fact]
+    public async Task A_chain_of_modules_options_is_told_the_one_package_it_doesnt_reference()
+    {
+        var composition = await Compile("Composition", "Acme.Composition", """
+            using Levee.Events;
+            namespace Acme.Composition;
+            internal static class Composed
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    services.AddLevee(new OperationCatalog([]), o => o.Invitations(i => { }).Events(e => { }).Webhooks(w => { }));
+            }
+            """, await EventsPackage());
+
+        Assert.Equal(
+            ["Acme.Composition configures LeveeOptions.Invitations, the options of Levee's module in Levee.Invitations",
+                "Acme.Composition configures LeveeOptions.Webhooks, the options of Levee's module in Levee.Webhooks"],
+            composition.Errors.Where(d => d.Id == "LEVEE235").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split(", and doesn't")[0]).Order(StringComparer.Ordinal));
+    }
+
+    private static async Task<MetadataReference> EventsPackage() => (await Compile("", "Levee.Events", """
+        namespace Levee.Events;
+        public static class LeveeEventsOptionsExtensions { public static LeveeOptions Events(this LeveeOptions options, System.Action<object> configure) => options; }
+        """)).Reference();
+
+    [Fact]
+    public async Task A_modules_options_its_package_declares_and_a_call_that_isnt_one_are_the_compilers()
+    {
+        var composition = await Compile("Composition", "Acme.Composition", """
+            using Levee.Events;
+            namespace Acme.Composition;
+            internal static class Composed
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    services.AddLevee(new OperationCatalog([]), o => o.Events().Unknown().Events(e => { }));
+            }
+            """, await EventsPackage());
+
+        Assert.DoesNotContain("LEVEE235", composition.Ids);
+        Assert.Contains("CS7036", composition.Ids);
+    }
+
     [Fact]
     public async Task A_module_without_tables_may_be_composed_from_the_root_alone()
     {

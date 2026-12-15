@@ -11,6 +11,7 @@ namespace Levee;
     Shape = "IWebhooks in the scope's own operations: SubscribeAsync(operation.Endpoint, operation.Url, operation.Events) answering WebhookSubscribed once ([property: Secret] Url on the input), UnsubscribeAsync, RotateSecretAsync, TurnOnAsync, ListAsync, DeliveriesAsync, ReplayAsync; the delivery operation's handler calls SendAsync(operation.Delivery) alone, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))). Never an HTTP call to a tenant's URL of the app's own, or a drain that sends webhooks.",
     Index = "`IWebhooks` in the scope's operations, `o.Webhooks(w => w.Deliver(...))`",
     Doc = "docs/webhooks.md#Subscribing an endpoint")]
+[ProvidedByModule("Levee.Webhooks")]
 public interface IWebhooks
 {
     /// <summary>

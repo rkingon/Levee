@@ -1118,11 +1118,32 @@ internal static class Descriptors
         + "so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. "
         + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); "
         + "the platform's own work for one holder is [Operation(\"{0}\", \"<your-access>\", Internal = true)]");
+    public static readonly DiagnosticDescriptor CredentialEveryHolder = Rule(
+        "LEVEE216", "A held credential is opened by its holder's call",
+        "{0} handles {1}, which reaches every holder's rows (Holders = Holders.Any), and hands {2}, a credential read from a row, to {3}: a credential opens for "
+        + "its own holder's calls alone, and one reaching every holder lists, rotates and disconnects credentials without opening one, so Levee refuses the send "
+        + "as it runs. Fix: send it from an operation its holder calls (its caller an IHeldPrincipal), or from the platform's own Internal = true operation "
+        + "whose input names the holder (IHeldOperation.HolderKey); keep {1} to what manages every holder's credentials");
+
+    private const string ModuleUsed = "What a module of Levee's own provides is composed with it";
+
     public static readonly DiagnosticDescriptor InvitationsUncomposed = Rule(
-        "LEVEE235", "An invitation's acceptance is composed with Levee's invitations",
+        "LEVEE235", ModuleUsed,
         "{0} composes {1}, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: "
         + "every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context "
         + "(<PackageReference Include=\"Levee.Invitations\" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor PortUncomposed = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} composes what takes {1} ({2}), and no module of Levee's it composes provides {1}, so every call to it would be refused as it runs. "
+        + "Fix: reference {3} from the Adapter project that declares the app's context (<PackageReference Include=\"{3}\" />), "
+        + "which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor OptionsUncomposed = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} configures LeveeOptions.{1}, the options of Levee's module in {2}, and doesn't reference {2}, which declares them. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), "
+        + "which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
     public static readonly DiagnosticDescriptor PlanUndeclared = Rule(
         "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
         "{0} names {1}, {3}: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. "
@@ -1184,7 +1205,7 @@ internal static class Descriptors
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
         "LEVEE208", "LEVEE209", "LEVEE210",
-        "LEVEE215",
+        "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",
         "LEVEE250", "LEVEE251", "LEVEE252",

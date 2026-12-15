@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
 
 namespace Levee.Docs.Tests;
@@ -32,6 +33,27 @@ public sealed partial class InventoryTests
             Assert.True(hosts.Count == 1 && hosts[0] == modules[module],
                 $"{p.Project} must declare [assembly: LeveeModuleHost(\"{modules[module]}\")], its module's id; it declares {(hosts.Count == 0 ? "none" : string.Join(", ", hosts))}.");
         });
+    }
+
+    /// <summary>
+    /// What the build names where an app uses a module it doesn't compose (LEVEE235) is what each module's package declares: every
+    /// port it provides, and every extension it adds to LeveeOptions, each with the package's id, and nothing else.
+    /// </summary>
+    [Fact]
+    public void Each_port_and_options_core_names_a_module_for_is_that_modules()
+    {
+        var modules = Inventory.Packages.Where(p => p.Group == Inventory.Group.Module).Select(p => (p.Id, Assembly: Assembly.Load(p.Project))).ToList();
+        var provided = modules.SelectMany(m => m.Assembly.GetCustomAttribute<LeveeModuleAttribute>()!.Provides.Select(port => $"{port.FullName} {m.Id}"));
+        var named = typeof(LeveeModule).Assembly.GetTypes().Where(t => t.IsInterface)
+            .Select(t => (Port: t, By: t.GetCustomAttribute<ProvidedByModuleAttribute>())).Where(p => p.By is not null).Select(p => $"{p.Port.FullName} {p.By!.Package}");
+        var extended = modules.SelectMany(m => m.Assembly.GetExportedTypes()
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Where(e => e.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute)) && e.GetParameters()[0].ParameterType == typeof(LeveeOptions))
+            .Select(e => $"{e.Name} {m.Id}"));
+        var declared = typeof(LeveeOptions).GetCustomAttributes<ModuleOptionsAttribute>().Select(a => $"{a.Method} {a.Package}");
+
+        Assert.Equal(provided.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
+        Assert.Equal(extended.Distinct().Order(StringComparer.Ordinal), declared.Order(StringComparer.Ordinal));
     }
 
     [Fact]
