@@ -13,7 +13,7 @@ namespace Levee.Docs.Tests;
 internal static partial class ReferencePages
 {
     /// <summary>The packages an app writes against, in the order a reader meets them.</summary>
-    public static IEnumerable<Inventory.Package> ApiPackages => Inventory.Packages.Where(p => p.Library);
+    private static IEnumerable<Inventory.Package> ApiPackages => Inventory.Packages.Where(p => p.Library);
 
     public static string Api()
     {
