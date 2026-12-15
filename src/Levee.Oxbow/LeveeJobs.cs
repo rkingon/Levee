@@ -629,7 +629,7 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
     : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
@@ -641,7 +641,7 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
@@ -704,7 +704,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, job.Metadata, job.Id, job.Attempt, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
                 job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
                 job.Args.Bound, job.Attempt,
@@ -723,7 +723,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     private const string Kept = "levee_process_sealed.kept";
 
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, job.Metadata, job.Id, job.Attempt, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
                 job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
                 job.Args.Bound, job.Attempt,
@@ -817,12 +817,13 @@ internal static partial class Run
     /// is told, a cancel's translation included, linked to the call that enqueued it. Who it runs as is told once it's restored,
     /// so an envelope that can't be restored is recorded too. The call an operation's attempt dispatches is recorded into it.
     /// </summary>
+    /// <param name="id">The job's id, and <paramref name="attempt"/> this attempt's number: what its row's errors are recorded under.</param>
     /// <param name="name">The operation's name, or a process's as its job stores it (<paramref name="process"/>), read only under a capture.</param>
-    internal static async Task TracedAsync(Dispatcher dispatcher, JsonElement metadata, string name, bool process, string? scope,
+    internal static async Task TracedAsync(Dispatcher dispatcher, JsonElement metadata, long id, int attempt, string name, bool process, string? scope,
         Func<DevAttempt?, DevCapture?, Task> run, CancellationToken ct)
     {
         var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
-            principal: null, scope, DateTimeOffset.UtcNow, JobCall.Read(metadata)) : null;
+            principal: null, scope, DateTimeOffset.UtcNow, JobCall.Read(metadata), new DevJobRun(id, attempt)) : null;
         if (traced is null)
         {
             await run(null, null);

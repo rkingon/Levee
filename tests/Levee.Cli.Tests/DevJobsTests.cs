@@ -645,31 +645,38 @@ public sealed class DevJobsTests : IAsyncLifetime
     [Fact]
     public async Task An_attempt_levee_ended_as_a_bug_names_what_threw_as_its_own_trace_records_it_never_as_its_error_text_says()
     {
-        var (traced, untraced) = (new string('a', 32), new string('b', 32));
+        var (first, shared) = (new string('a', 32), new string('b', 32));
         _queue.Client.Rows.Add(Row(9, JobState.Retryable, errors:
         [
-            new(Now.AddMinutes(-2), 1, $"OperationUnavailableException: internal (trace {traced})", null),
-            // No record of the trace: the row's word stands. And a process's own exception can say anything: what its text
-            // says is never taken for what threw.
-            new(Now.AddMinutes(-1), 2, $"JobRetryException: internal (trace {untraced})", null),
-            new(Now.AddMinutes(-1), 3, $"JobRetryException: internal (trace {untraced}) thrown System.Secret", null),
+            new(Now.AddMinutes(-3), 1, $"OperationUnavailableException: internal (trace {first})", null),
+            // Its record says none, though another attempt of the same trace threw: a shared trace joins nothing.
+            new(Now.AddMinutes(-2), 2, $"JobRetryException: internal (trace {shared})", null),
+            // No record of it: the row's word stands, and a process's own exception can say anything, never taken for what threw.
+            new(Now.AddMinutes(-1), 3, $"JobRetryException: internal (trace {shared}) thrown System.Secret", null),
         ]));
-        _collector.Traces.Add(Trace(traced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null, "System.ArgumentOutOfRangeException")));
-        // The attempt's own record says none: another call of its trace that threw is never taken for it.
-        _collector.Traces.Add(Trace(untraced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null)));
-        _collector.Traces.Add(Trace(untraced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null, "System.TimeoutException"), DevCallKind.Operation));
+        // Recorded with no listener running: no trace id, still the attempt's own.
+        _collector.Traces.Add(Trace(new(9, 1), null, Bug("System.ArgumentOutOfRangeException")));
+        _collector.Traces.Add(Trace(new(9, 2), shared, Bug(null)));
+        _collector.Traces.Add(Trace(new(8, 2), shared, Bug("System.TimeoutException")));
+        _collector.Traces.Add(Trace(null, shared, Bug("System.InvalidOperationException"), DevCallKind.Operation));
 
         var (code, output, _) = await Cli("9");
 
         Assert.Equal(0, code);
-        Assert.Contains($"threw System.ArgumentOutOfRangeException: internal (trace {traced})", output, StringComparison.Ordinal);
-        Assert.Contains($"threw JobRetryException: internal (trace {untraced})", output, StringComparison.Ordinal);
+        Assert.Contains($"threw System.ArgumentOutOfRangeException: internal (trace {first})", output, StringComparison.Ordinal);
+        Assert.Contains($"threw JobRetryException: internal (trace {shared})", output, StringComparison.Ordinal);
         Assert.DoesNotContain("System.Secret", output, StringComparison.Ordinal);
         Assert.DoesNotContain("System.TimeoutException", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.InvalidOperationException", output, StringComparison.Ordinal);
     }
 
-    private static DevTrace Trace(string trace, DevOutcome outcome, DevCallKind kind = DevCallKind.Job) => new(Guid.NewGuid().ToString("N"), trace, null, null, "notes.create", kind, "job",
-        new DevPrincipal("ada", DevPrincipalKind.Member, "acme"), Now, 1, [], [], [], outcome);
+    private static DevOutcome Bug(string? thrown) => new(DevStatus.Failed, LeveeErrors.Internal, null, null, null, thrown);
+
+    private static DevTrace Trace(DevJobRun? job, string? trace, DevOutcome outcome, DevCallKind kind = DevCallKind.Job) =>
+        new(Guid.NewGuid().ToString("N"), trace, null, null, "notes.create", kind, "job", new DevPrincipal("ada", DevPrincipalKind.Member, "acme"), Now, 1, [], [], [], outcome)
+        {
+            Job = job,
+        };
 
     [Fact]
     public async Task Dev_jobs_retry_says_what_oxbow_left_the_job_as()

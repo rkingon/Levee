@@ -1,0 +1,63 @@
+namespace Levee.Cli.Tests;
+
+/// <summary>A Contracts project's types as the tool reads them from its source: what the compiler reads, a comment never.</summary>
+public sealed class ContractTypesTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("levee-contracts-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private ContractTypes Read(string source)
+    {
+        var project = Path.Combine(_dir, "App.Contracts.csproj");
+        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        File.WriteAllText(Path.Combine(_dir, "Contracts.cs"), source);
+        return ContractTypes.Read(project);
+    }
+
+    [Fact]
+    public void An_operations_name_is_its_attributes_never_a_comments_after_it()
+    {
+        var types = Read("""
+            namespace App;
+
+            [Operation("notes.create", "member", Summary = "Writes a note: see https://example.com/notes//create.")]
+            // Was [Operation("notes.ghost", "staff")], before the rename.
+            /* [Operation("notes.older", "staff")] */
+            public sealed record CreateNote(System.Guid Id, string Text) : IOperation<Unit>;
+
+            // public sealed record Commented(string Gone);
+            """);
+
+        var create = Assert.Single(types.Types);
+        Assert.Equal(("notes.create", "member", "notes.create"), (create.Operation, create.Access, create.Served));
+        Assert.Same(create, types.Named("notes.create", "IOperation"));
+        Assert.Null(types.Named("notes.ghost", "IOperation"));
+    }
+
+    [Theory]
+    [InlineData("\"notes\\u002Ecreate\"")]
+    [InlineData("Names.Create")]
+    public void A_name_thats_not_a_plain_literal_is_refused_rather_than_read_as_its_text(string named)
+    {
+        var types = Read($$"""
+            namespace App;
+
+            [Operation({{named}}, "member")]
+            public sealed record CreateNote(string Text) : IOperation<Unit>;
+            """);
+
+        var create = Assert.Single(types.Types);
+        Assert.Null(create.Operation);
+        Assert.Contains("names it otherwise than by a literal", Assert.Throws<CliException>(() => create.Served).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_literal_keeps_what_looks_like_a_comment_in_it()
+    {
+        const string Source = "var a = \"// kept\"; var b = @\"/* kept \"\" too */\"; var c = \"\"\"// raw\"\"\"; var d = '\"'; // gone\n/* gone */ var e = 1;";
+
+        Assert.Equal("var a = \"// kept\"; var b = @\"/* kept \"\" too */\"; var c = \"\"\"// raw\"\"\"; var d = '\"';        \n           var e = 1;",
+            ContractTypes.Code(Source));
+    }
+}

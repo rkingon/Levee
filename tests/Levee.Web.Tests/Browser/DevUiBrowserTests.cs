@@ -148,8 +148,8 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         Assert.Equal(0, await page.Locator("iframe").CountAsync());
     }
 
-    [Fact]
-    public async Task The_playground_sends_an_input_and_shows_an_answer_as_each_was_written()
+    /// <summary>The playground run once with <paramref name="input"/>, the Host's answer <paramref name="answered"/>: the page, and what it sent.</summary>
+    private async Task<(IPage Page, string Sent)> PlayAsync(string input, string answered)
     {
         _collector.Run.Add(new DevLaunch("one", DevProcess.Current,
             [new DevRunnable("Api", "/app/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: "http://127.0.0.1:9")]));
@@ -158,21 +158,44 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         await page.RouteAsync("**/playground", async route =>
         {
             sent.TrySetResult(route.Request.PostData ?? "");
-            await route.FulfillAsync(new() { Status = 200, ContentType = "application/json", Body = """{"host":"Api","operation":"notes.get","status":200,"body":"{\"id\":9007199254740993}","truncated":false}""" });
+            await route.FulfillAsync(new()
+            {
+                Status = 200,
+                ContentType = "application/json",
+                Body = new JsonObject { ["host"] = "Api", ["operation"] = "notes.get", ["status"] = 200, ["body"] = answered, ["truncated"] = false }.ToJsonString(),
+            });
         });
 
         await page.GotoAsync($"{_collector.BrowserOrigin}/#/playground?operation=notes.get");
         await page.GetByPlaceholder("value").FillAsync("ada");
-        // Past 2^53: through a JS number it would go as ...992, another id.
-        await page.GetByPlaceholder("{ }").FillAsync("""{"id": 9007199254740993}""");
+        await page.GetByPlaceholder("{ }").FillAsync(input);
         await page.GetByRole(AriaRole.Button, new() { Name = "Run", Exact = true }).ClickAsync();
+        return (page, await sent.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+    }
 
-        var asked = JsonNode.Parse(await sent.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct))!;
+    [Fact]
+    public async Task The_playground_sends_an_input_and_shows_an_answer_as_each_was_written()
+    {
+        // Past 2^53: through a JS number it would go as ...992, another id.
+        var (page, sent) = await PlayAsync("""{"id": 9007199254740993}""", """{"id":9007199254740993}""");
+
+        var asked = JsonNode.Parse(sent)!;
         Assert.Equal("9007199254740993", asked["input"]!["id"]!.ToJsonString());
         Assert.Equal("notes.get", asked["operation"]!.GetValue<string>());
         Assert.Equal("ada", asked["claims"]![0]!["value"]!.GetValue<string>());
         // The answer's id as the Host sent it, indented.
         await Assertions.Expect(page.Locator("pre")).ToHaveTextAsync("{\n  \"id\": 9007199254740993\n}");
+    }
+
+    [Fact]
+    public async Task An_answer_nested_past_what_the_pane_indents_is_shown_as_sent()
+    {
+        // Indented, 1500 levels would run to megabytes of spaces.
+        var deep = new string('[', 1500) + new string(']', 1500);
+
+        var (page, _) = await PlayAsync("{}", deep);
+
+        await Assertions.Expect(page.Locator("pre")).ToHaveTextAsync(deep);
     }
 
     [Fact]

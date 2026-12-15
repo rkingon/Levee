@@ -101,13 +101,15 @@ internal static partial class DevJobs
     /// <summary>
     /// <paramref name="job"/>, each attempt Levee ended as a bug named by the type its operation threw, as the attempt's own
     /// record in <paramref name="traces"/> says, where the process that caught it read it: never from the error's text,
-    /// which a process writes, nor from another call of its trace (a send it made that failed otherwise). An attempt whose
+    /// which a process writes, nor from another call (a send it made that failed otherwise). The record is the one its worker
+    /// made for that job and attempt; a trace id can be absent, or shared by attempts, so it joins nothing. An attempt whose
     /// record says none keeps what its row says.
     /// </summary>
     public static DevJob Thrown(DevJob job, DevRing<DevTrace> traces) => job.Attempts is not { } attempts ? job : job with
     {
-        Attempts = [.. attempts.Select(a => a is { Code: LeveeErrors.Internal, Trace: { } trace }
-            && traces.Find(t => t.Kind == DevCallKind.Job && t.TraceId == trace) is { Outcome.Thrown: { } thrown } ? a with { Exception = thrown } : a)],
+        Attempts = [.. attempts.Select(a => a is { Code: LeveeErrors.Internal }
+            && traces.Find(t => t is { Kind: DevCallKind.Job, Job: { } run } && run.Id == job.Id && run.Attempt == a.Attempt) is { Outcome.Thrown: { } thrown }
+                ? a with { Exception = thrown } : a)],
     };
 
     private static DevJobAttempt Attempt(AttemptError error)

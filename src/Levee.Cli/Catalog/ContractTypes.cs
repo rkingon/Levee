@@ -46,8 +46,11 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             return null;
         }
 
-        /// <summary>The operation's name, its [Operation]'s first argument where it's a literal; null where it's anything else (a constant).</summary>
-        public string? Operation => Arguments().Match(Uncommented) is { Success: true } m && m.Groups["first"].Success ? m.Groups["first"].Value : null;
+        /// <summary>
+        /// The operation's name, its [Operation]'s first argument where it's a literal without an escape, so its text is its
+        /// value (an operation's name needs none); null where it's anything else (a constant).
+        /// </summary>
+        public string? Operation => Literal("first");
 
         /// <summary>
         /// The operation's name as the platform serves it, which a generated test stubs it by; refused, writing nothing, where
@@ -56,10 +59,12 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         public string Served => Operation ?? throw new CliException($"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
             + $"can't be read here; nothing was written. Fix: name it with a literal on {Name}, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].");
 
-        /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal.</summary>
-        public string? Access => Arguments().Match(Uncommented) is { Success: true } m && m.Groups["second"].Success ? m.Groups["second"].Value : null;
+        /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal without an escape.</summary>
+        public string? Access => Literal("second");
 
-        private string Uncommented => Comment().Replace(Attribute, " ");
+        private string? Literal(string argument) =>
+            Arguments().Match(Attribute) is { Success: true } m && m.Groups[argument] is { Success: true } literal && !literal.Value.Contains('\\', StringComparison.Ordinal)
+            && !literal.Value.Contains('"', StringComparison.Ordinal) ? literal.Value : null;
 
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
@@ -127,7 +132,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             {
                 continue;
             }
-            var text = File.ReadAllText(file);
+            var text = Code(File.ReadAllText(file));
             var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
             var from = 0;
             foreach (Match declared in Declaration().Matches(text))
@@ -168,6 +173,83 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// <paramref name="source"/> with every comment blanked to spaces, its line breaks kept: what the compiler reads, so a
+    /// comment (an old <c>[Operation]</c>, a declaration commented out) is never read as code. A literal is kept as written,
+    /// what looks like a comment inside it too.
+    /// </summary>
+    internal static string Code(string source)
+    {
+        var code = source.ToCharArray();
+        var i = 0;
+        while (i < code.Length)
+        {
+            var next = i + 1 < code.Length ? code[i + 1] : '\0';
+            switch (code[i])
+            {
+                case '/' when next == '/':
+                    for (; i < code.Length && code[i] != '\n'; i++)
+                    {
+                        code[i] = ' ';
+                    }
+                    break;
+                case '/' when next == '*':
+                    var closed = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    for (var end = closed < 0 ? code.Length : closed + 2; i < end; i++)
+                    {
+                        code[i] = code[i] is '\n' or '\r' ? code[i] : ' ';
+                    }
+                    break;
+                case '"':
+                    i = AfterString(source, i);
+                    break;
+                case '\'':
+                    // A char literal: '"' would otherwise open a string.
+                    i += i + 1 < code.Length && code[i + 1] == '\\' ? 3 : 2;
+                    i = i < code.Length && code[i] == '\'' ? i + 1 : i;
+                    break;
+                default:
+                    i++;
+                    break;
+            }
+        }
+        return new string(code);
+    }
+
+    /// <summary>Where the string literal opening at <paramref name="at"/> ends: a raw one's, a verbatim one's or a regular one's.</summary>
+    private static int AfterString(string source, int at)
+    {
+        var quotes = 0;
+        while (at + quotes < source.Length && source[at + quotes] == '"')
+        {
+            quotes++;
+        }
+        if (quotes >= 3)
+        {
+            var fence = new string('"', quotes);
+            var end = source.IndexOf(fence, at + quotes, StringComparison.Ordinal);
+            return end < 0 ? source.Length : end + quotes;
+        }
+        var verbatim = at > 0 && (source[at - 1] == '@' || (source[at - 1] == '$' && at > 1 && source[at - 2] == '@'));
+        for (var i = at + 1; i < source.Length; i++)
+        {
+            switch (source[i])
+            {
+                case '\\' when !verbatim:
+                    i++;
+                    break;
+                case '"' when verbatim && i + 1 < source.Length && source[i + 1] == '"':
+                    i++;
+                    break;
+                case '"':
+                    return i + 1;
+                case '\n' when !verbatim:
+                    return i;
+            }
+        }
+        return source.Length;
     }
 
     /// <summary>Whether a member's type is a list of something, shown joined.</summary>
@@ -244,10 +326,6 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     // [Operation( however C# lets it be written: qualified, with its suffix, spaced, or after another attribute in its list.
     [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
     private static partial Regex OperationOpening();
-
-    // A comment in an attribute's text, which says nothing of its arguments.
-    [GeneratedRegex(@"/\*.*?\*/|//[^\n]*", RegexOptions.Singleline)]
-    private static partial Regex Comment();
 
     // An attribute's first two positional arguments, each a literal or not: a named argument (Summary = "...") is neither.
     [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:@?""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:@?""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]
