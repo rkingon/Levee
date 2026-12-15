@@ -73,6 +73,73 @@ public sealed partial class IdentityHostTests
         Assert.False(WritesIdentitysCookie(page));
     }
 
+    /// <summary>A request sent with the cookies <paramref name="http"/> held earlier (<paramref name="sent"/>), its answer reaching the browser now.</summary>
+    private static async Task<HttpResponseMessage> SentEarlierAsync(WebApplication app, HttpClient http, string sent, HttpRequestMessage request)
+    {
+        using var raw = new HttpClient(app.GetTestServer().CreateHandler()) { BaseAddress = new Uri("https://localhost/") };
+        request.Headers.Add("Cookie", sent);
+        var response = await raw.SendAsync(request, Ct);
+        Assert.True(Jars.TryGetValue(http, out var jar));
+        foreach (var set in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
+        {
+            jar.Put(new Uri("https://localhost/"), set);
+        }
+        return response;
+    }
+
+    private static string Sending(HttpClient http) => Jars.TryGetValue(http, out var jar) ? jar.Header(new Uri("https://localhost/")) : "";
+
+    [Fact]
+    public async Task A_sign_out_confirmed_under_a_guests_cookie_an_earlier_release_wrote_ends_its_sign_in_and_leaves_a_person_who_signed_in_since()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Guests);
+        using var http = Client(app);
+        var tokens = await GuestAsync(http);
+        var guest = await SubjectOfAsync(http, tokens);
+        Holding(http, await ProviderGuestCookieAsync(app, guest, Sid(tokens)));
+        var page = await http.GetStringAsync("Identity/Account/Logout", Ct);
+        var asGuest = Sending(http);
+        var person = await SubjectOfAsync(http, await CodeSignInAsync(http, Address()));
+
+        // The sign-out, sent with the guest's cookie before the person signed in on another tab, answered last.
+        using var signedOut = await SentEarlierAsync(app, http, asGuest, new HttpRequestMessage(HttpMethod.Post, "Identity/Account/Logout")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value }),
+        });
+        var next = Authorization.New();
+        using var asked = await http.GetAsync(next.Url, Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        Assert.False(WritesIdentitysCookie(signedOut));
+        Assert.Equal(person, await SubjectOfAsync(http, await RedeemAsync(http, next, asked)));
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.levee_ended_sessions where session = '{Sid(tokens)}' and subject = '{guest}'"));
+    }
+
+    [Fact]
+    public async Task A_web_ending_its_guests_session_under_a_guests_cookie_an_earlier_release_wrote_leaves_a_person_who_signed_in_since()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Guests);
+        using var http = Client(app);
+        var tokens = await GuestAsync(http);
+        var guest = await SubjectOfAsync(http, tokens);
+        Holding(http, await ProviderGuestCookieAsync(app, guest, Sid(tokens)));
+        var asGuest = Sending(http);
+        var person = await SubjectOfAsync(http, await CodeSignInAsync(http, Address()));
+
+        // The web's end of the guest's session, naming it, sent with the guest's cookie and answered after the person signed in.
+        using var ended = await SentEarlierAsync(app, http, asGuest, new HttpRequestMessage(HttpMethod.Get,
+            $"connect/endsession?post_logout_redirect_uri={Uri.EscapeDataString(WebSignedOut)}&id_token_hint={Uri.EscapeDataString(tokens.GetProperty("id_token").GetString()!)}"));
+        var next = Authorization.New();
+        using var asked = await http.GetAsync(next.Url, Ct);
+
+        Assert.StartsWith(WebSignedOut, ended.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.False(WritesIdentitysCookie(ended));
+        Assert.Equal(person, await SubjectOfAsync(http, await RedeemAsync(http, next, asked)));
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.levee_ended_sessions where session = '{Sid(tokens)}' and subject = '{guest}'"));
+    }
+
     [Fact]
     public async Task A_guests_cookie_whose_guest_was_swept_signs_no_one_in_and_deletes_nothing()
     {
@@ -193,11 +260,19 @@ public sealed partial class IdentityHostTests
         }
         using var signedIn = await VerifyAsync(http, address);
         using var confirm = await http.GetAsync(Absolute(signedIn), Ct);
-        using var added = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("Nonce", Nonce(await confirm.Content.ReadAsStringAsync(Ct))), ("ReturnUrl", back));
+        var page = await confirm.Content.ReadAsStringAsync(Ct);
+        // The form posts back the way the sign-in returns: the authorization, bound to it.
+        var onward = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "name=\"ReturnUrl\" value=\"([^\"]*)\"").Groups[1].Value);
+        using var added = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("Nonce", Nonce(page)), ("ReturnUrl", onward));
         using var coded = await http.GetAsync(Absolute(added), Ct);
 
         Assert.StartsWith("/auth/Identity/Account/ExternalLogin?handler=Confirm", signedIn.Headers.Location?.ToString(), StringComparison.Ordinal);
-        Assert.Equal(back, added.Headers.Location?.ToString());
+        // The authorization's own parameters, as they were, and the proof of the sign-in the confirmation went on from.
+        var returned = added.Headers.Location!.ToString();
+        Assert.Equal(back.Split('?')[0], returned.Split('?')[0]);
+        var (sent, given) = (HttpUtility.ParseQueryString(back.Split('?')[1]), HttpUtility.ParseQueryString(returned.Split('?')[1]));
+        Assert.All(sent.AllKeys, k => Assert.Equal(sent[k], given[k]));
+        Assert.NotNull(given["levee_proved"]);
         Assert.StartsWith(Web, coded.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.NotNull(HttpUtility.ParseQueryString(coded.Headers.Location!.Query)["code"]);
         Assert.Equal(await AccountOfAsync(app, address), await HolderOfAsync(app, key));

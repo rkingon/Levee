@@ -14,8 +14,9 @@ using Npgsql;
 namespace Examples.Tests;
 
 /// <summary>
-/// The web's funnel against the client the Tool registers for it: its form starts a guest on the web's own server, and the
-/// form sent again after its answer was lost is that guest writing its note once.
+/// The web's funnel against the client the Tool registers for it: its form starts a guest on the web's own server, the form sent
+/// again after its answer was lost is that guest writing its note once, and the person who signs in on that browser reads it as
+/// a member of the guest's partition.
 /// </summary>
 [Collection(PipelineFixture.Shared)]
 public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifetime
@@ -43,8 +44,14 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
     [GeneratedRegex("""<input type="hidden" name="([^"]+)" value="([^"]*)" />""")]
     private static partial Regex Hidden();
 
+    [GeneratedRegex(@"Your code is (\d+)")]
+    private static partial Regex Code();
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"")]
+    private static partial Regex PageToken();
+
     [Fact]
-    public async Task The_funnels_form_starts_a_guest_under_the_tools_registration_and_sent_again_writes_its_note_once()
+    public async Task The_funnels_form_starts_a_guest_under_the_tools_registration_sent_again_writes_its_note_once_and_its_person_reads_it_as_a_member()
     {
         using var browser = Web(pipeline.PortalSecret).CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -67,6 +74,89 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.Equal(first.Headers.Location, again.Headers.Location);
         var guest = first.Headers.Location!.OriginalString.Split('/')[1];
         Assert.Equal(1L, await NotesInAsync(guest));
+
+        // The browser has the second answer: its guest's session, then a real sign-in by an emailed code, which moves the note.
+        var jar = new Dictionary<string, string>(StringComparer.Ordinal);
+        Keep(jar, antiforgery);
+        Keep(jar, again);
+        using var provider = pipeline.Host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost:5443/"), AllowAutoRedirect = false, HandleCookies = false,
+        });
+        var providerJar = new Dictionary<string, string>(StringComparer.Ordinal);
+        var address = $"funnel{Guid.NewGuid():N}@example.test";
+        using var challenged = await GetAsync(browser, jar, $"/_levee/sign-in?returnUrl=/{guest}/notes");
+        using var authorize = await GetAsync(provider, providerJar, challenged.Headers.Location!.PathAndQuery);
+        using var login = await GetAsync(provider, providerJar, authorize.Headers.Location!.PathAndQuery);
+        var returnUrl = System.Web.HttpUtility.ParseQueryString(authorize.Headers.Location!.Query)["ReturnUrl"]!;
+        var token = PageToken().Match(await login.Content.ReadAsStringAsync(Ct)).Groups[1].Value;
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+        using var sent = await PostAsync(provider, providerJar, "/Identity/Account/Code?handler=Send",
+            [new("Via", "email"), new("Address", address), new("ReturnUrl", returnUrl), new("__RequestVerificationToken", token)]);
+        var code = Code().Match(pipeline.Mail.Sent.Last(s => s.Body.Contains(address, StringComparison.Ordinal)).Body).Groups[1].Value;
+        using var verified = await PostAsync(provider, providerJar, "/Identity/Account/Code?handler=Verify",
+            [new("Code", code), new("__RequestVerificationToken", token)]);
+        using var authorized = await GetAsync(provider, providerJar, verified.Headers.Location!.OriginalString);
+        using var called = await GetAsync(browser, jar, authorized.Headers.Location!.PathAndQuery);
+        using var notes = await GetAsync(browser, jar, $"/{guest}/notes");
+        // The original form, its token an anonymous visitor's: refused for whoever the browser is now.
+        using var replayed = await TryAsync(browser, fields, string.Join("; ", jar.Select(c => $"{c.Key}={c.Value}")));
+
+        Assert.Equal($"/{guest}/notes", called.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
+        Assert.Contains("My first note", await notes.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, replayed.StatusCode);
+        Assert.Equal(1L, await NotesInAsync(guest));
+    }
+
+    /// <summary>The cookies a response set, kept as a browser keeps them; or a cookie header's, as the browser holds them.</summary>
+    private static void Keep(Dictionary<string, string> jar, HttpResponseMessage response)
+    {
+        foreach (var set in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
+        {
+            var pair = set.Split(';')[0];
+            var at = pair.IndexOf('=', StringComparison.Ordinal);
+            if (pair[(at + 1)..] is { Length: > 0 } value && !set.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase))
+            {
+                jar[pair[..at]] = value;
+            }
+            else
+            {
+                jar.Remove(pair[..at]);
+            }
+        }
+    }
+
+    private static void Keep(Dictionary<string, string> jar, string header)
+    {
+        foreach (var pair in header.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            jar[pair[..pair.IndexOf('=', StringComparison.Ordinal)]] = pair[(pair.IndexOf('=', StringComparison.Ordinal) + 1)..];
+        }
+    }
+
+    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, Dictionary<string, string> jar, string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        return await SendKeptAsync(client, jar, request);
+    }
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, Dictionary<string, string> jar, string path, KeyValuePair<string, string>[] form)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new FormUrlEncodedContent(form) };
+        request.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        return await SendKeptAsync(client, jar, request);
+    }
+
+    private static async Task<HttpResponseMessage> SendKeptAsync(HttpClient client, Dictionary<string, string> jar, HttpRequestMessage request)
+    {
+        if (jar.Count > 0)
+        {
+            request.Headers.Add("Cookie", string.Join("; ", jar.Select(c => $"{c.Key}={c.Value}")));
+        }
+        var response = await client.SendAsync(request, Ct);
+        Keep(jar, response);
+        return response;
     }
 
     private static async Task<HttpResponseMessage> TryAsync(HttpClient browser, IReadOnlyDictionary<string, string> fields, string antiforgery)

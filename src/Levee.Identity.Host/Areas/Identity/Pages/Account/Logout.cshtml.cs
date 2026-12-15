@@ -23,7 +23,12 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
             await accounts.EndSessionAsync(subject, session, HttpContext.RequestAborted);
             await sessions.SignedOutAsync(subject, session, HttpContext.RequestAborted);
         }
-        await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+        // Only a person's cookie this sign-out ended is deleted. A guest's (an earlier release's) or one that signs no one in may
+        // have been sent before a person's sign-in replaced it, and its deletion, answered after, would sign that person out.
+        if (cookie.Principal is not null && !Accounts.IsGuest(cookie.Properties!))
+        {
+            await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+        }
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         CodeFlow.EndAll(HttpContext);
         PendingLogin.End(HttpContext);

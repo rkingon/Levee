@@ -1,5 +1,6 @@
 using System.Net;
 using Levee.Web;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,8 +116,12 @@ public sealed partial class SignInTests
         Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=refresh-1", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Taken over first, the generation's token is queued to revoke, ending what it rotated into: the successor answered after
+    /// is never published over it, and is queued too.
+    /// </summary>
     [Fact]
-    public async Task A_refresh_whose_claim_another_replica_took_over_still_publishes_its_successor()
+    public async Task A_refresh_whose_claim_another_replica_took_over_publishes_nothing_and_both_its_tokens_are_revoked()
     {
         var gate = new TaskCompletionSource();
         _provider = async form =>
@@ -141,9 +146,15 @@ public sealed partial class SignInTests
         using (await refreshing)
         {
         }
+        var held = await StateAsync(cookie);
+        await _web!.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
 
         Assert.NotNull(credential.Refreshing);
-        Assert.Equal(credential.Generation + 1, (await StateAsync(cookie))!.Generation);
+        Assert.Equal((credential.Generation, true), (held!.Generation, held.Uncertain));
+        Assert.Contains(_asked, a => Revoked(a, "first-refresh"));
+        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Null((await StateAsync(cookie))!.Unrevoked);
+        Assert.Empty(await _sessions!.RevokingAsync(Ct));
     }
 
     [Fact]
@@ -207,7 +218,8 @@ public sealed partial class SignInTests
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         http.Request.Headers.Cookie = cookie;
         var sessions = WebSessions.Of(http);
-        Assert.NotNull(await sessions.MarkAsync(http, (await sessions.LoadAsync(http)).State!.Epoch));
+        // Its epoch moved on, as a mark moves it, whatever transfer it's held to.
+        Assert.NotNull(await sessions.UpdateAsync(http, (await sessions.LoadAsync(http)).Selected!, s => s with { Epoch = WebSessions.NewId() }));
     }
 
     /// <summary>A refresh's claim taken over as abandoned, as another replica past its deadline does.</summary>
@@ -218,7 +230,7 @@ public sealed partial class SignInTests
         http.Request.Headers.Cookie = cookie;
         var sessions = WebSessions.Of(http);
         var credential = (await sessions.LoadAsync(http)).Selected!;
-        Assert.True((await sessions.UpdateAsync(credential, null, s => s.Refreshing is null ? null : s with { Refreshing = null, Uncertain = true }, Ct)).Written);
+        Assert.True((await sessions.UpdateAsync(credential, null, s => s.Refreshing is null ? null : WebSessions.Abandoned(s), Ct)).Written);
     }
 
     /// <summary>A sign-in's same-site step as the browser's refresh takes it: its address, and the cookies its page set.</summary>
@@ -343,5 +355,176 @@ public sealed partial class SignInTests
         _sessions.BeforeRead = null;
 
         Assert.Contains("next-refresh", (await StateAsync(cookie))!.Unrevoked!);
+    }
+
+    /// <summary>
+    /// What of the store fails as a refresh's successor arrives: every read, every read after the first, every write, or the
+    /// record read as nothing opens, from the first read or after it.
+    /// </summary>
+    public enum StoreFailing { Reads, ReadsAfterTheFirst, Writes, Unopenable, UnopenableAfterTheFirst }
+
+    [Theory]
+    [InlineData(StoreFailing.Reads, true)]
+    [InlineData(StoreFailing.ReadsAfterTheFirst, true)]
+    [InlineData(StoreFailing.Writes, true)]
+    [InlineData(StoreFailing.Writes, false)]
+    [InlineData(StoreFailing.Unopenable, true)]
+    [InlineData(StoreFailing.Unopenable, false)]
+    [InlineData(StoreFailing.UnopenableAfterTheFirst, true)]
+    public async Task A_successor_the_store_doesnt_take_is_kept_until_it_does_then_queued_after_a_sign_out_or_published(StoreFailing failing, bool signedOut)
+    {
+        var (gate, reachable) = (new TaskCompletionSource(), false);
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) && !Volatile.Read(ref reachable) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        var generation = (await StateAsync(cookie))!.Generation;
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        if (signedOut)
+        {
+            // Signed out on another replica while the refresh waits on the provider.
+            await using var scope = _web!.Services.CreateAsyncScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+        var (down, reads) = (true, 0);
+        _sessions!.Garbled = failing == StoreFailing.Unopenable;
+        if (failing == StoreFailing.Writes)
+        {
+            _sessions.BeforeWrite = () => Volatile.Read(ref down) ? throw new InvalidOperationException("The store didn't answer.") : Task.CompletedTask;
+        }
+        else if (failing == StoreFailing.UnopenableAfterTheFirst)
+        {
+            // The publication's read finds the sign-out, and the queue's own read finds a record nothing opens.
+            _sessions.BeforeRead = () => _sessions.Garbled |= Volatile.Read(ref down) && Interlocked.Increment(ref reads) > 1;
+        }
+        else if (failing != StoreFailing.Unopenable)
+        {
+            // ReadsAfterTheFirst: the publication's read finds the sign-out, and the queue's own read fails.
+            _sessions.BeforeRead = () =>
+            {
+                if (Volatile.Read(ref down) && Interlocked.Increment(ref reads) > (failing == StoreFailing.Reads ? 0 : 1))
+                {
+                    throw new InvalidOperationException("The store didn't answer.");
+                }
+            };
+        }
+        var revoker = _web!.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single();
+
+        gate.SetResult();
+        using (await refreshing)
+        {
+        }
+        // The browser gone, its replica's revoker asks while the store still doesn't answer, once it does, and once the
+        // provider does too.
+        await revoker.RevokeAsync(Ct);
+        Volatile.Write(ref down, false);
+        (_sessions.Garbled, _sessions.BeforeRead) = (false, null);
+        var held = await StateAsync(cookie);
+        await revoker.RevokeAsync(Ct);
+        var kept = await StateAsync(cookie);
+        Volatile.Write(ref reachable, true);
+        await revoker.RevokeAsync(Ct);
+
+        Assert.DoesNotContain("next-refresh", held!.Unrevoked ?? []);
+        Assert.Equal(generation, held.Generation);
+        if (signedOut)
+        {
+            Assert.Contains("next-refresh", kept!.Unrevoked!);
+            Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+            Assert.Null((await StateAsync(cookie))!.Unrevoked);
+            Assert.Empty(await _sessions.RevokingAsync(Ct));
+        }
+        else
+        {
+            Assert.Equal(generation + 1, kept!.Generation);
+            _time.Advance(TimeSpan.FromMinutes(16));
+            using (await SendAsync("/anyone", cookie, htmx: true))
+            {
+            }
+            Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=next-refresh", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_successor_held_by_a_replica_that_stopped_leaves_the_sign_outs_own_token_for_another_replica_to_revoke()
+    {
+        var (gate, reachable) = (new TaskCompletionSource(), false);
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) && !Volatile.Read(ref reachable) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), refresh: "signed-out-refresh");
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+        _sessions!.BeforeWrite = () => throw new InvalidOperationException("The store didn't answer.");
+
+        gate.SetResult();
+        using (await refreshing)
+        {
+        }
+        // The replica holding the successor stops before the store answers it: only what the store holds is left.
+        _web.Services.GetRequiredService<WebSessions>().Unpublished.Clear();
+        _sessions.BeforeWrite = null;
+        Volatile.Write(ref reachable, true);
+        await _web.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
+
+        // The sign-out's own token, the successor's predecessor, is what a provider ends the successor's family by.
+        Assert.Contains(_asked, a => Revoked(a, "signed-out-refresh"));
+        Assert.DoesNotContain(_asked, a => Revoked(a, "next-refresh"));
+        Assert.Null((await StateAsync(cookie))!.Unrevoked);
+        Assert.Empty(await _sessions.RevokingAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_guest_start_the_antiforgery_middleware_refused_is_answered_as_one_before_its_form_is_read()
+    {
+        await WebAsync(map: web =>
+        {
+            // The web's own check, which marks a form whose token didn't hold and leaves the endpoint to answer it.
+            web.UseAntiforgery();
+            web.MapPost("/forged", async (HttpContext http) =>
+            {
+                var started = await http.SignInAsGuestAsync();
+                return started.IsSuccess ? Results.Text("started") : LeveeResults.Failure(started.Error!);
+            }).WithMetadata(new Microsoft.AspNetCore.Antiforgery.RequireAntiforgeryTokenAttribute());
+        });
+        // The browser's antiforgery cookie, its form posted without the token it holds.
+        var (header, _) = Browsed(null);
+        using var client = _web!.GetTestClient();
+        using var post = new HttpRequestMessage(HttpMethod.Post, "https://web.test/forged")
+        {
+            Content = new FormUrlEncodedContent([KeyValuePair.Create("idempotency-key", Guid.CreateVersion7(_time.GetUtcNow()).ToString())]),
+        };
+        post.Headers.Add("Cookie", header);
+
+        using var answered = await client.SendAsync(post, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, answered.StatusCode);
+        Assert.Empty(_sessions!.Kept());
+        Assert.DoesNotContain(_asked, a => a.Contains("grant_type=urn", StringComparison.Ordinal));
     }
 }

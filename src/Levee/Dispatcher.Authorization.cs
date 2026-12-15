@@ -499,4 +499,51 @@ public sealed partial class Dispatcher
             (false, false, IScopedOperation) => Error.Validation(LeveeErrors.ScopeMissing, $"{descriptor.Name} needs its scope."),
             _ => Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, none, or the platform's."),
         };
+
+    /// <summary>
+    /// A write's turn against its guest's move, taken as its transaction begins, keyed by the guest (the move's partition, a
+    /// guest's subject): the move's own, exclusive; a guest's write, scoped or not, shared, then refused where the guest's work
+    /// has moved or is moving, so one that passed its authentication before the move never commits after the move read the
+    /// guest's work. A write sent from inside a call that holds the same guest's turn goes in it (asked for a lock of its own, it
+    /// would queue behind a move waiting on that call), and that call ends only after it. The turn this call holds, and the one
+    /// it went in.
+    /// </summary>
+    private static async Task<(Error? Refused, GuestTurn? Own, GuestTurn? Entered)> GuestTurnAsync(Principal principal, WorkScope scope, IUnitOfWork unit,
+        Observation observed, IServiceProvider services, CancellationToken ct)
+    {
+        if (scope.ReadOnly)
+        {
+            return (null, null, null);
+        }
+        if (observed.Once is { Alone: true, Partition: var moving })
+        {
+            await unit.HoldGuestAsync(moving, exclusive: true, ct);
+            return (null, new GuestTurn(moving), null);
+        }
+        if (principal is not IGuestPrincipal || services.GetService<IGuestWrites>() is not { } writes)
+        {
+            return (null, null, null);
+        }
+        var guest = principal.Subject;
+        if (TurnAbove(observed.SentBy, guest) is { } above && above.TryEnter())
+        {
+            return (null, new GuestTurn(guest), above);
+        }
+        await unit.HoldGuestAsync(guest, exclusive: false, ct);
+        return await writes.HoldsAsync(guest, ct)
+            ? (null, new GuestTurn(guest), null)
+            : (Error.Unauthenticated("The guest's work moved, or is moving, to the person who signed in: sign in as them to go on."), null, null);
+    }
+
+    private static GuestTurn? TurnAbove(OperationContext? sending, string guest)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.GuestTurn is { } turn && turn.Guest == guest)
+            {
+                return turn;
+            }
+        }
+        return null;
+    }
 }

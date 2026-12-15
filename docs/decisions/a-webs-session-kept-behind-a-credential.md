@@ -38,8 +38,7 @@ that isn't live puts its guest in a credential reserved first, one per browser o
 sends goes on into the same one, and the guest's first write is under a credential the browser held before it. Each form's
 key (`<GuestKey />`, an `HxForm`'s) is its first write's, made once: an `HxForm`'s post fragment that starts the guest itself
 sends it under the form's key with no code of its own, a send as no one before it taking none. A merge of the browser's
-guest and a link's replacement of it each mark its session before they ask the provider, so of two begun from the same
-view one goes on.
+guest marks its session before it asks the provider, so of two begun from the same view one goes on.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call:
@@ -62,8 +61,20 @@ answer kept for replay isn't given again. Over a store of the app's own, the sig
 ticket it cleared, kept with the end that cleared it until the provider acknowledges it, the record marked
 (`WebSessionRecord.Revoking`) and kept as long as it holds one: asked under a bound of its own, never the request's, and
 asked again by every replica from the store (`IWebSessionStore.RevokingAsync`), whether or not the browser comes back. A
-provider whose discovery names no revocation endpoint has nothing to acknowledge, and nothing is kept for it. A refresh
-answered after the browser signed out of its generation revokes the token it was answered. A session 0.14 kept whole in its cookie
+token is forgotten only once the provider's revocation endpoint acknowledges it: a provider whose discovery names none keeps
+it, logged at Error. A refresh answered after the browser signed out of its generation revokes the token it was answered.
+Such a web says, as it composes sign-in, that its provider ends every refresh token rotated from one it revokes, or never
+rotates one (`LeveeSignInOptions.ProviderRevokesRotatedTokens`), and doesn't start without it: a rotation no replica kept
+is ended by the token it replaced. The record a refresh is claimed on is marked `Revoking` while the claim holds, so every
+replica's revoker finds it; a claim no one published (its replica stopped, its answer lost) has the token it refreshed
+queued and revoked, with or without the browser, and so does a session that ends while its refresh is claimed. A successor
+answered after another replica took its claim as abandoned is never published over it, and is queued as well. A sign-in
+that replaces a session owes no revocation of its own, a claimed rotation's included, as before (the provider's sign-in they
+came from may be the new session's too); what the replaced session owed already goes on with the new one. A rotated
+token the store doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each
+pass of its revoker until the store answers. A record a replica can't open yet (its key ring not refreshed) is written over
+by no sign-out, nor by a sign-in where it's marked `Revoking`: the request is refused for a replica that opens it, so no
+token it holds to revoke is dropped. A session 0.14 kept whole in its cookie
 isn't carried ([a 0.14 session signs in again](a-0-14-session-signs-in-again.md)): its cookie is deleted at its first
 request, and the person signs in again.
 
@@ -74,7 +85,8 @@ the newer. No ordering of the web's own decisions reaches a response already on 
 late response could regress. A table the web's login owns is the store every web over Levee.Identity already reaches and
 that compares and swaps in one statement, with no database of the web's own. A guest claimed per form left two forms of one
 browser two guests, the browser keeping one; a sign-out over a session that had moved left its successor to sign the
-browser in; a revocation retried only as the browser came back was never retried if it didn't.
+browser in; a revocation retried only as the browser came back was never retried if it didn't. A rotation a replica
+received and lost with itself left a live token no one held, and only the provider can end that, by the token it replaced.
 
 Not taken:
 - **`IDistributedCache`:** it has no compare-and-swap, and a sign-out's conditional write spans the provider's answer.

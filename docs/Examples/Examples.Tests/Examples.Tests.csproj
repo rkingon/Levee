@@ -16,4 +16,8 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- An installation an earlier release's Tool made, which this one's upgrades in place. -->
+    <None Include="Upgrades/**/*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

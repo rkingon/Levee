@@ -64,11 +64,12 @@ internal static class GuestMerges
         {
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The person's token doesn't hold for this web.");
         }
-        // Signed in for this sign-in, not before it: a session the provider already had (someone else's, on a shared computer)
-        // never takes a visitor's work.
+        // Signed in for this sign-in, on the provider's pages for the very authorization its code came from, not before it nor in
+        // another tab: a session the provider already had (someone else's, on a shared computer) never takes a visitor's work.
         if (!long.TryParse(form["since"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var sinceSeconds)
             || sinceSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() || sinceSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             || DateTimeOffset.FromUnixTimeSeconds(sinceSeconds) is var since && (since > now + ClockTolerance || since < now - ChallengeLifetime)
+            || person.GetClaim(LoginProofs.Claim) != "1"
             || !long.TryParse(person.GetClaim(Claims.AuthenticationTime), NumberStyles.Integer, CultureInfo.InvariantCulture, out var authenticated)
             || DateTimeOffset.FromUnixTimeSeconds(authenticated) < since - ClockTolerance)
         {
@@ -85,11 +86,31 @@ internal static class GuestMerges
         {
             return Gone("The guest named isn't the one its credential is.");
         }
+        var moves = http.RequestServices.GetRequiredService<GuestMoveStore>();
+        // What this web's sign-in moved the guest to, read before anything a finished move's cleanup forgets, and again before any
+        // answer that the guest is gone (a try committing meanwhile retires it): its member alone recovers it, so no try of any
+        // transfer of the browser's, its answer lost or begun before, signs another person in over the work.
+        async Task<IResult?> WonAsync()
+        {
+            if (await moves.DoneForAsync(client, subject, ct) is not { } won)
+            {
+                return null;
+            }
+            if (won.Member != member)
+            {
+                return MovedElsewhere();
+            }
+            await http.RequestServices.GetRequiredService<GuestMoves>().CompleteAsync(won, ct);
+            return Merged();
+        }
+        if (await WonAsync() is { } recovered)
+        {
+            return recovered;
+        }
         if (await guests.FindAsync(subject, ct) is not { } row || row.Web is { } started && started != client)
         {
-            return Gone("The guest isn't one this web holds.");
+            return await WonAsync() ?? Gone("The guest isn't one this web holds.");
         }
-        var moves = http.RequestServices.GetRequiredService<GuestMoveStore>();
         // One move per transfer and person: the same sign-in asked again finds its own, another person's try (after a refusal whose
         // answer was lost) one of its own.
         var id = GuestMoveStore.Keyed("web", client + "\n" + transfer + "\n" + member);
@@ -101,7 +122,7 @@ internal static class GuestMerges
             {
                 return row.Live
                     ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
-                    : Gone("The guest is gone, or its work went to another sign-in.");
+                    : await WonAsync() ?? Gone("The guest is gone, or its work went to another sign-in.");
             }
             move = await moves.RecordAsync(new GuestMove(id, subject, guestSession, member, client, null, GuestMove.Pending, now + ChallengeLifetime), ct);
         }
@@ -113,7 +134,7 @@ internal static class GuestMerges
         {
             Moved.Done => Merged(),
             Moved.Abandoned => Refused(),
-            Moved.Gone => Gone("The guest is gone, or its work went to another sign-in."),
+            Moved.Gone => await WonAsync() ?? Gone("The guest is gone, or its work went to another sign-in."),
             // A guest the web started is its to merge while it's registered for guests; a provider's guest it took through the
             // browser, by the guest's own token issued to it; a third party's client merges none.
             Moved.Unregistered => Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests."),
@@ -227,6 +248,9 @@ internal static class GuestMerges
     private static IResult Merged() => Results.Json(new Dictionary<string, object> { ["merged"] = true });
 
     private static IResult Gone(string description) => Answer(StatusCodes.Status409Conflict, "guest_gone", description);
+
+    private static IResult MovedElsewhere() =>
+        Answer(StatusCodes.Status409Conflict, "guest_moved", "The guest's work went to the person an earlier sign-in of this web's proved: sign in as them to go on.");
 
     private static IResult Unfinished() =>
         Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's move couldn't be settled just now; try again.");

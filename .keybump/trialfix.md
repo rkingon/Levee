@@ -11,7 +11,7 @@ bump: patch
   column to `bigint` where every owner is a whole number in its range, else `text`, then the installer
   ([deploying](docs/deploying.md#from-014-to-015)). The upgraded database is unchanged by the edit.
 - **A web's return address that isn't its own is its root, never a 400:** `/_levee/sign-in` (or the app's sign-in path),
-  `/_levee/guest`, `/_levee/guest/link`, `LeveeSignIn.SignInAsGuest` and `LeveeSignIn.SignOut` send a `returnUrl` that
+  `/_levee/guest`, `LeveeSignIn.SignInAsGuest` and `LeveeSignIn.SignOut` send a `returnUrl` that
   isn't a root-relative path of the web's own to `/`, as the provider's pages do; an endpoint's sign-out given one now
   signs out ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
 
@@ -28,7 +28,7 @@ bump: patch
 
 ## Levee.Web
 - **A `returnUrl` that isn't the web's own goes to its root on every path that takes one:** the sign-in path, a guest's
-  start and its link, `SignInAsGuest` and `SignOut`, where four of them answered 400 and the provider's pages went home.
+  start, `SignInAsGuest` and `SignOut`, where most of them answered 400 and the provider's pages went home.
 
 ## Levee.Analyzers
 - **LEVEE189's Fix says what a call that named a type no key is (`numeric`) does:** the column moves first, in a new

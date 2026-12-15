@@ -104,7 +104,8 @@ public sealed partial class SignInTests
         using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
 
         using var carrying = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
-        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null);
+        // Another browser: this one's claim holds its guest, which a sign-in from it carries whether or not it presents it.
+        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null, browser: "another-browser");
 
         Assert.StartsWith("https://identity.test/connect/authorize?", carrying.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("prompt=login", carrying.Headers.Location!.Query, StringComparison.Ordinal);
@@ -184,8 +185,11 @@ public sealed partial class SignInTests
         Assert.Empty(_asked);
     }
 
-    /// <summary>A session as the provider's sign-in, or the web's guest made server-to-server (<paramref name="madeHere"/>), writes it.</summary>
-    private async Task<string> SignedInAsync(bool madeHere)
+    /// <summary>
+    /// A session as the provider's sign-in writes it, a person's or a guest's the provider started (<paramref name="guest"/>), or
+    /// the web's guest made server-to-server (<paramref name="madeHere"/>).
+    /// </summary>
+    private async Task<string> SignedInAsync(bool madeHere, bool guest = false)
     {
         await using var scope = _web!.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -198,7 +202,7 @@ public sealed partial class SignInTests
         {
             properties.Items[GuestMerge.MadeHere] = "1";
         }
-        var identity = new ClaimsIdentity([new Claim("sub", "ada"), new Claim("levee_caller", madeHere ? "guest" : "person")], "test", "sub", null);
+        var identity = new ClaimsIdentity([new Claim("sub", "ada"), new Claim("levee_caller", madeHere || guest ? "guest" : "person")], "test", "sub", null);
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity), properties);
         return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
     }
@@ -256,6 +260,21 @@ public sealed partial class SignInTests
         Assert.Equal("/bye", noOne.Headers.Location!.ToString());
         Assert.Equal("/", elsewhere.Headers.Location!.ToString());
         Assert.False(Cleared(elsewhere));
+    }
+
+    [Fact]
+    public async Task An_endpoints_sign_out_of_a_guest_the_provider_started_ends_it_there_and_goes_straight_back()
+    {
+        _provider = form => Task.FromResult(form.Contains("id_token=", StringComparison.Ordinal) ? Ended() : new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var guest = await SignedInAsync(madeHere: false, guest: true);
+
+        using var left = await SendAsync("/leave?returnUrl=%2Fbye", guest, method: HttpMethod.Post);
+
+        // It holds no sign-in in the browser at the provider: a person signed in there since is asked nothing.
+        Assert.Equal("/bye", left.Headers.Location!.ToString());
+        Assert.Contains(_asked, a => a.Contains("id_token=the-id-token", StringComparison.Ordinal));
+        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
     }
 
     [Theory]

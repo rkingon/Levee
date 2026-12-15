@@ -237,6 +237,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
+    // An advisory lock: no table, no grant, and the server's own ordering, so every replica's writes queue behind one move.
+    public async Task HoldGuestAsync(string guest, bool exclusive, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
+            $"select {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}(hashtextextended({{0}}, 0))", "levee.guest\n" + guest), ct);
+
     public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
 
     // Installations whose runtime role reads generations, by where the transaction resolves names: once it does, it does.

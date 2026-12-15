@@ -88,6 +88,19 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
     }
 
     /// <summary>
+    /// The move that moved <paramref name="guest"/> by <paramref name="client"/>'s sign-in, if one did, whatever became of the guest
+    /// since: a guest is moved once, and a web's guest is one browser's, so every later try of that web's is answered by it.
+    /// </summary>
+    public async Task<GuestMove?> DoneForAsync(string client, string guest, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand($"select {Columns} from identity.levee_guest_moves where guest = $1 and client = $2 and state = 'done' limit 1");
+        command.Parameters.Add(new() { Value = guest });
+        command.Parameters.Add(new() { Value = client });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Read(reader) : null;
+    }
+
+    /// <summary>
     /// <paramref name="id"/> begun, once: still pending and in time, the guest's session it carried still not ended, its guest
     /// live under its row's lock, and no other move of the guest under way; the guest's revision advanced, so the sweep that read
     /// it idle before removes nothing. Answers the move as it is now and what beginning it came to, the same to every asker:
@@ -260,8 +273,10 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
             await cancel.ExecuteNonQueryAsync(ct);
         }
         await using var forget = new NpgsqlCommand(
-            "delete from identity.levee_guest_moves where state in ('done', 'abandoned', 'cancelled', 'gone') and created_at < $1", connection);
-        forget.Parameters.Add(new() { Value = now - kept });
+            "delete from identity.levee_guest_moves where state in ('done', 'abandoned', 'cancelled', 'gone') and coalesce(resolved_at, created_at) < $1", connection);
+        // Never sooner than a day after it settled: a web tries its sign-in carrying the guest again for an hour, and its member
+        // recovers it by this.
+        forget.Parameters.Add(new() { Value = now - (kept > TimeSpan.FromDays(1) ? kept : TimeSpan.FromDays(1)) });
         await forget.ExecuteNonQueryAsync(ct);
     }
 
@@ -275,8 +290,6 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         return await command.ExecuteNonQueryAsync(ct) == 1;
     }
-
-    private static NpgsqlParameter Text(string? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text };
 
     private static GuestMove Read(NpgsqlDataReader reader) => new(
         reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),

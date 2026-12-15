@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Net;
 using System.Net.ServerSentEvents;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -41,6 +43,15 @@ public sealed class LeveeSignInOptions
     /// names one (<c>/login</c>).
     /// </summary>
     public string SignInPath { get; set; } = LeveeSignIn.SignInPath;
+
+    /// <summary>
+    /// Over a session store of the web's own (a provider other than Levee.Identity), required: the app's word that its provider,
+    /// asked to revoke a refresh token at its revocation endpoint, ends every refresh token rotated from it too (OAuth 2.0's
+    /// refresh token family, RFC 9700 §4.14.2), or never rotates one. A rotation whose answer a replica received and lost
+    /// before the store kept it (the replica stopped) is ended only so: another replica revokes the token it replaced. A web
+    /// over Levee.Identity needs none; its store's own write ends a sign-in.
+    /// </summary>
+    public bool ProviderRevokesRotatedTokens { get; set; }
 }
 
 /// <summary>
@@ -139,6 +150,8 @@ public static partial class LeveeSignIn
                 + "Fix: name a path of the app's, no query, o => o.SignInPath = \"/<your-path>\", or leave it as LeveeSignIn.SignInPath.", nameof(configure));
         }
         authentication.Services.AddSingleton(options);
+        // A browser is told apart by its antiforgery cookie: a sign-in begun with no session is bound to it, and a sign-out checks it.
+        authentication.Services.AddAntiforgery();
         authentication.Services.TryAddSingleton(TimeProvider.System);
         authentication.Services.TryAddSingleton<SessionRefreshes>();
         authentication.Services.TryAddSingleton<IWebSessionStore, IdentitySessionStore>();
@@ -186,17 +199,22 @@ public static partial class LeveeSignIn
                         context.Properties.Items[StartedByItsGet] = "1";
                     }
                 }
+                // Every challenge that can install a session takes its same-site step first, a guest's start included.
+                if (await GuestMerge.BounceAsync(context))
+                {
+                    return;
+                }
                 if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest == "1")
                 {
+                    if (await GuestMerge.HeldAlreadyAsync(context))
+                    {
+                        return;
+                    }
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
                 else
                 {
-                    if (await GuestMerge.BounceAsync(context))
-                    {
-                        return;
-                    }
-                    await GuestMerge.ResumeUnpresentedAsync(context.HttpContext);
+                    await GuestMerge.ResumeHeldAsync(context.HttpContext);
                     await GuestMerge.BindAsync(context);
                 }
                 await GuestMerge.NoteStartAsync(context);
@@ -278,7 +296,9 @@ public static partial class LeveeSignIn
             throw new InvalidOperationException($"LeveeSignInOptions.SignInPath is {answered}, which the web answers already (the provider's callback, or "
                 + "Levee's own path), so its sign-in would never run. Fix: name a path of the app's own, o => o.SignInPath = \"/<your-path>\".");
         }
-        endpoints.MapPost(SignOutPath, SignOutAsync);
+        // A browser that's no one signs out too: one whose last sign-in's answer was lost is how it lets another person sign in.
+        endpoints.MapPost(SignOutPath, SignOutAsync).AllowAnonymous();
+        endpoints.MapGet(SignOutPath, (string? returnUrl, string? step, HttpContext http) => SignOutPageAsync(http, returnUrl, step)).AllowAnonymous();
         endpoints.MapGet(signIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
         endpoints.MapGet(GuestMerge.ContinuePath, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous();
         // A retired take-back's address (resume) starts nothing: the guest it named isn't this web's to take now.
@@ -361,12 +381,68 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
+    /// <c>GET /_levee/sign-out</c>: a page whose form posts the sign-out, for a page of Levee's own to link to (one with no form
+    /// of the app's to carry a token). The token is the browser's antiforgery cookie's: a request that arrives without it (a link
+    /// from another site never carries the Strict cookie) takes one same-site step first, proven by a nonce in a Strict cookie of
+    /// its own, so a browser that holds one never has it replaced, and one that holds none is given its first.
+    /// </summary>
+    private static async Task SignOutPageAsync(HttpContext http, string? returnUrl, string? step)
+    {
+        var request = http.Request;
+        var back = Local(returnUrl);
+        var held = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && request.Cookies.ContainsKey(name);
+        var stepCookie = LeveeCookies.Name(LeveeCookies.SignOutStep, http.RequestServices.GetRequiredService<IHostEnvironment>().ApplicationName);
+        var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
+        http.Response.ContentType = "text/html; charset=utf-8";
+        http.Response.Headers.CacheControl = "no-store";
+        if (!held)
+        {
+            var taken = step is not null && request.Cookies.TryGetValue(stepCookie, out var nonce) && nonce is not null
+                && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(nonce), Encoding.UTF8.GetBytes(step));
+            if (!taken)
+            {
+                var fresh = WebSessions.NewId();
+                http.Response.Cookies.Append(stepCookie, fresh, new CookieOptions
+                {
+                    HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path, MaxAge = TimeSpan.FromMinutes(1), IsEssential = true,
+                });
+                var again = WebUtility.HtmlEncode($"{request.PathBase}{SignOutPath}{QueryString.Create("returnUrl", back).Add("step", fresh)}");
+                // One that didn't hold (carried here from elsewhere) is offered, never taken by itself: a browser that keeps no cookie
+                // would refresh forever.
+                var refresh = step is null ? $"""<meta http-equiv="refresh" content="0;url={again}" />""" : "";
+                await http.Response.WriteAsync($"""
+                    <!DOCTYPE html>
+                    <html lang="en"><head><meta charset="utf-8" />{refresh}<title>Sign out</title></head>
+                    <body><a href="{again}">Continue to sign out</a></body></html>
+                    """, http.RequestAborted);
+                return;
+            }
+            http.Response.Cookies.Delete(stepCookie, new CookieOptions { Path = path });
+        }
+        var tokens = http.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
+        await http.Response.WriteAsync($$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="data:," /><title>Sign out</title></head>
+            <body style="font-family: system-ui, sans-serif; max-width: 28rem; margin: 3rem auto; padding: 0 1rem">
+            <h1>Sign out</h1>
+            <p>Sign out of this browser: whoever is signed in here, and any sign-in still to finish, ends.</p>
+            <form method="post" action="{{WebUtility.HtmlEncode(request.PathBase + SignOutPath)}}">
+            <input type="hidden" name="{{WebUtility.HtmlEncode(tokens.FormFieldName)}}" value="{{WebUtility.HtmlEncode(tokens.RequestToken)}}" />
+            <input type="hidden" name="returnUrl" value="{{WebUtility.HtmlEncode(back)}}" />
+            <button type="submit">Sign out</button>
+            </form>
+            </body>
+            </html>
+            """, http.RequestAborted);
+    }
+
+    /// <summary>
     /// The session's end, whoever asks: ended in the session store, conditional on the session this request read, so a sign-out
     /// that arrives after the browser began another session (another tab's guest) ends nothing of it; then its refresh token
     /// revoked at the provider (ending the session's every token there), and the browser sent to end the provider's own session
-    /// and back to <paramref name="back"/>. A guest the web made server-to-server has no session there, so it goes straight
-    /// back. A guest's session ends at the provider first, in its turn, never while a merge that may yet give it back is
-    /// unresolved; anyone else's only once it's ended here, since a session begun since may share the provider's sign-in. No
+    /// and back to <paramref name="back"/>. A guest has no session in the browser there, so it goes straight back. A guest's
+    /// session ends at the provider first, in its turn, never while a merge that may yet give it back is unresolved; anyone else's only once it's ended here, since a session begun since may share the provider's sign-in. No
     /// one signed in goes to the provider's sign-out with <paramref name="noOneAtProvider"/>, as <c>POST /_levee/sign-out</c>
     /// always has, else straight back.
     /// </summary>
@@ -410,7 +486,9 @@ public static partial class LeveeSignIn
             using var bounded = new CancellationTokenSource(RevokeFor);
             await Provider(http).RevokeAsync(refresh, bounded.Token);
         }
-        var local = held is not null ? !ended || GuestMerge.MadeByTheWeb(held.Properties) : !noOneAtProvider;
+        // A guest holds no sign-in in the browser at the provider (none is written for one), so its sign-out never asks the
+        // provider's own: a person signed in there since is left signed in, and asked nothing.
+        var local = held is not null ? !ended || guest : !noOneAtProvider;
         return local
             ? Results.LocalRedirect(back)
             : Results.SignOut(new AuthenticationProperties { RedirectUri = back }, [OpenIdConnectDefaults.AuthenticationScheme]);
@@ -682,7 +760,7 @@ public static partial class LeveeSignIn
             {
                 // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
                 await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Refreshing?.By != me ? null
-                    : s with { Refreshing = null, Uncertain = asked.Uncertain }, ct);
+                    : asked.Uncertain ? WebSessions.Abandoned(s) : s with { Refreshing = null }, ct);
             }
         }
         if (asked.Answer is not { } answer)
@@ -719,55 +797,22 @@ public static partial class LeveeSignIn
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
         var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
-        var serialized = TicketSerializer.Default.Serialize(renewed);
+        var successor = new Successor(credential, generation, refresh, next, TicketSerializer.Default.Serialize(renewed));
         WebSessions.Updated published;
         try
         {
-            published = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
-                : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
+            published = await PublishAsync(sessions, provider, successor, ct);
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception)
         {
-            // The successor in hand and the store not answering: read once more for a sign-out that came first, whose own record
-            // keeps the successor to revoke, before this refresh is given up.
-            try
-            {
-                if (await sessions.StateAsync(credential, CancellationToken.None) is { } now && now.SignedOutGeneration == generation)
-                {
-                    await RevokeUnheldAsync(now);
-                }
-            }
-            catch (Exception again) when (again is not OperationCanceledException)
-            {
-                // Still not answering: the refresh is given up as it would have been.
-            }
-            throw;
-        }
-        if (!published.Written)
-        {
-            await RevokeUnheldAsync(published.State);
+            // The successor may be the only copy of a live token: kept on this replica, and asked again by its revoker until the
+            // store answers, whatever becomes of this request; tried once more now, as long again as the provider was given.
+            sessions.Unpublished[successor.Key] = successor;
+            using var again = new CancellationTokenSource(WebSessions.ClaimFor, time);
+            published = await PublishAsync(sessions, provider, successor, again.Token);
+            sessions.Unpublished.TryRemove(KeyValuePair.Create(successor.Key, successor));
         }
         return new(Claimed: true, answer, renewed, published);
-
-        // The browser signed out of the generation this refreshed, revoking the token it cleared, this one's predecessor: the
-        // successor nothing holds is revoked too. Never a session that ended any other way or moved on without a sign-out,
-        // whose provider sign-in a later session may share.
-        async Task RevokeUnheldAsync(SessionState? now)
-        {
-            if (now?.SignedOutGeneration != generation || next == refresh)
-            {
-                return;
-            }
-            // Kept with the sign-out's own first, so a provider that doesn't answer now leaves it to the worker on any replica, with
-            // or without the browser.
-            await sessions.UpdateAsync(credential, null, s => s.SignedOutGeneration != generation || s.Unrevoked?.Contains(next) == true ? null
-                : s with { Unrevoked = WebSessions.Union(s.Unrevoked, [next]) }, CancellationToken.None);
-            // However long the refresh took: the backchannel's own timeout bounds it.
-            if (await provider.RevokeAsync(next, CancellationToken.None))
-            {
-                await sessions.RevokedAsync(credential, [next], CancellationToken.None);
-            }
-        }
 
         async Task<Provider.Refreshed> AskAsync()
         {
@@ -780,6 +825,50 @@ public static partial class LeveeSignIn
             using var asking = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
             return await provider.RefreshAsync(refresh, sessions.Idempotent ? credential.Key : null, asking.Token);
         }
+    }
+
+    /// <summary>
+    /// A refresh's successor published over the generation it refreshed. Where the browser signed out of that generation first,
+    /// or another replica took its claim as abandoned (the token it refreshed queued already), it's queued to revoke instead, then
+    /// asked of the provider once. A session that moved on (a sign-in replaced it) owes no revocation of its own for it, as it owes
+    /// none for its own token: the provider sign-in they came from may be the later session's too. Throws until the store has answered one of those: a record
+    /// it holds and can't open (its key ring not yet refreshed) answers nothing.
+    /// </summary>
+    internal static async Task<WebSessions.Updated> PublishAsync(WebSessions sessions, Provider provider, Successor successor, CancellationToken ct)
+    {
+        var (credential, generation, next) = (successor.Credential, successor.Generation, successor.Next);
+        // Never over a generation another replica took as abandoned: that one has queued the token it refreshed, which ends this.
+        var published = Opened(await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Ticket is null || s.MovedTo is not null
+            || s.Uncertain ? null
+            : s with { Ticket = successor.Ticket, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct));
+        if (published.Written || published.State is not { } read || !Owed(read) || next == successor.Refresh)
+        {
+            return published;
+        }
+        Opened(await sessions.UpdateAsync(credential, null, s => !Owed(s) || s.Unrevoked?.Contains(next) == true ? null
+            : s with { Unrevoked = WebSessions.Union(s.Unrevoked, [next]) }, ct));
+        // Queued, so a provider that doesn't answer now, or a store that doesn't take its acknowledgment, leaves it to the worker
+        // on any replica, with or without the browser.
+        try
+        {
+            using var bounded = new CancellationTokenSource(RevokeFor);
+            if (await provider.RevokeAsync(next, bounded.Token))
+            {
+                await sessions.RevokedAsync(credential, [next], bounded.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // Queued already: the worker asks again.
+        }
+        return published;
+
+        // Signed out of the generation it refreshed, or that generation taken as abandoned: revoked, never kept.
+        bool Owed(SessionState s) => s.SignedOutGeneration == generation || s.Uncertain && s.Generation == generation;
+
+        static WebSessions.Updated Opened(WebSessions.Updated updated) => updated is { Record: not null, State: null }
+            ? throw new InvalidOperationException("The web's session record couldn't be opened: its successor is kept until it can.")
+            : updated;
     }
 
     /// <summary>What of <see cref="WebSessions.ClaimFor"/> isn't the provider's: it's asked for no longer than the rest.</summary>
@@ -838,7 +927,7 @@ public static partial class LeveeSignIn
             {
                 // Lost to a write since (its holder publishing at the last moment): read again before deciding anything.
                 if (await sessions.UpdateAsync(http, credential, s => s.Generation != generation || s.Refreshing?.By != abandoned.By ? null
-                    : s with { Refreshing = null, Uncertain = true }) is null)
+                    : WebSessions.Abandoned(s)) is null)
                 {
                     continue;
                 }
@@ -1024,7 +1113,7 @@ public static partial class LeveeSignIn
     private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
 
     /// <summary>The page a sign-in that didn't finish answers, 400 when it was <paramref name="refused"/>, else 502, linking to start it again.</summary>
-    internal static async Task SignInFailedAsync(HttpContext http, AuthenticationProperties? properties, string? returnUri, bool refused)
+    internal static async Task SignInFailedAsync(HttpContext http, AuthenticationProperties? properties, string? returnUri, bool refused, bool movedToAnother = false)
     {
         var trace = Trace(http);
         // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
@@ -1033,6 +1122,14 @@ public static partial class LeveeSignIn
         var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && started is { } at && IsLocal(at)
             ? at
             : http.Request.PathBase + (properties?.Items.ContainsKey(GuestParameter) == true ? GuestPath : SignInPathOf(http.RequestServices)) + back;
+        // The browser's work went to whoever signed in on it before, whose answer never arrived: until they sign in again or the
+        // browser signs out, every other sign-in here is refused, so the page names both.
+        var (said, ways) = movedToAnother
+            ? ("What was made on this browser before signing in went to the person who signed in on it before you. Sign in as them to "
+                + "finish, or sign out of this browser to sign in as someone else.",
+                $"""<p><a href="{WebUtility.HtmlEncode(http.Request.PathBase + SignInPathOf(http.RequestServices) + back)}">Finish signing in</a></p>"""
+                + $"""<p><a href="{WebUtility.HtmlEncode(http.Request.PathBase + SignOutPath + back)}">Sign out</a></p>""")
+            : ("The sign-in was refused or interrupted before it came back here.", $"""<p><a href="{WebUtility.HtmlEncode(again)}">Try again</a></p>""");
         http.Response.StatusCode = refused ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway;
         http.Response.ContentType = "text/html; charset=utf-8";
         http.Response.Headers.CacheControl = "no-store";
@@ -1042,8 +1139,8 @@ public static partial class LeveeSignIn
             <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="data:," /><title>Sign-in didn't finish</title></head>
             <body style="font-family: system-ui, sans-serif; max-width: 28rem; margin: 3rem auto; padding: 0 1rem">
             <h1>Sign-in didn't finish</h1>
-            <p>The sign-in was refused or interrupted before it came back here.</p>
-            <p><a href="{{WebUtility.HtmlEncode(again)}}">Try again</a></p>
+            <p>{{said}}</p>
+            {{ways}}
             <p><small>Trace id: <code>{{WebUtility.HtmlEncode(trace)}}</code></small></p>
             </body>
             </html>
@@ -1063,8 +1160,9 @@ public static partial class LeveeSignIn
                 ? referer.PathAndQuery
                 : Local(request.PathBase + "/");
         var (said, again) = await GuestMerge.OutstandingAsync(http)
-            ? ("The sign-in you started hasn't finished, and nothing of what you made is lost.",
-                $"""<p><a href="{WebUtility.HtmlEncode($"{request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>""")
+            ? ("The sign-in you started hasn't finished, and nothing of what you made is lost. Finish it, or sign out of this browser to start again.",
+                $"""<p><a href="{WebUtility.HtmlEncode($"{request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>"""
+                + $"""<p><a href="{WebUtility.HtmlEncode($"{request.PathBase}{SignOutPath}{QueryString.Create("returnUrl", back)}")}">Sign out</a></p>""")
             : ("Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.",
                 HttpMethods.IsGet(request.Method) ? $"""<p><a href="{WebUtility.HtmlEncode(back)}">Try again</a></p>""" : "");
         http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -1419,9 +1517,9 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
 
     /// <summary>
     /// Revokes the session's refresh token: whether it's done, the endpoint itself acknowledging it (RFC 7009's 200, a token it
-    /// no longer holds too) or the provider naming no revocation endpoint at all. One it names that the web's credentials may
-    /// not go to, one that answers elsewhere (a redirect), or a provider that couldn't be asked within <paramref name="ct"/>,
-    /// isn't.
+    /// no longer holds too). A provider naming no revocation endpoint, one it names that the web's credentials may not go to,
+    /// one that answers elsewhere (a redirect), or a provider that couldn't be asked within <paramref name="ct"/>, isn't: the
+    /// token is kept, and asked again.
     /// </summary>
     public async Task<bool> RevokeAsync(string refresh, CancellationToken ct)
     {
@@ -1431,7 +1529,11 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
             var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct).WaitAsync(ct);
             if (Endpoint(configuration, c => c.RevocationEndpoint) is not { } endpoint)
             {
-                return string.IsNullOrEmpty(configuration.RevocationEndpoint);
+                if (string.IsNullOrEmpty(configuration.RevocationEndpoint))
+                {
+                    LogNoRevocation(log);
+                }
+                return false;
             }
             using var response = await options.Backchannel.PostAsync(endpoint, Form(("token", refresh), ("token_type_hint", "refresh_token")), ct);
             if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri is { } answered && answered != endpoint)
@@ -1463,4 +1565,7 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
 
     [LoggerMessage(LogLevel.Warning, "The identity provider answered {Status} to revoking a session's refresh token.")]
     private static partial void LogUnrevoked(ILogger logger, int status);
+
+    [LoggerMessage(LogLevel.Error, "The identity provider's discovery names no revocation endpoint, so a signed-out session's refresh token can't be revoked: it's kept, and asked again. Fix: a provider that revokes refresh tokens (RFC 7009) at the endpoint its discovery names.")]
+    private static partial void LogNoRevocation(ILogger logger);
 }
