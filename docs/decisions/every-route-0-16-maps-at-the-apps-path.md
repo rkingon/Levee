@@ -33,6 +33,12 @@ Not taken:
 - **The Host announcing its operations' path to the collector:** dev hands a Host the collector's address and the run's
   token, not which of its runnables it is, so an announcement needs a new handoff for one input the page keeps once named.
 
+Not yet:
+
+- **The picker's page is Levee's own text**, not the app's component, as Levee.Identity's other pages are the provider's
+  defaults until [they're the app's components](an-identity-page-the-apps-own-component.md); it's mapped under
+  `dotnet levee dev`, in Development, alone.
+
 **Why:** an app owns every URL its people see, and the Host it deploys; a dev feature maps on the app's Host too, so its
 path is held to the same rule, and a handshake between two of Levee's own processes needs no path of the app's. The same
 shapes as 0.17.0's, so the two releases meet without a second answer.
