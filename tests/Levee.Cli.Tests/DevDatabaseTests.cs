@@ -116,6 +116,25 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void A_Hosts_settings_are_its_configurations_a_variable_in_any_case_and_a_blank_that_wins_over_the_value_beneath_it()
+    {
+        // The case a shell on a case-sensitive system gives it, which the Host's configuration reads in any case.
+        const string Billing = "POSTGRES__LOGINS__BILLING__HOST";
+        var billed = Host(name: "Billing", listens: false);
+        // Development's blank is what the Host reads, over appsettings.json's server: none of its own.
+        var blanked = Host(name: "Blank", listens: false, appsettings: """{ "Postgres": { "Host": "base-db" } }""", development: """{ "Postgres": { "Host": "" } }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? Shell(string name) => name == Billing ? "remote.test" : null;
+
+        string? None(string _) => null;
+
+        // Every Host dev starts inherits the shell's variables.
+        Assert.Empty(DevDatabase.Unset([billed, worker], jobs: false, Shell, inherited: [Billing]));
+        Assert.Equal("Postgres:Logins:BILLING:Host in the environment's Postgres__Logins__BILLING__Host", DevDatabase.Own(billed, Shell, inherited: [Billing]));
+        Assert.Equal([blanked, worker], DevDatabase.Unset([blanked, worker], jobs: false, None, inherited: []).Keys);
+    }
+
+    [Fact]
     public void A_Host_naming_its_own_Postgres_Host_is_read_in_the_environment_it_runs_in()
     {
         var staging = Host(name: "Server", profile: """{ "ASPNETCORE_ENVIRONMENT": "Staging" }""");

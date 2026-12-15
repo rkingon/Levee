@@ -39,45 +39,100 @@ public sealed class DevSignInCompositionTests
 
     private static GoogleOptions Google(IServiceProvider services) => services.GetRequiredService<IOptionsMonitor<GoogleOptions>>().Get(GoogleDefaults.AuthenticationScheme);
 
-    [Fact]
-    public void A_closed_options_factory_the_app_registered_first_still_builds_a_stood_in_schemes_options_and_they_reach_the_dev_provider()
+    private static bool StoodIn(IServiceProvider services, string scheme, RemoteAuthenticationOptions options) =>
+        services.GetRequiredService<DevSignIn>().StoodIn(scheme, options);
+
+    private static Task<IReadOnlyList<string>> StartAsync(IServiceProvider services) =>
+        DevSignInAtStart.Instance.ProblemsAsync(services, TestContext.Current.CancellationToken);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_closed_options_factory_of_the_apps_registered_before_or_after_builds_a_stood_in_schemes_options_that_reach_the_dev_provider(bool first)
     {
         var saw = new AppSaw();
-        using var services = Composed(s => s.AddSingleton(saw).AddTransient<IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>());
+        void Factory(IServiceCollection s) => s.AddTransient<IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>();
+        using var services = Composed(s =>
+        {
+            s.AddSingleton(saw);
+            if (first)
+            {
+                Factory(s);
+            }
+        }, first ? null : Factory);
 
         var google = Google(services);
 
         Assert.True(saw.ClosedGoogle);
-        Assert.True(DevSignIn.StoodIn(GoogleDefaults.AuthenticationScheme, google));
+        Assert.True(StoodIn(services, GoogleDefaults.AuthenticationScheme, google));
+        Assert.Empty(await StartAsync(services));
     }
 
     [Fact]
-    public async Task A_closed_options_factory_registered_after_answers_for_the_scheme_unstood_and_the_start_check_refuses_it()
+    public async Task An_options_factory_instance_the_app_made_is_kept_as_it_is_and_one_that_skips_the_post_configuration_refuses_the_start()
     {
-        var saw = new AppSaw();
-        using var services = Composed(s => s.AddSingleton(saw), s => s.AddTransient<IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>());
+        var made = new OptionsFactory<GoogleOptions>([], [], []);
+        using var services = Composed(_ => { }, s => s.AddSingleton<IOptionsFactory<GoogleOptions>>(made));
 
-        var problems = await DevSignInAtStart.Instance.ProblemsAsync(services, TestContext.Current.CancellationToken);
+        var problems = await StartAsync(services);
 
-        Assert.False(DevSignIn.StoodIn(GoogleDefaults.AuthenticationScheme, Google(services)));
-        Assert.Contains(problems, p => p.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed still reach its real provider", StringComparison.Ordinal));
+        Assert.Same(made, services.GetRequiredService<IOptionsFactory<GoogleOptions>>());
+        Assert.Contains(problems, p => p.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed don't reach it alone", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void An_apps_own_authentication_service_is_decorated_as_it_was_registered_one_for_the_process_and_disposed_with_it()
+    public async Task A_monitor_of_the_apps_that_implements_its_interface_explicitly_is_read_through_it()
+    {
+        using var services = Composed(_ => { }, s => s.AddSingleton<IOptionsMonitor<GoogleOptions>, ExplicitGoogleMonitor>());
+
+        Assert.Empty(await StartAsync(services));
+    }
+
+    [Fact]
+    public async Task An_openid_connect_scheme_whose_discovery_the_app_replaces_after_sign_in_refuses_the_start()
+    {
+        using var services = Composed(_ => { }, s =>
+        {
+            s.AddAuthentication().AddOpenIdConnect("Acme", "Acme", o => (o.Authority, o.ClientId) = ("https://login.acme.test", "acme-client"));
+            s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>("Acme", o =>
+                o.ConfigurationManager = new Microsoft.IdentityModel.Protocols.ConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>(
+                    "https://login.acme.test/.well-known/openid-configuration", new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfigurationRetriever()));
+        });
+
+        var problems = await StartAsync(services);
+
+        Assert.Contains(problems, p => p.Contains("stands in for Acme, and the OpenIdConnectOptions its handler is handed don't reach it alone", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("stands in for Google", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_apps_own_authentication_service_is_decorated_as_it_was_registered_one_for_the_process_disposed_with_it_and_none_beside_it_dropped()
     {
         var saw = new AppSaw();
-        var services = Composed(s => s.AddSingleton(saw).AddSingleton<IAuthenticationService, AppAuthentication>());
+        var services = Composed(s => s.AddSingleton(saw).AddScoped<IAuthenticationService, AuthenticationService>().AddSingleton<IAuthenticationService, AppAuthentication>());
 
         using (var one = services.CreateScope())
         using (var another = services.CreateScope())
         {
             Assert.IsType<DevChallenges>(one.ServiceProvider.GetRequiredService<IAuthenticationService>());
             Assert.Same(one.ServiceProvider.GetRequiredService<IAuthenticationService>(), another.ServiceProvider.GetRequiredService<IAuthenticationService>());
+            Assert.Equal([typeof(AuthenticationService), typeof(DevChallenges)], one.ServiceProvider.GetServices<IAuthenticationService>().Select(a => a.GetType()));
         }
         Assert.Equal((1, 0), (saw.Made, saw.Disposed));
         services.Dispose();
 
         Assert.Equal(1, saw.Disposed);
     }
+}
+
+/// <summary>An app's own monitor for Google's options, its interface implemented explicitly: built by the container's factory, each name once.</summary>
+internal sealed class ExplicitGoogleMonitor(IOptionsFactory<GoogleOptions> factory) : IOptionsMonitor<GoogleOptions>
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GoogleOptions> _built = new(StringComparer.Ordinal);
+
+    GoogleOptions IOptionsMonitor<GoogleOptions>.CurrentValue => ((IOptionsMonitor<GoogleOptions>)this).Get(Options.DefaultName);
+
+    GoogleOptions IOptionsMonitor<GoogleOptions>.Get(string? name) => _built.GetOrAdd(name ?? Options.DefaultName, factory.Create);
+
+    IDisposable? IOptionsMonitor<GoogleOptions>.OnChange(Action<GoogleOptions, string?> listener) => null;
 }

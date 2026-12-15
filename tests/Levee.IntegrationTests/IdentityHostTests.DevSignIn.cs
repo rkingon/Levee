@@ -66,8 +66,6 @@ public sealed partial class IdentityHostTests
                 return Task.CompletedTask;
             };
         });
-        // Registered after the scheme, as an app's own post-configuration would be: the stand-in is still the last word.
-        services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth");
         also?.Invoke(services);
     };
 
@@ -336,20 +334,15 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_options_factory_registered_after_sign_in_that_answers_for_a_stood_in_scheme_refuses_the_start()
+    public async Task An_apps_post_configuration_after_sign_in_that_points_a_stood_in_scheme_back_at_its_provider_refuses_the_start()
     {
         var db = await DatabaseAsync();
-        var saw = new AppSaw();
 
-        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, GoogleOfTheApps(saw, services =>
-        {
-            services.AddSingleton(saw);
-            services.AddTransient<Microsoft.Extensions.Options.IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>();
-        })));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, Google(new ArmedCollector(), also: services =>
+            services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"))));
 
-        Assert.True(saw.ClosedGoogle);
-        Assert.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed still reach its real provider", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: register it before AddLeveeIdentity", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed don't reach it alone", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: let the app's IOptionsFactory<GoogleOptions> run every IPostConfigureOptions<GoogleOptions>", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -13,13 +13,6 @@ bump: patch
   source Levee made made (a connection string) is refused where its route (host, port, database and user) is one a
   declared transaction pool the Host holds takes, as a listener handed to `AddLeveePostgres` already was.
 
-## Levee.Identity
-- **The dev provider decorates the Host's authentication service and options factory:** under `dotnet levee dev`, an
-  app's own `IAuthenticationService` or `IOptionsFactory<>`, registered before sign-in's, still answers for every scheme
-  and every options type; only a stood-in scheme's challenge is marked and its handler's options pointed at the dev
-  provider. An app's own options factory validates a scheme's options before the dev provider's word, so a stood-in
-  scheme then keeps a client id and secret set.
-
 ## Repository
 - **The hot-tenant load scenario fails where its lock sampler fails:** a sampler's query or connection failure was
   written as no session waiting.
