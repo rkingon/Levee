@@ -5,11 +5,12 @@
     <RootNamespace>Levee.Web</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) A page Levee answers with, written as the app's own component in its own layout: LeveePage&lt;TState&gt; given what to say, and &lt;PostForm&gt; posting to Levee's handler; shared by Levee.Web's sign-in and Levee.Identity.Host's pages, without either's build.</Description>
+    <Description>$(LeveeTagline) A page Levee answers with, written as the app's own component in its own layout: LeveePage&lt;TState&gt; given what to say, and &lt;PostForm&gt; posting to Levee's handler; shared by Levee.Web's pages, Levee.Identity.Host's and a Host's consent, without a web's build.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <InternalsVisibleTo Include="Levee.Web" />
+    <InternalsVisibleTo Include="Levee.AspNetCore" />
     <InternalsVisibleTo Include="Levee.Identity.Host" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Web.Tests" />

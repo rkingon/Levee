@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
+using Levee.Fixtures;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Oxbow;
@@ -52,7 +53,8 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         _ring.Delete(recursive: true);
     }
 
-    private async Task<WebApplication> HostAsync()
+    /// <summary>The Host, its refusal's page named where <paramref name="page"/>, else Levee's plain text.</summary>
+    private async Task<WebApplication> HostAsync(bool page = false)
     {
         if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{VendorLinksDb.Table}'") == 0)
         {
@@ -72,6 +74,10 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         builder.Services.AddSingleton<IAccessPolicy, ConsentAccess>();
         builder.Services.AddDataProtection().SetApplicationName("levee-consent-tests").PersistKeysToFileSystem(_ring);
         builder.Services.AddAntiforgery();
+        if (page)
+        {
+            builder.Services.AddLeveeHostPages(o => o.ConsentRefused<AppConsentRefused>());
+        }
         // The browser's own session: what a Host with Identity's pages signs a person in with, never a bearer token.
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
         builder.Services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("consent_drive_authorization_code"), _tokens);
@@ -207,6 +213,47 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal(LeveeErrors.ProviderConsentUnknown, anotherScope.Error?.Code);
         Assert.Equal(HttpStatusCode.Redirect, adas.StatusCode);
         Assert.Equal(1, Exchanges);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_consent_refused_to_a_browser_is_the_Hosts_page_where_it_names_one_else_the_plain_text(bool page)
+    {
+        var app = await HostAsync(page);
+        var ada = await BrowserAsync(app, $"ada@{_tenant}");
+        ada.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        var link = Guid.CreateVersion7();
+
+        using var expired = await ada.PostAsync($"{_tenant}/links/{link}/connect?returnUrl=%2F{_tenant}%2Flinks", new FormUrlEncodedContent([]), Ct);
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}/connect?returnUrl=%2F{_tenant}%2Flinks");
+        using var unknown = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state=not-{Guid.CreateVersion7():N}", Ct);
+        // Grace, signed in on the browser that began Ada's: the attempt isn't hers to finish.
+        (await ada.GetAsync($"sign-in/grace@{_tenant}", Ct)).EnsureSuccessStatusCode();
+        using var notHers = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest, HttpStatusCode.NotFound), (expired.StatusCode, unknown.StatusCode, notHers.StatusCode));
+        Assert.Equal(0, Exchanges);
+        if (!page)
+        {
+            Assert.All([expired, unknown, notHers], r => Assert.Equal("text/plain", r.Content.Headers.ContentType?.MediaType));
+            Assert.StartsWith(ConsentRoutesExpired, await expired.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            return;
+        }
+        Assert.Equal(("FormExpired", $"/{_tenant}/links"), await PageAsync(expired));
+        Assert.Equal(("NotThisBrowsers", "/"), await PageAsync(unknown));
+        Assert.Equal(("NotFinished", $"/{_tenant}/links"), await PageAsync(notHers));
+    }
+
+    private const string ConsentRoutesExpired = "This form expired. Go back to the page it was on, reload it, and connect again.";
+
+    private static async Task<(string Refusal, string Back)> PageAsync(HttpResponseMessage refused)
+    {
+        Assert.Equal("text/html", refused.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("no-referrer", refused.Headers.GetValues("Referrer-Policy").Single());
+        var page = await refused.Content.ReadAsStringAsync(Ct);
+        return (System.Text.RegularExpressions.Regex.Match(page, "<p id=\"refusal\">([^<]*)</p>").Groups[1].Value,
+            WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "<a id=\"back\" href=\"([^\"]*)\"").Groups[1].Value));
     }
 
     [Theory]

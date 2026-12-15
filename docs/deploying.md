@@ -263,7 +263,10 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    `/dev/sign-in` (`o.Paths.DevSignIn`), and nothing of 0.17's answers under `/_levee/`
    ([its decision](decisions/every-route-0-17-maps-at-the-apps-path.md)). A Host whose own endpoint, or another of
    Levee's, ties with a webhook's route or takes its requests doesn't start, naming both moves
-   ([one check for every route](decisions/one-check-for-every-route-levee-maps.md)).
+   ([one check for every route](decisions/one-check-for-every-route-levee-maps.md)). A web that maps a consent's
+   callback (`MapLeveeConsent`) doesn't start until it names the page a refusal answers with
+   (`o.Pages.ConsentRefused<...>()`), and its begin's route is marked `.DisableAntiforgery()`, the begin checking the
+   form's token itself, so an expired form reaches that page ([its decision](decisions/a-consents-refusal-is-the-apps-page.md)).
 4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee017`):
    `migrationBuilder.UpgradeLeveeSchema()`, which records the modules and carries the holder.
 5. **The Tool, as the owner, every step of every deploy, in this order:** the app's migrations; Oxbow's schema, with jobs;

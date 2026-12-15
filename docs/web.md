@@ -32,14 +32,15 @@ generated in the web over every Contracts project it references ([A module's ope
 <!-- snippet: web-compose -->
 ```csharp
 // Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
-// served ahead of the app's routes and sign-in. Every page its sign-in answers with is the web's own component, in its own
-// layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
+// served ahead of the app's routes and sign-in. Every page its sign-in and a consent answer with is the web's own component,
+// in its own layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
 builder.Services.AddLeveeWeb(o =>
 {
     o.Pages.SignOut<SignOut>();
     o.Pages.SignInFailed<SignInFailed>();
     o.Pages.SessionUnavailable<SessionUnavailable>();
     o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+    o.Pages.ConsentRefused<ConsentRefused>();
 });
 ```
 <!-- end-snippet -->
@@ -1722,7 +1723,8 @@ Every page a person reads on the way is the web's own component, rendered in its
 page renders inside, `Shell` here, [above](#you-write); a web whose document is still `App.razor`, as 0.14's was, moves it
 into one first, [From 0.14 to 0.15](deploying.md#from-014-to-015)), named where it composes:
 `o.Pages.SignOut<SignOut>()`, `SignInFailed<SignInFailed>()`, `SessionUnavailable<SessionUnavailable>()`, and
-`DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each inherits `LeveePage<TState>`, and Levee gives
+`DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in; a web that maps a consent names
+`ConsentRefused<ConsentRefused>()` too ([a user's consent](connections.md#a-users-consent)). Each inherits `LeveePage<TState>`, and Levee gives
 it what to say as `State`: its links (already under the path base), the request's trace id, and each form's action and
 antiforgery token, which `<PostForm To="...">` renders around the web's own fields and button. `LeveePage<TState>` and
 `<PostForm>` come with Levee.Web from Levee.Pages, the same a Host's own sign-in pages are written with

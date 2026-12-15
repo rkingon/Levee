@@ -49,10 +49,13 @@ Built since: a webhook's route is held apart from the operations' `POST {name}` 
 and the app's own endpoints as the Host starts, by the check every route Levee maps is held to
 ([one check for every route Levee maps](one-check-for-every-route-levee-maps.md)).
 
-Not yet:
+Built since, too: a consent's refusal is the app's page, at its status
+([a consent's refusal is the app's page](a-consents-refusal-is-the-apps-page.md)).
 
-- **The picker's page and a consent's refusal are Levee's own text**, not the app's component; which pages a person sees
-  in development, or in a consent's failure, are the app's is a question of its own.
+Not taken, again:
+
+- **The dev picker's page as the app's component:** it's development's alone, mapped only under `dotnet levee dev`, a page
+  no person of the app's sees in production; it stays Levee's own.
 
 **Why:** an app owns every URL its people see, and the Host it deploys; Levee's paths are plain defaults it moves where it
 composes that part. A dev feature maps on the app's Host too, so its path is held to the same rule, and a handshake

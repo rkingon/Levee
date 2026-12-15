@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Levee.Web;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
@@ -16,6 +17,7 @@ namespace Levee;
 /// (over the dispatcher) alike: the begin's POST, its antiforgery token checked, sent on to the vendor with a cookie of the
 /// attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
 /// anything is sent, on the path the attempt named, and the browser sent back to a local address beneath the mount alone.
+/// A refusal a browser reads is the app's page (<see cref="ConsentRefusedState"/>), where it named one.
 /// </summary>
 internal static partial class ConsentRoutes
 {
@@ -36,6 +38,7 @@ internal static partial class ConsentRoutes
         {
             return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
         }
+        var back = MountedAddress.Local(returnUrl, http.Request);
         var antiforgery = http.RequestServices.GetService<IAntiforgery>()
             ?? throw new InvalidOperationException("A consent is begun by a form's POST, its antiforgery token checked, and no antiforgery is registered here. "
                 + "Fix: register it where the Host composes, services.AddAntiforgery(), and render its token in the form that begins.");
@@ -44,7 +47,7 @@ internal static partial class ConsentRoutes
             // A token is good for the user it was rendered for: the session's, never the default scheme's (a bearer token's) caller.
             if ((await http.AuthenticateAsync(scheme)).Principal is not { } session)
             {
-                return Page(http, StatusCodes.Status401Unauthorized, SignIn);
+                return Refused(http, StatusCodes.Status401Unauthorized, SignIn, ConsentRefusal.SignInRequired, back);
             }
             http.User = session;
         }
@@ -55,15 +58,16 @@ internal static partial class ConsentRoutes
         catch (AntiforgeryValidationException e)
         {
             FormRefused(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Consent"), $"{http.Request.PathBase}{http.Request.Path}", e.Message, Trace(http));
-            return Page(http, StatusCodes.Status400BadRequest, Expired);
+            return Refused(http, StatusCodes.Status400BadRequest, Expired, ConsentRefusal.FormExpired, back);
         }
         var begun = await begin();
         if (!begun.IsSuccess)
         {
-            return Page(http, ProblemView.StatusOf(begun.Error.Code, begun.Error.Kind), "The connection couldn't be begun.");
+            return Refused(http, ProblemView.StatusOf(begun.Error.Code, begun.Error.Kind), "The connection couldn't be begun.",
+                Why(begun.Error, ConsentRefusal.NotBegun), back);
         }
         var request = begun.Value;
-        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, MountedAddress.Local(returnUrl, http.Request));
+        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, back);
         http.Response.Cookies.Append(Name(http, request.State), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
         return Results.Redirect(request.Authorize.AbsoluteUri);
     }
@@ -81,7 +85,8 @@ internal static partial class ConsentRoutes
             || !string.Equals(correlation.Callback, $"{http.Request.PathBase}{http.Request.Path}", StringComparison.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(state), Encoding.UTF8.GetBytes(correlation.State)))
         {
-            return Page(http, StatusCodes.Status400BadRequest, "The connection didn't finish: this browser began no such consent, or it ended. Begin again.");
+            return Refused(http, StatusCodes.Status400BadRequest, "The connection didn't finish: this browser began no such consent, or it ended. Begin again.",
+                ConsentRefusal.NotThisBrowsers, MountedAddress.Local(null, http.Request));
         }
         if (code is null)
         {
@@ -96,12 +101,18 @@ internal static partial class ConsentRoutes
         {
             Forget(http, correlation);
         }
-        return finished.IsSuccess
-            ? Results.Redirect(MountedAddress.Local(correlation.Return, http.Request))
-            : Page(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), Retryable(finished.Error)
+        if (finished.IsSuccess)
+        {
+            return Results.Redirect(MountedAddress.Local(correlation.Return, http.Request));
+        }
+        var retryable = Retryable(finished.Error);
+        return Refused(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), retryable
                 ? "The connection may not have finished. Try the same link again in a moment."
-                : "The connection didn't finish. Begin again.");
+                : "The connection didn't finish. Begin again.",
+            Why(finished.Error, ConsentRefusal.NotFinished), MountedAddress.Local(correlation.Return, http.Request), retryable);
     }
+
+    private static ConsentRefusal Why(Error error, ConsentRefusal otherwise) => error.Kind is ErrorKind.Unauthenticated ? ConsentRefusal.SignInRequired : otherwise;
 
     private static bool Retryable(Error error) => error.Code is LeveeErrors.ProviderCredentialUnavailable or LeveeErrors.StoreUnavailable;
 
@@ -144,8 +155,30 @@ internal static partial class ConsentRoutes
     private static ITimeLimitedDataProtector Protector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose).ToTimeLimitedDataProtector();
 
-    private static IResult Page(HttpContext http, int status, string message) =>
-        Results.Text($"{message} (trace {Trace(http)})", "text/plain", Encoding.UTF8, status);
+    /// <summary>The app's page for a consent's refusal, where it named one; null answers a browser with the plain text too.</summary>
+    private static partial Type? RefusedPage(HttpContext http);
+
+    private static Refusal Refused(HttpContext http, int status, string message, ConsentRefusal refusal, string back, bool retryable = false) =>
+        new Refusal(status, message, new ConsentRefusedState(refusal, back, retryable, Trace(http)));
+
+    /// <summary>
+    /// The app's page to a browser that asks for one, else the plain text: a script's caller keeps the status and words it had.
+    /// </summary>
+    private sealed class Refusal(int status, string message, ConsentRefusedState state) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            // A callback's address carries its code and state: no link or asset of the page sends it on.
+            httpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (RefusedPage(httpContext) is { } page
+                && httpContext.Request.GetTypedHeaders().Accept.Any(a => a.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase) && a.Quality is not 0))
+            {
+                // Links alone: a callback is a navigation from the vendor's site, which carries no Strict antiforgery cookie to replace.
+                return LeveePages.RenderAsync(httpContext, page, state, status, linksAlone: true);
+            }
+            return Results.Text($"{message} (trace {state.TraceId})", "text/plain", Encoding.UTF8, status).ExecuteAsync(httpContext);
+        }
+    }
 
     private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier;
 
