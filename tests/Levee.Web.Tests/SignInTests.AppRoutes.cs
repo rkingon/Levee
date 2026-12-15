@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -20,9 +21,9 @@ public sealed partial class SignInTests
 {
     /// <summary>A web of the sign-in's alone, its paths and pages as <paramref name="name"/> names them, mapped unless <paramref name="map"/> is false.</summary>
     private static async Task<WebApplication> ComposedAsync(Action<LeveeWebOptions> name, bool map = true, Action<WebApplication>? apps = null,
-        Action<IServiceCollection>? services = null)
+        Action<IServiceCollection>? services = null, string environment = "Production")
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
         // As IIS's in-process hosting has it: a pipeline that fails to build is a page of the error, the host started.
         builder.WebHost.CaptureStartupErrors(true);
@@ -83,6 +84,10 @@ public sealed partial class SignInTests
     {
         await using var web = await ComposedAsync(o => AppSignIn.Use(o), apps: web =>
         {
+            // Which endpoint routing chose for a GET of the sign-in, without running it.
+            web.Use((http, next) => http.Request.Path == "/sign-in" && HttpMethods.IsGet(http.Request.Method)
+                ? http.Response.WriteAsync(http.GetEndpoint()?.DisplayName ?? "", Ct)
+                : next(http));
             web.Map("/sign-in", () => "the app's");
             web.MapFallback("/sign-in", () => "the app's");
             web.MapGet("/sign-in/{step}", (string step) => step);
@@ -99,6 +104,7 @@ public sealed partial class SignInTests
         using var posted = await client.PostAsync("/sign-in", null, Ct);
 
         Assert.Equal("the app's", await posted.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("HTTP: GET /sign-in", await client.GetStringAsync("/sign-in", Ct));
         Assert.Equal("the admin's", await client.GetStringAsync("/admin/sign-in", Ct));
     }
 
@@ -123,8 +129,29 @@ public sealed partial class SignInTests
         await using var web = await ComposedAsync(o =>
         {
             AppSignIn.Use(o);
-            o.Paths.SignIn = "/dist/login";
+            o.Paths.SignIn = "/_vite/login";
+        }, services: s => s.AddLeveeWeb(o => o.RunVite = false), environment: "Development");
+    }
+
+    [Fact]
+    public async Task A_sign_in_mapped_in_a_group_is_held_to_its_own_routing_table_not_a_branchs()
+    {
+        await using var web = await ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
+        {
+            web.MapGroup("").MapGroup("").MapLeveeSignIn();
+            web.Map("/admin", admin =>
+            {
+                admin.UseRouting();
+                admin.UseEndpoints(e => e.MapGet("/sign-in", () => "the admin's"));
+            });
         });
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposedAsync(o => AppSignIn.Use(o), map: false, apps: web =>
+        {
+            web.MapGroup("").MapGroup("").MapLeveeSignIn();
+            web.MapGet("/sign-in", () => "the app's");
+        }));
+        Assert.Contains("LeveeWebPaths.SignIn is /sign-in", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -16,7 +16,8 @@ public sealed class HostPathsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null, Action<WebApplication>? apps = null, bool grouped = false)
+    private static async Task<WebApplication> HostAsync(Action<LeveePaths>? paths = null, Action<WebApplication>? apps = null, string? grouped = null,
+        Action<RouteGroupBuilder>? health = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -31,7 +32,8 @@ public sealed class HostPathsTests
         builder.Services.AddHealthChecks();
         var app = builder.Build();
         app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() == "Bearer ada" ? new Member("ada", "acme") : null);
-        (grouped ? app.MapGroup("/api") : (IEndpointRouteBuilder)app).MapLeveeHealth().AllowAnonymous();
+        var probes = (grouped is not null ? app.MapGroup(grouped) : (IEndpointRouteBuilder)app).MapLeveeHealth().AllowAnonymous();
+        health?.Invoke(probes);
         apps?.Invoke(app);
         await app.StartAsync(Ct);
         return app;
@@ -53,14 +55,37 @@ public sealed class HostPathsTests
     }
 
     [Theory]
-    [InlineData(false, "/health/live")]
-    [InlineData(true, "/api/health/live")]
-    public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(bool grouped, string at)
+    [InlineData(null, "/health/live")]
+    [InlineData("/api", "/api/health/live")]
+    [InlineData("/tenants/{tenant:int}", "/tenants/{tenant:int}/health/live")]
+    public async Task An_apps_own_endpoint_at_a_probe_is_refused_as_the_Host_starts_with_where_to_move_it(string? grouped, string at)
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(grouped: grouped, apps: app => app.MapGet(at, () => "the app's")));
 
         Assert.Contains($"AddLeveeOperations' o.Paths.Live answers {at}, which the app's own endpoint 'HTTP: GET {at}' answers too", refused.Message, StringComparison.Ordinal);
         Assert.Contains("o => o.Paths.Live = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("example.test", "example.test:*")]
+    [InlineData("*:8081", "probes.test:8081")]
+    [InlineData("*.example.test", "a.example.test")]
+    public async Task An_apps_own_endpoint_at_a_probe_held_to_a_host_the_probe_answers_too_is_refused(string probes, string apps)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(health: h => h.RequireHost(probes),
+            apps: app => app.MapGet("/health/live", () => "the app's").RequireHost(apps)));
+
+        Assert.Contains("o.Paths.Live answers /health/live", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_endpoint_that_shares_no_request_with_a_probe_starts_beside_it()
+    {
+        await using var app = await HostAsync(grouped: "/tenants/{tenant:int}", health: h => h.RequireHost("*:8081"), apps: app =>
+        {
+            app.MapGet("/tenants/{tenant:alpha}/health/live", (string tenant) => tenant);
+            app.MapGet("/tenants/{tenant:int}/health/ready", (int tenant) => tenant).RequireHost("*:8080");
+        });
     }
 
     [Theory]

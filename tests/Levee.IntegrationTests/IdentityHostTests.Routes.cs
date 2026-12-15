@@ -22,6 +22,17 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_apps_own_endpoint_at_a_resources_metadata_is_refused_as_the_Host_starts()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db,
+            map: app => app.MapGet("/.well-known/oauth-protected-resource/mcp", () => "the app's")));
+
+        Assert.Contains("/.well-known/oauth-protected-resource/{**path} is where RFC 9728 puts the provider's document", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_apps_own_endpoint_no_request_of_the_providers_reaches_starts_beside_it()
     {
         var db = await DatabaseAsync();

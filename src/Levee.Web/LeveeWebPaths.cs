@@ -61,15 +61,15 @@ public sealed class LeveeWebPaths
     /// <summary>
     /// The paths <paramref name="mapping"/> maps, each refused as it starts unless it's a literal path of the web's own and no
     /// other the web serves answers it: another of the web's, or OpenID Connect's callbacks. A path is served by what's
-    /// composed (the sign-in's where a sign-in is registered, the web's where the web is), and the assets' prefix answers every
-    /// path beneath it, only the one this environment serves at all.
+    /// composed (the sign-in's where a sign-in is registered, the web's where it's mapped: whichever maps second meets the
+    /// other), and the assets' prefix answers every path beneath it, only the one this environment serves at all.
     /// </summary>
     internal static void Require(IServiceProvider services, string mapping, params string[] names)
     {
         var paths = Of(services);
         var development = services.GetService<IHostEnvironment>()?.IsDevelopment() == true;
         var signIn = services.GetService<LeveeSignInOptions>() is not null;
-        var web = services.GetService<Vite.ViteAssetsFirst>() is not null;
+        var web = services.GetService<Vite.ViteAssetsFirst>() is { Mapped: true };
         var all = All(paths);
         var served = all.Where(p => p.Name switch
         {

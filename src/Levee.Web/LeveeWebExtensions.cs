@@ -70,9 +70,9 @@ public static class LeveeWebApplicationExtensions
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
         LeveeWebPaths.Require(app.Services, nameof(MapLeveeWeb), nameof(LeveeWebPaths.LiveRecheck), nameof(LeveeWebPaths.Assets), nameof(LeveeWebPaths.DevelopmentAssets));
         var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
-        app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
         app.Services.GetRequiredService<ViteImages>().App = typeof(TApp).Assembly;
         app.UseAntiforgery();
         app.Use(LeveeAntiforgery.Validate);
