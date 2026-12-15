@@ -139,6 +139,24 @@ public sealed class ReachTests
     }
 
     [Fact]
+    public void A_disposal_the_user_cant_reach_isnt_the_one_reached()
+    {
+        var reached = Reach.Of(Module("namespace Mod; internal static class Uses { static async System.Threading.Tasks.Task Use(Core.PrivateLease lease) { await using (lease) { } } }"));
+
+        Assert.Empty(reached);
+    }
+
+    [Fact]
+    public void A_list_pattern_and_an_awaits_completion_reach_the_members_they_run()
+    {
+        var listed = Reach.Of(Module("namespace Mod; internal static class Uses { static bool Two(Core.Listed l) => l is [_, _]; }"));
+        var awaited = Reach.Of(Module("namespace Mod; internal static class Uses { static async System.Threading.Tasks.Task Wait(Core.Awaitable a) => await a; }"));
+
+        Assert.Equal(["Core.Listed.Count", "Core.Listed.this[int].get"], listed["Core"]);
+        Assert.Equal(["Core.Awaiter.IsCompleted.get"], awaited["Core"]);
+    }
+
+    [Fact]
     public void A_records_copy_constructor_reaches_no_parameterless_base_constructor()
     {
         var reached = Reach.Of(Module("namespace Mod; internal record Child(int X) : Core.Record(X);"));
@@ -257,6 +275,29 @@ public sealed class ReachTests
             }
 
             public sealed class InheritedLease : LeaseBase;
+
+            public sealed class PrivateLease : System.IAsyncDisposable
+            {
+                System.Threading.Tasks.ValueTask System.IAsyncDisposable.DisposeAsync() => default;
+            }
+
+            public sealed class Listed
+            {
+                internal int Count => 2;
+                public int this[int i] { internal get => i; set { } }
+            }
+
+            public sealed class Awaitable
+            {
+                public Awaiter GetAwaiter() => new();
+            }
+
+            public sealed class Awaiter : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public bool IsCompleted { internal get => true; set { } }
+                public void GetResult() { }
+                public void OnCompleted(System.Action continuation) { }
+            }
 
             public abstract record Record
             {

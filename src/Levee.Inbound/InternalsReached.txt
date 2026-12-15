@@ -5,7 +5,6 @@
 Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.AmbientOperation.Deliver(Levee.Principal, string)
-Levee.AmbientOperation.HookRestore.Dispose()
 Levee.AttemptSuperseded
 Levee.AttemptSuperseded.AttemptSuperseded(System.Exception)
 Levee.ConnectionInScope.ConnectionInScope(string, string, System.Guid, string, string)

@@ -51,5 +51,8 @@
     <WriteLinesToFile File="$(_LeveeCompile).generated" Lines="@(_LeveeKept)" Overwrite="true" />
     <!-- Always written: an output older than the inputs would compile again on every build. -->
     <WriteLinesToFile File="$(_LeveeCompile).args" Lines="@(CscCommandLineArgs)" Overwrite="true" />
+    <ItemGroup>
+      <FileWrites Include="@(_LeveeKept);$(_LeveeCompile).args;$(_LeveeCompile).generated" />
+    </ItemGroup>
   </Target>
 </Project>

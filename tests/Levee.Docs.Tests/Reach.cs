@@ -40,7 +40,12 @@ internal static class Reach
         {
             throw new InvalidOperationException($"{project} has no record of its compile in {configuration}: build the solution in {configuration} first.");
         }
-        return Compile(directory, Lines(record + ".args"), Lines(record + ".generated"));
+        var generated = Lines(record + ".generated");
+        if (generated.FirstOrDefault(g => !System.IO.File.Exists(Path.GetFullPath(g, directory))) is { } lost)
+        {
+            throw new InvalidOperationException($"{project}'s compile made {lost}, which is gone: rebuild it (dotnet build src/{project} -c {configuration} --no-incremental).");
+        }
+        return Compile(directory, Lines(record + ".args"), generated);
     }
 
     /// <summary>A compile from its arguments and its generated files, each path relative to <paramref name="directory"/>.</summary>
@@ -159,8 +164,14 @@ internal static class Reach
         IBinaryOperation binary => [(binary.OperatorMethod, null)],
         ICompoundAssignmentOperation compound => [(compound.OperatorMethod, null)],
         IIncrementOrDecrementOperation step => [(step.OperatorMethod, null)],
+        IListPatternOperation list => [(list.LengthSymbol, null), (Getter(list.IndexerSymbol), null)],
+        ISlicePatternOperation slice => [(slice.SliceSymbol is IPropertySymbol range ? Getter(range) : slice.SliceSymbol, null)],
+        ICollectionExpressionOperation collection => [(collection.ConstructMethod, null)],
         _ => [],
     };
+
+    /// <summary>What reading a property runs: its getter, whose accessibility may be narrower than the property's.</summary>
+    private static ISymbol? Getter(ISymbol? symbol) => symbol is IPropertySymbol property ? property.GetMethod ?? (ISymbol)property : symbol;
 
     /// <summary>The type an instance member is reached through; none for this or base, which is the user's own.</summary>
     private static ITypeSymbol? Receiver(Microsoft.CodeAnalysis.IOperation? instance) =>
@@ -198,17 +209,17 @@ internal static class Reach
         {
             case CommonForEachStatementSyntax loop:
                 var each = model.GetForEachStatementInfo(loop);
-                IEnumerable<ISymbol?> enumerated = [each.GetEnumeratorMethod, each.MoveNextMethod, each.CurrentProperty, each.DisposeMethod];
+                IEnumerable<ISymbol?> enumerated = [each.GetEnumeratorMethod, each.MoveNextMethod, Getter(each.CurrentProperty), each.DisposeMethod];
                 return loop is ForEachVariableStatementSyntax variables ? enumerated.Concat(Deconstructs(model.GetDeconstructionInfo(variables))) : enumerated;
             case AwaitExpressionSyntax wait:
                 var awaited = model.GetAwaitExpressionInfo(wait);
-                return [awaited.GetAwaiterMethod, awaited.IsCompletedProperty, awaited.GetResultMethod];
+                return [awaited.GetAwaiterMethod, Getter(awaited.IsCompletedProperty), awaited.GetResultMethod];
             case UsingStatementSyntax @using:
                 var resources = @using.Declaration?.Variables.Select(v => (model.GetDeclaredSymbol(v) as ILocalSymbol)?.Type)
                     ?? [model.GetTypeInfo(@using.Expression!).Type];
-                return resources.Select(t => Disposal(compilation, t, @using.AwaitKeyword != default));
+                return resources.Select(t => Disposal(compilation, model, node, t, @using.AwaitKeyword != default));
             case LocalDeclarationStatementSyntax { UsingKeyword.RawKind: not 0 } declared:
-                return declared.Declaration.Variables.Select(v => Disposal(compilation, (model.GetDeclaredSymbol(v) as ILocalSymbol)?.Type, declared.AwaitKeyword != default));
+                return declared.Declaration.Variables.Select(v => Disposal(compilation, model, node, (model.GetDeclaredSymbol(v) as ILocalSymbol)?.Type, declared.AwaitKeyword != default));
             case AssignmentExpressionSyntax { Left: TupleExpressionSyntax or DeclarationExpressionSyntax } assignment:
                 return Deconstructs(model.GetDeconstructionInfo(assignment));
             case InitializerExpressionSyntax { RawKind: (int)SyntaxKind.CollectionInitializerExpression } initializer:
@@ -222,24 +233,27 @@ internal static class Reach
         info.Nested.SelectMany(Deconstructs).Prepend(info.Conversion?.MethodSymbol).Prepend(info.Method);
 
     /// <summary>
-    /// The Dispose or DisposeAsync a using of <paramref name="type"/> runs: an await using's (or a ref struct's) own, declared
-    /// on it or a base, else its implementation of the interface; any other using's, the interface's.
+    /// The Dispose or DisposeAsync a using of <paramref name="type"/> runs: an await using's (or a ref struct's) own, one the
+    /// user can reach, declared on it or a base; else the interface's, which is public whatever implements it.
     /// </summary>
-    private static ISymbol? Disposal(Compilation compilation, ITypeSymbol? type, bool async)
+    private static ISymbol? Disposal(Compilation compilation, SemanticModel model, SyntaxNode node, ITypeSymbol? type, bool async)
     {
         var name = async ? "DisposeAsync" : "Dispose";
         if (async || type?.IsRefLikeType == true)
         {
+            var within = model.GetEnclosingSymbol(node.SpanStart) is { } user ? user as INamedTypeSymbol ?? user.ContainingType : null;
             for (var t = type; t is not null; t = t.BaseType)
             {
-                if (OverloadFor(t.GetMembers(name).OfType<IMethodSymbol>().Where(m => !m.IsStatic)) is { } own)
+                var reachable = t.GetMembers(name).OfType<IMethodSymbol>()
+                    .Where(m => !m.IsStatic && compilation.IsSymbolAccessibleWithin(m, (ISymbol?)within ?? compilation.Assembly));
+                if (OverloadFor(reachable) is { } own)
                 {
                     return own;
                 }
             }
         }
         var contract = async ? compilation.GetTypeByMetadataName("System.IAsyncDisposable") : compilation.GetSpecialType(SpecialType.System_IDisposable);
-        return contract?.GetMembers(name).FirstOrDefault() is { } member ? type?.FindImplementationForInterfaceMember(member) : null;
+        return contract?.GetMembers(name).FirstOrDefault();
     }
 
     /// <summary>
