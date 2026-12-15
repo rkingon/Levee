@@ -19,7 +19,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
 using Npgsql;
+using OpenIddict.Server;
 using Sample.Adapters;
 
 namespace Levee.LoadTests;
@@ -60,46 +62,60 @@ internal static partial class SignIn
             report.Line(line);
         }
         report.Line("- In process (TestServer), direct, sign-in's limits at their defaults, every caller its own address. Each burst's callers start at once; "
-            + "ok/s is the burst's successes over its wall time.");
+            + "ok/s is the burst's successes over its wall time. A burst of 10 of each runs first, unreported. Tokens are signed and encrypted with RSA keys held in memory.");
 
+        // One small burst of each step first, unreported: the first callers after start would otherwise time the JIT and
+        // the caches filling. Every one of them must succeed, or what's measured after it isn't sign-in working.
+        var failed = (await BurstsAsync(server, 10, ct)).SelectMany(r => r.Samples).Where(s => s.Error is not null).ToList();
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException($"Sign-in's warmup failed {failed.Count} of 40: "
+                + string.Join(", ", failed.GroupBy(f => $"{f.Op}: {f.Error}").Select(g => $"{g.Key} ({g.Count()})")));
+        }
         var rows = new List<IReadOnlyList<string>>();
         foreach (var size in bursts.Select(b => (int)b))
         {
-            var refresh = new string?[size];
-            var guests = await Driver.BurstAsync(size, async (i, token) =>
-            {
-                using var http = Caller(server, cookies: false);
-                var body = await TokenAsync(http, token, ("grant_type", "urn:levee:params:oauth:grant-type:guest"), ("client_id", Native), ("scope", "offline_access"));
-                refresh[i] = body.TryGetProperty("refresh_token", out var r) ? r.GetString() : null;
-                return Issued("guest grant", body);
-            }, ct);
-            var refreshed = await Driver.BurstAsync(size, async (i, token) =>
-            {
-                if (refresh[i] is not { } kept)
-                {
-                    return new("refresh", "no guest to refresh");
-                }
-                using var http = Caller(server, cookies: false);
-                return Issued("refresh", await TokenAsync(http, token, ("grant_type", "refresh_token"), ("refresh_token", kept), ("client_id", Native)));
-            }, ct);
-            var credentials = await Driver.BurstAsync(size, async (_, token) =>
-            {
-                using var http = Caller(server, cookies: false);
-                return Issued("client credentials", await TokenAsync(http, token, ("grant_type", "client_credentials"), ("client_id", Client),
-                    ("client_secret", Client + "-secret")));
-            }, ct);
-            var people = await Driver.BurstAsync(size, async (_, token) =>
-            {
-                using var http = Caller(server, cookies: true);
-                return await CodeSignInAsync(http, $"p{Guid.NewGuid():N}@load.test", token);
-            }, ct);
-            foreach (var run in new[] { guests, refreshed, credentials, people })
+            foreach (var run in await BurstsAsync(server, size, ct))
             {
                 rows.AddRange(run.Summaries().Select(s => (IReadOnlyList<string>)[size.ToString(CultureInfo.InvariantCulture), s.Op, .. Markdown.Timed(s)]));
             }
         }
         report.Heading("Results").Table(["burst", "step", .. Markdown.TimedHeaders], rows, textColumns: 2);
         await report.WriteAsync(Program.Out(args), "signin", DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Each step as a burst of <paramref name="size"/>, in turn: guests started, each refreshed, client credentials, first sign-ins by code.</summary>
+    private static async Task<Run[]> BurstsAsync(TestServer server, int size, CancellationToken ct)
+    {
+        var refresh = new string?[size];
+        var guests = await Driver.BurstAsync(size, async (i, token) =>
+        {
+            using var http = Caller(server, cookies: false);
+            var body = await TokenAsync(http, token, ("grant_type", "urn:levee:params:oauth:grant-type:guest"), ("client_id", Native), ("scope", "offline_access"));
+            refresh[i] = body.TryGetProperty("refresh_token", out var r) ? r.GetString() : null;
+            return Issued("guest grant", body);
+        }, ct);
+        var refreshed = await Driver.BurstAsync(size, async (i, token) =>
+        {
+            if (refresh[i] is not { } kept)
+            {
+                return new("refresh", "no guest to refresh");
+            }
+            using var http = Caller(server, cookies: false);
+            return Issued("refresh", await TokenAsync(http, token, ("grant_type", "refresh_token"), ("refresh_token", kept), ("client_id", Native)));
+        }, ct);
+        var credentials = await Driver.BurstAsync(size, async (_, token) =>
+        {
+            using var http = Caller(server, cookies: false);
+            return Issued("client credentials", await TokenAsync(http, token, ("grant_type", "client_credentials"), ("client_id", Client),
+                ("client_secret", Client + "-secret")));
+        }, ct);
+        var people = await Driver.BurstAsync(size, async (_, token) =>
+        {
+            using var http = Caller(server, cookies: true);
+            return await CodeSignInAsync(http, $"p{Guid.NewGuid():N}@load.test", token);
+        }, ct);
+        return [guests, refreshed, credentials, people];
     }
 
     private static async Task RegisterAsync(LoadDatabase database, CancellationToken ct)
@@ -132,6 +148,19 @@ internal static partial class SignIn
         services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendLoadCode(code.Address, code.Code))
             .Guests(guest => new KeepLoadGuestWork(guest.Partition, guest.Member)));
+        // Keys in memory: a certificate's key on macOS signed about a hundred times a second for the whole process on an
+        // Apple M5, however many asked, which measures the Mac's key path rather than sign-in. Each made from its parameters,
+        // since a key over an RSA instance works out on first use whether it's private, and concurrent first refreshes were
+        // told it isn't.
+        var signing = new RsaSecurityKey(RSA.Create(2048).ExportParameters(includePrivateParameters: true)) { KeyId = "load-signing" };
+        var encryption = new RsaSecurityKey(RSA.Create(2048).ExportParameters(includePrivateParameters: true)) { KeyId = "load-encryption" };
+        services.Configure<OpenIddictServerOptions>(o =>
+        {
+            o.SigningCredentials.Clear();
+            o.SigningCredentials.Add(new SigningCredentials(signing, SecurityAlgorithms.RsaSha256));
+            o.EncryptionCredentials.Clear();
+            o.EncryptionCredentials.Add(new EncryptingCredentials(encryption, SecurityAlgorithms.RsaOAEP, SecurityAlgorithms.Aes256CbcHmacSha512));
+        });
         var app = builder.Build();
         // Load-only: every simulated caller is its own address, as a proxy's forwarded one would be, so per-address limits
         // count each caller apart.
