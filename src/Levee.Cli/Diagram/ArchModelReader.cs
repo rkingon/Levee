@@ -295,8 +295,9 @@ internal static class ArchModelReader
         {
             return Evidence.Unknown<DevChoice>($"it declares a dev choice this tool doesn't know (DevUses {dev})");
         }
-        return stoodIn ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "the [StandIn] its project declares for it")
-            : delivered ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "every action a delivery ([Delivers]), captured into the dev inbox")
+        // A delivery is captured before any stand-in is asked, so a stand-in beside actions that all deliver answers none of them.
+        return delivered ? Evidence.Of(new DevChoice(DevUse.Captured, null), "every action a delivery ([Delivers]), captured into the dev inbox")
+            : stoodIn ? Evidence.Of(new DevChoice(DevUse.StandIn, null), "the [StandIn] its project declares for it")
             : Evidence.Unknown<DevChoice>(NoDevChoice);
     }
 

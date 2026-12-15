@@ -98,6 +98,18 @@ internal static partial class DevJobs
             row.RescueRequestedAt, row.FinalizedAt, LinkedCall(row.Metadata),
             attempts ? [.. row.Errors.OrderBy(e => e.Attempt).ThenBy(e => e.At).Select(Attempt)] : null);
 
+    /// <summary>
+    /// <paramref name="job"/>, each attempt Levee ended as a bug named by the type its operation threw, as the attempt's own
+    /// record in <paramref name="traces"/> says, where the process that caught it read it: never from the error's text,
+    /// which a process writes, nor from another call of its trace (a send it made that failed otherwise). An attempt whose
+    /// record says none keeps what its row says.
+    /// </summary>
+    public static DevJob Thrown(DevJob job, DevRing<DevTrace> traces) => job.Attempts is not { } attempts ? job : job with
+    {
+        Attempts = [.. attempts.Select(a => a is { Code: LeveeErrors.Internal, Trace: { } trace }
+            && traces.Find(t => t.Kind == DevCallKind.Job && t.TraceId == trace) is { Outcome.Thrown: { } thrown } ? a with { Exception = thrown } : a)],
+    };
+
     private static DevJobAttempt Attempt(AttemptError error)
     {
         var read = JobFailures.Read(error.Error);
@@ -390,14 +402,14 @@ internal static class DevJobsRoutes
             return Results.Json(await DevJobs.ListAsync(client, asked, Math.Clamp(last ?? 50, 1, 1000), DateTimeOffset.UtcNow, ct), DevJson.Served);
         }, ct));
         routes.MapGet("/jobs/{id:long}", (long id, CancellationToken ct) => AnswerAsync(collector, async client =>
-            await client.GetAsync(id, ct) is { } row ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served) : Missing(id), ct));
+            await client.GetAsync(id, ct) is { } row ? Results.Json(Shown(collector, row), DevJson.Served) : Missing(id), ct));
         // Not bearer-only: the UI retries from a browser, held to the collector's origin and its session's antiforgery header.
         routes.MapPost("/jobs/{id:long}/retry", (long id, string? attemptedAt, CancellationToken ct) => AnswerAsync(collector, async client =>
         {
             // An attempt named is a rescue of that attempt and nothing else: retried, a job that finished since would run again.
             if (Seen(attemptedAt) is { } asked)
             {
-                return Rescued(id, asked, await client.RequestRescueAsync(id, asked, DevJobs.StuckAfter, ct));
+                return Rescued(collector, id, asked, await client.RequestRescueAsync(id, asked, DevJobs.StuckAfter, ct));
             }
             JobRow? row;
             try
@@ -411,18 +423,20 @@ internal static class DevJobsRoutes
             }
             // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt running now.
             return row is { State: JobState.Running, AttemptedAt: { } running }
-                ? Rescued(id, running, await client.RequestRescueAsync(id, running, DevJobs.StuckAfter, ct))
+                ? Rescued(collector, id, running, await client.RequestRescueAsync(id, running, DevJobs.StuckAfter, ct))
                 : row is null ? Missing(id)
-                : Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served);
+                : Results.Json(Shown(collector, row), DevJson.Served);
         }, ct));
     }
 
     /// <summary>What Oxbow answered a rescue decides it: the job can have started again, moved on, or gone since it was read.</summary>
-    private static IResult Rescued(long id, DateTimeOffset asked, JobRow? row) =>
+    private static IResult Rescued(DevCollector collector, long id, DateTimeOffset asked, JobRow? row) =>
         row is null ? Missing(id)
         : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == asked
-            ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
+            ? Results.Json(Shown(collector, row), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
         : Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, asked, row));
+
+    private static DevJob Shown(DevCollector collector, JobRow row) => DevJobs.Thrown(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), collector.Traces);
 
     private static async Task<IResult> AnswerAsync(DevCollector collector, Func<IOxbowClient, Task<IResult>> answer, CancellationToken ct)
     {

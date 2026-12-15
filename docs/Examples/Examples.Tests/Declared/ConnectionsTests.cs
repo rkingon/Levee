@@ -68,6 +68,7 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         Outcomes.Failed(statuses, ErrorKind.NotFound, "acme.unknown_connection");
     }
 
+    // begin-snippet: webhook-operation-test
     [Fact]
     public async Task An_acme_event_is_kept_as_its_tenants_connection_and_refused_to_a_member()
     {
@@ -82,6 +83,7 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
         Assert.Equal(ErrorKind.Forbidden, refused.Error?.Kind);
     }
+    // end-snippet
 
     [Fact]
     public async Task A_sent_messages_status_is_the_latest_acme_numbered_tracked_only_as_its_own_connection()

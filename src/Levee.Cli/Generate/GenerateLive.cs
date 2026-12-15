@@ -251,6 +251,17 @@ internal static partial class GenerateLive
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
     private static partial Regex PascalName();
 
+    /// <summary>
+    /// The identity provider a test's web is given, never asked: a web that signs in through the Host reads it as it starts,
+    /// one moved to it after its tests were written included, and a test's session is the web's own cookie.
+    /// </summary>
+    internal const string IdentitySettings = """
+
+                web.UseSetting("Identity:Authority", "https://identity.test/");
+                web.UseSetting("Identity:ClientId", "web");
+                web.UseSetting("Identity:ClientSecret", "web-secret");
+        """;
+
     /// <summary>The web a page is written into: the app's only one, or the one <c>--web</c> names.</summary>
     internal sealed record Web(string Csproj, string Project, string Short)
     {
@@ -504,8 +515,8 @@ internal static partial class GenerateLive
 
         private string Test(string tests)
         {
-            var listName = list.Operation ?? list.Name;
-            var watchName = subscription.Operation ?? subscription.Name;
+            var listName = list.Served;
+            var watchName = subscription.Served;
             // What the list shows of an item that tells one from another: text first, the most legible in a failure.
             var marker = item?.Members.FirstOrDefault(m => m.Type == "string") ?? item?.Members.FirstOrDefault(m => m.Type is "Guid" or "int" or "long");
             var one = Items(1);
@@ -547,7 +558,7 @@ internal static partial class GenerateLive
                     public {{page}}PageTests() => _web = new WebApplicationFactory<{{web.Project}}.Entry>().WithWebHostBuilder(web =>
                     {
                         web.UseEnvironment("Development");
-                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
+                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{IdentitySettings}}
                         web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                     });
 

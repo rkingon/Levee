@@ -75,7 +75,7 @@ what's still missing as Levee's gap.
 - [A vendor's answer read as it arrives (a model's tokens)](#a-vendors-answer-read-as-it-arrives-a-models-tokens) → `StreamAsync<TEvent>(request, ct)`
 - [A vendor's callback answered with an operation's result (a synchronous webhook)](#a-vendors-callback-answered-with-an-operations-result-a-synchronous-webhook) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`
 - [A vendor's deliveries kept, processed as the connection with each write once, polled, replayed](#a-vendors-deliveries-kept-processed-as-the-connection-with-each-write-once-polled-replayed) → `IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler; `o.PolledBy<TPoll>(every)`; `AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...))` where the app composes
-- [A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent](#a-vendors-delivery-a-mail-a-text-a-push-a-webhook-captured-in-development-not-sent) → `[Delivers(DeliveryChannel.Email)]` on the action, `AddLeveeDelivery<TClient, TBody>(nameof(...), ...)` where it's registered
+- [A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent](#a-vendors-delivery-a-mail-a-text-a-push-a-webhook-captured-in-development-not-sent) → `[Delivers(DeliveryChannel.Email)]` on the action, `AddLeveeDelivery<TClient, TBody>(nameof(...), ...)` where it's registered (`<TClient, TBody, TAnswer>` for one that reads an answer)
 - [A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)](#a-vendors-emulator-or-local-server-on-a-developers-machine-dev--devuseslocal) → a provider's local server (`DevUses.Local`): https under a development CA its handler trusts
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
@@ -357,7 +357,7 @@ what's still missing as Levee's gap.
 
 ### A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent
 
-- `[Delivers]`: [Delivers(DeliveryChannel.Email)] beside the action's [ProviderAction]; where the provider is registered, services.AddLeveeDelivery&lt;&lt;YourProvider>, &lt;YourBody>>(nameof(&lt;YourProvider>.&lt;YourAction>), body => new DevDelivery([body.&lt;YourRecipient>]) { Subject = ..., Text = ... }), with a third argument, the vendor's answer, for an action that reads one. Never an IsDevelopment() branch or an adapter of the app's own that writes files. ([Developing locally: Inbox](../dev.md#inbox))
+- `[Delivers]`: [Delivers(DeliveryChannel.Email)] beside the action's [ProviderAction], and no member for it on the provider's stand-in (a delivery is captured, never stood in); where the provider is registered, services.AddLeveeDelivery&lt;&lt;YourProvider>, &lt;YourBody>>(nameof(&lt;YourProvider>.&lt;YourAction>), body => new DevDelivery([body.&lt;YourRecipient>]) { Subject = ..., Text = ... }); for an action that reads the vendor's answer, all three type arguments, which C# can't infer: services.AddLeveeDelivery&lt;&lt;YourProvider>, &lt;YourBody>, &lt;YourAnswer>>(nameof(&lt;YourProvider>.&lt;YourAction>), body => new DevDelivery([body.&lt;YourRecipient>]) { ... }, body => new &lt;YourAnswer>(...)). Never an IsDevelopment() branch or an adapter of the app's own that writes files. ([Developing locally: Inbox](../dev.md#inbox))
 
 ### A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)
 
@@ -500,7 +500,7 @@ what's still missing as Levee's gap.
 
 ### What a provider uses in development (no if (IsDevelopment()) in a handler)
 
-- `DevUses`: [Provider("name")] with a stand-in, [StandIn(typeof(&lt;YourApi>))] internal sealed class &lt;YourApi>StandIn : I&lt;YourApi>StandIn, one member per action; or [Provider("name", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = "&lt;why>". Per run: dotnet levee dev --real|--off|--record &lt;provider>, --scenario &lt;provider>=&lt;name>. ([Vendor calls: In development](../providers.md#in-development))
+- `DevUses`: [Provider("name")] with a stand-in, [StandIn(typeof(&lt;YourApi>))] internal sealed class &lt;YourApi>StandIn : I&lt;YourApi>StandIn, one member per action but a delivery ([Delivers], captured, never stood in); or [Provider("name", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = "&lt;why>". Per run: dotnet levee dev --real|--off|--record &lt;provider>, --scenario &lt;provider>=&lt;name>. ([Vendor calls: In development](../providers.md#in-development))
 
 ### What an access word lets an app do, said to the person consenting
 

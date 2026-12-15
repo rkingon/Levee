@@ -12,8 +12,8 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent",
-    Shape = "[Delivers(DeliveryChannel.Email)] beside the action's [ProviderAction]; where the provider is registered, services.AddLeveeDelivery<<YourProvider>, <YourBody>>(nameof(<YourProvider>.<YourAction>), body => new DevDelivery([body.<YourRecipient>]) { Subject = ..., Text = ... }), with a third argument, the vendor's answer, for an action that reads one. Never an IsDevelopment() branch or an adapter of the app's own that writes files.",
-    Index = "`[Delivers(DeliveryChannel.Email)]` on the action, `AddLeveeDelivery<TClient, TBody>(nameof(...), ...)` where it's registered",
+    Shape = "[Delivers(DeliveryChannel.Email)] beside the action's [ProviderAction], and no member for it on the provider's stand-in (a delivery is captured, never stood in); where the provider is registered, services.AddLeveeDelivery<<YourProvider>, <YourBody>>(nameof(<YourProvider>.<YourAction>), body => new DevDelivery([body.<YourRecipient>]) { Subject = ..., Text = ... }); for an action that reads the vendor's answer, all three type arguments, which C# can't infer: services.AddLeveeDelivery<<YourProvider>, <YourBody>, <YourAnswer>>(nameof(<YourProvider>.<YourAction>), body => new DevDelivery([body.<YourRecipient>]) { ... }, body => new <YourAnswer>(...)). Never an IsDevelopment() branch or an adapter of the app's own that writes files.",
+    Index = "`[Delivers(DeliveryChannel.Email)]` on the action, `AddLeveeDelivery<TClient, TBody>(nameof(...), ...)` where it's registered (`<TClient, TBody, TAnswer>` for one that reads an answer)",
     Doc = "docs/dev.md#Inbox")]
 public sealed class DeliversAttribute(DeliveryChannel channel) : Attribute
 {
@@ -69,6 +69,8 @@ public static class LeveeDeliveryServiceCollectionExtensions
     /// <summary>
     /// As the overload without an answer, for an action that reads one: <paramref name="answer"/> makes the vendor's record
     /// the action reads (its 2xx body, not what the action returns), written on the provider's wire as the vendor's would be.
+    /// Every type argument is written, since no argument carries <typeparamref name="TClient"/>:
+    /// <c>AddLeveeDelivery&lt;AcmeMailApi, AcmeMessage, AcmeSent&gt;(nameof(AcmeMailApi.SendAsync), m =&gt; new DevDelivery([m.To]), m =&gt; new AcmeSent("dev"))</c>.
     /// </summary>
     public static IServiceCollection AddLeveeDelivery<TClient, TBody, TAnswer>(this IServiceCollection services, string action, Func<TBody, DevDelivery> delivery,
         Func<TBody, TAnswer> answer)

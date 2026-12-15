@@ -158,6 +158,14 @@ internal static class Roles
 
 internal static class Known
 {
+    /// <summary>
+    /// The mark on each type Levee generates, naming the release that generated it: the analyzer's own version, which every
+    /// package shares, without its build metadata.
+    /// </summary>
+    public static readonly string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \""
+        + (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Known).Assembly)?.InformationalVersion.Split('+')[0] ?? "0.0.0")
+        + "\")]";
+
     /// <summary>Levee's own generated output, by where the generator puts it: everything else generated is held to the rules.</summary>
     public static bool IsLeveeGenerated(SyntaxTree? tree) =>
         tree?.FilePath.Replace('\\', '/') is { } path

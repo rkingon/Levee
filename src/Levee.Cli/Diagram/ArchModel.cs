@@ -73,6 +73,9 @@ internal enum DevUse
     Real,
     Off,
     Drop,
+
+    /// <summary>Not a <c>DevUses</c>: every action a delivery, captured into the dev inbox rather than answered by a stand-in.</summary>
+    Captured,
 }
 
 /// <summary>A dev choice as v1 writes it (<c>standin</c>, <c>sandbox</c>…), and nothing else read as one.</summary>

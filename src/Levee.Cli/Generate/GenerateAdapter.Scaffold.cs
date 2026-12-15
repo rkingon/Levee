@@ -377,6 +377,14 @@ internal static partial class GenerateAdapter
                     }
                     break;
             }
+            if (acts != Acting.Reads)
+            {
+                var m = port.Methods[0];
+                yield return $"Whether an action delivers to a person or another system (a mail, a text, a webhook): if it does, [Delivers(DeliveryChannel.<YourChannel>)] "
+                    + $"beside its [ProviderAction], the body it posts a record of {name}'s, its member taken out of {name}StandIn (a delivery is captured, never stood in), "
+                    + $"and its capture in {name}Setup, services.AddLeveeDelivery<{Api}, <YourBody>, {Answer(m)}>(nameof({Api}.{m.Name}), body => new DevDelivery([body.<YourRecipient>]), "
+                    + $"body => new {Answer(m)}(...)), every type argument written.";
+            }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
             yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the address "
                 + $"{name}'s documentation gives{(port.SelectedBy is null ? $", for the placeholder written in the Host's appsettings.json (https://{AdapterName.Replace('_', '-')}.example/, which resolves nowhere)" : "")}; the key in the environment "

@@ -624,6 +624,35 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_attempt_levee_ended_as_a_bug_names_what_threw_as_its_own_trace_records_it_never_as_its_error_text_says()
+    {
+        var (traced, untraced) = (new string('a', 32), new string('b', 32));
+        _queue.Client.Rows.Add(Row(9, JobState.Retryable, errors:
+        [
+            new(Now.AddMinutes(-2), 1, $"OperationUnavailableException: internal (trace {traced})", null),
+            // No record of the trace: the row's word stands. And a process's own exception can say anything: what its text
+            // says is never taken for what threw.
+            new(Now.AddMinutes(-1), 2, $"JobRetryException: internal (trace {untraced})", null),
+            new(Now.AddMinutes(-1), 3, $"JobRetryException: internal (trace {untraced}) thrown System.Secret", null),
+        ]));
+        _collector.Traces.Add(Trace(traced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null, "System.ArgumentOutOfRangeException")));
+        // The attempt's own record says none: another call of its trace that threw is never taken for it.
+        _collector.Traces.Add(Trace(untraced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null)));
+        _collector.Traces.Add(Trace(untraced, new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null, "System.TimeoutException"), DevCallKind.Operation));
+
+        var (code, output, _) = await Cli("9");
+
+        Assert.Equal(0, code);
+        Assert.Contains($"threw System.ArgumentOutOfRangeException: internal (trace {traced})", output, StringComparison.Ordinal);
+        Assert.Contains($"threw JobRetryException: internal (trace {untraced})", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.Secret", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.TimeoutException", output, StringComparison.Ordinal);
+    }
+
+    private static DevTrace Trace(string trace, DevOutcome outcome, DevCallKind kind = DevCallKind.Job) => new(Guid.NewGuid().ToString("N"), trace, null, null, "notes.create", kind, "job",
+        new DevPrincipal("ada", DevPrincipalKind.Member, "acme"), Now, 1, [], [], [], outcome);
+
+    [Fact]
     public async Task Dev_jobs_retry_says_what_oxbow_left_the_job_as()
     {
         _queue.Client.Rows.Add(Row(6, JobState.Discarded));

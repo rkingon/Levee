@@ -36,7 +36,7 @@ public sealed partial class OperationGenerator
                 source.AppendLine($"namespace {ns}").AppendLine("{");
             }
             source.AppendLine($"    /// <summary>What answers for <see cref=\"{type}\"/> in Development: a member per action, its answer sent back through the provider's pipeline as the vendor's.</summary>")
-                .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+                .AppendLine("    " + Known.GeneratedCode)
                 .AppendLine($"    {access} interface {name}")
                 .AppendLine("    {");
             foreach (var member in members)

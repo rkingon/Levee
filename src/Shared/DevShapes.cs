@@ -41,6 +41,9 @@ internal static class DevShapes
 
     public const int Recipients = 16;
 
+    /// <summary>The longest thrown type's name a record carries: a generic's full name can run past any sense.</summary>
+    public const int TypeName = 512;
+
     /// <summary>
     /// A collector URL as dev hands it, checked before anything carries the token to it: http, a loopback address's literal,
     /// nothing past its origin.
@@ -182,8 +185,12 @@ internal sealed record DevSql(string? Text, double DurationMs, int? Rows);
 
 internal sealed record DevEnqueued(string Kind, string Name);
 
-/// <summary>How a call ended; its message Levee's own, never an exception's text.</summary>
-internal sealed record DevOutcome(DevStatus Status, string? ErrorCode, string? Rule, string? Fix, string? Message);
+/// <summary>
+/// How a call ended; its message Levee's own, never an exception's text. <c>Thrown</c> is the type of what a call that
+/// failed as a bug threw, by its full name alone, as the process that caught it read it.
+/// </summary>
+internal sealed record DevOutcome(DevStatus Status, string? ErrorCode, string? Rule, string? Fix, string? Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Thrown = null);
 
 /// <summary>
 /// A delivery the app declared, captured instead of sent; a call to a provider that isn't one is never a send. One
