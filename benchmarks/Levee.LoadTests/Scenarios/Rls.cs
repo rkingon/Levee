@@ -156,6 +156,5 @@ internal static class Rls
         return string.Join('\n', lines);
     }
 
-    /// <summary>A note to read, its tenant, and how many rows that tenant holds.</summary>
     private readonly record struct Target(Guid Id, string Tenant, long Rows);
 }

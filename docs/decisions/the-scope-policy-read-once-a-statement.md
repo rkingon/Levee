@@ -11,7 +11,7 @@ Postgres evaluates the scope's settings again for each row it filters. With the 
 index finds that tenant's rows and the policy is a filter over each of them; a point read doesn't notice, a statement
 over many of one tenant's rows does. [The load run](../benchmarks.md#load-results) counted one tenant's 100,000 rows in
 14.1 ms as the app role and 2.9 ms as the owner, the same statement in the same transaction, about 0.1 µs a row; at
-1,000 rows a tenant the two were within 0.12 ms.
+1,000 rows a tenant, one worker over a million rows, the two were within 0.12 ms.
 
 A separate experiment, by hand in `psql` on the same server, put each call in a scalar subquery
 (`(select levee_platform())`, `(select nullif(levee_scope(), ''))`), which Postgres evaluates once a statement, as the

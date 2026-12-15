@@ -141,8 +141,8 @@ cells ran while the machine was busiest.
 **`sustained`:** 32 writers for 5 minutes over 100 tenants, Oxbow's 100 workers on the default queue: 883 `notes.create`
 and 378 `notes.create_later` a second; `notes.create`'s p99 was 70 ms in the first 10 seconds and 62 ms in the last,
 `notes.create_later`'s 51 and 47 ms. The queue kept up: at most
-55 jobs waiting at a sample, 118,151 run, none failed, none left once the writes stopped. The audit grew by 96,000 rows
-(about 53 MiB) a minute; autovacuum ran on the queue's table about once a minute, its dead rows between 100 and 50,000 and
+55 jobs waiting at a sample, 118,151 run (the warmup's among them), none failed, none left once the writes stopped. From
+the warmup to the drain, the audit grew by 96,000 rows (about 53 MiB) a minute; autovacuum ran on the queue's table about once a minute, its dead rows between 100 and 50,000 and
 back. An earlier run of 10 minutes with 4 workers didn't keep up: a queue fetches at most once in 100 ms
 (`FetchCooldown`), so 4 workers run about 40 jobs a second, and 266,107 were still waiting when it ended.
 
@@ -164,7 +164,7 @@ rather than 60, so the two runs don't isolate what a hot neighbour costs them; w
 in its locks.
 
 **`signin`:** in process (TestServer), direct, after an unreported burst of 10 of each; tokens signed and encrypted with
-RSA keys held in memory. ok/s is a burst's successes over its wall time; the run's load average was about 34.
+RSA keys held in memory. ok/s is a burst's successes over its wall time; the machine was among its busiest.
 
 | Burst | Guest grant | Refresh | Client credentials | First sign-in by code |
 |---:|---:|---:|---:|---:|

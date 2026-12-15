@@ -148,10 +148,9 @@ internal static partial class SignIn
         services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendLoadCode(code.Address, code.Code))
             .Guests(guest => new KeepLoadGuestWork(guest.Partition, guest.Member)));
-        // Keys in memory: a certificate's key on macOS signed about a hundred times a second for the whole process on an
-        // Apple M5, however many asked, which measures the Mac's key path rather than sign-in. Each made from its parameters,
-        // since a key over an RSA instance works out on first use whether it's private, and concurrent first refreshes were
-        // told it isn't.
+        // Keys in memory: a certificate's key on macOS signs through the keychain, about a hundred times a second for the
+        // whole process however many ask, which would measure the Mac rather than sign-in. Each from its parameters: a key
+        // over an RSA instance works out on first use whether it's private, and callers asking at once can be told it isn't.
         var signing = new RsaSecurityKey(RSA.Create(2048).ExportParameters(includePrivateParameters: true)) { KeyId = "load-signing" };
         var encryption = new RsaSecurityKey(RSA.Create(2048).ExportParameters(includePrivateParameters: true)) { KeyId = "load-encryption" };
         services.Configure<OpenIddictServerOptions>(o =>
