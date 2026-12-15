@@ -111,3 +111,20 @@ internal sealed class PostgresStaffStore(DbContext db) : IStaffStore
     public Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_live({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
 }
+
+internal static class StaffText
+{
+    /// <summary>The system subject whose platform unit alone matches staff and checks a staff token's grant.</summary>
+    public const string Matcher = "levee.staff";
+
+    /// <summary>An email domain as a grant and an address's are compared: upper-cased, a leading <c>@</c> dropped; null for none.</summary>
+    public static string? Domain(string? domain)
+    {
+        var trimmed = domain?.Trim().TrimStart('@');
+        return !string.IsNullOrEmpty(trimmed) && trimmed.Length <= 253 && trimmed.Contains('.', StringComparison.Ordinal)
+            && !trimmed.StartsWith('.') && !trimmed.EndsWith('.') && !trimmed.Contains("..", StringComparison.Ordinal)
+            && trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
+            ? trimmed.ToUpperInvariant()
+            : null;
+    }
+}

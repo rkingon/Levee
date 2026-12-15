@@ -1,7 +1,10 @@
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Levee.Invitations;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Sample.Adapters;
 
 namespace Levee.IntegrationTests;
 
@@ -76,25 +79,48 @@ public sealed class InvitationsModuleTests
         Assert.Equal(typeof(SendOrgInvitation), declared.Operation);
     }
 
-    /// <summary>Core's refusal and the module's port, registered in either order, leave the module's alone.</summary>
+    /// <summary>
+    /// Core's refusal (AddLeveePostgres) and the module's port (its composition, generated or built by hand), registered in
+    /// either order, leave the module's alone, and the dispatcher, resolved before any Host starts, finds it composed.
+    /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void The_modules_invitations_take_cores_refusals_place_whichever_registers_first(bool coreFirst)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void The_modules_invitations_take_cores_refusals_place_whichever_registers_first(bool coreFirst, bool generated)
     {
-        var services = new ServiceCollection();
-        void Core() => services.TryAddScoped<IInvitations, UncomposedInvitations>();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        var services = builder.Services;
+        services.AddDbContext<SampleDbContext>(o => o.UseNpgsql("Host=unreached"));
+        services.AddSingleton<IAccessPolicy, TenantAccess>();
+        void Composed()
+        {
+            if (generated)
+            {
+                services.AddLeveeOperations(builder.Configuration);
+            }
+            else
+            {
+                services.AddLeveeComposition(LeveeComposition.Catalog, null, builder.Configuration, [new InvitationsModule()]);
+            }
+        }
         if (coreFirst)
         {
-            Core();
+            services.AddLeveePostgres<SampleDbContext>();
         }
-        new InvitationsModule().Register(services, null, new LeveeOptions());
+        Composed();
         if (!coreFirst)
         {
-            Core();
+            services.AddLeveePostgres<SampleDbContext>();
         }
+        using var provider = services.BuildServiceProvider();
 
-        Assert.Equal(typeof(PostgresInvitations), Assert.Single(services, d => d.ServiceType == typeof(IInvitations)).ImplementationType);
+        Assert.NotNull(provider.GetRequiredService<Dispatcher>());
+        Assert.True(provider.GetRequiredService<ComposedModules>().Provides<IInvitations>());
+        using var scope = provider.CreateScope();
+        Assert.IsType<PostgresInvitations>(Assert.Single(scope.ServiceProvider.GetServices<IInvitations>()));
     }
 
     /// <summary>Invitations' own state answers as it did in core; that no state has two owners is ModuleStatesTests' (Levee.Docs.Tests).</summary>

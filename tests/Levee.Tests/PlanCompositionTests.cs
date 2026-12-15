@@ -18,12 +18,12 @@ public sealed class PlanCompositionTests
     {
         var catalog = new OperationCatalog([Of<Fixture.Export>("probe.export"), Of<Fixture.Lookup>("probe.lookup")]);
 
-        var refused = PlanChecks.Problems(catalog, []);
+        var refused = PlanChecks.Problems(catalog, composed: false);
 
         Assert.Contains(refused, p => p.StartsWith("probe.export declares [Gated(typeof(CsvExports))], and the app doesn't compose Levee.Plans", StringComparison.Ordinal));
         Assert.Contains(refused, p => p.StartsWith("Free declares [PlanLimit(...)], and the app doesn't compose Levee.Plans", StringComparison.Ordinal));
         Assert.All(refused, p => Assert.Contains("Fix: reference Levee.Plans from the Adapter project that declares the app's context", p, StringComparison.Ordinal));
-        Assert.Empty(PlanChecks.Problems(catalog, ["plans"]));
+        Assert.Empty(PlanChecks.Problems(catalog, composed: true));
     }
 
     [Fact]

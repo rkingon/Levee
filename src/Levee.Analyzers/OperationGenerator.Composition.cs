@@ -64,7 +64,7 @@ public sealed partial class OperationGenerator
         var modules = LeveeModules.Referenced(compilation);
         // Levee's core decides the join, and Levee's invitations, where composed, hold what it's decided against. A test's root
         // composes through the app's, as LEVEE210 holds it.
-        if (!Roles.IsTest(role) && !modules.Any(m => m.Name == LeveeModules.Invitations))
+        if (!Roles.IsTest(role) && !LeveeModules.Provide(compilation, modules, LeveeModules.Invitations))
         {
             foreach (var op in operations.Where(o => o.Joins == InvitedJoin))
             {

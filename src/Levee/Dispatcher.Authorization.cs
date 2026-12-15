@@ -184,16 +184,13 @@ public sealed partial class Dispatcher
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
         // Refused before the provider is asked for addresses nothing would match them against.
-        if (descriptor.Joins == Join.Invited && services.GetService<ComposedModules>()?.All.Any(m => m.Name == InvitationsModuleName) != true)
+        if (descriptor.Joins == Join.Invited && services.GetService<ComposedModules>()?.Provides<IInvitations>() != true)
         {
-            throw new InvalidOperationException(InvitationChecks.Uncomposed.Format(descriptor.Name, "joins its caller by an invitation (Joins = Join.Invited)"));
+            throw new InvalidOperationException(UncomposedInvitations.Uncomposed.Format(descriptor.Name, "joins its caller by an invitation (Joins = Join.Invited)"));
         }
         return new JoinRequest(descriptor.Joins, [.. options.Roles.Names],
             descriptor.Joins == Join.Invited ? await VerifiedAddresses.OfAsync(services, principal, descriptor.Name, ct) : []);
     }
-
-    /// <summary>Levee.Invitations' module, by the name its package declares.</summary>
-    internal const string InvitationsModuleName = "invitations";
 
     /// <summary>
     /// For a member in a partition or at a parent's level, whether the roles its unit of work pinned grant the operation's

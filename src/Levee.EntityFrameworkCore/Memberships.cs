@@ -205,7 +205,7 @@ internal static class ParentMembership
 }
 
 /// <summary>A person's own partitions, in their unscoped unit, through Levee's function: for Levee.Identity's consent page.</summary>
-internal sealed class PostgresMemberPartitions<TContext>(TContext db, IInvitationStanding? invitations = null) : IMemberPartitions
+internal sealed class PostgresMemberPartitions<TContext>(TContext db, ComposedModules? composed = null) : IMemberPartitions
     where TContext : DbContext
 {
     public async Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct) =>
@@ -217,6 +217,7 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db, IInvitatio
     {
         var schema = db.LeveeSchemaName();
         var parents = await ParentMembership.InstalledAsync(db, schema, ct);
+        var invitations = composed?.Provides<IInvitations>() == true;
         // One statement, so one snapshot (each function is stable): an acceptance committing between two reads would leave
         // neither its invitation nor the membership it became. Without invitations composed, the memberships alone.
         var sql = $$"""
@@ -224,8 +225,11 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db, IInvitatio
             """ + (parents ? $$"""
 
             union all select true, null, parent, role, null from {{schema}}.levee_parent_membership_mine()
-            """ : "") + (invitations is null ? "" : "\n" + invitations.Arms(schema, parents));
-        var rows = await db.Database.SqlQuery<Standing>(invitations is null ? FormattableStringFactory.Create(sql) : FormattableStringFactory.Create(sql, (object)addresses.ToArray())).ToListAsync(ct);
+            """ : "") + (invitations ? $$"""
+
+            union all select s.parent, s.id, s.scope, s.role, s.expires_at from {{schema}}.levee_invitation_standing({0}) s
+            """ : "");
+        var rows = await db.Database.SqlQuery<Standing>(invitations ? FormattableStringFactory.Create(sql, (object)addresses.ToArray()) : FormattableStringFactory.Create(sql)).ToListAsync(ct);
         return new(
             [.. rows.Where(r => r.Id is null).Select(r => new Membership(r.Partition, r.Role) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })],
             [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, r.Role, r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);

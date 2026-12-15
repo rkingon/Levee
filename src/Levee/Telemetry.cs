@@ -299,7 +299,8 @@ internal static partial class Telemetry
             .Split('+')[0];
     }
 
-    private static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version.Of);
+    // A module's instruments go on it too: one meter holds every one of Levee's.
+    internal static readonly Meter Meter = new(LeveeTelemetry.MeterName, Version.Of);
 
     private const string DurationName = "levee.operation.duration";
 
@@ -516,7 +517,7 @@ internal static partial class Telemetry
     internal static string Name(Type type) => type.FullName ?? type.Name;
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A listener of Levee's telemetry failed as it was told of {Span}; the call it observes goes on")]
-    private static partial void LogListenerFailed(ILogger logger, Exception exception, string span);
+    internal static partial void LogListenerFailed(ILogger logger, Exception exception, string span);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The product events of {Operation} couldn't be observed; the call goes on")]
     internal static partial void ObservedFailed(ILogger logger, Exception exception, string operation);
@@ -536,36 +537,6 @@ internal static partial class Telemetry
         {
             LogListenerFailed(log, e, "levee.events.rejected");
         }
-    }
-
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DrainLag> Lags = new(StringComparer.Ordinal);
-    private static int _lagGauges;
-
-    /// <summary>
-    /// A drain's lag, read by two gauges for as long as the process runs: <c>levee.events.lag</c>, the age in seconds of its
-    /// next undelivered committed event, and <c>levee.events.held</c>, 1 while what it could deliver next is held back by a
-    /// transaction still running, 0 otherwise: only ever 1 on an installation not yet upgraded to read by passes (0.11.0).
-    /// </summary>
-    internal static DrainLag Lag(string drain, ILogger log)
-    {
-        var lag = Lags.GetOrAdd(drain, d => new DrainLag(d));
-        if (Interlocked.Exchange(ref _lagGauges, 1) == 0)
-        {
-            try
-            {
-                Meter.CreateObservableGauge("levee.events.lag", () => Lags.Values.Select(l =>
-                    new Measurement<double>(l.Seconds, new KeyValuePair<string, object?>("levee.drain", l.Drain))), "s",
-                    "How old each drain's next undelivered committed event is: 0 when it's caught up.");
-                Meter.CreateObservableGauge("levee.events.held", () => Lags.Values.Select(l =>
-                    new Measurement<int>(l.Held ? 1 : 0, new KeyValuePair<string, object?>("levee.drain", l.Drain))), "{drain}",
-                    "1 while a drain's next committed event is held back by a transaction still running, 0 otherwise: only before 0.11.0's upgrade.");
-            }
-            catch (Exception e)
-            {
-                LogListenerFailed(log, e, "levee.events.lag");
-            }
-        }
-        return lag;
     }
 
     private static Counter<long>? _deliveries;
@@ -662,14 +633,4 @@ internal static partial class Telemetry
             LogListenerFailed(log, e, "levee.events.dropped");
         }
     }
-}
-
-/// <summary>A drain's lag as its last read of the audit found it.</summary>
-internal sealed class DrainLag(string drain)
-{
-    public string Drain { get; } = drain;
-
-    public double Seconds { get; set; }
-
-    public bool Held { get; set; }
 }

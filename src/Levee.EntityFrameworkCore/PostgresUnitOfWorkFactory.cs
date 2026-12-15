@@ -494,7 +494,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             return (founded.Role, founded.Joined ? Joined.Joined : Joined.AlreadyMember);
         }
         var (role, joined) = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
-            : throw new InvalidOperationException(InvitationChecks.Uncomposed.Format(AmbientOperation.Current?.Descriptor.Name ?? "An operation",
+            : throw new InvalidOperationException(UncomposedInvitations.Uncomposed.Format(AmbientOperation.Current?.Descriptor.Name ?? "An operation",
                 "joins its caller by an invitation (Joins = Join.Invited)"));
         return (role, joined ? Joined.Joined : Joined.AlreadyMember);
     }

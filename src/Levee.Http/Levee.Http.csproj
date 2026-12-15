@@ -11,8 +11,6 @@
     <!-- The vendor's wire, faked, answers as the provider's wire writes and reads its records. -->
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
-    <!-- A module of Levee's own sends to tenants' endpoints through the provider pipeline, binding what it loaded without EF. -->
-    <InternalsVisibleTo Include="Levee.Webhooks" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />

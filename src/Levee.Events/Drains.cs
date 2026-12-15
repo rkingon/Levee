@@ -20,7 +20,7 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
     private readonly Lazy<IReadOnlyDictionary<string, Drain>> _drains = new(() =>
     {
         var registrations = services.GetServices<DrainRegistration>().ToList();
-        var problems = registrations.SelectMany(r => r.Options.Filter.Problems(r.Name, catalog)).ToList();
+        var problems = registrations.SelectMany(r => DrainChecks.FilterProblems(r.Name, r.Options.Filter, catalog)).ToList();
         if (problems.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", problems));
@@ -30,7 +30,7 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
 
     public Drain this[string name] => _drains.Value.TryGetValue(name, out var drain)
         ? drain
-        : throw new InvalidOperationException(EventChecks.NotRegisteredHere.Format(name));
+        : throw new InvalidOperationException(DrainChecks.NotRegisteredHere.Format(name));
 
     public OperationCatalog Catalog => catalog;
 
@@ -705,7 +705,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         {
             return null;
         }
-        var lag = Telemetry.Lag(name, log);
+        var lag = DrainLag.Of(name, log);
         var replayed = false;
         try
         {
@@ -732,7 +732,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 await using (var reading = await connection.BeginTransactionAsync(ct))
                 {
                     cursor = await DrainSql.CursorAsync(connection, reading, schema, name, ct)
-                        ?? throw new InvalidOperationException(EventChecks.NoCursor.Format(name));
+                        ?? throw new InvalidOperationException(DrainChecks.NoCursor.Format(name));
                     if (cursor.Passes)
                     {
                         await DrainSql.ByPassesAsync(connection, reading, ct);
@@ -797,7 +797,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                         await DrainSql.AdvanceAsync(connection, advancing, schema, name, rows[^1], ct);
                     }
                     var advanced = await DrainSql.CursorAsync(connection, advancing, schema, name, ct)
-                        ?? throw new InvalidOperationException(EventChecks.NoCursor.Format(name));
+                        ?? throw new InvalidOperationException(DrainChecks.NoCursor.Format(name));
                     (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema, advanced, ct);
                     await advancing.CommitAsync(ct);
                 }
@@ -861,7 +861,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             case false:
                 if (_ungranted.TryAdd(drain.Name, true))
                 {
-                    LogReplayNotGranted(log, EventChecks.ReplayNotGranted.Format(drain.Name));
+                    LogReplayNotGranted(log, DrainChecks.ReplayNotGranted.Format(drain.Name));
                 }
                 return 0;
         }
@@ -962,7 +962,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
     };
 
     private static string Unplaceable(Drain drain, ProductEvent each) =>
-        EventChecks.Unplaceable.Format(drain.Name, each.Event, ReplayCommand(drain.Name, each.EventId, drain.Options.Schema));
+        DrainChecks.Unplaceable.Format(drain.Name, each.Event, ReplayCommand(drain.Name, each.EventId, drain.Options.Schema));
 
     /// <summary>The owner's command that asks for one rejected event again, each word as a shell takes it.</summary>
     internal static string ReplayCommand(string drain, string eventId, string schema) =>

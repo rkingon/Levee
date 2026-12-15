@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Invitations.InvitationsModule), Levee.Dispatcher.InvitationsModuleName, 1)]
+[assembly: Levee.LeveeModule(typeof(Levee.Invitations.InvitationsModule), Levee.Invitations.InvitationsModule.ModuleName, Levee.Invitations.InvitationsSchema.Version,
+    Provides = [typeof(Levee.IInvitations)])]
 
 namespace Levee.Invitations;
 
@@ -12,8 +14,11 @@ namespace Levee.Invitations;
 /// invitee's joining write (<c>Joins = Join.Invited</c>, decided by Levee's core), what's pending to a person beside their
 /// memberships, and each invitation's delivery through the app's own operation, enqueued as the platform.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class InvitationsModule : LeveeModule, ISchemaModule
 {
+    internal const string ModuleName = "invitations";
+
     ModuleSchema ISchemaModule.Schema => new InvitationsSchema();
 
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
@@ -23,7 +28,6 @@ public sealed class InvitationsModule : LeveeModule, ISchemaModule
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IInvitations, PostgresInvitations>());
         services.TryAddSingleton<IInvitationAcceptance, PostgresInvitationAcceptance>();
-        services.TryAddSingleton<IInvitationStanding, PostgresInvitationStanding>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InvitationDeliveryCheck>());
         // Its email carries the invitation, a secret for one person: captured under dev, shown only to the /codes lookup.
         foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())

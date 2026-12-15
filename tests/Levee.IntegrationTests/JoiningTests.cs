@@ -1,5 +1,6 @@
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
+using Levee.Invitations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -533,6 +534,44 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
             ", Effects = Effects.Write, Idempotency = Idempotency.Idempotent"), declineOutside.Value);
         Assert.Equal([(invited.Value.Id, InviteState.Pending)], pending.Select(i => (i.Id, i.State)));
         Assert.True(declined.Value);
+    }
+
+    /// <summary>
+    /// What's pending to a person, a partition's and a parent's, is read through the invitations' one function: an install from
+    /// before it (version 1) keeps its rows as the owner upgrades it, reached by the runtime role once its grants rerun; a
+    /// parent's arm only where the role may read the parent memberships it stands beside.
+    /// </summary>
+    [Fact]
+    public async Task What_is_pending_to_a_person_is_read_through_one_function_upgraded_over_its_rows()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (eve, organization) = (Unique("eve"), Unique("org"));
+        var address = $"{eve}@example.test";
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
+        await OwnerAsync(db.Owner, $"""
+            insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
+              values (gen_random_uuid(), '{organization}', '{address}', '{Addresses.Canonical(address)}', 'reader', 'ada', now() + interval '7 days');
+            drop function levee_invitation_standing(text[]);
+            update levee_module set version = 1 where name = 'invitations';
+            """);
+        async Task<string[]> PendingAsync() =>
+            [.. (await dispatcher.MemberStandingAsync(eve, [Addresses.Canonical(address)!], Ct)).Invitations
+                .Select(i => $"{i.Level}:{i.Partition}").Order(StringComparer.Ordinal)];
+
+        await OwnerAsync(db.Owner, PostgresFixture.Modules);
+        await OwnerAsync(db.Owner, PostgresFixture.Modules);
+        var ungranted = await OwnerScalarAsync(db, "select has_function_privilege('app', 'levee_invitation_standing(text[])', 'execute')");
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var both = await PendingAsync();
+        await OwnerAsync(db.Owner, "revoke execute on function levee_parent_membership_mine() from app");
+        var partitions = await PendingAsync();
+
+        Assert.Equal(2, await OwnerScalarAsync(db, "select version from levee_module where name = 'invitations'"));
+        Assert.Equal(false, ungranted);
+        Assert.Equal([$"{ScopeLevel.Parent}:{organization}", $"{ScopeLevel.Partition}:{Acme}"], both);
+        Assert.Equal([$"{ScopeLevel.Partition}:{Acme}"], partitions);
     }
 
     [Fact]

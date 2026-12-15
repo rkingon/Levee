@@ -139,10 +139,16 @@ internal static class LeveeModules
 
     public const string HostAttribute = "Levee.LeveeModuleHostAttribute";
 
-    /// <summary>Levee.Invitations' module, by the name its package declares.</summary>
-    public const string Invitations = "invitations";
+    /// <summary>The port of Levee's core an invitation's acceptance needs a module to provide.</summary>
+    public const string Invitations = "Levee.IInvitations";
 
-    public sealed record Module(INamedTypeSymbol Type, string Name, int Schema);
+    /// <summary>A module: its type, name and schema's version, and each port of Levee's core it provides.</summary>
+    public sealed record Module(INamedTypeSymbol Type, string Name, int Schema, IReadOnlyList<ITypeSymbol> Provides);
+
+    /// <summary>Whether one of <paramref name="modules"/> provides <paramref name="port"/>, the very type the compilation's Levee declares.</summary>
+    public static bool Provide(Compilation compilation, IEnumerable<Module> modules, string port) =>
+        compilation.GetTypeByMetadataName(port) is { } declared
+        && modules.Any(m => m.Provides.Any(p => SymbolEqualityComparer.Default.Equals(p, declared)));
 
     /// <summary>The module whose Host side <paramref name="assembly"/> is, by name; null for any other assembly.</summary>
     public static string? HostOf(IAssemblySymbol assembly) =>
@@ -154,19 +160,23 @@ internal static class LeveeModules
         new(root.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == ComposedAttribute)
             .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>(), StringComparer.Ordinal);
 
-    /// <summary>Each module, by name: its type, its name and its schema's version, as constants its package declares.</summary>
+    /// <summary>Each module, by name: its type, its name, its schema's version and the ports it provides, as constants its package declares.</summary>
     public static List<Module> Referenced(Compilation compilation) =>
         [.. compilation.SourceModule.ReferencedAssemblySymbols
             .Where(a => !SymbolEqualityComparer.Default.Equals(a, compilation.Assembly))
             .SelectMany(a => a.GetAttributes())
             .Where(a => a.AttributeClass?.ToDisplayString() == ModuleAttribute && a.ConstructorArguments.Length == 3)
             .Select(a => (Type: a.ConstructorArguments[0].Value as INamedTypeSymbol, Name: a.ConstructorArguments[1].Value as string,
-                Schema: a.ConstructorArguments[2].Value is int schema ? schema : 0))
+                Schema: a.ConstructorArguments[2].Value is int schema ? schema : 0, Provides: ProvidedBy(a)))
             .Where(m => m.Type is not null && m.Name is not null)
-            .Select(m => new Module(m.Type!, m.Name!, m.Schema))
+            .Select(m => new Module(m.Type!, m.Name!, m.Schema, m.Provides))
             .GroupBy(m => m.Type, SymbolEqualityComparer.Default)
             .Select(g => g.First())
             .OrderBy(m => m.Name, StringComparer.Ordinal)];
+
+    private static List<ITypeSymbol> ProvidedBy(AttributeData declared) =>
+        [.. declared.NamedArguments.Where(a => a.Key == "Provides" && a.Value.Kind == TypedConstantKind.Array)
+            .SelectMany(a => a.Value.Values).Select(v => v.Value).OfType<ITypeSymbol>()];
 
     /// <summary>Every module the assemblies' contexts' projects publish as composed.</summary>
     public static HashSet<INamedTypeSymbol> Published(IEnumerable<IAssemblySymbol> assemblies) =>

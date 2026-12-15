@@ -116,23 +116,23 @@ public sealed class EventsOptions : LeveeModuleOptions
         configure(options);
         if (string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is null)
         {
-            throw new ArgumentException(EventChecks.NoConnection.Format(drain), nameof(configure));
+            throw new ArgumentException(DrainChecks.NoConnection.Format(drain), nameof(configure));
         }
         if (!string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is not null)
         {
-            throw new ArgumentException(EventChecks.TwoConnections.Format(drain), nameof(configure));
+            throw new ArgumentException(DrainChecks.TwoConnections.Format(drain), nameof(configure));
         }
         if (options.Interval < TimeSpan.FromSeconds(1))
         {
-            throw new ArgumentException(EventChecks.IntervalUnderASecond.Format(drain, options.Interval), nameof(configure));
+            throw new ArgumentException(DrainChecks.IntervalUnderASecond.Format(drain, options.Interval), nameof(configure));
         }
         if (options.BatchSize < 1)
         {
-            throw new ArgumentException(EventChecks.BatchUnderOne.Format(drain, options.BatchSize), nameof(configure));
+            throw new ArgumentException(DrainChecks.BatchUnderOne.Format(drain, options.BatchSize), nameof(configure));
         }
         if (_drains.Any(d => d.Name == drain))
         {
-            throw new ArgumentException(EventChecks.NameTaken.Format(drain), nameof(drain));
+            throw new ArgumentException(DrainChecks.NameTaken.Format(drain), nameof(drain));
         }
         _drains.Add(new DrainRegistration(drain, from, create, options));
         return this;

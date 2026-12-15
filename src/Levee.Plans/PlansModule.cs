@@ -1,9 +1,10 @@
+using System.ComponentModel;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Plans.PlansModule), "plans", 1)]
+[assembly: Levee.LeveeModule(typeof(Levee.Plans.PlansModule), "plans", 1, Provides = [typeof(Levee.IPlans)])]
 
 namespace Levee.Plans;
 
@@ -14,6 +15,7 @@ namespace Levee.Plans;
 /// <see cref="IPlans"/>, an admission refusing an operation behind a flag that's off, and each scope-counted quota's limit by
 /// the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class PlansModule : LeveeModule, ISchemaModule
 {
     ModuleSchema ISchemaModule.Schema { get; } = new PlansSchema();

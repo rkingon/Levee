@@ -1356,12 +1356,6 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 ### List cached
 
 ```text wrap
-… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
-```
-
-### List cached
-
-```text wrap
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
@@ -1369,6 +1363,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 
 ```text wrap
 … listed registered clients from a [Cached] read, and a client's activation is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### List cached
+
+```text wrap
+… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
 ### Mine cached
@@ -1446,12 +1446,6 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 ### Outside handler
 
 ```text wrap
-IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
-```
-
-### Outside handler
-
-```text wrap
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
@@ -1459,6 +1453,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
+IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
 ```
 
 ### Outside partition

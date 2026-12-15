@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Levee.EntityFrameworkCore;
 using Levee.Http;
 using Levee.Oxbow;
@@ -6,7 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Oxbow;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Webhooks.WebhooksModule), Levee.Webhooks.WebhooksModule.ModuleName, Levee.Webhooks.WebhooksSchema.Version)]
+[assembly: Levee.LeveeModule(typeof(Levee.Webhooks.WebhooksModule), Levee.Webhooks.WebhooksModule.ModuleName, Levee.Webhooks.WebhooksSchema.Version,
+    Provides = [typeof(Levee.IWebhooks)])]
 [assembly: Levee.LeveeCredential(typeof(Levee.Webhooks.WebhookSecret))]
 
 namespace Levee.Webhooks;
@@ -16,6 +18,7 @@ namespace Levee.Webhooks;
 /// audit in the write's own transaction, and sent after it commits by a periodic job, through the app's delivery operation and
 /// Levee.Http's provider for tenants' endpoints, signed as Standard Webhooks.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
 {
     internal const string ModuleName = "webhooks";
