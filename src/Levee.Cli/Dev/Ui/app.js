@@ -197,7 +197,7 @@ async function trace(callId) {
       ['trace', t.traceId ? [h('span', { class: 'mono' }, t.traceId), ' ', viewer ? h('a', { href: viewer, target: '_blank', rel: 'noopener noreferrer' }, 'open in the trace viewer') : null] : null],
     ]),
     t.outcome.status === 'ok' ? null : h('div', { class: 'refusal' },
-      facts([['code', t.outcome.errorCode], ['refused by', t.outcome.rule], ['message', t.outcome.message], ['fix', t.outcome.fix]])),
+      facts([['code', t.outcome.errorCode], ['refused by', t.outcome.rule], ['message', t.outcome.message], ['threw', t.outcome.thrown], ['fix', t.outcome.fix]])),
     h('h2', null, 'Steps'),
     t.steps.length === 0 ? h('p', { class: 'muted' }, 'None recorded.') : h('div', { class: 'steps' }, t.steps.map((s) => {
       const offset = Math.max(0, Date.parse(s.at) - started);

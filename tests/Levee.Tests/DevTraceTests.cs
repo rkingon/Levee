@@ -99,14 +99,15 @@ public sealed class DevTraceTests
     }
 
     [Fact]
-    public async Task Any_other_bug_is_answered_in_Levees_words_never_the_exceptions()
+    public async Task Any_other_bug_is_answered_in_Levees_words_and_its_exceptions_type_never_its_text()
     {
         using var sink = new RecordingSink();
 
         await Build(sink).SendAsync(new DevCheck(Check: false), Ada, Ct);
 
         var outcome = Assert.Single(sink.Traces).Outcome;
-        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null), (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix));
+        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null, "System.InvalidOperationException"),
+            (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix, outcome.Thrown));
         Assert.DoesNotContain(DevCheckHandler.Raw, JsonSerializer.Serialize(outcome, DevJson.Wire), StringComparison.Ordinal);
     }
 
@@ -118,7 +119,8 @@ public sealed class DevTraceTests
         await Build(sink).SendAsync(new DevForward(), Ada, Ct);
 
         var outcome = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_forward").Outcome;
-        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null, null), (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix, outcome.Message));
+        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null, null, null),
+            (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix, outcome.Message, outcome.Thrown));
     }
 
     [Fact]
@@ -198,6 +200,23 @@ public sealed class DevTraceTests
 
         var outcome = Assert.Single(sink.Traces, t => t.Operation == "probe.remember").Outcome;
         Assert.Equal((DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess"), (outcome.Status, outcome.ErrorCode, outcome.Rule));
+    }
+
+    [Fact]
+    public async Task An_attempt_whose_operation_threw_records_the_type_it_threw_as_the_queue_was_told_it_failed()
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink, "probe.dev_check");
+        var input = JsonSerializer.SerializeToElement(new DevCheck(Check: false), LeveeJson.Options);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_check", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        traced.EndRun(new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null));
+
+        var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_check");
+        Assert.Equal((DevCallKind.Job, LeveeErrors.Internal, "System.InvalidOperationException"), (record.Kind, record.Outcome.ErrorCode, record.Outcome.Thrown));
     }
 
     private static (DevCapture Traced, DevAttempt Attempt) Attempt(RecordingSink sink, string operation = "probe.dev_outer")

@@ -71,7 +71,7 @@ public sealed partial class OperationGenerator
             .AppendLine($"namespace {ns}")
             .AppendLine("{")
             .AppendLine("    /// <summary>What this web's client sends: the public operations of every Contracts project it references.</summary>")
-            .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+            .AppendLine("    " + Known.GeneratedCode)
             .AppendLine("    internal static class LeveeWebCatalog")
             .AppendLine("    {")
             .AppendLine("        /// <summary>Every Contracts catalog this web references, as one: give it to <c>AddLeveeClient</c>.</summary>")

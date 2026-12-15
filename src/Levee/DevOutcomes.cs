@@ -25,7 +25,8 @@ internal static class DevOutcomes
             return new DevOutcome(status, code, rule, null, null);
         }
         var check = DevChecks.Find(threw);
-        return new DevOutcome(status, code, check?.Rule ?? rule, check?.Fix, error.Message);
+        return new DevOutcome(status, code, check?.Rule ?? rule, check?.Fix, error.Message,
+            threw.GetType().FullName is { Length: <= DevShapes.TypeName } thrown ? thrown : null);
     }
 }
 

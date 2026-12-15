@@ -123,7 +123,7 @@ public sealed partial class OperationGenerator
             .AppendLine($"namespace {ownNamespace}")
             .AppendLine("{")
             .AppendLine("    /// <summary>The app's principal, made from a token Levee's identity provider issued, by the records marked [SignedIn].</summary>")
-            .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+            .AppendLine("    " + Known.GeneratedCode)
             .AppendLine($"    {(role == Role.Composition ? "public" : "internal")} static class LeveeSignIn")
             .AppendLine("    {")
             .AppendLine("        /// <summary>")

@@ -444,7 +444,8 @@ internal static class DevCollectorRoutes
 
     internal static bool Valid(DevTrace trace) =>
         trace.Steps.Count <= DevShapes.Steps && trace.Sql.Count <= DevShapes.Statements && trace.Enqueued.Count <= DevShapes.Enqueues
-        && trace.CallId.Length > 0 && trace.Steps.All(s => (s.Name == DevStepName.Provider) == (s.Call is not null));
+        && trace.CallId.Length > 0 && trace.Steps.All(s => (s.Name == DevStepName.Provider) == (s.Call is not null))
+        && trace.Outcome.Thrown is not { Length: > DevShapes.TypeName };
 
     internal static bool Valid(DevSend send) => send.To.Count <= DevShapes.Recipients && send.Id.Length > 0 && send.CallId.Length > 0;
 }

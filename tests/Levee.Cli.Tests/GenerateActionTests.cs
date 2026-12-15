@@ -65,6 +65,17 @@ public sealed class GenerateActionTests : IDisposable
         """, Ct);
 
     [Fact]
+    public async Task Its_test_gives_the_web_the_identity_providers_settings_and_the_operation_is_named_as_the_catalog_spells_it()
+    {
+        await Live();
+
+        Assert.Equal(0, (await Run(App, "generate", "action", "Archive", "--on", "Notes", "--operation", "notes.archive")).Code);
+
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "ArchiveActionTests.cs");
+        Assert.Contains("web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n        web.UseSetting(\"Identity:ClientId\", \"web\");\n        web.UseSetting(\"Identity:ClientSecret\", \"web-secret\");", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task It_writes_the_post_fragment_the_button_in_each_row_and_their_test()
     {
         await Live();

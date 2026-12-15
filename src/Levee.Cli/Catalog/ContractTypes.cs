@@ -46,11 +46,18 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             return null;
         }
 
-        /// <summary>The operation's name, its [Operation]'s first argument.</summary>
-        public string? Operation => Literals().ElementAtOrDefault(0);
+        /// <summary>The operation's name, its [Operation]'s first argument where it's a literal; null where it's anything else (a constant).</summary>
+        public string? Operation => Arguments().Match(Attribute) is { Success: true } m && m.Groups["first"].Success ? m.Groups["first"].Value : null;
 
-        /// <summary>What the caller needs, its [Operation]'s second argument.</summary>
-        public string? Access => Literals().ElementAtOrDefault(1);
+        /// <summary>
+        /// The operation's name as the platform serves it, which a generated test stubs it by; refused, writing nothing, where
+        /// its [Operation] names it otherwise than by a literal.
+        /// </summary>
+        public string Served => Operation ?? throw new CliException($"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
+            + $"can't be read here; nothing was written. Fix: name it with a literal, [Operation(\"<your-area>.<your-verb>\", ...)] on {Name}.");
+
+        /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal.</summary>
+        public string? Access => Arguments().Match(Attribute) is { Success: true } m && m.Groups["second"].Success ? m.Groups["second"].Value : null;
 
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
@@ -68,12 +75,23 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
 
         public bool Abstract => Modifiers.Contains("abstract", StringComparison.Ordinal);
 
-        private IEnumerable<string> Literals() => Regex.Matches(Attribute, "\"((?:[^\"\\\\]|\\\\.)*)\"").Select(m => m.Groups[1].Value);
     }
 
     public IReadOnlyList<Type> Types { get; } = types;
 
     public Type? Find(string name) => Types.FirstOrDefault(t => t.Name == name.TrimEnd('?').Split('.')[^1]);
+
+    /// <summary>
+    /// The <paramref name="generic"/> (an IOperation, an ISubscription) a command names: by its type's name, or by its
+    /// operation's, as the catalog spells it (<c>notes.create</c>).
+    /// </summary>
+    public Type? Named(string name, string generic) => Types.FirstOrDefault(t => (t.Name == name || t.Operation == name) && t.Generic(generic) is not null);
+
+    /// <summary>
+    /// What <c>dotnet levee generate operation</c> is handed for an operation <paramref name="named"/> that isn't declared yet:
+    /// one shaped as the catalog spells an operation (<c>notes.create</c>, lower case) is the operation's name, else the type's.
+    /// </summary>
+    public static string Undeclared(string named) => OperationName().IsMatch(named) ? $"{named} <YourType>" : $"<your-area>.<your-verb> {named}";
 
     /// <summary>The Contracts project's types, then those of every project it references, each read once.</summary>
     public static ContractTypes Read(string contracts)
@@ -137,7 +155,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                     end = bodyEnd;
                 }
                 var before = text[from..declared.Index];
-                var attribute = before.LastIndexOf("[Operation(", StringComparison.Ordinal) is var a and >= 0 ? before[a..] : "";
+                var attribute = OperationOpening().Matches(before).LastOrDefault() is { } opening ? before[opening.Index..] : "";
                 // What's after the last statement before it: its attributes, never a using's or a namespace's text.
                 var attributes = StatementEnd().Matches(before).LastOrDefault() is { } statement ? before[(statement.Index + statement.Length)..] : before;
                 var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
@@ -216,6 +234,18 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         }
         return null;
     }
+
+    // As the analyzers hold an operation's name.
+    [GeneratedRegex(@"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$", RegexOptions.CultureInvariant)]
+    private static partial Regex OperationName();
+
+    // [Operation( however C# lets it be written: qualified, with its suffix, spaced, or after another attribute in its list.
+    [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
+    private static partial Regex OperationOpening();
+
+    // An attribute's first two positional arguments, each a literal or not: a named argument (Summary = "...") is neither.
+    [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]
+    private static partial Regex Arguments();
 
     [GeneratedRegex(@"\bExpectedVersion\s*(?:=>|\{\s*get\s*(?:=>|\{\s*return\b))\s*(?:this\s*\.\s*)?(\w+)")]
     private static partial Regex VersionRead();

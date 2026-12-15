@@ -218,7 +218,10 @@ public sealed class DiagramTests
     [InlineData(6, null, false, false, "Drop", null, "[Provider(Dev = DevUses.Drop)]")]
     [InlineData(1, null, true, false, "StandIn", null, "[Provider(Dev = DevUses.StandIn)]")]
     [InlineData(0, null, true, false, "StandIn", null, "the [StandIn] its project declares for it")]
-    [InlineData(0, null, false, true, "StandIn", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    [InlineData(0, null, false, true, "Captured", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    [InlineData(0, null, true, true, "Captured", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    [InlineData(5, null, false, true, "Off", null, "[Provider(Dev = DevUses.Off)]")]
+    [InlineData(4, "the vendor's test inbox is shared", true, true, "Real", "the vendor's test inbox is shared", "[Provider(Dev = DevUses.Real)]")]
     public void A_providers_dev_choice_is_what_its_declaration_says(int dev, string? because, bool stoodIn, bool delivered, string uses, string? why, string source)
     {
         var choice = ArchModelReader.DevChoiceOf(dev, because, stoodIn, delivered);
