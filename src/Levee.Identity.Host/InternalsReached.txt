@@ -1,0 +1,216 @@
+# What Levee.Identity.Host binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.AddressChecks
+Levee.AddressChecks.NotThePlatform
+Levee.AddressReads
+Levee.AddressReads.Platforms(Levee.Principal)
+Levee.AddressReads.Running(Levee.CurrentOperation, string)
+Levee.Addresses
+Levee.Addresses.Email(string)
+Levee.Addresses.SignIn(string)
+Levee.AmbientOperation
+Levee.AmbientOperation.Current
+Levee.ApiKeyText
+Levee.ApiKeyText.Hash(string)
+Levee.AppPaths
+Levee.AppPaths.Problem(string)
+Levee.AppPaths.Within(string, string)
+Levee.BearerScheme
+Levee.BearerScheme.Scheme
+Levee.BearerScheme.Takes
+Levee.ClientBinding
+Levee.ClientBinding.AtScope
+Levee.ClientBinding.AtScope.AtScope(string)
+Levee.ClientBinding.Match<T>(System.Func<string, T>, System.Func<string, T>)
+Levee.ClientText
+Levee.ClientText.AdoptedLead
+Levee.ClientText.CopyProperty
+Levee.ClientText.Reservation(string)
+Levee.ClientText.Resolver
+Levee.ClientText.Shaped(string, Levee.CredentialLead)
+Levee.ClientText.Unadoptable(string, System.Collections.Generic.IEnumerable<string>)
+Levee.CodeBearingOperation
+Levee.CodeBearingOperation.CodeBearingOperation(System.Type)
+Levee.ComposedModules
+Levee.ComposedModules.All
+Levee.ConsentChecks
+Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
+Levee.CredentialKindUsed
+Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
+Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)
+Levee.CredentialLeadChecks
+Levee.CredentialLeadChecks.Undeclared
+Levee.CredentialLeads.All
+Levee.CredentialLeads.ThirdPartyClient
+Levee.CredentialOpeningsTold
+Levee.CredentialOpeningsTold.Tell(Levee.CredentialOpening)
+Levee.CredentialOpeningsTold.Time
+Levee.CurrentOperation
+Levee.CurrentOperation.Context
+Levee.DestinationRefusedException
+Levee.DestinationRefusedException.In(System.Exception)
+Levee.DestinationRefusedException.Why
+Levee.DevJson
+Levee.DevJson.Served
+Levee.DevJson.Wire
+Levee.DevShapes
+Levee.DevShapes.CollectorVariable
+Levee.DevShapes.Loopback(string)
+Levee.DevShapes.SignInTake
+Levee.DevShapes.TokenVariable
+Levee.DevSignInArm
+Levee.DevSignInArm.As
+Levee.DevSignInTake
+Levee.DevSignInTake.DevSignInTake(string, string, string)
+Levee.DevSinks
+Levee.DevSinks.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Func<string, string>, System.Func<System.IServiceProvider, string>)
+Levee.Dispatcher.BurnOnceAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
+Levee.Dispatcher.Declares(string)
+Levee.Dispatcher.InUnitAsync<T>(Levee.WorkScope, Levee.Principal, string, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.Dispatcher.InUnitOrRefusedAsync<T>(Levee.WorkScope, Levee.Principal, string, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.Dispatcher.Line(string)
+Levee.Dispatcher.Member
+Levee.Dispatcher.Member.Member(string)
+Levee.Dispatcher.MemberGrantsAsync(string, string, System.Threading.CancellationToken)
+Levee.Dispatcher.MemberPartitionsAsync(string, System.Threading.CancellationToken)
+Levee.Dispatcher.MemberStandingAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+Levee.Dispatcher.SendOnceAsync(Levee.IOperation<Levee.Unit>, Levee.Principal, string, string, System.Threading.CancellationToken, bool)
+Levee.Dispatcher.SendScopedAsync<TResult>(Levee.IOperation<TResult>, Levee.Principal, System.Threading.CancellationToken, string, bool)
+Levee.Dispatcher.SendTakingScopeAsync<TResult>(Levee.IOperation<TResult>, Levee.Principal, System.Threading.CancellationToken, string, bool)
+Levee.Dispatcher.SentOnceAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
+Levee.Dispatcher.SentOnceStateAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
+Levee.DnsEndpointResolver
+Levee.EndpointGuard
+Levee.GuardedTransport
+Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
+Levee.HostStarted
+Levee.HostStarted.At
+Levee.HostStarted.Past(System.TimeSpan, System.DateTimeOffset)
+Levee.IEndpointResolver
+Levee.IGuestWrites
+Levee.IGuestWrites.HoldsAsync(string, System.Threading.CancellationToken)
+Levee.ILeveeStartCheck
+Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
+Levee.IProjectedTools
+Levee.IProjectedTools.Find(string)
+Levee.IRecheckedCredential
+Levee.IRecheckedCredential.HoldsAsync(System.Threading.CancellationToken)
+Levee.IRegisteredClientStore
+Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
+Levee.IRequestCredential
+Levee.IRequestCredential.RefusedAsync()
+Levee.ISealedKeyRing
+Levee.ISealedKeyRing.Open(string[], byte[])
+Levee.ISealedKeyRing.Present
+Levee.ISealedRows
+Levee.ISealedRows.ReadAsync(System.Type, string, System.Guid, System.Threading.CancellationToken, string, bool)
+Levee.ISealedRows.Unmapped(System.Type, string)
+Levee.IStaffStore
+Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
+Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+Levee.LeveeClaims.Parse(string)
+Levee.LeveeClaims.WebGuest
+Levee.LeveeHealthChecks
+Levee.LeveeHealthChecks.Timeout
+Levee.LeveeHealthChecks.Unique(System.Collections.Generic.IEnumerable<string>, string)
+Levee.LeveeJson.Redact(object, System.Type, System.Text.Json.JsonSerializerOptions)
+Levee.LeveeModule.Name
+Levee.LeveeOptions.Leads
+Levee.MemberStanding
+Levee.MemberStanding.Invitations
+Levee.MemberStanding.Memberships
+Levee.OnceSent
+Levee.OnceSent.Burned
+Levee.OnceSent.Done
+Levee.OnceSent.DoneBefore
+Levee.OnceSent.Failed
+Levee.OnceSent.Failed.Error
+Levee.OperationDescriptor.Cached
+Levee.ParentClientAdmitter.ParentClientAdmitter(string)
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.SealedOutcome
+Levee.SealedOutcome.Opened
+Levee.SealedOutcome.Unreachable
+Levee.SealedRead
+Levee.SealedRead.ByScope
+Levee.SealedRead.Ciphertext
+Levee.SealedRead.Origin
+Levee.SealedRead.Root
+Levee.SealedRead.Slot
+Levee.SealedSlot
+Levee.SealedSlot.Column
+Levee.SealedSlot.Connection
+Levee.SealedSlot.Key
+Levee.SealedSlot.Purposes
+Levee.SealedSlot.Schema
+Levee.SealedSlot.Table
+Levee.SentOnceState
+Levee.SentOnceState.Absent
+Levee.SentOnceState.Burned
+Levee.SentOnceState.Committed
+Levee.StartChecks
+Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+Levee.StoredClient
+Levee.StoredClient.Access
+Levee.StoredClient.Adopted
+Levee.StoredClient.Binding
+Levee.StoredClient.HandedOver
+Levee.StoredClient.Hash
+Levee.StoredClient.Id
+Levee.StoredClient.Live
+Levee.StoredClient.Revoked
+Levee.StoredClient.Subject(string, bool)
+Levee.TransactionPools
+Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
+Levee.VerifiedAddresses
+Levee.VerifiedAddresses.OfAsync(System.IServiceProvider, Levee.Principal, string, System.Threading.CancellationToken)
+Levee.WorkScope.PartitionSeparator
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.DatabaseTls
+Levee.EntityFrameworkCore.DatabaseTls.Made
+Levee.EntityFrameworkCore.IdentitySchema
+Levee.EntityFrameworkCore.IdentitySchema.ClientHeld
+Levee.EntityFrameworkCore.IdentitySchema.Grants(string, string)
+Levee.EntityFrameworkCore.IdentitySchema.Login
+Levee.EntityFrameworkCore.IdentitySchema.Name
+Levee.EntityFrameworkCore.IdentitySchema.ServerHistory
+Levee.EntityFrameworkCore.IdentitySchema.UsersHistory
+Levee.EntityFrameworkCore.LeveeOwner.RegisteredClientHolderAsync(System.Data.Common.DbTransaction, string, string, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.HostStartedAt(Microsoft.Extensions.DependencyInjection.IServiceCollection)
+Levee.EntityFrameworkCore.MadeDataSource
+Levee.EntityFrameworkCore.MadeDataSource.Ceiling
+Levee.EntityFrameworkCore.MadeDataSource.Login
+Levee.EntityFrameworkCore.StartChecksHost
+
+[Levee.Identity]
+Levee.Identity.IdentityModuleSchema
+Levee.Identity.IdentityModuleSchema.Name
+Levee.Identity.SchemeSecretChecks
+Levee.Identity.SchemeSecretChecks.NoSource
+Levee.Identity.SchemeSecretChecks.NoStore
+Levee.Identity.SchemeSecretChecks.Unmapped
+Levee.Identity.SchemeSecretsKept
+Levee.Identity.SchemeSecretsKept.Column
+Levee.Identity.SchemeSecretsKept.Issuer
+Levee.Identity.SchemeSecretsKept.Key(string)
+Levee.Identity.SchemeSecretsKept.Root
+Levee.Identity.SchemeSecretsKept.Secret
+Levee.Identity.StaffOptions
+Levee.Identity.StaffOptions.Declared
+Levee.Identity.StaffText
+Levee.Identity.StaffText.Matcher
+
+[Levee.Pages]
+Levee.Web.LeveePages
+Levee.Web.LeveePages.RenderAsync(Microsoft.AspNetCore.Http.HttpContext, System.Type, object, int, bool)
+Levee.Web.PostTarget.Form(Microsoft.AspNetCore.Http.HttpContext, string, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, string>>, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>>)

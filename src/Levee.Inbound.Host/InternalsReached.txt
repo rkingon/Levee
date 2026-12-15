@@ -1,0 +1,45 @@
+# What Levee.Inbound.Host binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.DevReplay
+Levee.DevReplay.SignedAnswer
+Levee.DevReplay.WebhookAnswer
+Levee.DevSigned
+Levee.DevSigned.Envelope
+Levee.DevSigned.Refusal
+Levee.DevSigned.Scheme
+Levee.IWebhookAcceptor
+Levee.IWebhookAcceptor.AcceptAsync(Levee.InboundSource, string, Levee.InboundEnvelope, System.Threading.CancellationToken, string)
+Levee.IWebhookAcceptor.DevSignAsync(Levee.InboundSource, string, Levee.InboundEnvelope, string, System.Threading.CancellationToken)
+Levee.IWebhookAcceptor.Find(System.Type)
+Levee.InboundAnswer
+Levee.InboundAnswer.Accepted
+Levee.InboundAnswer.Duplicate
+Levee.InboundAnswer.Unknown
+Levee.InboundAnswer.Unverified
+Levee.InboundOptions.Roots
+Levee.InboundRoot.Keyless
+Levee.InboundRoot.Name
+Levee.InboundSource
+Levee.InboundSource.Options
+Levee.InboundSource.Webhook
+Levee.InboundSource.WebhookRoot(string)
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+Levee.WebhookRoutesAtStart
+Levee.WebhookRoutesAtStart.Add(object, System.Func<string>)
+
+[Levee.AspNetCore]
+Levee.AspNetCore.DevReplayed
+Levee.AspNetCore.DevReplayed.Fixture
+Levee.AspNetCore.DevWebhookReplay
+Levee.AspNetCore.DevWebhookReplay.Attach(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)
+Levee.AspNetCore.OperationsSend
+Levee.AspNetCore.WebhookRoute
+Levee.AspNetCore.WebhookRoute.Source
+Levee.AspNetCore.WebhookRoute.WebhookRoute(System.Type, string)

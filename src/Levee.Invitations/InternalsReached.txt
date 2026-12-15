@@ -1,0 +1,76 @@
+# What Levee.Invitations binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.Addresses
+Levee.Addresses.Canonical(string)
+Levee.AmbientOperation
+Levee.AmbientOperation.Current
+Levee.CodeBearingOperation
+Levee.CodeBearingOperation.CodeBearingOperation(System.Type)
+Levee.CredentialLimits
+Levee.CredentialLimits.BoundTo(Levee.Principal)
+Levee.CredentialLimits.HeldBy(Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions)
+Levee.CurrentOperation
+Levee.CurrentOperation.Context
+Levee.IPlatformJobs
+Levee.IPlatformJobs.EnqueueAsAsync(Levee.SystemPrincipal, Levee.IOperation, Levee.JobOptions, System.Threading.CancellationToken)
+Levee.InvitationSender.Principal
+Levee.JoinRequest
+Levee.JoinRequest.Addresses
+Levee.JoinRequest.Roles
+Levee.JoinRequest.Top
+Levee.LeveeJson.Redact(object, System.Type, System.Text.Json.JsonSerializerOptions)
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.LeveeModuleOptions.LeveeModuleOptions(string)
+Levee.LeveeOptions.Module<T>()
+Levee.LeveeOptions.ParentWriteJobs
+Levee.LeveeOptions.Roles
+Levee.MembershipRoles.Declares(string)
+Levee.MembershipRoles.GrantsOf(string)
+Levee.MembershipRoles.Names
+Levee.OperationContext.DeclaresWrite
+Levee.OperationContext.HoldsParentTurn
+Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationDescriptor.Cached
+Levee.ParentWriteJob
+Levee.ParentWriteJob.ParentWriteJob(Levee.SystemPrincipal, System.Type)
+Levee.Queued
+Levee.Queued.Refusal(string, Levee.Idempotency, bool)
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+Levee.VerifiedAddresses
+Levee.VerifiedAddresses.OfAsync(System.IServiceProvider, Levee.Principal, string, System.Threading.CancellationToken)
+Levee.WorkScope.PartitionSeparator
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.IInvitationAcceptance
+Levee.EntityFrameworkCore.IInvitationAcceptance.AcceptAsync(Microsoft.EntityFrameworkCore.DbContext, Levee.JoinRequest, string, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.IModuleCheck
+Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.ISchemaModule
+Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.LastOwnerState
+Levee.EntityFrameworkCore.LeveeSchema.MembershipTable
+Levee.EntityFrameworkCore.LeveeSchema.ParentMembershipTable
+Levee.EntityFrameworkCore.LeveeSchema.PinnedMember
+Levee.EntityFrameworkCore.LeveeSchema.PinnedParent
+Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.ModuleFunction
+Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleRole
+Levee.EntityFrameworkCore.ModuleRole.Runtime
+Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
+Levee.EntityFrameworkCore.ModuleSchema.Install(string)
+Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
+Levee.EntityFrameworkCore.ModuleSchema.States
+Levee.EntityFrameworkCore.ParentAdministration
+Levee.EntityFrameworkCore.ParentAdministration.OpenAsync(Microsoft.EntityFrameworkCore.DbContext, Levee.OperationContext, string, string, string, bool, System.Threading.CancellationToken, (System.Collections.Generic.IReadOnlyList<string> Functions, System.Func<string, string> Refused)?)
+Levee.EntityFrameworkCore.ParentMembership
+Levee.EntityFrameworkCore.ParentMembership.InstalledAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken)

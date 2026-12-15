@@ -157,6 +157,7 @@ Each is rendered from the code it describes by `tests/Levee.Docs.Tests`, which f
 | The package tables in `README.md` and `docs/quickstart.md` | each packable csproj's `<Description>`, between `<!-- generated: packages -->` and `<!-- end-generated -->` |
 | `Levee.slnx` | every project in the repository git doesn't ignore, in the folder its path names |
 | The test steps in `.github/workflows/test.yml` | each test project's `<LeveeTestLane>`, between `# generated: tests <job>` and `# end-generated` |
+| `src/<Package>/InternalsReached.txt`, per module and Host side | what its source binds of the internals its friends let it see, read from its compile as `src/Directory.Build.targets` records it under `obj/`; the solution's build first |
 
 The packages are listed in one order everywhere, derived from what each declares: core (`Levee`, and
 `Levee.EntityFrameworkCore`, where a module's schema is defined), the modules (`[assembly: LeveeModule]`), their Host sides

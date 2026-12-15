@@ -14,4 +14,42 @@
       <_LeveeBriefAssembly Include="$(TargetPath)" />
     </ItemGroup>
   </Target>
+  <!--
+    A package's compile as the compiler ran it, for the Docs tests to bind its source again and list what it reaches of the
+    other packages' internals: the compiler's own arguments and its generators' output, since the tests can't run the SDK's
+    generators themselves (they're built against a newer Roslyn than the tests reference). Every library records it: which
+    one is a module its csproj doesn't say, its assembly does.
+  -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true' and '$(PackAsTool)' != 'true'">
+    <ProvideCommandLineArgs>true</ProvideCommandLineArgs>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!-- Named here: the compiler's targets default it before a project's own targets say to emit. -->
+    <CompilerGeneratedFilesOutputPath>$(IntermediateOutputPath)generating</CompilerGeneratedFilesOutputPath>
+    <_LeveeGenerated>$(IntermediateOutputPath)generated</_LeveeGenerated>
+    <_LeveeCompile>$(BaseIntermediateOutputPath)compile.$(Configuration)</_LeveeCompile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_LeveeCompile)' != ''">
+    <!-- A missing record is an out-of-date compile, so an obj from before it, or one cleaned of it, compiles again. -->
+    <CustomAdditionalCompileOutputs Include="$(_LeveeCompile).args;$(_LeveeCompile).generated" />
+  </ItemGroup>
+  <!--
+    The compiler writes what its generators make but never deletes what one stopped making, so it writes into an empty
+    folder, and only a compile that ran replaces the generated files kept: one skipped as up to date keeps the last.
+  -->
+  <Target Name="_LeveeCompileStarting" BeforeTargets="CoreCompile" Condition="'$(_LeveeCompile)' != ''">
+    <RemoveDir Directories="$(CompilerGeneratedFilesOutputPath)" />
+    <MakeDir Directories="$(CompilerGeneratedFilesOutputPath)" />
+  </Target>
+  <Target Name="_LeveeCompileRecorded" AfterTargets="CoreCompile"
+          Condition="'$(_LeveeCompile)' != '' and '@(CscCommandLineArgs)' != '' and '$(SkipCompilerExecution)' != 'true'">
+    <ItemGroup>
+      <_LeveeMade Include="$(CompilerGeneratedFilesOutputPath)/**/*.cs" />
+      <_LeveeKept Include="@(_LeveeMade->'$(_LeveeGenerated)/%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <RemoveDir Directories="$(_LeveeGenerated)" />
+    <Copy SourceFiles="@(_LeveeMade)" DestinationFiles="@(_LeveeKept)" />
+    <WriteLinesToFile File="$(_LeveeCompile).generated" Lines="@(_LeveeKept)" Overwrite="true" />
+    <!-- Always written: an output older than the inputs would compile again on every build. -->
+    <WriteLinesToFile File="$(_LeveeCompile).args" Lines="@(CscCommandLineArgs)" Overwrite="true" />
+  </Target>
 </Project>

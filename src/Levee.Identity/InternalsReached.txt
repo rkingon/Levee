@@ -1,0 +1,40 @@
+# What Levee.Identity binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.Addresses
+Levee.Addresses.Canonical(string)
+Levee.AmbientOperation
+Levee.AmbientOperation.Current
+Levee.CurrentOperation
+Levee.CurrentOperation.Context
+Levee.IStaffStore
+Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
+Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.LeveeModuleOptions.LeveeModuleOptions(string)
+Levee.LeveeOptions.Module<T>()
+Levee.OperationContext.DeclaresWrite
+Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationDescriptor.Cached
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.SealedPayload
+Levee.SealedPayload.Members(System.Type)
+Levee.StartupCheck
+Levee.StartupCheck.StartupCheck(string, string)
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.ISchemaModule
+Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.ModuleFunction
+Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleRole
+Levee.EntityFrameworkCore.ModuleRole.Runtime
+Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
+Levee.EntityFrameworkCore.ModuleSchema.Install(string)
+Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
