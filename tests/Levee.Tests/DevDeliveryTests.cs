@@ -190,6 +190,25 @@ public sealed class DevDeliveryTests : IDisposable
     }
 
     [Fact]
+    public async Task A_delivery_an_operation_sent_by_a_code_bearing_one_makes_is_code_bearing()
+    {
+        var mail = Mailer(s => s.AddSingleton(new CodeBearingOperation(typeof(BoxedChoice)))
+            .AddLeveeDelivery<Mailer, MailMessage>(nameof(Levee.Tests.Mailer.SendAsync), m => new DevDelivery(m.To) { Subject = m.Subject, Text = m.Text }));
+        var sending = new OperationContext(new Member("ada", "acme"), LeveeComposition.Catalog.Find("probe.boxed_choice")!, new WorkScope("acme", ReadOnly: false),
+            DateTimeOffset.UnixEpoch);
+
+        using (AmbientOperation.Enter(new OperationContext(new Member("ada", "acme"), LeveeComposition.Catalog.Find("probe.charge")!,
+            new WorkScope("acme", ReadOnly: false), DateTimeOffset.UnixEpoch) { SentBy = sending }))
+        {
+            await mail.SendAsync(Welcome, "code-1", Ct);
+        }
+
+        var send = Assert.Single(_sink.Sends);
+        Assert.True(send.CodeBearing);
+        Assert.Equal((null, null), (send.Listed().Subject, send.Listed().Text));
+    }
+
+    [Fact]
     public void An_operation_sign_in_or_membership_sends_is_code_bearing()
     {
         var levee = new LeveeOptions().Membership(m => m.Invitations(i => new SpentQuota(i.Address, TimeSpan.Zero)));

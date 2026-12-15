@@ -232,6 +232,23 @@ public sealed class DevCollectorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Codes_are_served_newest_sent_first_whenever_each_arrived()
+    {
+        var sent = DateTimeOffset.Parse("2026-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var (id, at) in new[] { ("newer", sent.AddSeconds(30)), ("older", sent) })
+        {
+            var send = JsonNode.Parse(Fixture("send.v1.json"))!.AsObject();
+            send["id"] = id;
+            send["at"] = at;
+            await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: $"[{send.ToJsonString()}]"));
+        }
+
+        var codes = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/codes?to=ada@example.com"))).Content.ReadAsStringAsync(Ct))!.AsArray();
+
+        Assert.Equal(["newer", "older"], codes.Select(c => c!["id"]!.GetValue<string>()));
+    }
+
+    [Fact]
     public async Task The_model_is_a_running_Hosts()
     {
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, "/model"))).StatusCode);

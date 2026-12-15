@@ -11,6 +11,7 @@ public sealed class DevSqlTextTests
     [InlineData("select E'a'\n'ada@acme.test'", "select ? ?")]
     [InlineData("select B'1010', X'ff', N'hi'", "select ?, ?, ?")]
     [InlineData("select U&'d\\0061t' UESCAPE '!' as x", "select ? as x")]
+    [InlineData("select U&\"d!0061t\" UESCAPE '!' from t", "select U&\"d!0061t\" UESCAPE ? from t")]
     [InlineData("select $$ada@acme.test$$, $tag$x $$ y$tag$", "select ?, ?")]
     [InlineData("select $Tag$ x $tag$ ada@acme.test $Tag$", "select ?")]
     [InlineData("select 42, 3.14, .5, 1e-5, 0xFF, 1_000", "select ?, ?, ?, ?, ?, ?")]

@@ -321,10 +321,12 @@ internal static class DevCollectorRoutes
                 .Select(s => s.Listed()), DevJson.Served));
         routes.MapGet("/sends/{id}", (string id) =>
             collector.Sends.Find(s => s.Id == id) is { } send ? Results.Json(send.Listed(), DevJson.Served) : NotFound($"No send {id} is in the collector's last {collector.Sends.Capacity}."));
-        // The one way to a code: asked for, by its recipient.
+        // The one way to a code: asked for, by its recipient, newest sent first. Hosts push on their own, so the ring's order is
+        // when each arrived, and an older code arriving late isn't the one to sign in with.
         routes.MapGet("/codes", (string? to) => string.IsNullOrWhiteSpace(to)
             ? Results.Json(new { message = "/codes takes the recipient whose codes it shows: /codes?to=<address>." }, DevJson.Served, statusCode: StatusCodes.Status400BadRequest)
-            : Results.Json(collector.Sends.Newest(collector.Sends.Capacity, s => s.CodeBearing && s.To.Contains(to.Trim(), StringComparer.OrdinalIgnoreCase)), DevJson.Served));
+            : Results.Json(collector.Sends.Newest(collector.Sends.Capacity, s => s.CodeBearing && s.To.Contains(to.Trim(), StringComparer.OrdinalIgnoreCase))
+                .OrderByDescending(s => s.At), DevJson.Served));
         routes.MapGet("/model", (string? host, string? format, string? view, CancellationToken ct) => DevModel.ServeAsync(collector, host, format, view, ct));
 
         routes.MapPost("/launch", () => Results.Json(new { url = collector.Launch() }, DevJson.Served)).WithMetadata(DevCollector.BearerOnly.Instance);
