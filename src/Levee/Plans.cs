@@ -128,38 +128,22 @@ public interface IPlans
     Task SetSettingsAsync<TSettings>(string partition, TSettings settings, CancellationToken ct);
 }
 
-/// <summary>The quota limit an operation is held to where a module decides it: Levee.Plans's, by the partition's plan.</summary>
-internal interface IQuotaLimits
-{
-    /// <summary>
-    /// <paramref name="quota"/>'s limit for this call, read in its own transaction; null for the declared
-    /// <see cref="QuotaAttribute.Limit"/>. A throw refuses the call, whatever the quota declares of a count it can't take.
-    /// </summary>
-    ValueTask<int?> LimitAsync(QuotaAttribute quota, OperationContext context, CancellationToken ct);
-}
-
 /// <summary>What core holds of plans, flags and settings where the app doesn't compose Levee.Plans.</summary>
 internal static class PlanChecks
 {
-    public const string Module = "plans";
-
     private const string Area = "Plans";
 
     public static readonly StartupCheck Uncomposed = new(Area,
         "{0} declares {1}, and the app doesn't compose Levee.Plans, which keeps it: {2}. "
         + "Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Plans\" />).");
 
-    public static readonly RunTimeCheck NotComposed = new(Area,
-        "IPlans was asked {0}, and the app doesn't compose Levee.Plans, which keeps a tenant's plan, flags and settings. "
-        + "Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Plans\" />).");
-
     /// <summary>
     /// Each operation behind a flag, and each plan limiting a quota, where the app doesn't compose Levee.Plans: neither would be
     /// held, the operation running for every tenant and the quota at its declared limit.
     /// </summary>
-    public static IReadOnlyList<string> Problems(OperationCatalog catalog, IEnumerable<string> composed)
+    public static IReadOnlyList<string> Problems(OperationCatalog catalog, bool composed)
     {
-        if (composed.Contains(Module, StringComparer.Ordinal))
+        if (composed)
         {
             return [];
         }
@@ -176,7 +160,11 @@ internal static class PlanChecks
 /// <summary>Stands in for <see cref="IPlans"/> where the app doesn't compose Levee.Plans: every call says so, with the fix.</summary>
 internal sealed class UncomposedPlans : IPlans
 {
-    private static InvalidOperationException Refused(string what) => new(PlanChecks.NotComposed.Format(what));
+    public static readonly RunTimeCheck NotComposed = new("Plans",
+        "IPlans was asked {0}, and the app doesn't compose Levee.Plans, which keeps a tenant's plan, flags and settings. "
+        + "Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Plans\" />).");
+
+    private static InvalidOperationException Refused(string what) => new(UncomposedPlans.NotComposed.Format(what));
 
     public Task<string?> PlanAsync(CancellationToken ct) => throw Refused("for a partition's plan");
 

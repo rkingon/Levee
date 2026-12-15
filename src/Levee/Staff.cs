@@ -62,44 +62,23 @@ internal interface IStaffStore
     Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct);
 }
 
-internal static class StaffText
+/// <summary>Levee.Identity's staff where the app doesn't compose it: every call refused with the reference that composes it.</summary>
+internal sealed class UncomposedStaff(CurrentOperation current) : IStaff
 {
-    /// <summary>The system subject whose platform unit alone matches staff and checks a staff token's grant.</summary>
-    public const string Matcher = "levee.staff";
-
-    /// <summary>An email domain as a grant and an address's are compared: upper-cased, a leading <c>@</c> dropped; null for none.</summary>
-    public static string? Domain(string? domain)
-    {
-        var trimmed = domain?.Trim().TrimStart('@');
-        return !string.IsNullOrEmpty(trimmed) && trimmed.Length <= 253 && trimmed.Contains('.', StringComparison.Ordinal)
-            && !trimmed.StartsWith('.') && !trimmed.EndsWith('.') && !trimmed.Contains("..", StringComparison.Ordinal)
-            && trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
-            ? trimmed.ToUpperInvariant()
-            : null;
-    }
-}
-
-internal static class StaffChecks
-{
-    private const string Area = "Security";
-
-    public static readonly RunTimeCheck Undeclared = new(Area,
-        "{0} asked IStaff to {1}, and AddLeveeOperations doesn't declare staff, so no grant would match anyone. "
-        + "Fix: declare it where the app composes its operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Staff()).");
-
-    public static readonly RunTimeCheck Uncomposed = new(Area,
+    public static readonly RunTimeCheck Uncomposed = new("Security",
         "{0} asked IStaff to {1}, and the app doesn't compose Levee.Identity, which keeps the platform's staff. "
         + "Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include=\"Levee.Identity\" />, "
         + "declare o.Staff() where the app composes its operations, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
 
-    public static readonly RunTimeCheck OutsideHandler = new(Area,
-        "IStaff was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
-        + "Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.");
+    private string Who => current.Context?.Descriptor.Name ?? "An operation";
 
-    public static readonly RunTimeCheck OutsidePlatform = new(Area,
-        "{0} asked IStaff to {1} {2}: staff are the platform's to grant. Fix: {3}.");
+    private InvalidOperationException Refused(string what) => new(UncomposedStaff.Uncomposed.Format(Who, what));
 
-    public static readonly RunTimeCheck ListCached = new(Area,
-        "{0} listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. "
-        + "Fix: take [Cached] off the read.");
+    public Task<Result<StaffGrant>> GrantAsync(string address, CancellationToken ct) => throw Refused("grant staff");
+
+    public Task<Result<StaffGrant>> GrantDomainAsync(string domain, CancellationToken ct) => throw Refused("grant staff");
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke staff");
+
+    public Task<IReadOnlyList<StaffGrant>> ListAsync(CancellationToken ct) => throw Refused("list staff");
 }

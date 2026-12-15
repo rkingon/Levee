@@ -26,11 +26,3 @@ internal sealed class PostgresInvitationAcceptance : IInvitationAcceptance
         public bool Joined { get; init; }
     }
 }
-
-/// <summary>What's pending to a person's verified addresses, partitions' and parents', read in the statement that reads their memberships.</summary>
-internal sealed class PostgresInvitationStanding : IInvitationStanding
-{
-    public string Arms(string schema, bool parents) =>
-        $"union all select false, id, partition, role, expires_at from {schema}.levee_invitation_mine({{0}})"
-        + (parents ? $"\nunion all select true, id, parent, role, expires_at from {schema}.levee_parent_invitation_mine({{0}})" : "");
-}

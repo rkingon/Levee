@@ -10,6 +10,9 @@ namespace Levee.Invitations;
 /// </summary>
 internal sealed class InvitationsSchema : ModuleSchema
 {
+    /// <summary>The schema's version: 2 reads what's pending to a person through one function of a fixed shape.</summary>
+    public const int Version = 2;
+
     /// <summary>Invitations to each partition, by address.</summary>
     public const string Table = "levee_invitation";
 
@@ -22,7 +25,7 @@ internal sealed class InvitationsSchema : ModuleSchema
     /// <summary>How long an invitation is kept once it has ended or expired, before a sweep removes it, address and all.</summary>
     public const string Kept = "30 days";
 
-    public override string Install(string schema) => Partitions(schema) + "\n" + Parents(schema);
+    public override string Install(string schema) => Partitions(schema) + "\n" + Parents(schema) + "\n" + Standing(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) => [.. Runtime(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
 
@@ -41,6 +44,7 @@ internal sealed class InvitationsSchema : ModuleSchema
         $"{schema}.levee_parent_invitation_revoke(uuid)", $"{schema}.levee_parent_invitation_list()",
         $"{schema}.levee_parent_invitation_accept(text, text[], text[], text)", $"{schema}.levee_parent_invitation_mine(text[])",
         $"{schema}.levee_parent_invitation_decline(uuid, text[])",
+        $"{schema}.levee_invitation_standing(text[])",
         .. NamedParent(schema),
     ];
 
@@ -468,5 +472,24 @@ internal sealed class InvitationsSchema : ModuleSchema
             revoke all on function {{schema}}.levee_parent_invitation_admin_invite(text, uuid, text, text, text, timestamptz) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_revoke(text, uuid) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_list(text) from public;
+            """;
+
+    /// <summary>
+    /// What's pending to a person in one shape core reads beside their memberships in one statement
+    /// (<c>PostgresMemberPartitions.StandingAsync</c>): a partition's, and a parent's where the caller may read its parent
+    /// memberships, the same privilege core gates those on. Stable, so each arm reads the calling statement's snapshot.
+    /// </summary>
+    private static string Standing(string schema) => $$"""
+            create or replace function {{schema}}.levee_invitation_standing(p_addresses text[])
+              returns table (parent boolean, id uuid, scope text, role text, expires_at timestamptz) language plpgsql stable
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return query select false, m.id, m.partition, m.role, m.expires_at from {{schema}}.levee_invitation_mine(p_addresses) m;
+                if coalesce(has_function_privilege(to_regprocedure('{{schema}}.levee_parent_membership_mine()'), 'execute'), false) then
+                  return query select true, m.id, m.parent, m.role, m.expires_at from {{schema}}.levee_parent_invitation_mine(p_addresses) m;
+                end if;
+              end $$;
+            revoke all on function {{schema}}.levee_invitation_standing(text[]) from public;
             """;
 }

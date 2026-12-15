@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Identity.IdentityModule), Levee.Identity.IdentityModuleSchema.Name, Levee.Identity.IdentityModuleSchema.Version)]
+[assembly: Levee.LeveeModule(typeof(Levee.Identity.IdentityModule), Levee.Identity.IdentityModuleSchema.Name, Levee.Identity.IdentityModuleSchema.Version,
+    Provides = [typeof(Levee.IStaff)])]
 
 namespace Levee.Identity;
 
@@ -13,6 +15,7 @@ namespace Levee.Identity;
 /// (Identity's users, OpenIddict's server, the sign-in pages, a store and a role of their own) is its Host side's,
 /// <c>Levee.Identity.Host</c>, which a Host activates with <c>AddLeveeIdentity</c> and maps with <c>MapLeveeIdentity</c>.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class IdentityModule : LeveeModule, ISchemaModule
 {
     ModuleSchema ISchemaModule.Schema => new IdentityModuleSchema();

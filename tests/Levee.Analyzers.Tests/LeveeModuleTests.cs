@@ -125,13 +125,25 @@ public sealed class LeveeModuleTests
         Assert.DoesNotContain("LEVEE210", there.Ids);
     }
 
+    /// <summary>
+    /// Found by the port it provides, never its name: a module of another name providing IInvitations composes the acceptance;
+    /// one named invitations that doesn't, or provides a look-alike port of another assembly's, leaves it refused.
+    /// </summary>
     [Fact]
-    public async Task An_invitations_acceptance_is_composed_with_levees_invitations_and_refused_without_them()
+    public async Task An_invitations_acceptance_is_composed_with_a_provider_of_invitations_and_refused_without_one()
     {
-        var invitations = await Compile("", "Levee.Invitations", """
-            [assembly: LeveeModule(typeof(Levee.Invitations.InvitationsModule), "invitations", 1)]
-            namespace Levee.Invitations;
-            public sealed class InvitationsModule : LeveeModule { }
+        static async Task<Probe.Output> Module(string name, string provides, params MetadataReference[] references) => await Compile("", "Levee." + name, $$"""
+            [assembly: LeveeModule(typeof(Levee.{{name}}.{{name}}Module), "{{name.ToLowerInvariant()}}", 1{{provides}})]
+            namespace Levee.{{name}};
+            public sealed class {{name}}Module : LeveeModule { }
+            """, references);
+        var invitations = await Module("Invitations", ", Provides = [typeof(IInvitations)]");
+        var renamed = await Module("Plans", ", Provides = [typeof(IInvitations)]");
+        var unmarked = await Module("Invitations", "");
+        var impostor = await Compile("", "Levee.Invitations", """
+            [assembly: LeveeModule(typeof(Levee.Invitations.InvitationsModule), "invitations", 1, Provides = [typeof(Levee.IInvitations)])]
+            namespace Levee { public interface IInvitations { } }
+            namespace Levee.Invitations { public sealed class InvitationsModule : LeveeModule { } }
             """);
         var contracts = await Compile("Contracts", "Acme.Contracts", """
             namespace Acme.Contracts;
@@ -140,15 +152,19 @@ public sealed class LeveeModuleTests
             [Operation("workspaces.create", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
             public sealed record FoundWorkspace(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
             """);
-        var adapters = await Compile("Adapter", "Acme.Adapters", Context, invitations.Reference());
+        async Task<Probe.Output> Composing(Probe.Output module, params MetadataReference[] more) =>
+            await Compile("Composition", "Acme.Composition", Root,
+                [contracts.Reference(), module.Reference(), (await Compile("Adapter", "Acme.Adapters", Context, module.Reference())).Reference(), .. more]);
 
         var without = await Compile("Composition", "Acme.Composition", Root, contracts.Reference());
-        var with = await Compile("Composition", "Acme.Composition", Root, contracts.Reference(), invitations.Reference(), adapters.Reference());
 
         var refused = Assert.Single(without.Errors, d => d.Id == "LEVEE235");
         Assert.StartsWith("Acme.Composition composes Acme.Contracts.AcceptInvitation, which joins its caller by an invitation (Joins = Join.Invited)",
             refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.DoesNotContain("LEVEE235", with.Ids);
+        Assert.DoesNotContain("LEVEE235", (await Composing(invitations)).Ids);
+        Assert.DoesNotContain("LEVEE235", (await Composing(renamed)).Ids);
+        Assert.Contains("LEVEE235", (await Composing(unmarked)).Ids);
+        Assert.Contains("LEVEE235", (await Composing(impostor)).Ids);
     }
 
     [Fact]

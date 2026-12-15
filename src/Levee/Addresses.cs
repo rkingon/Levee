@@ -93,7 +93,7 @@ internal sealed class CallerAddresses(CurrentOperation current, IServiceProvider
             throw new InvalidOperationException(AddressChecks.NotAPerson.Format(context.Descriptor.Name, context.Principal.GetType().Name));
         }
         var provider = services.GetService(typeof(IVerifiedAddresses)) as IVerifiedAddresses
-            ?? throw new InvalidOperationException(InvitationChecks.NoVerifiedAddresses.Format(context.Descriptor.Name));
+            ?? throw new InvalidOperationException(AddressChecks.NoVerifiedAddresses.Format(context.Descriptor.Name));
         var held = await provider.OfAsync(new VerifiedAddressRequest(context.Principal), ct);
         return Addresses.Typed(held);
     }
@@ -224,4 +224,9 @@ internal static class AddressChecks
     public static readonly RunTimeCheck NotThePlatform = new(Area,
         "{0} asked IAddressHolders who holds an address {1}: who holds an address is the platform's own to ask, never a person's or a tenant's client's, whatever the access policy grants. "
         + "Fix: ask it from an operation declared [Operation(..., Platform = true, Internal = true)] that the system, staff ([SignedIn(Caller.Staff)]) or the platform's client ([SignedIn(Caller.Platform)]) sends.");
+
+    public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
+        "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
+        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, "
+        + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
 }

@@ -83,7 +83,7 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
             var created = Assert.Single(sink.Events, e => e.Scope == other && e.Kind == "operation");
             Assert.Equal("notes.create", created.Operation);
             Assert.DoesNotContain(sink.Events, e => e.Scope == tenant && e.Operation == "probe.send_message");
-            Assert.False(Telemetry.Lag(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
+            Assert.False(DrainLag.Of(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
 
             vendor.TrySetResult();
             await StepHosts.EventuallyAsync(async () =>
@@ -147,7 +147,7 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
 
         var before = await HeldBackAsync();
         Assert.DoesNotContain(sink.Events, e => e.Scope == before);
-        Assert.True(Telemetry.Lag(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
+        Assert.True(DrainLag.Of(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
         await drains.RunAsync(name, Ct);
         Assert.Single(sink.Events, e => e.Scope == before);
 
@@ -155,6 +155,6 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
         var after = await HeldBackAsync();
 
         Assert.Single(sink.Events, e => e.Scope == after);
-        Assert.False(Telemetry.Lag(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
+        Assert.False(DrainLag.Of(name, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Held);
     }
 }

@@ -37,6 +37,46 @@ public sealed class IdentityModuleTests : IDisposable
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(SignInMethods));
     }
 
+    /// <summary>
+    /// A process composing the module through the real root and unit of work answers consents and address holders only where a
+    /// Host activates its Host side: a worker refuses both with where they're served; a Host signing people in answers who
+    /// holds an address, and still refuses consents without third-party clients (served with them: IdentityHostTests.ThirdParty).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Consents_and_address_holders_are_served_where_a_Host_activates_the_Host_side_and_refused_elsewhere(bool host)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        var services = builder.Services;
+        services.AddDbContext<Sample.Adapters.SampleDbContext>(o => o.UseNpgsql("Host=unreached"));
+        services.AddLeveeOperations(builder.Configuration);
+        services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
+        if (host)
+        {
+            services.AddLeveeIdentity(Settings(), new HostingEnvironment { EnvironmentName = Environments.Production, ApplicationName = nameof(IdentityModuleTests) },
+                o => o.SignIn.Passwords());
+        }
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var consents = await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IConsents>()
+            .RevokeAsync(Guid.CreateVersion7(), TestContext.Current.CancellationToken));
+        Assert.Equal(ConsentChecks.Unserved.Format("An operation", "revoke a consent"), consents.Message);
+        if (host)
+        {
+            Assert.Equal(typeof(IdentityAddressHolders), services.Last(d => d.ServiceType == typeof(IAddressHolders)).ImplementationType);
+        }
+        else
+        {
+            var holders = await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IAddressHolders>()
+                .HolderAsync("ada@example.test", TestContext.Current.CancellationToken));
+            Assert.Equal(AddressChecks.HoldersUnserved.Format("An operation"), holders.Message);
+        }
+    }
+
     [Fact]
     public void A_scheme_secrets_column_declared_by_the_Composition_is_opened_by_the_Host_side_alone()
     {

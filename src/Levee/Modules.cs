@@ -24,6 +24,9 @@ public abstract class LeveeModule
     /// <summary>Its schema's version, as its package declares it; 0 for a module with no schema.</summary>
     internal virtual int SchemaVersion => Declared.Schema;
 
+    /// <summary>The ports of Levee's core it provides, as its package declares them.</summary>
+    internal virtual IReadOnlyList<Type> Provides => Declared.Provides;
+
     // The attribute is the one source: the generator reads the same constants at build, with no module code run.
     private LeveeModuleAttribute Declared => GetType().Assembly.GetCustomAttributes<LeveeModuleAttribute>().SingleOrDefault(a => a.Module == GetType())
         ?? throw new InvalidOperationException($"{GetType().FullName} is a Levee module its assembly doesn't declare with [assembly: LeveeModule(typeof({GetType().Name}), ...)].");
@@ -42,8 +45,8 @@ public abstract class LeveeModule
 
 /// <summary>
 /// Declares the Levee module a package holds, read by the generator in each composition root that references the package:
-/// its type, its name, and its schema's version (0 for none), as constants the build reads without running its code.
-/// Written by Levee's own packages; an app's is the generator's (LEVEE020).
+/// its type, its name, its schema's version (0 for none), and the ports of Levee's core it provides, as constants the build
+/// reads without running its code. Written by Levee's own packages; an app's is the generator's (LEVEE020).
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly)]
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -54,6 +57,12 @@ public sealed class LeveeModuleAttribute(Type module, string name, int schema = 
     internal string Name { get; } = name;
 
     internal int Schema { get; } = schema;
+
+    /// <summary>
+    /// The ports of Levee's core the module provides (<c>Provides = [typeof(IInvitations)]</c>): what core and the generator ask
+    /// for where something needs one composed, never its name.
+    /// </summary>
+    public Type[] Provides { get; set; } = [];
 }
 
 /// <summary>Generated: a Levee module the composition root composes, by name and schema version, which the CLI reads from its build.</summary>
@@ -98,6 +107,9 @@ internal sealed class ComposedModules
     public ComposedModules(IEnumerable<LeveeModule> modules) => All = Ordered([.. modules]);
 
     public IReadOnlyList<LeveeModule> All { get; }
+
+    /// <summary>Whether a composed module provides <typeparamref name="TPort"/>.</summary>
+    public bool Provides<TPort>() => All.Any(m => m.Provides.Contains(typeof(TPort)));
 
     /// <summary>
     /// Each module after those it follows, else by name: the same order wherever it's made, the schema's install and the

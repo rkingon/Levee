@@ -8,7 +8,7 @@ namespace Levee;
 public sealed class InvitationOptions : LeveeModuleOptions
 {
     public InvitationOptions()
-        : base(Dispatcher.InvitationsModuleName)
+        : base(Invitations.InvitationsModule.ModuleName)
     {
     }
 

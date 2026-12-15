@@ -165,3 +165,13 @@ internal static class QuotaChecks
         "The quota {0} is declared differently by the operations that share it ({1}), so whose limit a call is held to would depend "
         + "on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.");
 }
+
+/// <summary>The quota limit an operation is held to where a module decides it: Levee.Plans's, by the partition's plan.</summary>
+internal interface IQuotaLimits
+{
+    /// <summary>
+    /// <paramref name="quota"/>'s limit for this call, read in its own transaction; null for the declared
+    /// <see cref="QuotaAttribute.Limit"/>. A throw refuses the call, whatever the quota declares of a count it can't take.
+    /// </summary>
+    ValueTask<int?> LimitAsync(QuotaAttribute quota, OperationContext context, CancellationToken ct);
+}

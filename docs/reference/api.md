@@ -1027,9 +1027,10 @@ there to write it with.
 
 **`Levee.LeveeModule`**: A module of Levee's own: a package of Levee's (its schema, its services, its options) composed into an app by one reference, as an app's own module is. Only Levee's packages derive one: they ship in lockstep with it and reach what it keeps internal, so no contract has to hold across releases. An app never names one: the composition root's generated `LeveeComposition.Modules` lists those it composes.
 
-**`Levee.LeveeModuleAttribute`**: Declares the Levee module a package holds, read by the generator in each composition root that references the package: its type, its name, and its schema's version (0 for none), as constants the build reads without running its code. Written by Levee's own packages; an app's is the generator's (LEVEE020).
+**`Levee.LeveeModuleAttribute`**: Declares the Levee module a package holds, read by the generator in each composition root that references the package: its type, its name, its schema's version (0 for none), and the ports of Levee's core it provides, as constants the build reads without running its code. Written by Levee's own packages; an app's is the generator's (LEVEE020).
 
 - `LeveeModuleAttribute(System.Type! module, string! name, int schema = 0) -> void`
+- `Provides { get; set; } -> System.Type![]!`: The ports of Levee's core the module provides (`Provides = [typeof(IInvitations)]`): what core and the generator ask for where something needs one composed, never its name.
 
 **`Levee.LeveeModuleHostAttribute`**: Declares the Host side of the Levee module named `module`: what only a Host serves (its endpoints, its authentication, its middleware), referenced by a Host, which activates it with the package's `Add…` and maps it with its `Map…` (LEVEE196), its module composed (LEVEE198); a Tool may reference it too, for the module's owner verbs, and nothing else may (LEVEE002). Written by Levee's own packages.
 

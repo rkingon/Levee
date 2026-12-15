@@ -114,7 +114,7 @@ internal sealed class ModulesAtStart(ComposedModules? composed = null, LeveeOpti
     {
         var schema = db.LeveeSchemaName();
         List<string> problems = [];
-        if (options?.Leads.Rows.Any() == true && composed?.All.Any(m => m.Name == ApiAccessSchema.Name) != true)
+        if (options?.Leads.Rows.Any() == true && composed?.Provides<IApiKeys>() != true)
         {
             problems.Add(PostgresChecks.LeadsUncomposed.Format(options.Leads.Declared()));
         }

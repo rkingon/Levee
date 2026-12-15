@@ -145,14 +145,14 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 
         // The later write is delivered while the older transaction still runs; that one is read once it commits.
         Assert.Equal(["notes.create"], drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation));
-        Assert.False(Telemetry.Lag(name, NullLogger()).Held);
+        Assert.False(DrainLag.Of(name, NullLogger()).Held);
 
         await slow.CommitAsync(Ct);
         await RunAsync(host, name);
 
         var mine = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation).ToList();
         Assert.Equal(["notes.create", "probe.slow"], mine);
-        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
+        Assert.Equal(0, DrainLag.Of(name, NullLogger()).Seconds);
     }
 
     [Fact]
@@ -824,7 +824,7 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 
         await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
 
-        Assert.True(Telemetry.Lag(name, NullLogger()).Seconds > 0);
+        Assert.True(DrainLag.Of(name, NullLogger()).Seconds > 0);
     }
 
     [Fact]
@@ -1137,7 +1137,7 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
             """);
 
         Assert.Equal(0, await RunAsync(host, name));
-        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
+        Assert.Equal(0, DrainLag.Of(name, NullLogger()).Seconds);
     }
 
     [Fact]

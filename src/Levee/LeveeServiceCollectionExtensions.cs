@@ -77,7 +77,7 @@ public static class LeveeServiceCollectionExtensions
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
         // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
-                .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), (provider.GetService<ComposedModules>()?.All ?? []).Select(m => m.Name)))
+                .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>()?.Provides<IPlans>() == true))
                 .ToList() is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
