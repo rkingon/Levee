@@ -76,4 +76,25 @@ public sealed partial class IdentityHostTests
         Assert.False(WritesIdentitysCookie(late));
         Assert.Equal(bea, await SubjectOfAsync(http, await RedeemAsync(http, next, asked)));
     }
+
+    /// <summary>The app's own hook on a good stamp's principal has the last word, as under Identity's check: here, no one.</summary>
+    [Fact]
+    public async Task A_cookie_the_apps_refreshing_hook_turns_away_signs_no_one_in_and_writes_nothing()
+    {
+        var db = await DatabaseAsync();
+        var turnedAway = false;
+        await using var app = await HostAsync(db, Codes, services: s => s.Configure<SecurityStampValidatorOptions>(o => o.OnRefreshingPrincipal = refreshing =>
+        {
+            refreshing.NewPrincipal = Volatile.Read(ref turnedAway) ? null : refreshing.NewPrincipal;
+            return Task.CompletedTask;
+        }));
+        using var http = Client(app);
+        await CodeSignInAsync(http, Address());
+        Volatile.Write(ref turnedAway, true);
+
+        using var asked = await http.GetAsync(Authorization.New().Url, Ct);
+
+        Assert.Equal("/Identity/Account/Login", At(asked).AbsolutePath);
+        Assert.False(WritesIdentitysCookie(asked));
+    }
 }

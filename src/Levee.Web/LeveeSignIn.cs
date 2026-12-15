@@ -829,9 +829,9 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// A refresh's successor published over the generation it refreshed. Where the browser signed out of that generation first,
-    /// it's queued with the sign-out's own tokens to revoke instead (its predecessor was what the sign-out cleared, and nothing
-    /// holds it), then asked of the provider once. Never revoked for a session that ended any other way, or moved on without a
-    /// sign-out, whose provider sign-in a later session may share. Throws until the store has answered one of those: a record
+    /// or another replica took its claim as abandoned (the token it refreshed queued already), it's queued to revoke instead, then
+    /// asked of the provider once. Never revoked for a session that moved on (a sign-in replaced it), whose provider sign-in a
+    /// later session may share: as the replaced session's own token isn't. Throws until the store has answered one of those: a record
     /// it holds and can't open (its key ring not yet refreshed) answers nothing.
     /// </summary>
     internal static async Task<WebSessions.Updated> PublishAsync(WebSessions sessions, Provider provider, Successor successor, CancellationToken ct)

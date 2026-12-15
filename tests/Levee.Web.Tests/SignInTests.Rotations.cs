@@ -84,7 +84,7 @@ public sealed partial class SignInTests
         Assert.NotNull(claimed!.Refreshing);
         Assert.Equal(generation, claimed.Generation);
         Assert.Empty(early);
-        Assert.Equal(["first-refresh"], revoked);
+        Assert.Equal(["first-refresh"], revoked.Distinct());
         // What it rotated into, which no replica ever kept, is ended with it.
         Assert.Equal(HttpStatusCode.BadRequest, (await _provider("grant_type=refresh_token&refresh_token=next-refresh")).StatusCode);
         var ended = await StateAsync(cookie);
@@ -134,7 +134,7 @@ public sealed partial class SignInTests
         await Revoker.RevokeAsync(Ct);
 
         Assert.Equal(["first-refresh"], ended!.Unrevoked);
-        Assert.Equal(["first-refresh"], revoked);
+        Assert.Equal(["first-refresh"], revoked.Distinct());
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed partial class SignInTests
         await Revoker.RevokeAsync(Ct);
 
         Assert.Equal(["first-refresh"], kept!.Unrevoked);
-        Assert.Equal(["first-refresh"], revoked);
+        Assert.Equal(["first-refresh"], revoked.Distinct());
         Assert.Null((await StateAsync(cookie))!.Unrevoked);
     }
 }

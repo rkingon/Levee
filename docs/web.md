@@ -1690,7 +1690,9 @@ refresh token, ends every token rotated from it too (RFC 9700's refresh token fa
 That's what ends a rotation no replica kept: the record a refresh is claimed on lists as `Revoking` while the claim holds,
 so every replica's revoker finds it, and a claim no one published (its replica stopped, or its answer was lost) has the
 token it refreshed queued and revoked, with or without the browser, and so does a session that ends while its refresh is
-claimed. A successor answered after another replica took its claim as abandoned is never published, and is queued too. One
+claimed. A successor answered after another replica took its claim as abandoned is never published, and is queued too. A
+sign-in that replaces a session revokes none of its tokens, a claimed rotation's included: the provider's sign-in they came
+from may be the new session's too. One
 the web received and the store didn't take is held by the replica that received it, and written again on each pass of its
 revoker, a minute apart, until the store takes it (published, or queued for revoking). A token is forgotten only once the
 provider's revocation endpoint acknowledges it: one whose discovery names none keeps it, logged at Error. A record a replica

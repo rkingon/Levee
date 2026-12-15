@@ -315,12 +315,20 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             context.RejectPrincipal();
             return;
         }
-        var principal = await signIn.CreateUserPrincipalAsync(user);
+        var refreshed = new SecurityStampRefreshingPrincipalContext { CurrentPrincipal = context.Principal, NewPrincipal = await signIn.CreateUserPrincipalAsync(user) };
         if (options.OnRefreshingPrincipal is { } refreshing)
         {
-            await refreshing(new SecurityStampRefreshingPrincipalContext { CurrentPrincipal = context.Principal, NewPrincipal = principal });
+            await refreshing(refreshed);
         }
-        context.ReplacePrincipal(principal);
+        // The app's hook has the last word, as under Identity's own check: a principal of its own, or none.
+        if (refreshed.NewPrincipal is { } principal)
+        {
+            context.ReplacePrincipal(principal);
+        }
+        else
+        {
+            context.RejectPrincipal();
+        }
     }
 
     private static (IReadOnlyList<X509Certificate2> Signing, IReadOnlyList<X509Certificate2> Encryption) Certificates(IConfiguration configuration,

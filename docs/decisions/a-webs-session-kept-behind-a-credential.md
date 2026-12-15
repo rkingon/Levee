@@ -68,7 +68,9 @@ rotates one (`LeveeSignInOptions.ProviderRevokesRotatedTokens`), and doesn't sta
 is ended by the token it replaced. The record a refresh is claimed on is marked `Revoking` while the claim holds, so every
 replica's revoker finds it; a claim no one published (its replica stopped, its answer lost) has the token it refreshed
 queued and revoked, with or without the browser, and so does a session that ends while its refresh is claimed. A successor
-answered after another replica took its claim as abandoned is never published over it, and is queued as well. A rotated
+answered after another replica took its claim as abandoned is never published over it, and is queued as well. A sign-in
+that replaces a session revokes none of its tokens, a claimed rotation's included, as before: the provider's sign-in they
+came from may be the new session's too. A rotated
 token the store doesn't take as it's answered is held by the replica it reached, published or queued for revoking on each
 pass of its revoker until the store answers. A record a replica can't open yet (its key ring not refreshed) is written over
 by no sign-out, nor by a sign-in where it's marked `Revoking`: the request is refused for a replica that opens it, so no

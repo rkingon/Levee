@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,7 +24,9 @@ public sealed partial class SignInTests
     [Fact]
     public async Task The_sign_out_page_reached_without_the_browsers_antiforgery_cookie_steps_once_on_its_own_site_and_mints_none_before()
     {
-        await WebAsync();
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        // An app whose every endpoint asks for someone by default: the sign-out is no one's to be refused.
+        await WebAsync(services: s => s.AddAuthorization(o => o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()));
 
         // A link from another site: the browser's Strict cookies stay behind.
         using var arrived = await SendAsync("/_levee/sign-out?returnUrl=%2Fbye", cookie: null, browser: null);
@@ -35,6 +38,16 @@ public sealed partial class SignInTests
         // The page's own refresh, on its site: a browser holding no antiforgery cookie is given its first.
         using var stepped = await SendAsync(refresh, cookie: $"{step.Name}={step.Value}", browser: null);
         var form = await stepped.Content.ReadAsStringAsync(Ct);
+        var minted = Written(stepped).Single(c => c.Name == AntiforgeryCookie);
+        using var client = _web!.GetTestClient();
+        using var post = new HttpRequestMessage(HttpMethod.Post, "https://web.test/_levee/sign-out")
+        {
+            Content = new FormUrlEncodedContent([
+                KeyValuePair.Create("__RequestVerificationToken", WebUtility.HtmlDecode(Regex.Match(form, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value)),
+                KeyValuePair.Create("returnUrl", "/bye")]),
+        };
+        post.Headers.Add("Cookie", $"{minted.Name}={minted.Value}");
+        using var signedOut = await client.SendAsync(post, Ct);
 
         Assert.Equal(HttpStatusCode.OK, arrived.StatusCode);
         Assert.Equal(SameSiteMode.Strict, step.SameSite);
@@ -45,6 +58,8 @@ public sealed partial class SignInTests
         Assert.Contains(Written(stepped), c => c.Name == AntiforgeryCookie);
         Assert.Contains("action=\"/_levee/sign-out\"", form, StringComparison.Ordinal);
         Assert.Contains("name=\"returnUrl\" value=\"/bye\"", form, StringComparison.Ordinal);
+        // No one here: on to the provider's own sign-out, never a challenge to sign in.
+        Assert.StartsWith("https://identity.test/connect/endsession", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

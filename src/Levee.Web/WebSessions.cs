@@ -1465,7 +1465,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// </summary>
     internal static SessionState Abandoned(SessionState s) => s with { Refreshing = null, Uncertain = true, Unrevoked = Owing(s) };
 
-    /// <summary>What a state owes once its ticket goes: the token its claimed or abandoned refresh was for, with what it owed already.</summary>
+    /// <summary>
+    /// What a state owes once its ticket goes by an end: the token its claimed or abandoned refresh was for, with what it owed
+    /// already. A sign-in that replaces a session owes none of its tokens, a claimed rotation included: the provider's sign-in
+    /// they came from may be the new session's too, and revoking one may end it.
+    /// </summary>
     private static IReadOnlyList<string>? Owing(SessionState s) =>
         (s.Refreshing is not null || s.Uncertain) && s.Ticket is { } ticket && TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
             ? Union(s.Unrevoked, [refresh])
