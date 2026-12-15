@@ -845,12 +845,8 @@ internal static partial class Run
         }
         finally
         {
-            // A cancel taking effect (its mark read, before the run or once its token stopped it) or the worker's token stopping
-            // it (a shutdown): failed with code cancelled, as a dispatched call its token stops ends. A snooze is ok. How the call
-            // it dispatched ended, where it got that far, says it first.
-            traced.EndRun((ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)
-                ? new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null)
-                : DevAttempts.Outcome(ending, dev.Code));
+            traced.EndRun(DevAttempts.Ending(ending, (ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)),
+                dev.Code);
         }
     }
 

@@ -157,7 +157,7 @@ public sealed class DevTraceTests
             // Who it runs as is never told the run here, as a discard's path never tells it: the call it dispatches says.
             await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
         }
-        traced.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
+        traced.EndRun(DevRunEnding.Completed);
 
         var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer");
         Assert.Equal((traced.CallId, "enqueuer", DevCallKind.Job), (record.CallId, record.LinkedCallId, record.Kind));
@@ -179,13 +179,30 @@ public sealed class DevTraceTests
         {
             await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
         }
-        traced.EndRun(new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null));
+        // Its end not kept: the queue was told it failed, to be tried again.
+        traced.EndRun(DevRunEnding.Failed, LeveeErrors.Cancelled);
 
         Assert.Equal(new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null), Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer").Outcome);
     }
 
     [Fact]
     public async Task An_attempt_its_calls_refusal_ended_says_the_refusal()
+    {
+        var outcome = await RefusedAsync(DevRunEnding.Completed);
+
+        Assert.Equal((DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess"), (outcome.Status, outcome.ErrorCode, outcome.Rule));
+    }
+
+    [Fact]
+    public async Task An_attempt_put_back_after_its_calls_refusal_is_no_refusal_yet()
+    {
+        var outcome = await RefusedAsync(DevRunEnding.Snoozed);
+
+        Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), outcome);
+    }
+
+    /// <summary>An attempt whose call is refused, ended as its worker told the queue: done once its discard was delivered, put back where it was unavailable.</summary>
+    private static async Task<DevOutcome> RefusedAsync(DevRunEnding ending)
     {
         using var sink = new RecordingSink();
         var (traced, attempt) = Attempt(sink, "probe.remember");
@@ -195,11 +212,9 @@ public sealed class DevTraceTests
         {
             await Build(sink).SendJsonAsync(Entry.Job, "probe.remember", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
         }
-        // Its discard delivered, the queue was told it's done.
-        traced.EndRun(new DevOutcome(DevStatus.Ok, null, null, null, null));
+        traced.EndRun(ending);
 
-        var outcome = Assert.Single(sink.Traces, t => t.Operation == "probe.remember").Outcome;
-        Assert.Equal((DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess"), (outcome.Status, outcome.ErrorCode, outcome.Rule));
+        return Assert.Single(sink.Traces, t => t.Operation == "probe.remember").Outcome;
     }
 
     [Fact]
@@ -213,7 +228,7 @@ public sealed class DevTraceTests
         {
             await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_check", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
         }
-        traced.EndRun(new DevOutcome(DevStatus.Failed, LeveeErrors.Internal, null, null, null));
+        traced.EndRun(DevRunEnding.Failed, LeveeErrors.Internal);
 
         var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_check");
         Assert.Equal((DevCallKind.Job, LeveeErrors.Internal, "System.InvalidOperationException"), (record.Kind, record.Outcome.ErrorCode, record.Outcome.Thrown));
