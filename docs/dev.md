@@ -181,22 +181,26 @@ The page reads what the CLI reads, from the same routes, and shows nothing an ag
   offline.
 - **Sign in:** opens a web's sign-in in this browser, where the dev provider's page takes who signs in; what a
   `dotnet levee dev signin` armed is shown, since it takes the next sign-in first, and can be disarmed.
-- **Playground:** runs an operation on a Host, through its own `/ops`: its authentication, its principal's delegate, its
+- **Playground:** runs an operation on a Host, through its own operations' route (`/ops`, or where the Host moved them,
+  `o.Paths.Operations` under any group they're mapped in, named once beside the Host and kept): its authentication, its principal's delegate, its
   access policy and admissions, as a client of it would. A Host with `AddLeveeDevelopment()` is called as the claims you
   give, the first naming who, as `dotnet levee token` makes them; a Host on Levee.Identity takes its own tokens alone, so
   you paste one it issued (a device sign-in). Without an operation, it lists the catalog as that caller sees it, each
   operation's input schema with it.
 
 The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
-listens on this machine: first the Host proves, under `/ops`, that it holds the run's token, and the call then rides the
-connection that proof came on, or isn't sent. A call whose answer never comes may have run, and isn't sent again.
+listens on this machine: first the Host proves, at its operations' path, that it holds the run's token, and the call then
+rides the connection that proof came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
+of its own, `LEVEE-DEV-HELLO`, answered only by a Host dev handed its collector; a webhook's replay asks it at the Host's
+root, naming no route or connection until the Host has proved itself. A call whose answer never comes may have run, and isn't sent again.
 
 ## Sign in
 
 Under `dotnet levee dev`, a Host that signs people in (`AddLeveeIdentity`, its external logins declared) stands Levee's
 dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
 `.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
-Google" goes to a page of the Host's own, `/_levee/dev/sign-in`, where you type who signs in (an email, a subject, a name,
+Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentity`'s `o.Paths.DevSignIn` moves it (mapped
+under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
 its issuer's binding, a guest's merge, the app's `Decides` and admission. No client id, no secret, no redirect URI

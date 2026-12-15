@@ -13,7 +13,7 @@ namespace Levee;
 /// A user's consent at a vendor, as the browser takes it there and back, for a web (over <c>LeveeClient</c>) and a Host part
 /// (over the dispatcher) alike: the begin's POST, its antiforgery token checked, sent on to the vendor with a cookie of the
 /// attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
-/// anything is sent, on the path the attempt named, and the browser sent back to a local address alone.
+/// anything is sent, on the path the attempt named, and the browser sent back to a local address beneath the mount alone.
 /// </summary>
 internal static class ConsentRoutes
 {
@@ -43,7 +43,7 @@ internal static class ConsentRoutes
             return Page(http, ProblemView.StatusOf(begun.Error.Code, begun.Error.Kind), "The connection couldn't be begun.");
         }
         var request = begun.Value;
-        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, ReturnAddress.Local(returnUrl));
+        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, MountedAddress.Local(returnUrl, http.Request));
         http.Response.Cookies.Append(Name(http, request.State), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
         return Results.Redirect(request.Authorize.AbsoluteUri);
     }
@@ -67,7 +67,7 @@ internal static class ConsentRoutes
         {
             // The vendor's answer for this attempt (access_denied, a person who said no): nothing to finish.
             Forget(http, correlation);
-            return Results.Redirect(ReturnAddress.Local(correlation.Return));
+            return Results.Redirect(MountedAddress.Local(correlation.Return, http.Request));
         }
         var finished = await finish(new OAuthConsentCallback(correlation.Scope, state, code));
         // Kept where the same link may finish yet (a key ring or a store that didn't answer): the store takes an attempt once,
@@ -77,7 +77,7 @@ internal static class ConsentRoutes
             Forget(http, correlation);
         }
         return finished.IsSuccess
-            ? Results.Redirect(ReturnAddress.Local(correlation.Return))
+            ? Results.Redirect(MountedAddress.Local(correlation.Return, http.Request))
             : Page(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), Retryable(finished.Error)
                 ? "The connection may not have finished. Try the same link again in a moment."
                 : "The connection didn't finish. Begin again.");

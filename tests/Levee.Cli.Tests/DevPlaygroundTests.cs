@@ -36,9 +36,9 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         }
     }
 
-    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null)
+    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null, string path = "/ops")
     {
-        var host = await FakeHost.StartAsync(RunToken, hello, ops);
+        var host = await FakeHost.StartAsync(RunToken, hello, ops, path);
         _hosts.Add(host);
         return host;
     }
@@ -66,9 +66,9 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Assert.True(status == 200, message);
         Assert.Equal(201, answer!.Status);
         Assert.Contains("\"created\":true", answer.Body, StringComparison.Ordinal);
-        var hello = Assert.Single(host.Requests, r => r.Method == "GET");
+        var hello = Assert.Single(host.Requests, r => r.Method == DevReplay.HelloMethod);
         var post = Assert.Single(host.Requests, r => r.Method == "POST");
-        Assert.Equal("/ops/_levee/dev/hello", hello.Path);
+        Assert.Equal("/ops", hello.Path);
         Assert.Equal("/ops/notes.create", post.Path);
         Assert.Equal(hello.Connection, post.Connection);
         Assert.Equal("""{"title":"hi"}""", post.Body);
@@ -137,6 +137,38 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Assert.Empty(host.Requests);
     }
 
+    [Fact]
+    public async Task Operations_the_Host_moved_are_called_where_the_call_names_them()
+    {
+        var host = await HostAsync(path: "/api/ops");
+
+        var unnamed = await SendAsync(Ask(), Run(Api(host.Url)));
+        var (status, message, answer) = await SendAsync(Ask() with { Path = "/api/ops" }, Run(Api(host.Url)));
+
+        Assert.Equal(502, unnamed.Status);
+        Assert.Contains("o.Paths.Operations", unnamed.Message, StringComparison.Ordinal);
+        Assert.True(status == 200, message);
+        Assert.Equal(201, answer!.Status);
+        Assert.Equal([$"{DevReplay.HelloMethod} /ops", $"{DevReplay.HelloMethod} /api/ops", "POST /api/ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
+    }
+
+    [Theory]
+    [InlineData("ops")]
+    [InlineData("//evil.example/ops")]
+    [InlineData("/ops/../admin")]
+    [InlineData("/ops?x=1")]
+    [InlineData("/ops/")]
+    public async Task A_path_that_isnt_one_is_refused_before_anything_is_sent(string path)
+    {
+        var host = await HostAsync();
+
+        var (status, message, _) = await SendAsync(Ask() with { Path = path }, Run(Api(host.Url)));
+
+        Assert.Equal(400, status);
+        Assert.Contains("Fix:", message, StringComparison.Ordinal);
+        Assert.Empty(host.Requests);
+    }
+
     [Theory]
     [InlineData(Hello.Missing)]
     [InlineData(Hello.Wrong)]
@@ -148,7 +180,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
 
         Assert.Equal(502, status);
         Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
-        Assert.Equal(["GET"], host.Requests.Select(r => r.Method));
+        Assert.Equal([DevReplay.HelloMethod], host.Requests.Select(r => r.Method));
         Assert.All(host.Requests, r => Assert.Null(r.Authorization));
     }
 
@@ -248,7 +280,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
 
         public ConcurrentQueue<Seen> Requests { get; } = new();
 
-        public static async Task<FakeHost> StartAsync(string token, Hello hello, Func<HttpContext, Task>? ops)
+        public static async Task<FakeHost> StartAsync(string token, Hello hello, Func<HttpContext, Task>? ops, string path = "/ops")
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
@@ -263,23 +295,23 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
                     Header(http, DevCollector.Antiforgery), body));
                 await next(http);
             });
-            app.MapGet("/ops/_levee/dev/hello", (string c, HttpContext http) =>
+            app.MapMethods(path, [DevReplay.HelloMethod], (string c, HttpContext http) =>
             {
                 if (hello == Hello.ProvesThenCloses)
                 {
                     http.Response.Headers.Connection = "close";
                 }
                 return hello == Hello.Missing ? Results.NotFound()
-                    : Results.Json(new { proof = hello == Hello.Wrong ? "nope" : DevReplay.OperationsHello(token, c, http.Request.Host.Value!) });
+                    : Results.Json(new { proof = hello == Hello.Wrong ? "nope" : DevReplay.OperationsHello(token, c, http.Request.Host.Value!, http.Request.Path) });
             });
-            app.MapGet("/ops", () => Results.Json(new[] { new { name = "notes.create" } }));
+            app.MapGet(path, () => Results.Json(new[] { new { name = "notes.create" } }));
             if (ops is null)
             {
-                app.MapPost("/ops/{name}", () => Results.Json(new { created = true }, statusCode: StatusCodes.Status201Created));
+                app.MapPost(path + "/{name}", () => Results.Json(new { created = true }, statusCode: StatusCodes.Status201Created));
             }
             else
             {
-                app.MapPost("/ops/{name}", ops);
+                app.MapPost(path + "/{name}", ops);
             }
             await app.StartAsync();
             var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -348,7 +380,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Forbidden, await PlayAsync(collector.BrowserOrigin, null));
             Assert.Empty(host.Requests);
             Assert.Equal(HttpStatusCode.OK, await PlayAsync(collector.BrowserOrigin, antiforgery));
-            Assert.Equal(["GET /ops/_levee/dev/hello", "POST /ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
+            Assert.Equal([$"{DevReplay.HelloMethod} /ops", "POST /ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
             Assert.All(host.Requests, r => Assert.Null(r.Cookie));
             Assert.All(host.Requests, r => Assert.Null(r.Antiforgery));
         }

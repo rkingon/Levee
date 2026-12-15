@@ -1205,18 +1205,7 @@ public static partial class LeveeSignIn
         && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
 
-    /// <summary>
-    /// Whether a path (a return address, a <c>Referer</c>'s, htmx's <c>HX-Current-URL</c>'s) is under this web's path base, on a
-    /// segment's boundary: one of the host's other apps (<c>/other</c>, <c>/application</c> beside <c>/app</c>) is never this web's.
-    /// Read decoded, and never with a dot segment or a backslash, which the browser resolves away or reads as a slash
-    /// (<c>/app/../other</c> and <c>/app/..\other</c> are <c>/other</c>).
-    /// </summary>
-    internal static bool Mounted(string path, HttpRequest request)
-    {
-        var decoded = PathString.FromUriComponent(path);
-        return decoded.Value?.Contains('\\', StringComparison.Ordinal) != true && decoded.Value?.Split('/').Any(s => s is "." or "..") != true
-            && (!request.PathBase.HasValue || decoded.StartsWithSegments(request.PathBase, StringComparison.OrdinalIgnoreCase));
-    }
+    internal static bool Mounted(string path, HttpRequest request) => MountedAddress.Within(path, request);
 
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString, request);
 
@@ -1232,9 +1221,7 @@ public static partial class LeveeSignIn
 
     internal static bool IsLocal(string url) => ReturnAddress.IsLocal(url);
 
-    /// <summary><paramref name="returnUrl"/> where it's a path of this web's, under its path base, else the web's root.</summary>
-    internal static string Local(string? returnUrl, HttpRequest request) =>
-        returnUrl is { Length: > 0 } url && IsLocal(url) && Mounted(url.Split('?', '#')[0], request) ? url : $"{request.PathBase}/";
+    internal static string Local(string? returnUrl, HttpRequest request) => MountedAddress.Local(returnUrl, request);
 }
 
 /// <summary>

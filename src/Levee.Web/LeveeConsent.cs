@@ -17,7 +17,7 @@ public static class LeveeConsent
     /// <summary>
     /// The answer to a form's POST that begins a consent: its antiforgery token checked, <paramref name="begin"/> sent as the
     /// signed-in caller, and the browser sent to the vendor, bound to the attempt by a cookie the callback reads; afterwards it
-    /// comes back to <paramref name="returnUrl"/>, judged local as the browser reads it, else home.
+    /// comes back to <paramref name="returnUrl"/>, a path beneath the web's mount as the browser reads it, else the mount's root.
     /// </summary>
     public static IResult Begin(IOperation<OAuthConsentRequest> begin, string? returnUrl = null)
     {

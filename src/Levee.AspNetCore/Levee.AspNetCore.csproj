@@ -13,6 +13,7 @@
   <ItemGroup>
     <!-- A consent's browser side, shared with a web's. -->
     <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
+    <Compile Include="../Shared/MountedAddress.cs" Link="MountedAddress.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />

@@ -57,6 +57,12 @@ public sealed class LeveeIdentityPaths
     /// <summary>Where a tenant's own provider answers (<c>{External}/{scheme}</c>), each supplied scheme's callback.</summary>
     public string External { get; set; } = "/signin-external";
 
+    /// <summary>
+    /// Where Levee's dev provider asks who signs in (<c>{DevSignIn}/{handle}</c>), standing in for an external scheme's
+    /// provider under <c>dotnet levee dev</c> in Development alone: a Host deployed as it always is maps nothing here.
+    /// </summary>
+    public string DevSignIn { get; set; } = "/dev/sign-in";
+
     /// <summary>A page moved out from under <see cref="Account"/>, each by its name: unset, it's <c>{Account}/{name}</c>.</summary>
     public LeveeIdentityPages Pages { get; } = new();
 }
@@ -131,10 +137,13 @@ internal static class IdentityPathChecks
                 throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format(name, path is null ? "unset" : $"\"{path}\"", problem, Named(defaults).First(d => d.Name == name).Path));
             }
         }
-        // The pages' cookies are scoped to the path they share, which a ; would end.
-        if (paths.Account.Contains(';', StringComparison.Ordinal))
+        // The pages' cookies, and the dev provider's, are scoped to the path, which a ; would end.
+        foreach (var (name, path, original) in new[] { (nameof(paths.Account), paths.Account, defaults.Account), (nameof(paths.DevSignIn), paths.DevSignIn, defaults.DevSignIn) })
         {
-            throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format(nameof(paths.Account), $"\"{paths.Account}\"", "a ; ends it in a cookie's path", defaults.Account));
+            if (path.Contains(';', StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(IdentityPathChecks.NotAPath.Format(name, $"\"{path}\"", "a ; ends it in a cookie's path", original));
+            }
         }
         foreach (var (page, path) in paths.Pages.All.Where(p => p.Path is not null))
         {
@@ -166,6 +175,20 @@ internal static class IdentityPathChecks
         }
     }
 
+    /// <summary>
+    /// The dev provider's page, where it's mapped: it answers <c>{DevSignIn}/{handle}</c> alone, so it meets a route one segment
+    /// beneath it, or one whose subtree holds such a route; the path itself, or one deeper, is another's to answer.
+    /// </summary>
+    public static void Picker(LeveeIdentityOptions options)
+    {
+        var picker = options.Paths.DevSignIn;
+        static bool Beneath(string path, string under) => AppPaths.Within(path, under) && path.Length > under.Length && path.IndexOf('/', under.Length + 1) < 0;
+        if (Routes(options).FirstOrDefault(r => Beneath(r.Path, picker) || r.Subtree && AppPaths.Within(picker, r.Path)) is { } met)
+        {
+            throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format("o.Paths." + nameof(options.Paths.DevSignIn), picker, Label(met), met.Path));
+        }
+    }
+
     // Every path the provider answers, as it's composed: its endpoints (registration only where clients register), the pages'
     // own and each page where it is, the callbacks', and the documents', RFC 8414's for an issuer with a path and the protected
     // resources' (every resource's beneath them) only where third parties are taken.
@@ -176,7 +199,7 @@ internal static class IdentityPathChecks
         var unmapped = options.ThirdParty is { Registers: true } ? null : nameof(paths.Register);
         return
         [
-            .. Named(paths).Where(n => n.Name is not (nameof(paths.Account) or nameof(paths.External)) && n.Name != unmapped)
+            .. Named(paths).Where(n => n.Name is not (nameof(paths.Account) or nameof(paths.External) or nameof(paths.DevSignIn)) && n.Name != unmapped)
                 .Select(n => new Route("Paths." + n.Name, n.Path!, false)),
             new("Paths." + nameof(paths.Account), paths.Account, Subtree: true),
             .. options.SignIn.Source is not null ? [new Route("Paths." + nameof(paths.External), paths.External, Subtree: true)] : Array.Empty<Route>(),
@@ -202,6 +225,6 @@ internal static class IdentityPathChecks
         (nameof(paths.Revoke), paths.Revoke), (nameof(paths.Introspect), paths.Introspect), (nameof(paths.Device), paths.Device),
         (nameof(paths.Register), paths.Register), (nameof(paths.GuestMerge), paths.GuestMerge), (nameof(paths.GuestEnd), paths.GuestEnd),
         (nameof(paths.WebSession), paths.WebSession), (nameof(paths.WebSessionWrite), paths.WebSessionWrite), (nameof(paths.Keys), paths.Keys),
-        (nameof(paths.Account), paths.Account), (nameof(paths.External), paths.External),
+        (nameof(paths.Account), paths.Account), (nameof(paths.External), paths.External), (nameof(paths.DevSignIn), paths.DevSignIn),
     ];
 }

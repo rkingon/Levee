@@ -88,7 +88,8 @@ public static class IdentityEndpoints
         // Only where dotnet levee dev handed the Host its collector, in Development: never a route of a Host deployed as it always is.
         if (endpoints.ServiceProvider.GetService<DevSignIn>() is not null)
         {
-            DevSignInPages.Map(endpoints);
+            IdentityPathChecks.Picker(options);
+            DevSignInPages.Map(endpoints, paths.DevSignIn);
         }
         return endpoints;
     }

@@ -256,6 +256,8 @@ Levee.Identity.LeveeIdentityPaths.Account.get -> string!
 Levee.Identity.LeveeIdentityPaths.Account.set -> void
 Levee.Identity.LeveeIdentityPaths.Authorize.get -> string!
 Levee.Identity.LeveeIdentityPaths.Authorize.set -> void
+Levee.Identity.LeveeIdentityPaths.DevSignIn.get -> string!
+Levee.Identity.LeveeIdentityPaths.DevSignIn.set -> void
 Levee.Identity.LeveeIdentityPaths.Device.get -> string!
 Levee.Identity.LeveeIdentityPaths.Device.set -> void
 Levee.Identity.LeveeIdentityPaths.EndSession.get -> string!

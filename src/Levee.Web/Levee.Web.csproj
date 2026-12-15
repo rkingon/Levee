@@ -34,6 +34,7 @@
     <Compile Include="../Shared/PackageManager.cs" Link="Vite/PackageManager.cs" />
     <!-- A consent's browser side, shared with a Host part's. -->
     <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
+    <Compile Include="../Shared/MountedAddress.cs" Link="MountedAddress.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
