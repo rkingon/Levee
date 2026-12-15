@@ -91,7 +91,7 @@ public sealed partial class IdentityHostTests
         Assert.Contains("where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own",
             differ.Message, StringComparison.Ordinal);
         // A pipeline fixture from before 0.15.0 writes none, so every pipeline test fails here until it does.
-        Assert.Contains("LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)", differ.Message, StringComparison.Ordinal);
+        Assert.Contains("LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads, \"public\")", differ.Message, StringComparison.Ordinal);
 
         // Retired in another order is the same leads.
         await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads
