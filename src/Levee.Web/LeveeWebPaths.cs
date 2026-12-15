@@ -116,8 +116,14 @@ public sealed class LeveeWebPaths
     /// path it answers before any endpoint: OpenID Connect's callbacks, where it maps the sign-in; the assets' prefix this
     /// environment serves, where it maps the web.
     /// </summary>
-    internal static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<RouteClashes.Answered>> answered) =>
-        RouteClashes.CheckOnceStarted(endpoints, mapping, answered);
+    internal static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping, string registration,
+        Func<IServiceProvider, IEnumerable<RouteClashes.Answered>> answered)
+    {
+        if (!RouteClashes.CheckOnceStarted(endpoints, mapping, answered))
+        {
+            throw new InvalidOperationException(WebChecks.Uncomposed.Format(mapping, registration));
+        }
+    }
 
     /// <summary>OpenID Connect's callbacks, which its handler answers before any endpoint.</summary>
     internal static IEnumerable<RouteClashes.Answered> CallbacksAnswered(IServiceProvider services) =>

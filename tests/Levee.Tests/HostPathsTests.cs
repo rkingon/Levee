@@ -74,6 +74,22 @@ public sealed class HostPathsTests
         Assert.Matches($@"o\.Paths\.Operations answers /ops/[a-z.]+, which the app's own endpoint 'HTTP: POST {System.Text.RegularExpressions.Regex.Escape(route)}' answers too", refused.Message);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Probes_mapped_in_a_host_that_composes_no_Levee_are_refused_as_they_map_with_the_composition(bool grouped)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddHealthChecks();
+        var app = builder.Build();
+
+        var refused = Assert.Throws<InvalidOperationException>(() => (grouped ? app.MapGroup("/api") : (IEndpointRouteBuilder)app).MapLeveeHealth());
+
+        Assert.StartsWith("MapLeveeHealth maps the Host's paths in a host that composes no Levee operations", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: compose them before it builds, builder.Services.AddLeveeOperations(builder.Configuration)", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_apps_own_endpoint_no_request_of_levees_reaches_starts_beside_them()
     {

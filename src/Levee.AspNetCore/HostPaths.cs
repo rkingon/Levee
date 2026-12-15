@@ -22,12 +22,19 @@ internal static class HostPaths
     public static LeveeRoute Route(string name, Func<IServiceProvider, IEnumerable<IReadOnlyDictionary<string, string>>>? values = null) =>
         new((path, theirs) => HostPaths.Taken.Format(name, path, theirs), values);
 
-    /// <summary>
-    /// The app's endpoints, once the Host has built them, held apart from those Levee maps: where the Host composes its
-    /// operations (AddLevee), run by its unit of work's package; one mapping its probes alone, with no Levee composition,
-    /// checks nothing.
-    /// </summary>
-    public static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping) => RouteClashes.CheckOnceStarted(endpoints, mapping, _ => []);
+    public static readonly StartupCheck Uncomposed = new("Operations",
+        "{0} maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own "
+        + "endpoints as it starts (nor answers what they're for). Fix: compose them before it builds, "
+        + "builder.Services.AddLeveeOperations(builder.Configuration), and map after.");
+
+    /// <summary>The app's endpoints, once the Host has built them, held apart from those Levee maps, run by its unit of work's package.</summary>
+    public static void CheckedOnceStarted(IEndpointRouteBuilder endpoints, string mapping)
+    {
+        if (!RouteClashes.CheckOnceStarted(endpoints, mapping, _ => []))
+        {
+            throw new InvalidOperationException(HostPaths.Uncomposed.Format(mapping));
+        }
+    }
 
     /// <summary>The Host's paths, as the app composed them, each refused unless it's a path of the Host's own.</summary>
     public static LeveePaths Checked(IEndpointRouteBuilder endpoints)

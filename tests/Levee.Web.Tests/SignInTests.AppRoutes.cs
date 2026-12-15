@@ -103,6 +103,21 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public void A_sign_in_mapped_where_none_is_registered_is_refused_as_it_maps_with_the_registration()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRazorComponents();
+        builder.Services.Configure<LeveeWebOptions>(o => AppSignIn.Use(o));
+        var web = builder.Build();
+
+        var refused = Assert.Throws<InvalidOperationException>(() => web.MapLeveeSignIn());
+
+        Assert.StartsWith("MapLeveeSignIn maps the web's paths in a host that registers none of what it maps", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: register it before the app builds, builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration)", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sign_in_with_no_web_mapped_may_sit_where_a_webs_assets_would()
     {
         await using var web = await ComposedAsync(o =>

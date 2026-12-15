@@ -281,7 +281,8 @@ public static partial class LeveeSignIn
             .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.Continue)));
         endpoints.MapGet(paths.Guest, (string? returnUrl) => new GuestResult(returnUrl)).AllowAnonymous()
             .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.Guest)));
-        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeSignIn), LeveeWebPaths.CallbacksAnswered);
+        LeveeWebPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeSignIn), "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration)",
+            LeveeWebPaths.CallbacksAnswered);
         return endpoints;
     }
 

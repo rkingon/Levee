@@ -603,6 +603,12 @@ AddLeveeOperations' o.Paths.… (…) is o.Paths.… (…) or beneath it, so one
 AddLeveeOperations' o.Paths.… answers …, which … answers too, so one of them would never run, or neither would (an ambiguous match). Fix: give it a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>"), or move the app's.
 ```
 
+### Uncomposed
+
+```text wrap
+… maps the Host's paths in a host that composes no Levee operations, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: compose them before it builds, builder.Services.AddLeveeOperations(builder.Configuration), and map after.
+```
+
 ### Unfit
 
 ```text wrap
@@ -1498,6 +1504,12 @@ This web registers its sign-in (…) and never maps it, so nothing answers the p
 
 ```text wrap
 This web runs in Development, where the host runs its Vite, but … has no package.json. Fix: the web's Vite project is ui/ beside its project file (package.json, its lockfile, vite.config.ts with levee() from ./.levee/vite.js, src/main.ts and src/main.css), or set LeveeWebOptions.Ui to where it is; LeveeWebOptions.RunVite = false runs it yourself.
+```
+
+### Uncomposed
+
+```text wrap
+… maps the web's paths in a host that registers none of what it maps, so nothing holds them apart from the app's own endpoints as it starts (nor answers what they're for). Fix: register it before the app builds, …, and map after.
 ```
 
 ### Vite exited

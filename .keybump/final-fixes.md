@@ -9,8 +9,10 @@ bump: minor
   (OpenIddict's `/connect/*`, an OpenID Connect callback, beneath a web's built assets, `/dist`), where it started and failed
   on its first request (or never ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`,
   `o.Paths.Assets`, ...), or says to move the app's where the path is a specification's. One routing tells apart (another
-  method, a constrained parameter, a fallback, another branch's `UseEndpoints`) starts. A Host's probes are checked where it
-  composes its operations (`AddLeveeOperations`): `MapLeveeHealth()` on a host with no Levee composition checks nothing.
+  method, a constrained parameter, a fallback, another branch's `UseEndpoints`) starts.
+- **A Levee call that maps in a host composing none of what it maps is refused as it maps:** `MapLeveeHealth()` or
+  `MapLeveeOperations()` with no `AddLeveeOperations`, `MapLeveeSignIn()` with no `AddLeveeSignIn`, the message naming the
+  registration, so every path Levee maps is held apart from the app's endpoints as the Host starts.
 - **`LeveeDeviceSignIn` takes no handler:** its third argument is the proxy a device reaches the provider through
   (`IWebProxy`), its transport its own, since a handler of the caller's that follows redirects can't be told from one that
   doesn't. A device that passed one for a proxy passes the proxy.

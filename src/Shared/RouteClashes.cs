@@ -36,13 +36,21 @@ internal static class RouteClashes
 
     /// <summary>
     /// Adds the check of what <paramref name="endpoints"/> holds once the Host has built it, with what <paramref name="mapping"/>
-    /// answers before routing. A group's builder holds only the group: it's read against every endpoint the Host has.
+    /// answers before routing; false where nothing composed registered the checks, which nothing registers once the app is
+    /// built, so the caller refuses to map. A group's builder holds only the group: it's read against every endpoint the Host has.
     /// </summary>
-    public static void CheckOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<Answered>> answered) =>
-        endpoints.ServiceProvider.GetService<StartedChecks>()?.Add($"{mapping}:{RuntimeHelpers.GetHashCode(endpoints)}", services =>
+    public static bool CheckOnceStarted(IEndpointRouteBuilder endpoints, string mapping, Func<IServiceProvider, IEnumerable<Answered>> answered)
+    {
+        if (endpoints.ServiceProvider.GetService<StartedChecks>() is not { } checks)
+        {
+            return false;
+        }
+        checks.Add($"{mapping}:{RuntimeHelpers.GetHashCode(endpoints)}", services =>
             Problems(services, endpoints is RouteGroupBuilder
                 ? services.GetService<EndpointDataSource>()?.Endpoints ?? []
                 : endpoints.DataSources.SelectMany(d => d.Endpoints), answered(services)));
+        return true;
+    }
 
     private static IEnumerable<string> Problems(IServiceProvider services, IEnumerable<Endpoint> all, IEnumerable<Answered> answered)
     {
