@@ -204,9 +204,11 @@ Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentit
 under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
-its issuer's binding, a guest's merge, the app's `Decides` and admission. No client id, no secret, no redirect URI
-registered anywhere, and the port is whatever dev chose: the provider is the Host's own process, and its handlers reach it
-through no network.
+its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothing is registered with the real
+provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
+scheme's options before the dev provider's word, keeps them set), one the app supplies still names its client id in its
+own record, no redirect URI is registered anywhere, and the port is whatever dev chose: the provider is the Host's own
+process, and its handlers reach it through no network.
 
 ```sh
 dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme
