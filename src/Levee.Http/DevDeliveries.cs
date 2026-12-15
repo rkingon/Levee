@@ -130,9 +130,25 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
             return;
         }
         var delivery = prepared.Delivery;
-        var codeBearing = delivery.CodeBearing || _codes.Value.Bears(AmbientOperation.Current?.Descriptor.InputType);
+        var codeBearing = delivery.CodeBearing || Bears(AmbientOperation.Current);
         sink.Offer(new DevSend(id, DevCapture.Current?.CallId ?? DevShapes.NewId(), Channel(prepared.Declared.Channel), call.Provider.Name, call.Action.Name,
             [.. to.Where(t => !string.IsNullOrWhiteSpace(t)).Take(DevShapes.Recipients)], delivery.Subject, delivery.Text, delivery.Html, time.GetUtcNow(), codeBearing));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="call"/> runs for an operation that sends a code: its own, or any it's part of, however many sends
+    /// up, so a code the sending operation hands to an operation of its own to deliver is still one.
+    /// </summary>
+    private bool Bears(ICallContext? call)
+    {
+        for (var running = call; running is not null; running = (running as OperationContext)?.PartOf)
+        {
+            if (_codes.Value.Bears(running.Descriptor.InputType))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static DevChannel Channel(DeliveryChannel channel) => channel switch

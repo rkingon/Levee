@@ -339,6 +339,20 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_rescue_asked_for_an_attempt_that_finished_before_it_came_runs_nothing_again_and_says_so()
+    {
+        var attempted = Now.AddMinutes(-10);
+        _queue.Client.Rows.Add(Row(4, JobState.Completed, attempted: attempted));
+
+        var response = await Send(Request(HttpMethod.Post, $"/jobs/4/retry?attemptedAt={Uri.EscapeDataString(attempted.ToString("O", System.Globalization.CultureInfo.InvariantCulture))}"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("is completed now", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(0, _queue.Client.Retries);
+        Assert.Equal(JobState.Completed, _queue.Client.Rows.Single().State);
+    }
+
+    [Fact]
     public async Task A_stuck_job_gone_before_its_rescue_is_asked_for_is_not_found()
     {
         _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
@@ -348,15 +362,15 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_rescue_answered_with_the_job_moved_on_shows_it_as_oxbow_left_it()
+    public async Task A_rescue_answered_with_the_job_moved_on_is_refused_naming_where_it_went()
     {
         _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
         _queue.Client.Rescued = _ => Row(4, JobState.Completed);
 
         var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry"));
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("completed", JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["state"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("is completed now", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -490,6 +504,23 @@ public sealed class DevJobsTests : IAsyncLifetime
 
         Assert.Equal(503, refused.Status);
         Assert.Contains("Fix: dotnet levee dev starts it", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_queue_that_cant_be_verified_keeps_nothing_it_opened_for_it()
+    {
+        var run = new DevRun(_root);
+        run.Add(new DevLaunch("one", DevProcess.Current, [], JobsRole: "jobs"));
+        // The container is the checkout's, but nothing answers at its port: every poll fails verifying.
+        await using var queues = new DevQueues(_root, run, new NoDocker(Inspected(DevDatabase.For(_root))));
+
+        for (var poll = 0; poll < 3; poll++)
+        {
+            await Assert.ThrowsAnyAsync<NpgsqlException>(() => queues.OpenAsync(Ct));
+            queues.Forget();
+        }
+
+        Assert.Equal(0, queues.Kept);
     }
 
     [Fact]

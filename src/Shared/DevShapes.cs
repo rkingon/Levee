@@ -58,9 +58,9 @@ internal static class DevShapes
 internal static class DevJson
 {
     /// <summary>
-    /// What a Host sends and the collector takes: every member written, a null one as null, and each the record's constructor
-    /// names required, non-null where it's declared so. A record missing one (a send's <c>codeBearing</c>, which decides
-    /// what the inbox shows) is refused, never filled in with a default.
+    /// What a Host or the CLI sends and the collector takes: every member written, a null one as null, and each the
+    /// record's constructor names required, non-null where it's declared so. A record missing one (a send's
+    /// <c>codeBearing</c>, which decides what the inbox shows) is refused, never filled in with a default.
     /// </summary>
     public static JsonSerializerOptions Wire { get; } = new(JsonSerializerDefaults.Web)
     {
@@ -77,12 +77,15 @@ internal static class DevJson
     };
 }
 
+/// <summary>
+/// What a call is. An event a drain delivers is no call of its own: it's delivered to the app's sink, not dispatched, and
+/// what it leads to (a job, an operation) is traced as that call.
+/// </summary>
 internal enum DevCallKind
 {
     Operation,
     Query,
     Job,
-    Event,
     Inbound,
 }
 

@@ -133,7 +133,7 @@ internal static partial class Dev
         }
         else if (database is not null)
         {
-            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
+            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a server of its own.");
             if (legacy is not null)
             {
                 output.WriteLine($"  {legacy}");

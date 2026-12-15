@@ -187,8 +187,13 @@ internal static class DevSqlText
                         return null;
                     }
                     var after = UescapeEnd(sql, quotedEnd);
-                    kept.Append(sql, i, after - i);
-                    (i, wordBefore, lastWord, qualifying) = (after, qualifying ? wordBefore : lastWord, sql[i..after], false);
+                    kept.Append(sql, i, quotedEnd - i);
+                    // Its escape character is a literal too.
+                    if (after != quotedEnd)
+                    {
+                        kept.Append(" UESCAPE ?");
+                    }
+                    (i, wordBefore, lastWord, qualifying) = (after, qualifying ? wordBefore : lastWord, sql[i..quotedEnd], false);
                     continue;
                 }
                 if (word is "u" or "U" && end + 1 < sql.Length && sql[end] == '&' && sql[end + 1] == '\'')

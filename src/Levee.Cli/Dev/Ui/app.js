@@ -77,11 +77,16 @@ async function get(path) {
   return read(await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json, text/plain' } }));
 }
 
-async function change(method, path, body) {
+function change(method, path, body) {
+  return changeText(method, path, body === undefined ? undefined : JSON.stringify(body));
+}
+
+// A body already JSON, sent as it's written.
+async function changeText(method, path, text) {
   if (!antiforgery) await session();
   const headers = { [antiforgeryHeader]: antiforgery };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return read(await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+  if (text !== undefined) headers['Content-Type'] = 'application/json';
+  return read(await fetch(path, { method, credentials: 'same-origin', headers, body: text }));
 }
 
 async function session() {
@@ -307,8 +312,9 @@ async function job(id) {
   const retry = Number.isSafeInteger(j.id) && String(j.id) === id ? h('button', { class: 'primary', onclick: async () => {
     retry.disabled = true;
     try {
-      // The attempt as served, never through Date: its microseconds would be cut, and a rescue asked for no attempt it ran.
-      await change('POST', `/jobs/${id}/retry${query({ attemptedAt: j.attemptedAt })}`);
+      // Only a running job's attempt is named, as served and never through Date (its microseconds would be cut): the
+      // collector takes a named attempt as a rescue of it alone, so one that finished since isn't run again.
+      await change('POST', `/jobs/${id}/retry${j.state === 'running' ? query({ attemptedAt: j.attemptedAt }) : ''}`);
       route();
     } catch (e) {
       result.replaceChildren(refusal(e));
@@ -496,21 +502,20 @@ async function playground(params) {
 
   const call = async (withOperation) => {
     answer.replaceChildren(h('p', { class: 'muted' }, 'Sending…'));
-    let body;
-    if (withOperation) {
-      let parsed;
+    const raw = withOperation ? input.value.trim() : '';
+    if (raw) {
       try {
-        parsed = input.value.trim() ? JSON.parse(input.value) : undefined;
+        JSON.parse(raw);
       } catch (e) {
         answer.replaceChildren(refusal(`The input isn't JSON: ${e.message}`));
         return;
       }
-      body = { host: host.name, path: path.value.trim(), operation: operation.value.trim(), input: parsed, ...credential() };
-    } else {
-      body = { host: host.name, path: path.value.trim(), ...credential() };
     }
+    const asked = JSON.stringify({ host: host.name, path: path.value.trim(), ...(withOperation ? { operation: operation.value.trim() } : {}), ...credential() });
+    // The input goes as it's written, never through a JS number: an id past 2^53 would come out another one.
+    const body = raw ? `${asked.slice(0, -1)},"input":${raw}}` : asked;
     try {
-      const a = await change('POST', '/playground', body);
+      const a = await changeText('POST', '/playground', body);
       let shown = a.body;
       let json = null;
       try {

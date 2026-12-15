@@ -33,10 +33,8 @@ public sealed class DevSignInTests : IAsyncLifetime
 
     private async Task<HttpResponseMessage> PostAsync(string path, object body, bool bearer = true, string? origin = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'))
-        {
-            Content = new StringContent(JsonSerializer.Serialize(body, DevJson.Wire), Encoding.UTF8, "application/json"),
-        };
+        // The CLI's own writer: an arm the route reads is one dotnet levee dev signin can send.
+        using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/')) { Content = DevClient.JsonContent(body) };
         if (bearer)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);

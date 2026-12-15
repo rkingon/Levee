@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -88,26 +87,22 @@ internal static partial class DevPlayground
             return (StatusCodes.Status400BadRequest, $"{host.Name} signs people in with Levee.Identity, which takes its own tokens alone, never a Development token. "
                 + $"Fix: paste an access token {host.Name} issued (a device sign-in: LeveeDeviceSignIn) as the token, in place of the claims.", null);
         }
-        if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !Loopback(at))
+        if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !DevHostConnection.Loopback(at))
         {
             return (StatusCodes.Status400BadRequest, $"{host.Name} is listed at {host.Url}, which isn't on this machine's loopback: nothing is sent there.", null);
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Deadline);
-        var connection = new OneConnection();
-        using var http = new HttpClient(connection.Handler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        var connection = new DevHostConnection();
+        using var http = new HttpClient(connection.Handler(Deadline), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
         if (await ProvenAsync(http, at, path, token, host.Name, deadline.Token) is { } unproven)
         {
             return (StatusCodes.Status502BadGateway, unproven, null);
         }
         var proven = connection.Written;
-        using var request = new HttpRequestMessage(ask.Operation is null ? HttpMethod.Get : HttpMethod.Post,
-            new Uri(at, ask.Operation is null ? path : $"{path}/{Uri.EscapeDataString(ask.Operation)}"))
-        {
-            Version = HttpVersion.Version11,
-            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
-        };
+        using var request = DevHostConnection.Request(ask.Operation is null ? HttpMethod.Get : HttpMethod.Post,
+            new Uri(at, ask.Operation is null ? path : $"{path}/{Uri.EscapeDataString(ask.Operation)}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (ask.Operation is not null && ask.Input is { ValueKind: not JsonValueKind.Undefined } input)
@@ -196,11 +191,7 @@ internal static partial class DevPlayground
     {
         var challenge = DevReplay.Nonce();
         var asked = new Uri(at, $"{path}?c={challenge}");
-        using var hello = new HttpRequestMessage(new HttpMethod(DevReplay.HelloMethod), asked)
-        {
-            Version = HttpVersion.Version11,
-            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
-        };
+        using var hello = DevHostConnection.Request(new HttpMethod(DevReplay.HelloMethod), asked);
         string? proof = null;
         try
         {
@@ -245,113 +236,6 @@ internal static partial class DevPlayground
         }
         return (Encoding.UTF8.GetString(buffer, 0, Math.Min(read, cap)), read > cap);
     }
-
-    /// <summary>
-    /// One connection, counted: the hello and the call ride the socket the hello proved, and a second socket is refused, so a
-    /// process that takes the Host's port after the hello never receives the credential; what's written on it tells a call
-    /// that never left from one the Host may have run.
-    /// </summary>
-    internal sealed class OneConnection
-    {
-        private long _written;
-        private int _opened;
-
-        public long Written => Interlocked.Read(ref _written);
-
-        public HttpMessageHandler Handler() => new SocketsHttpHandler
-        {
-            UseProxy = false,
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            MaxConnectionsPerServer = 1,
-            ConnectTimeout = TimeSpan.FromSeconds(2),
-            PooledConnectionLifetime = Timeout.InfiniteTimeSpan,
-            PooledConnectionIdleTimeout = Deadline,
-            ConnectCallback = async (context, ct) =>
-            {
-                if (Interlocked.Increment(ref _opened) > 1)
-                {
-                    throw new IOException("The proven connection closed; no other is opened.");
-                }
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try
-                {
-                    await socket.ConnectAsync(context.DnsEndPoint, ct);
-                    return new Counted(new NetworkStream(socket, ownsSocket: true), this);
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-            },
-        };
-
-        private sealed class Counted(Stream inner, OneConnection connection) : Stream
-        {
-            public override bool CanRead => inner.CanRead;
-
-            public override bool CanSeek => false;
-
-            public override bool CanWrite => inner.CanWrite;
-
-            public override long Length => throw new NotSupportedException();
-
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-            public override void Flush() => inner.Flush();
-
-            public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
-
-            public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
-
-            public override int Read(Span<byte> buffer) => inner.Read(buffer);
-
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => inner.ReadAsync(buffer, offset, count, cancellationToken);
-
-            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => inner.ReadAsync(buffer, cancellationToken);
-
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-            public override void SetLength(long value) => throw new NotSupportedException();
-
-            public override void Write(byte[] buffer, int offset, int count)
-            {
-                Interlocked.Add(ref connection._written, count);
-                inner.Write(buffer, offset, count);
-            }
-
-            public override void Write(ReadOnlySpan<byte> buffer)
-            {
-                Interlocked.Add(ref connection._written, buffer.Length);
-                inner.Write(buffer);
-            }
-
-            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-            {
-                Interlocked.Add(ref connection._written, count);
-                return inner.WriteAsync(buffer, offset, count, cancellationToken);
-            }
-
-            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-            {
-                Interlocked.Add(ref connection._written, buffer.Length);
-                return inner.WriteAsync(buffer, cancellationToken);
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                {
-                    inner.Dispose();
-                }
-                base.Dispose(disposing);
-            }
-        }
-    }
-
-    private static bool Loopback(Uri at) =>
-        string.Equals(at.Host, "localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(at.Host, out var address) && IPAddress.IsLoopback(address));
 
     private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);
 

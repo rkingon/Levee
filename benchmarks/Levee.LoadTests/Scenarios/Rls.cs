@@ -34,7 +34,7 @@ internal static class Rls
         {
             report.Line(line);
         }
-        report.Line($"- Direct, by hand: begin, read only, the scope (the app role only), the statement, commit. {duration.TotalSeconds:0}s a cell "
+        report.Line($"- Direct, by hand: begin, read only, the scope, the statement, commit. {duration.TotalSeconds:0}s a cell "
             + $"after {warmup.TotalSeconds:0}s of warmup, at 1 worker and at {concurrency}. `notes (tenant)` is indexed.");
 
         var rows = new List<IReadOnlyList<string>>();
@@ -50,8 +50,8 @@ internal static class Rls
                 {
                     foreach (var (op, sql) in Statements)
                     {
-                        var held = await MeasureAsync(app, scoped: true, op, sql, targets, workers, warmup, duration, ct);
-                        var bare = await MeasureAsync(owner, scoped: false, op, sql, targets, workers, warmup, duration, ct);
+                        var held = await MeasureAsync(app, op, sql, targets, workers, warmup, duration, ct);
+                        var bare = await MeasureAsync(owner, op, sql, targets, workers, warmup, duration, ct);
                         rows.Add([Markdown.Number(tenants), Markdown.Number(size), Markdown.Number(size / tenants), op, workers.ToString(CultureInfo.InvariantCulture),
                             Markdown.Latency(held.P50), Markdown.Latency(held.P99), Markdown.Number(held.OkPerSecond),
                             Markdown.Latency(bare.P50), Markdown.Latency(bare.P99), Markdown.Number(bare.OkPerSecond),
@@ -71,8 +71,8 @@ internal static class Rls
         await report.WriteAsync(Program.Out(args), "rls", DateTimeOffset.UtcNow);
     }
 
-    /// <summary>The table holds only this cell's rows, spread evenly; a thousand of them (id and tenant) to read.</summary>
-    private static async Task<IReadOnlyList<(Guid Id, string Tenant)>> SeedAsync(LoadDatabase database, long tenants, long rows, CancellationToken ct)
+    /// <summary>The table holds only this cell's rows, spread evenly; a thousand of them to read, each with its tenant's row count.</summary>
+    private static async Task<IReadOnlyList<Target>> SeedAsync(LoadDatabase database, long tenants, long rows, CancellationToken ct)
     {
         await using var connection = await database.Owner.OpenConnectionAsync(ct);
         await LoadDatabase.Execute(connection, string.Create(CultureInfo.InvariantCulture, $"""
@@ -82,31 +82,34 @@ internal static class Rls
             """), ct);
         // A statement of its own: VACUUM runs in no transaction, a batch's implicit one included.
         await LoadDatabase.Execute(connection, "vacuum analyze notes", ct);
-        var targets = new List<(Guid, string)>();
-        await using var command = new NpgsqlCommand("select id, tenant from notes order by random() limit 1000", connection);
+        var targets = new List<Target>();
+        await using var command = new NpgsqlCommand("""
+            select n.id, n.tenant, c.rows from (select id, tenant from notes order by random() limit 1000) n
+            join (select tenant, count(*) as rows from notes group by tenant) c using (tenant)
+            """, connection);
         await using var read = await command.ExecuteReaderAsync(ct);
         while (await read.ReadAsync(ct))
         {
-            targets.Add((read.GetGuid(0), read.GetString(1)));
+            targets.Add(new(read.GetGuid(0), read.GetString(1), read.GetInt64(2)));
         }
         return targets;
     }
 
-    private static async Task<Summary> MeasureAsync(NpgsqlDataSource source, bool scoped, string op, string sql, IReadOnlyList<(Guid Id, string Tenant)> targets,
+    private static async Task<Summary> MeasureAsync(NpgsqlDataSource source, string op, string sql, IReadOnlyList<Target> targets,
         int workers, TimeSpan warmup, TimeSpan duration, CancellationToken ct)
     {
         var run = await Driver.RunAsync(workers, warmup, duration, async (worker, n, token) =>
         {
-            var (id, tenant) = targets[(int)((worker + (n * workers)) % targets.Count)];
+            var (id, tenant, rows) = targets[(int)((worker + (n * workers)) % targets.Count)];
             await using var connection = await source.OpenConnectionAsync(token);
             await using var transaction = await connection.BeginTransactionAsync(token);
             await using (var readOnly = new NpgsqlCommand("set transaction read only", connection, transaction))
             {
                 await readOnly.ExecuteNonQueryAsync(token);
             }
-            if (scoped)
+            // The owner sets it too, though no policy reads it for the owner: the same round trips, so the difference is the policy's.
+            await using (var scope = new NpgsqlCommand("select set_config('levee.scope', $1, true)", connection, transaction))
             {
-                await using var scope = new NpgsqlCommand("select set_config('levee.scope', $1, true)", connection, transaction);
                 scope.Parameters.AddWithValue(tenant);
                 await scope.ExecuteNonQueryAsync(token);
             }
@@ -114,9 +117,14 @@ internal static class Rls
             {
                 statement.Parameters.AddWithValue(op == "point read" ? id : tenant);
                 await using var read = await statement.ExecuteReaderAsync(token);
+                // What was read is checked, not only that a row came back: a count under a policy that hides every row is still a row.
                 if (!await read.ReadAsync(token))
                 {
                     return new(op, "no row");
+                }
+                if (op == "point read" ? read.GetGuid(0) != id : read.GetInt64(0) != rows)
+                {
+                    return new(op, "wrong rows");
                 }
             }
             await transaction.CommitAsync(token);
@@ -126,7 +134,7 @@ internal static class Rls
     }
 
     /// <summary>The tenant count's plan under the policy, the tenant written in (ours, from the seed): a plan for a literal is what a reader can compare.</summary>
-    private static async Task<string> PlanAsync(NpgsqlDataSource app, (Guid Id, string Tenant) target, CancellationToken ct)
+    private static async Task<string> PlanAsync(NpgsqlDataSource app, Target target, CancellationToken ct)
     {
         await using var connection = await app.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -147,4 +155,6 @@ internal static class Rls
         await transaction.RollbackAsync(ct);
         return string.Join('\n', lines);
     }
+
+    private readonly record struct Target(Guid Id, string Tenant, long Rows);
 }

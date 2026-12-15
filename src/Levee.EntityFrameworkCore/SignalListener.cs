@@ -23,7 +23,7 @@ internal static class SignalListener
                 ? SignalListenerChecks.Pooled.Format($"the data source AddLeveePostgres<{typeof(TContext).Name}> was handed to listen on", login, typeof(TContext).Name)
                 : null;
         }
-        return TransactionPools.Holds(DatabaseTls.Of(db).Source, out var pooled)
+        return TransactionPools.Holds(DatabaseTls.Of(db), services, out var pooled)
             ? SignalListenerChecks.Pooled.Format($"{typeof(TContext).Name}'s own connection", pooled, typeof(TContext).Name)
             : null;
     }

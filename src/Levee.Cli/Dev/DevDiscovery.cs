@@ -181,13 +181,14 @@ internal sealed class DevClient(HttpClient http) : IDisposable
 
     public async Task<string> DeleteAsync(string path, CancellationToken ct) => await SendAsync(new HttpRequestMessage(HttpMethod.Delete, path.TrimStart('/')), ct);
 
-    private static ByteArrayContent? JsonContent(object? body)
+    /// <summary>What the CLI sends the collector: as a Host does, every member written, since the collector requires each.</summary>
+    internal static ByteArrayContent? JsonContent(object? body)
     {
         if (body is null)
         {
             return null;
         }
-        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, DevJson.Served));
+        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, body.GetType(), DevJson.Wire));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         return content;
     }

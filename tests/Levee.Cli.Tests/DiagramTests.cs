@@ -130,6 +130,17 @@ public sealed class DiagramTests
     }
 
     [Fact]
+    public async Task An_assembly_of_another_role_named_alone_is_refused_as_its_project_would_be()
+    {
+        using var build = new Generated();
+        App(build, client: false);
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => Read(Path.Combine(build.Directory, "App.Contracts.dll")));
+
+        Assert.StartsWith("App.Contracts.dll is a Contracts, and the diagram is a Host's", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_solutions_clients_outside_the_hosts_references_are_read_by_their_evaluated_references()
     {
         using var build = new Generated();
@@ -200,19 +211,19 @@ public sealed class DiagramTests
     }
 
     [Theory]
-    [InlineData(2, null, false, false, "sandbox", null, "[Provider(Dev = DevUses.Sandbox)]")]
-    [InlineData(3, null, false, false, "local", null, "[Provider(Dev = DevUses.Local)]")]
-    [InlineData(4, "the sandbox values every address the same", false, false, "real", "the sandbox values every address the same", "[Provider(Dev = DevUses.Real)]")]
-    [InlineData(5, null, true, false, "off", null, "[Provider(Dev = DevUses.Off)]")]
-    [InlineData(6, null, false, false, "drop", null, "[Provider(Dev = DevUses.Drop)]")]
-    [InlineData(1, null, true, false, "standin", null, "[Provider(Dev = DevUses.StandIn)]")]
-    [InlineData(0, null, true, false, "standin", null, "the [StandIn] its project declares for it")]
-    [InlineData(0, null, false, true, "standin", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    [InlineData(2, null, false, false, "Sandbox", null, "[Provider(Dev = DevUses.Sandbox)]")]
+    [InlineData(3, null, false, false, "Local", null, "[Provider(Dev = DevUses.Local)]")]
+    [InlineData(4, "the sandbox values every address the same", false, false, "Real", "the sandbox values every address the same", "[Provider(Dev = DevUses.Real)]")]
+    [InlineData(5, null, true, false, "Off", null, "[Provider(Dev = DevUses.Off)]")]
+    [InlineData(6, null, false, false, "Drop", null, "[Provider(Dev = DevUses.Drop)]")]
+    [InlineData(1, null, true, false, "StandIn", null, "[Provider(Dev = DevUses.StandIn)]")]
+    [InlineData(0, null, true, false, "StandIn", null, "the [StandIn] its project declares for it")]
+    [InlineData(0, null, false, true, "StandIn", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
     public void A_providers_dev_choice_is_what_its_declaration_says(int dev, string? because, bool stoodIn, bool delivered, string uses, string? why, string source)
     {
         var choice = ArchModelReader.DevChoiceOf(dev, because, stoodIn, delivered);
 
-        Assert.Equal(Evidence.Of(new DevChoice(uses, why), source), choice);
+        Assert.Equal(Evidence.Of(new DevChoice(Enum.Parse<DevUse>(uses), why), source), choice);
     }
 
     [Theory]
@@ -230,6 +241,21 @@ public sealed class DiagramTests
     public void Because_is_reals_alone()
     {
         Assert.Null(ArchModelReader.DevChoiceOf(2, "a reason for a sandbox", stoodIn: false, delivered: false).Value!.Because);
+    }
+
+    [Theory]
+    [InlineData("{\"known\":true,\"source\":\"runtime\",\"value\":{\"uses\":\"typo\"}}", "'typo' isn't a dev choice")]
+    [InlineData("{\"known\":true,\"source\":\"\",\"value\":{\"uses\":\"drop\"}}", "a fact says what proves it")]
+    [InlineData("{\"known\":false,\"source\":\" \"}", "a fact says what proves it")]
+    [InlineData("{\"known\":true,\"source\":\"runtime\",\"value\":{\"uses\":\"drop\",\"because\":\"why not\"}}", "only real says why it's chosen")]
+    public void A_model_whose_fact_v1_never_writes_is_refused(string devChoice, string why)
+    {
+        var model = System.Text.Json.Nodes.JsonNode.Parse(ArchModelJson.Serialize(Model()))!;
+        model["roles"]![0]!["vendors"]![0]!["devChoice"] = System.Text.Json.Nodes.JsonNode.Parse(devChoice);
+
+        var refused = Assert.Throws<CliException>(() => ArchModelJson.Parse(model.ToJsonString(), "base.json"));
+
+        Assert.Contains(why, refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -260,7 +286,7 @@ public sealed class DiagramTests
         new HostView("App.Host", "App.slnx"),
         [
             new("App.Adapters", "Adapter", "host", ["App.Application"],
-                [new("acme", [new("rates.find", "reads")], Evidence.Of(new DevChoice("drop", null), Evidence.Runtime))]),
+                [new("acme", [new("rates.find", "reads")], Evidence.Of(new DevChoice(DevUse.Drop, null), Evidence.Runtime))]),
             new("App.Application", "Application", "host", [], []),
             new("App.Host", "Host", "host", ["App.Adapters", "App.Application"], []),
             new("App.Site", "Web", "solution", ["App.Contracts"], []),

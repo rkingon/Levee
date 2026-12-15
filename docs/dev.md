@@ -192,7 +192,8 @@ The playground's call goes from the collector, never the browser, and only to a 
 listens on this machine: first the Host proves, at its operations' path, that it holds the run's token, and the call then
 rides the connection that proof came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
 of its own, `LEVEE-DEV-HELLO`, answered only by a Host dev handed its collector; a webhook's replay asks it at the Host's
-root, naming no route or connection until the Host has proved itself. A call whose answer never comes may have run, and isn't sent again.
+root, naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay
+whose answer never comes may have been taken, and isn't sent again.
 
 ## Sign in
 
@@ -252,9 +253,11 @@ voids the request, and one heard from lately, or past the attempt read, is refus
 The routes are the collector's (`GET /jobs?state=`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`), behind the run's token,
 a browser's retry behind the collector's origin and its session's antiforgery header
 ([the decision](decisions/dev-reads-the-queue-and-retries-a-job.md)). A retry answers 200 with the job as Oxbow left
-it, 202 with the running job when a rescue was requested, 409 when it's running and no rescue was (or a live job holds
-its unique key), and 404 when it's gone; `?attemptedAt=` names the attempt a rescue is for, the job's `attemptedAt`
-exactly as served (URL-encoded, to the microsecond), and without it the attempt running is the one asked for.
+it, 202 with the running job when a rescue was requested, 409 when no rescue was (the job heard from lately, on a newer
+attempt, or no longer running) or a live job holds its unique key, and 404 when it's gone. `?attemptedAt=` names the
+attempt a rescue is for, the job's `attemptedAt` exactly as served (URL-encoded, to the microsecond), and makes the
+request that rescue alone: a job that finished since is never run again by it. Without it, a job that isn't running is
+retried, and a running one's rescue is asked for the attempt running.
 
 ## Providers
 

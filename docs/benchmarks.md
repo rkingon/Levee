@@ -80,7 +80,7 @@ Postgres itself (`listen:`), as [an app behind a pooler](deploying.md#behind-a-p
   hand, as the app role under its scope and as the owner, whom no policy holds: the same statement, the same transaction.
   Each cell's plan, as the app role runs it, is kept with the numbers.
 - **`sustained`:** writes for `--duration` (10 minutes), three in ten of them a job enqueued with the write, with Oxbow's
-  workers running them. Every ten seconds: latency, the audit's rows and size, the queue by state, dead rows and
+  workers (100, its default) running them. Every ten seconds: latency, the audit's rows and size, the queue by state, dead rows and
   autovacuum on the notes, the audit and the queue. It runs a job end to end first, and measures nothing if that fails.
 - **`hot`:** one tenant takes `--hot-share` (0.9) of the traffic on a few notes and one team, run beside the same mix spread
   evenly, so the other tenants' latency is read against what it was without it. The app role's `lock_timeout`
@@ -92,22 +92,107 @@ Postgres itself (`listen:`), as [an app behind a pooler](deploying.md#behind-a-p
 
 Through PgBouncer in transaction mode, only the app's operations are pooled. A backend goes to another client between
 transactions, so what a session holds goes with it: Oxbow's queue, the product-event drains' session locks and the
-subscriptions' `LISTEN` stay on direct connections. The runner's jobs login connects directly, and its pooled Hosts open no
-subscription, since a Host listens on its app context's own connection. Levee's scope is the transaction's own setting
-(`set_config(..., true)`), which is what lets the operations be pooled; the app's data source sets `No Reset On Close`, so
-Npgsql's reset doesn't run on whichever backend PgBouncer hands it.
+subscriptions' `LISTEN` stay on direct connections. The runner's jobs login connects directly, and a pooled Host listens
+on a data source of its own that reaches Postgres (`listen:`). Levee's scope is the transaction's own setting
+(`set_config(..., true)`), which is what lets the operations be pooled; the app login declared `PoolMode=Transaction` leaves
+Npgsql's reset on close to PgBouncer, so it doesn't run on whichever backend PgBouncer hands it.
 
 ### Load results
 
-Not run yet.
+One run of each, December 2026, on an Apple M5 (10 cores, 24 GB), macOS 26.5, .NET 10.0.15, Postgres 17.12 and PgBouncer
+1.26.1 in Docker Desktop (10 CPUs, 7.6 GB), compose's settings (`fsync=off`). The machine was shared: other builds and
+tests ran beside it, its load average between 9 and 37, so a cell can move by half between runs; where a scenario ran
+twice, its range is given. These are this machine's numbers, for their shape: what grows, what flattens, what holds.
 
-| Scenario | Cell | ok/s | p50 | p99 | Errors |
-|---|---|---:|---:|---:|---|
-| pool | direct, pool 16, `notes.list` | | | | |
-| pool | PgBouncer, pool 16, `notes.list` | | | | |
-| pool | direct, pool 16, `notes.create` | | | | |
-| pool | PgBouncer, pool 16, `notes.create` | | | | |
-| rls | 10k tenants, 1m rows, tenant count (app / owner) | | | | |
-| sustained | first window → last, `notes.create` | | | | |
-| hot | cold tenants beside a hot one, `notes.edit` | | | | |
-| signin | 1,000 at once, first sign-in by code | | | | |
+**`isolation`:** held. One PgBouncer server backend served every transaction of 200 turns alternating two tenants, each
+turn a scoped read by hand, a read with no scope by the other client and a dispatched `notes.list`, all as
+`levee_load_app`. Every scoped read returned exactly its tenant's rows, every read with no scope none, and a write in one
+tenant wasn't read in the other.
+
+**`pool`:** 64 workers, a closed loop, 15 seconds a cell; ok/s across two full runs and a rerun of direct 4 and 8. Direct, Npgsql's pool is the size; through
+PgBouncer, its server pool is, the app's client pool 72.
+
+| Pool | `notes.list`, direct | `notes.list`, PgBouncer | `notes.create`, direct | `notes.create`, PgBouncer |
+|---:|---:|---:|---:|---:|
+| 4 | 630–1,040 | 620–990 | 700–1,290 | 900–1,150 |
+| 8 | 430–1,720 | 1,400–1,510 | 960–1,980 | 1,570–1,670 |
+| 16 | 1,210–1,560 | 1,680–1,740 | 1,330–1,870 | 1,860–2,190 |
+| 32 | 1,700–1,960 | 1,730–1,910 | 1,950–2,540 | 2,080–2,130 |
+| 64 | 1,510–2,070 | 1,760–1,840 | 2,140–2,770 | 940–2,230 |
+
+`teams.get` ran at `notes.list`'s rate. No call failed. From 16 up, `notes.list`'s p99 stayed between 26 and 86 ms by
+either route; at 4 it reached up to 240 ms. The low ends of direct 4 and 8, and of PgBouncer's 64 writes,
+are single cells run while the machine was busiest; the rerun of direct 4 and 8 gave their high ends.
+
+**`rls`:** one worker, by hand, the median of 5 seconds; the app role under its scope against the owner, the same
+statement in the same transaction. Every read was checked: the point read returned its note, the count its tenant's rows.
+
+| Tenants | Rows | Rows a tenant | Point read, app / owner | Tenant count, app / owner |
+|---:|---:|---:|---:|---:|
+| 10 | 10,000 | 1,000 | 509 / 475 µs | 663 / 529 µs |
+| 10 | 1,000,000 | 100,000 | 528 / 539 µs | 14.11 / 2.85 ms |
+| 100 | 1,000,000 | 10,000 | 511 / 484 µs | 2.04 ms / 758 µs |
+| 1,000 | 1,000,000 | 1,000 | 551 / 520 µs | 688 / 570 µs |
+| 10,000 | 1,000,000 | 100 | 1.38 / 1.50 ms | 1.13 / 1.07 ms |
+
+At 16 workers the shape held: the count of 100,000 rows took 45 ms as the app and 7.5 ms as the owner. The 10,000-tenant
+cells ran while the machine was busiest.
+
+**`sustained`:** 32 writers for 5 minutes over 100 tenants, Oxbow's 100 workers on the default queue: 883 `notes.create`
+and 378 `notes.create_later` a second; `notes.create`'s p99 was 70 ms in the first 10 seconds and 62 ms in the last,
+`notes.create_later`'s 51 and 47 ms. The queue kept up: at most
+55 jobs waiting at a sample, 118,151 run (the warmup's among them), none failed, none left once the writes stopped. From
+the warmup to the drain, the audit grew by 96,000 rows (about 53 MiB) a minute; autovacuum ran on the queue's table about once a minute, its dead rows between 100 and 50,000 and
+back. An earlier run of 10 minutes with 4 workers didn't keep up: a queue fetches at most once in 100 ms
+(`FetchCooldown`), so 4 workers run about 40 jobs a second, and 266,107 were still waiting when it ended.
+
+**`hot`:** 64 workers over 20 tenants for 45 seconds, `lock_timeout` 2s. Hot, 58 of the 64 workers were on one tenant's 8
+notes and one team, 6 across the other 19.
+
+| Traffic | Operation | ok/s | p99 | Refused `store.stale` |
+|---|---|---:|---:|---:|
+| spread | `notes.edit`, cold | 366 | 78 ms | 7,831 |
+| spread | `teams.add_member`, cold | 88 | 97 ms | 8,383 |
+| hot | `notes.edit`, hot | 253 | 37 ms | 10,742 |
+| hot | `teams.add_member`, hot | 13 | 228 ms | 10,831 |
+| hot | `notes.edit`, cold | 126 | 38 ms | 0 |
+| hot | `teams.add_member`, cold | 63 | 57 ms | 0 |
+
+No call waited out `lock_timeout`: the longest sampled lock wait was 302 ms spread and 135 ms hot, with up to 57 sessions
+waiting at once. The cold tenants' p99 was lower beside the hot one than spread, but they had 6 workers between them
+rather than 60, so the two runs don't isolate what a hot neighbour costs them; what they show is that it didn't hold them
+in its locks.
+
+**`signin`:** in process (TestServer), direct, after an unreported burst of 10 of each; tokens signed and encrypted with
+RSA keys held in memory. ok/s is a burst's successes over its wall time; the machine was among its busiest.
+
+| Burst | Guest grant | Refresh | Client credentials | First sign-in by code |
+|---:|---:|---:|---:|---:|
+| 50 | 392/s, p99 127 ms | 476/s, p99 105 ms | 399/s, p99 125 ms | 128/s, p99 392 ms |
+| 200 | 404/s, p99 478 ms | 416/s, p99 477 ms | 656/s, p99 300 ms | 143/s, p99 1.38 s |
+| 1,000 | 585/s, p99 1.62 s | 432/s, p99 2.28 s | 624/s, p99 1.57 s | 204/s, p99 4.82 s |
+
+Nothing was refused.
+
+### Reading the load
+
+- **Pool size:** throughput rose steeply to a pool of 16 on this machine, by either route, and little and unevenly past
+  32; at 4 the callers queued for a connection. Size the app's pool, or PgBouncer's server pool, for
+  what Postgres can run at once, not for the callers: they wait their turn in the pool.
+- **PgBouncer in transaction mode:** Levee's operations ran through it at about the rate they ran directly, and tenants
+  stayed apart on a reused backend. Declare the login `PoolMode=Transaction` and keep the jobs, the drains, sign-in and
+  the listener direct ([behind a pooler](deploying.md#behind-a-pooler)).
+- **Tenants:** the number of tenants costs nothing measurable; the rows one statement reads under the policy do. A point
+  read costs what the owner's does. A count over a tenant's 1,000 rows cost 0.12 ms more than the owner's, over 100,000
+  rows 11 ms more: about 0.1 µs a row, the policy read for each row the index finds
+  ([the scope's policy read once a statement](decisions/the-scope-policy-read-once-a-statement.md), open). Index the
+  scope's column, so a read of one tenant's rows finds them without reading the others'.
+- **Hot rows:** a hot aggregate serializes its writers. Of two changes to one team at once the second is `store.stale`,
+  and the caller reads it again ([aggregates](aggregates.md)); the hot tenant's own refusals rose and its lock waits stayed
+  well inside `lock_timeout`.
+- **Jobs:** give the queue workers enough to run what's enqueued: a queue fetches at most once a cooldown, so its
+  ceiling is about its workers ten times a second. The audit grows with every write (about 580 bytes a row here); plan
+  its retention.
+- **Sign-in:** hundreds of tokens a second in process. On macOS, a certificate's key (Development's own, loaded from a
+  PFX) signed about a hundred times a second for the whole process on this machine, however many asked, so a dev Host's
+  sign-in tops out there; the run held its keys in memory to measure sign-in itself.

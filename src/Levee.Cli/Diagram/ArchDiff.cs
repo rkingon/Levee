@@ -384,7 +384,7 @@ internal sealed class ArchDiff
 
     private static string Action(ActionView action) => $"{Code(action.Name)} ({Code(action.Acts)})";
 
-    private static string DevChoice(DevChoice choice) => choice.Because is null ? Code(choice.Uses) : $"{Code(choice.Uses)}, because {Escape(choice.Because)}";
+    private static string DevChoice(DevChoice choice) => choice.Because is null ? Code(DevUseJson.Name(choice.Uses)) : $"{Code(DevUseJson.Name(choice.Uses))}, because {Escape(choice.Because)}";
 
     private static string Codes(IReadOnlyList<string> items) => items.Count == 0 ? "none" : string.Join(", ", items.Select(Code));
 
