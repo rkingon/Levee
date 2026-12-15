@@ -25,9 +25,14 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
     public void Dispose() => _wire.Dispose();
 
     /// <param name="declares">False for a Host whose catalog declares no discard now: one deployed after the last was removed.</param>
-    private IHost Build(bool seal = false, bool works = true, bool declares = true)
+    /// <param name="sink">Where a Host under dev would send its traces: the test's, so each attempt's record is read back.</param>
+    private IHost Build(bool seal = false, bool works = true, bool declares = true, DevSink? sink = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        if (sink is not null)
+        {
+            builder.Services.AddSingleton(sink);
+        }
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -241,6 +246,30 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         Assert.Equal(2, Ends.DiscardTried[id]);
         Assert.Equal(1, Ends.Ran[id]);
         Assert.Single(Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Each_attempt_of_a_refused_job_whose_discard_waits_once_is_traced_as_its_worker_ended_it_as_its_caller()
+    {
+        using var sink = new TraceSink();
+        using var host = Build(sink: sink);
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+
+        var job = await EnqueueAsync(host, ada, id, EndWork.DiscardWaitsOnce);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        var attempts = sink.Traces.Where(t => t.Operation == "probe.send_message" && t.Principal.Scope == tenant).OrderBy(t => t.StartedAt).ToList();
+        Assert.Equal(2, attempts.Count);
+        // Refused, then put back as its discard waited: a snooze, not the refusal, as the queue was told.
+        Assert.Contains(attempts[0].Steps, s => s.Name == DevStepName.Handler);
+        Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), attempts[0].Outcome);
+        // Resumed to deliver its pending discard, a call of its own: the attempt is its caller's from where it was restored.
+        Assert.DoesNotContain(attempts[1].Steps, s => s.Name == DevStepName.Handler);
+        Assert.Equal(new DevPrincipal(ada.Subject, DevPrincipalKind.Member, tenant), attempts[1].Principal);
+        Assert.Contains(sink.Traces, t => t.Operation == "probe.mark_message_failed" && t.ParentCallId == attempts[1].CallId && t.Outcome.Status == DevStatus.Ok);
         await host.StopAsync(Ct);
     }
 
