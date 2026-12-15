@@ -22,6 +22,38 @@ public sealed class InvitationsModuleTests
         Assert.Equal("is made without the invitation's address, so it would be sent to no one", Why(i => new AddresslessOp(i.Partition)));
     }
 
+    /// <summary>Each delivery is enqueued as a job with its invitation, so one a job can't run refuses the start, whichever option names it.</summary>
+    [Fact]
+    public async Task A_delivery_no_job_may_run_refuses_the_start_from_either_option()
+    {
+        async Task<IReadOnlyList<string>> ProblemsAsync(Func<InvitationOptions, InvitationOptions> declare)
+        {
+            var services = new ServiceCollection().AddSingleton<IPlatformJobs, NoJobs>().BuildServiceProvider();
+            return await new InvitationDeliveryCheck(declare(new InvitationOptions()), Levee.Generated.LeveeComposition.Catalog, new Handled(), services)
+                .AtStartAsync(null!, TestContext.Current.CancellationToken);
+        }
+
+        var deliver = await ProblemsAsync(i => i.Deliver(invite => new UnrepeatableOp(invite.Address, invite.Partition)));
+        var toParents = await ProblemsAsync(i => i.DeliverToParents(invite => new UnrepeatableOp(invite.Address, invite.Partition)));
+
+        Assert.Contains("UnrepeatableOp, named by LeveeOptions.Invitations' Deliver, is enqueued as a job", Assert.Single(deliver), StringComparison.Ordinal);
+        Assert.Contains("Idempotency.None", Assert.Single(deliver), StringComparison.Ordinal);
+        Assert.Contains("UnrepeatableOp, named by LeveeOptions.Invitations' DeliverToParents, is enqueued as a job", Assert.Single(toParents), StringComparison.Ordinal);
+        Assert.Empty(await ProblemsAsync(i => i.Deliver(invite => new DeliveredOp(invite.Address, invite.Partition))));
+        Assert.Empty(await ProblemsAsync(i => i.DeliverToParents(invite => new DeliveredOp(invite.Address, invite.Partition))));
+    }
+
+    private sealed class Handled : IServiceProviderIsService
+    {
+        public bool IsService(Type serviceType) => true;
+    }
+
+    private sealed class NoJobs : IPlatformJobs
+    {
+        public Task<Result<Enqueued>> EnqueueAsAsync(SystemPrincipal caller, IOperation operation, JobOptions? options, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
     /// <summary>
     /// Both deliveries' emails carry a secret for one person, so dev shows them to the /codes lookup alone; a write at a parent's
     /// level may enqueue the parent's delivery alone, which is the only one an invitation there is sent through.
@@ -81,6 +113,14 @@ public sealed record UnmarkedOp(string To, string Tenant) : IOperation<Unit>;
 
 [Operation("module_probe.invitation_addressless", "system", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record AddresslessOp(string Tenant) : IOperation<Unit>;
+
+[Operation("module_probe.invitation_unrepeatable", "system", Internal = true, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record UnrepeatableOp([property: Personal] string To, string Tenant) : IOperation<Unit>;
+
+internal sealed class UnrepeatableOpHandler : IOperationHandler<UnrepeatableOp, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(UnrepeatableOp operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
 
 internal sealed class DeliveredOpHandler : IOperationHandler<DeliveredOp, Unit>
 {

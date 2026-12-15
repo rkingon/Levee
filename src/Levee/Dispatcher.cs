@@ -49,18 +49,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>
     /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, CancellationToken)"/>, answered with the scope it ran in:
     /// what a read of Levee's own beside it (a scheme's sealed secret) is held to, never the operation's scope taken again.
-    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition.
+    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition; <paramref name="whole"/>,
+    /// and its whole scope, no holder inside it.
     /// </summary>
     internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct,
-        string? within = null) =>
-        (await SendTakingScopeAsync(operation, principal, ct, within)).Answer;
+        string? within = null, bool whole = false) =>
+        (await SendTakingScopeAsync(operation, principal, ct, within, whole)).Answer;
 
     /// <summary>
     /// As <see cref="SendScopedAsync"/>, and whether it took a scope at all: false where it was refused before, so a
     /// <see cref="LeveeErrors.ScopeMissing"/> is its own input's, never one a read its handler sent answered.
     /// </summary>
     internal async Task<(Result<(TResult Value, WorkScope Scope)> Answer, bool Scoped)> SendTakingScopeAsync<TResult>(IOperation<TResult> operation, Principal principal,
-        CancellationToken ct, string? within = null)
+        CancellationToken ct, string? within = null, bool whole = false)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
@@ -70,6 +71,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         observed.Within = within;
+        observed.Whole = whole;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
         if (!result.IsSuccess)
         {
@@ -658,7 +660,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
             }
-            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null))
+            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null
+                || (observed.Whole && (scoped.Value.Holder is not null || scoped.Value.EveryHolder))))
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
             }
@@ -1130,7 +1133,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,
                     Events = context.Tracked,
-                    Published = descriptor.Internal ? null : EventFacts.EventOf(descriptor),
+                    Published = EventFacts.PublishedOf(descriptor),
                 });
             }
             else if (observed.Drained || KeepsResults)

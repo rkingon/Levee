@@ -142,13 +142,14 @@ internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookO
     /// <summary>The app's operation for <paramref name="due"/>, run in its scope exactly as its sender, holding its claim; why it failed, or null.</summary>
     private async Task<(string Code, string Why)?> SendAsync(WebhookDeliverer delivery, Due due, CancellationToken ct)
     {
-        var operation = delivery.Make(new WebhookDue(due.Id, due.Scope));
-        if (operation.GetType() != delivery.Operation)
+        var made = new WebhookDue(due.Id, due.Scope);
+        var operation = delivery.Make(made);
+        if (WebhooksCheck.Unmade(delivery, operation, made) is { } unmade)
         {
-            return (Unsent, WebhookChecks.WebhookDeliveryUnmade.Format(delivery.Operation.Name, $"is made as {operation.GetType().Name}"));
+            return (Unsent, WebhookChecks.WebhookDeliveryUnmade.Format(delivery.Operation.Name, unmade));
         }
         using var claimed = WebhookClaim.Enter(new WebhookClaim(due.Id, due.Claim));
-        var sent = await dispatcher.SendScopedAsync(operation, WebhookSender.Principal, ct, within: due.Scope);
+        var sent = await dispatcher.SendScopedAsync(operation, WebhookSender.Principal, ct, within: due.Scope, whole: true);
         return sent.IsSuccess ? null : (sent.Error!.Code, sent.Error.Message);
     }
 

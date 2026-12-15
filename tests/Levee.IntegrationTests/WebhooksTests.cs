@@ -306,12 +306,28 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         var (host, dispatcher, tenant, ada) = Start();
         using var _ = host;
 
-        foreach (var name in new[] { "nope", "hooks_probe.count", "hooks_probe.internal", "hooks_probe.renamed" })
+        // A write whose record is never one partition's whole scope (the platform's, no one's, a parent's, every holder's) is never sent to one.
+        foreach (var name in new[] { "nope", "hooks_probe.count", "hooks_probe.internal", "hooks_probe.renamed", "hooks_probe.platform", "hooks_probe.unscoped",
+            "hooks_probe.every_holder", "hooks_probe.parent" })
         {
             var refused = await dispatcher.SendAsync(new SubscribeHook(Guid.CreateVersion7(), tenant, Url, [name]), ada, Ct);
             Assert.Equal(LeveeErrors.WebhookEventUnknown, refused.Error?.Code);
         }
         await SubscribedAsync(dispatcher, tenant, ada, "Hook Renamed");
+    }
+
+    /// <summary>A caller-scoped operation that only acts outside the platform is still audited in its caller's tenant, so it's published there and recorded.</summary>
+    [Fact]
+    public async Task A_caller_scoped_vendor_call_is_published_to_its_callers_tenant()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.called");
+
+        var called = await dispatcher.SendAsync(new CalledHook("called"), new ApiKey($"key@{tenant}", tenant), Ct);
+
+        Assert.True(called.IsSuccess, called.Error?.Message);
+        Assert.Equal($"{tenant}|hooks_probe.called", await postgres.TextAsync("select scope || '|' || event from levee_webhook_delivery where endpoint = $1", endpoint));
     }
 
     /// <summary>The secret a subscription answers is kept from the audit, so from another endpoint's payload, and a keyed repeat issues none.</summary>
@@ -487,6 +503,157 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.True(written.Value);
     }
 
+    private Task<string> AttemptsAsync(Guid delivery) => postgres.TextAsync(
+        "select string_agg(n || ':' || outcome || ':' || receiver, ',' order by n) from levee_webhook_attempt where delivery = $1", delivery);
+
+    private Task<Guid> DeliveryAsync(Guid endpoint) =>
+        postgres.TextAsync("select id::text from levee_webhook_delivery where endpoint = $1", endpoint).ContinueWith(t => Guid.Parse(t.Result), TaskScheduler.Default);
+
+    /// <summary>
+    /// A replay asked for while an attempt is on the wire waits for it: the attempt is recorded, its endpoint's answer kept,
+    /// and only then is the delivery renewed, a fresh budget whatever that attempt spent, the same event id sent again.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_asked_while_an_attempt_is_on_the_wire_starts_once_it_is_recorded_with_its_whole_budget()
+    {
+        var (host, dispatcher, tenant, ada) = Start(w =>
+        {
+            w.Attempts = 2;
+            w.Deliver(d => new DeliverHookGated(d.Delivery, d.Scope));
+        });
+        using var _ = host;
+        var (endpoint, secret) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.NoContent);
+        HookGate.HoldCall(2);
+        await NotedAsync(dispatcher, tenant, ada, "replayed in flight");
+        var delivery = await DeliveryAsync(endpoint);
+
+        var running = RunAsync(host);
+        await HookGate.Entered.Task.WaitAsync(Ct);
+        var replayed = await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct);
+        var meanwhile = await RunAsync(host);
+        HookGate.Released.SetResult();
+        await running;
+
+        Assert.True(replayed.Value);
+        Assert.Equal(0, meanwhile);
+        Assert.Equal(("Sent", 4), Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada)) is var sent ? (sent.State, sent.Attempts) : default);
+        var refused = LeveeErrors.ProviderUnexpectedResponse;
+        Assert.Equal($"1:{refused}:true,2:{refused}:true,3:{refused}:true,4:ok:false", await AttemptsAsync(delivery));
+        Assert.Equal(4, _wire.Sent.Count);
+        Assert.Single(_wire.Sent.Select(s => s.Header("webhook-id")).Distinct());
+        Assert.True(_wire.Sent[3].SignedWith(secret));
+    }
+
+    [Fact]
+    public async Task A_replay_asked_while_a_send_is_answered_sends_it_again_after()
+    {
+        var (host, dispatcher, tenant, ada) = Start(w => w.Deliver(d => new DeliverHookGated(d.Delivery, d.Scope)));
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        HookGate.HoldCall(1);
+        await NotedAsync(dispatcher, tenant, ada, "sent, and asked again");
+        var delivery = await DeliveryAsync(endpoint);
+
+        var running = RunAsync(host);
+        await HookGate.Entered.Task.WaitAsync(Ct);
+        Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
+        HookGate.Released.SetResult();
+        await running;
+
+        Assert.Equal(("Sent", 2), Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada)) is var sent ? (sent.State, sent.Attempts) : default);
+        Assert.Equal("1:ok:false,2:ok:false", await AttemptsAsync(delivery));
+        Assert.Equal(2, _wire.Sent.Count);
+        Assert.Equal(_wire.Sent[0].Header("webhook-id"), _wire.Sent[1].Header("webhook-id"));
+    }
+
+    /// <summary>
+    /// A worker lost with a replay pending: once its lease lapses the delivery is claimed again with the replay's whole budget,
+    /// and the lost worker's late settle changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_pending_on_a_lost_attempt_starts_as_its_delivery_is_claimed_again()
+    {
+        var (host, dispatcher, tenant, ada) = Start(w =>
+        {
+            w.Attempts = 2;
+            w.Deliver(d => new DeliverHookGated(d.Delivery, d.Scope));
+        });
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.BadRequest).Answers(HttpStatusCode.NoContent);
+        HookGate.HoldCall(2);
+        await NotedAsync(dispatcher, tenant, ada, "lost, then replayed");
+        var delivery = await DeliveryAsync(endpoint);
+
+        var lost = RunAsync(host);
+        await HookGate.Entered.Task.WaitAsync(Ct);
+        Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
+        await postgres.ExecuteAsync($"update levee_webhook_delivery set claimed_until = now() - interval '1 second' where id = '{delivery}'");
+        var reclaimed = await RunAsync(host);
+        var settled = await AttemptsAsync(delivery);
+        HookGate.Released.SetResult();
+        await lost;
+
+        Assert.Equal(2, reclaimed);
+        var refused = LeveeErrors.ProviderUnexpectedResponse;
+        Assert.Equal($"1:{refused}:true,2:{refused}:true,3:ok:false", settled);
+        Assert.Equal(settled, await AttemptsAsync(delivery));
+        Assert.Equal("sent|false|0", await postgres.TextAsync(
+            "select d.state || '|' || d.replay_pending || '|' || e.failures from levee_webhook_delivery d join levee_webhook_endpoint e on e.id = d.endpoint where d.id = $1", delivery));
+        Assert.Equal(4, _wire.Sent.Count);
+    }
+
+    /// <summary>A Host reading a state a newer release wrote shows it as unknown, never as pending.</summary>
+    [Fact]
+    public async Task A_delivery_in_a_state_this_release_doesnt_know_is_listed_as_unknown()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        await NotedAsync(dispatcher, tenant, ada, "known");
+        await NotedAsync(dispatcher, tenant, ada, "newer");
+        await RunAsync(host);
+        await postgres.ExecuteAsync("alter table levee_webhook_delivery drop constraint levee_webhook_delivery_state_check; "
+            + $"update levee_webhook_delivery set state = 'held' where endpoint = '{endpoint}' and body -> 'data' -> 'input' ->> 'body' = 'newer'");
+        try
+        {
+            Assert.Equal(["Sent", "Unknown"], (await DeliveriesAsync(dispatcher, endpoint, tenant, ada)).Select(d => d.State).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("update levee_webhook_delivery set state = 'sent' where state = 'held'; "
+                + "alter table levee_webhook_delivery add constraint levee_webhook_delivery_state_check check (state in ('pending', 'sent', 'failed'))");
+        }
+    }
+
+    /// <summary>An installation of the module's first schema, its deliveries in place, brought to this one by the owner's install, run again as every deploy does.</summary>
+    [Fact]
+    public async Task The_first_schemas_deliveries_are_kept_and_replayed_after_the_install_upgrades_it()
+    {
+        var (host, dispatcher, tenant, ada) = Start();
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        await NotedAsync(dispatcher, tenant, ada, "sent before");
+        await RunAsync(host);
+        await NotedAsync(dispatcher, tenant, ada, "pending before");
+        await postgres.ExecuteAsync("alter table levee_webhook_delivery drop column replay_pending; update levee_module set version = 1 where name = 'webhooks'");
+
+        await postgres.ExecuteAsync(PostgresFixture.Modules);
+        await postgres.ExecuteAsync(PostgresFixture.Modules);
+
+        Assert.Equal("2", await postgres.TextAsync("select version::text from levee_module where name = 'webhooks'"));
+        var kept = await DeliveriesAsync(dispatcher, endpoint, tenant, ada);
+        Assert.Equal(["Pending", "Sent"], kept.Select(d => d.State).Order(StringComparer.Ordinal));
+        Assert.True((await dispatcher.SendAsync(new ReplayHook(kept.Single(d => d.State == "Sent").Id, tenant), ada, Ct)).Value);
+        Assert.Equal(2, await RunAsync(host));
+        Assert.All(await DeliveriesAsync(dispatcher, endpoint, tenant, ada), d => Assert.Equal("Sent", d.State));
+        Assert.Equal(3, _wire.Sent.Count);
+    }
+
     /// <summary>A claim its endpoint was turned off under, before its send, is given back unattempted: its budget untouched, sent once the endpoint is on.</summary>
     [Fact]
     public async Task A_delivery_claimed_as_its_endpoint_turned_off_is_given_back_unattempted()
@@ -506,8 +673,17 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         await worker.ProcessAsync(options.Delivery!, new SendWebhooksWorker.Due { Id = delivery, Scope = tenant, Claim = claim }, Ct);
 
         Assert.Empty(_wire.Sent);
-        Assert.Equal("pending|0|0|", await postgres.TextAsync(
-            "select state || '|' || attempts || '|' || budget || '|' || coalesce(claim::text, '') from levee_webhook_delivery where id = $1", delivery));
+        Assert.Equal("pending|0|0||false", await postgres.TextAsync(
+            "select state || '|' || attempts || '|' || budget || '|' || coalesce(claim::text, '') || '|' || replay_pending from levee_webhook_delivery where id = $1", delivery));
+
+        // Given back with a replay pending on a spent budget: the replay starts, its budget fresh, still unattempted.
+        await postgres.ExecuteAsync($"update levee_webhook_delivery set claim = '{claim}', claimed_until = now() + interval '5 minutes', budget = 1 where id = '{delivery}'");
+        Assert.True((await dispatcher.SendAsync(new ReplayHook(delivery, tenant), ada, Ct)).Value);
+        await worker.ProcessAsync(options.Delivery!, new SendWebhooksWorker.Due { Id = delivery, Scope = tenant, Claim = claim }, Ct);
+
+        Assert.Equal("pending|0|0||false", await postgres.TextAsync(
+            "select state || '|' || attempts || '|' || budget || '|' || coalesce(claim::text, '') || '|' || replay_pending from levee_webhook_delivery where id = $1", delivery));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_webhook_attempt where delivery = $1", delivery));
         Assert.True((await dispatcher.SendAsync(new TurnHookOn(endpoint, tenant), ada, Ct)).Value);
         Assert.Equal(1, await RunAsync(host));
         Assert.Equal("Sent", Assert.Single(await DeliveriesAsync(dispatcher, endpoint, tenant, ada)).State);
@@ -572,6 +748,31 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         {
             await postgres.ExecuteAsync("alter table levee_audit enable trigger levee_webhook_record; revoke select on levee_webhook_delivery from app");
         }
+
+        // Present by its name and on, and still recording nothing for some writes.
+        const string made = "drop trigger if exists levee_webhook_record on levee_audit; ";
+        await postgres.ExecuteAsync("create or replace function levee_hooks_unrecorded() returns trigger language plpgsql as $$ begin return null; end $$");
+        foreach (var ineffective in new[]
+        {
+            "alter table levee_audit enable replica trigger levee_webhook_record",
+            made + "create trigger levee_webhook_record after insert on levee_audit for each row execute function levee_hooks_unrecorded()",
+            made + "create trigger levee_webhook_record after update on levee_audit for each row execute function levee_webhook_recorded()",
+            made + "create trigger levee_webhook_record after insert on levee_audit for each statement execute function levee_webhook_recorded()",
+            made + "create trigger levee_webhook_record after insert on levee_audit for each row when (new.scope <> '') execute function levee_webhook_recorded()",
+            made + "create constraint trigger levee_webhook_record after insert on levee_audit deferrable initially deferred for each row execute function levee_webhook_recorded()",
+        })
+        {
+            await postgres.ExecuteAsync(ineffective);
+            try
+            {
+                Assert.Contains("levee_webhook_record", Assert.Single(await CheckedAsync(atStart: true)), StringComparison.Ordinal);
+            }
+            finally
+            {
+                await postgres.ExecuteAsync(made + "create trigger levee_webhook_record after insert on levee_audit for each row execute function levee_webhook_recorded()");
+            }
+        }
+        Assert.Empty(await CheckedAsync(atStart: true));
     }
 
     [Fact]
@@ -587,8 +788,41 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Empty(Problems(d => new DeliverHookEvent(d.Delivery, d.Scope)));
         Assert.Contains(Problems(d => new DeliverHookEvent(d.Delivery, "elsewhere")), p => p.Contains("its ScopeKey the delivery's Scope", StringComparison.Ordinal));
         Assert.Contains(Problems(d => new NoteHook(d.Delivery, d.Scope, "")), p => p.Contains("isn't Internal", StringComparison.Ordinal));
+        Assert.Contains(Problems(d => new DeliverHookEveryHolder(d.Delivery, d.Scope)), p => p.Contains("(Holders = Holders.Any)", StringComparison.Ordinal));
+        Assert.Contains(Problems(d => new DeliverHookHeld(d.Delivery, d.Scope, "agent:1")), p => p.Contains("is made held to a holder", StringComparison.Ordinal));
+        Assert.Empty(Problems(d => new DeliverHookHeld(d.Delivery, d.Scope, null)));
         Assert.Null(WebhooksCheck.KeyRing(new EphemeralDataProtectionProvider()));
         Assert.Contains("no Data Protection key ring", WebhooksCheck.KeyRing(null), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A delivery made held to a holder only for some deliveries passes the start, and is refused as each is sent: recorded
+    /// unsent, its handler never entered, nothing on the wire; sent held by hand, the dispatcher refuses it before its handler.
+    /// </summary>
+    [Fact]
+    public async Task A_delivery_made_held_to_a_holder_is_refused_as_it_is_sent_before_its_handler()
+    {
+        string? heldIn = null;
+        var (host, dispatcher, tenant, ada) = Start(w =>
+        {
+            w.Attempts = 1;
+            w.Deliver(d => new DeliverHookHeld(d.Delivery, d.Scope, d.Scope == heldIn ? "agent:1" : null));
+        });
+        using var _ = host;
+        heldIn = tenant;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        _wire.Answers(HttpStatusCode.NoContent).EveryTime();
+        await NotedAsync(dispatcher, tenant, ada, "held");
+        var delivery = await DeliveryAsync(endpoint);
+        var entered = Volatile.Read(ref DeliverHookHeldHandler.Entered);
+
+        await RunAsync(host);
+        var byHand = await dispatcher.SendScopedAsync(new DeliverHookHeld(delivery, tenant, "agent:1"), WebhookSender.Principal, Ct, within: tenant, whole: true);
+
+        Assert.Equal($"1:{SendWebhooksWorker.Unsent}:false", await AttemptsAsync(delivery));
+        Assert.Equal(LeveeErrors.ScopeViolation, byHand.Error?.Code);
+        Assert.Equal(entered, Volatile.Read(ref DeliverHookHeldHandler.Entered));
+        Assert.Empty(_wire.Sent);
     }
 
     /// <summary>Scheduled where a process works a queue and a delivery is declared, at the options' period; a process that only enqueues schedules none.</summary>

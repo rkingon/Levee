@@ -1087,6 +1087,12 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 …, named by LeveeOptions.Invitations' …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
 ```
 
+### Delivery unqueued
+
+```text wrap
+…, named by LeveeOptions.Invitations' …, is enqueued as a job with each invitation, and Levee's jobs refuse it: … Fix: declare what a repeat of it does, Idempotency.Idempotent (sent again, it sends nothing twice) or Idempotency.Conflicts (sent again, it's refused), an IOperation<Unit> that answers once.
+```
+
 ### Delivery without jobs
 
 ```text wrap
@@ -1551,7 +1557,7 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 ### Webhook delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Webhook delivery unknown
@@ -1563,7 +1569,7 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 ### Webhook delivery unmade
 
 ```text wrap
-…, named by LeveeOptions.Webhooks' Deliver, …. Fix: make it from the delivery alone, w.Deliver(d => new …(d.Delivery, d.Scope)).
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: make it from the delivery alone, w.Deliver(d => new …(d.Delivery, d.Scope)), naming no holder.
 ```
 
 ### Webhook jobs missing
@@ -1593,7 +1599,7 @@ The app's role holds … on …, which Levee's webhooks reach through their func
 ### Webhooks untriggered
 
 ```text wrap
-The audit doesn't record webhooks' deliveries in …: its trigger is missing or disabled, so committed writes would send nothing. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, and never disable the trigger levee_webhook_record on levee_audit.
+The audit doesn't record webhooks' deliveries in …: its trigger is missing, disabled, or not as the module makes it (a replica's alone, another function, another event, a condition, deferred), so committed writes would send nothing. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, and never disable the trigger levee_webhook_record on levee_audit.
 ```
 
 ## Webs

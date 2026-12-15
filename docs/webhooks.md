@@ -88,12 +88,15 @@ internal sealed class DeliverEventHandler(IWebhooks webhooks) : IOperationHandle
 ```
 <!-- end-snippet -->
 
-**Held:** a name the catalog doesn't publish to a tenant (an unknown one, a read's, an internal write's) is refused
+**Held:** a name the catalog doesn't publish to a tenant (an unknown one, a read's, an internal write's, or a write whose
+record is never one tenant's whole scope: the platform's, no one's, at a parent's level, or reaching every holder's rows) is refused
 (`webhooks.event_unknown`), and a URL the platform doesn't send to (`provider.endpoint_refused`); `IWebhooks` is held to a
 handler of the scope's own operation that no holder sends, a write (`Effects.Write`; the delivery operation's `Effects.External`
 alone changes no endpoint) for a change and never a `[Cached]` read
 ([run-time checks](reference/run-time-checks.md#webhooks)); a delivery operation that isn't internal, in its input's scope and
-`Effects.External`, or declared where no process adds Levee's jobs, refuses the start ([startup checks](reference/startup-checks.md#webhooks)); only the delivery operation,
+`Effects.External`, that reaches every holder's rows (`Holders = Holders.Any`) or is made held to one, or is declared where no
+process adds Levee's jobs, refuses the start ([startup checks](reference/startup-checks.md#webhooks)), and one made held to a
+holder for a delivery is recorded unsent without running; only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build
 ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** who may subscribe (the operations'
 access), the names each endpoint takes, and the policy's arm for `WebhookSender`.
@@ -178,7 +181,9 @@ connection is made, a private address refused (`provider.destination_refused`), 
 `Overlap` lasts (24 hours unless set). An endpoint answering 2xx has it; anything else, or no answer, is an attempt that
 failed, logged with its outcome (Levee's code), and tried again after `RetryAfter`, doubled each time to six hours at most,
 until `Attempts` (8) have failed. A delivery sent twice (a crash after the POST, a replay) carries the same `webhook-id`: the
-tenant deduplicates on it.
+tenant deduplicates on it. A replay asked for while an attempt is on the wire waits for it: that attempt is recorded with what
+its endpoint answered, then the delivery is sent again with its whole `Attempts`; so is one whose sender was lost, once its
+lease has lapsed.
 
 An endpoint whose sends fail `TurnOffAfter` times in a row (20) is turned off, when and why on the tenant's list. What its
 writes owe it is still recorded while it's off, and sent once the tenant turns it on. A failure that's the platform's (its
@@ -222,7 +227,8 @@ public async Task A_note_reaches_the_tenants_endpoint_signed_by_its_secret()
 
 - **Recorded by the database:** a trigger on the audit, in the write's transaction; the module's tables are reached through
   its functions alone, each held to the caller's scope (Levee's job's to its sender at the platform's), and the Host doesn't
-  start where the trigger is missing or disabled, or the app's role holds a table ([startup checks](reference/startup-checks.md#webhooks)).
+  start where the trigger is missing, disabled or not as the module makes it (a replica's alone, another function or event, a
+  condition, deferred), or the app's role holds a table ([startup checks](reference/startup-checks.md#webhooks)).
 - **Sealed as a row's credential is:** the endpoint's path and each secret sealed under the endpoint's row and origin, opened
   only by the delivery operation that loaded them, never in the unit that sealed them
   ([A tenant's endpoint](connections.md#a-tenants-endpoint)).

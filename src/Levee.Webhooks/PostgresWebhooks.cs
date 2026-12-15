@@ -102,13 +102,17 @@ internal sealed class PostgresWebhooks(DbContext db, CurrentOperation current, W
               next_at as "NextAttemptAt", last_outcome as "LastOutcome", sent_at as "SentAt"
             from {{Schema}}.levee_webhook_deliveries({0})
             """, id)).ToListAsync(ct);
-        return [.. rows.Select(r => new WebhookDelivery(r.Id, r.Event, r.Message, r.RecordedAt, r.State switch
-        {
-            "sent" => WebhookDeliveryState.Sent,
-            "failed" => WebhookDeliveryState.Failed,
-            _ => WebhookDeliveryState.Pending,
-        }, r.Attempts, r.NextAttemptAt, r.LastOutcome, r.SentAt))];
+        return [.. rows.Select(r => new WebhookDelivery(r.Id, r.Event, r.Message, r.RecordedAt, StateOf(r.State), r.Attempts, r.NextAttemptAt, r.LastOutcome, r.SentAt))];
     }
+
+    // A Host reads an install newer than itself while a rollout runs both, so a state added later is shown as unknown, never as one it isn't.
+    internal static WebhookDeliveryState StateOf(string state) => state switch
+    {
+        "pending" => WebhookDeliveryState.Pending,
+        "sent" => WebhookDeliveryState.Sent,
+        "failed" => WebhookDeliveryState.Failed,
+        _ => WebhookDeliveryState.Unknown,
+    };
 
     public async Task<bool> ReplayAsync(Guid delivery, CancellationToken ct)
     {

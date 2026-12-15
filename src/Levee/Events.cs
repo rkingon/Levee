@@ -619,6 +619,17 @@ internal static class EventFacts
         _ => operation.Name,
     };
 
+    /// <summary>
+    /// The operation's own event as a tenant's webhooks are sent it, or null where its declaration means no tenant ever is: an
+    /// internal or read-only one, or a write whose record is no one partition's whole scope (the platform's, no one's, a
+    /// parent's level) or reaches every holder's rows. What the audit's writer publishes and what a subscription may name.
+    /// </summary>
+    public static string? PublishedOf(OperationDescriptor operation) =>
+        operation.Internal || operation.ReadOnly || operation.Platform || operation.Unscoped || operation.Level != ScopeLevel.Partition
+            || operation.Holders == Holders.Any
+            ? null
+            : EventOf(operation);
+
     /// <summary>A declared event's name: its attribute's, or its type's.</summary>
     public static string EventOf(Type declared) =>
         (declared.GetCustomAttributes(typeof(ProductEventAttribute), inherit: false).FirstOrDefault() as ProductEventAttribute)?.Name ?? declared.Name;

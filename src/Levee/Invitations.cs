@@ -206,6 +206,10 @@ internal static class InvitationChecks
         + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
         + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
 
+    public static readonly StartupCheck DeliveryUnqueued = new(Area,
+        "{0}, named by LeveeOptions.Invitations' {1}, is enqueued as a job with each invitation, and Levee's jobs refuse it: {2} "
+        + "Fix: declare what a repeat of it does, Idempotency.Idempotent (sent again, it sends nothing twice) or Idempotency.Conflicts (sent again, it's refused), an IOperation<Unit> that answers once.");
+
     public static readonly StartupCheck DeliveryUnmarked = new(Area,
         "{0}, named by LeveeOptions.Invitations' {2}, {1}. "
         + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.");

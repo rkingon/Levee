@@ -1656,11 +1656,12 @@ there to write it with.
 - `State { get; init; } -> Levee.WebhookDeliveryState`
 - `WebhookDelivery(System.Guid Id, string! Event, string! Message, System.DateTimeOffset RecordedAt, Levee.WebhookDeliveryState State, int Attempts, System.DateTimeOffset? NextAttemptAt, string? LastOutcome, System.DateTimeOffset? SentAt) -> void`
 
-**`Levee.WebhookDeliveryState`**: Where a delivery stands: to be sent (again), sent (its endpoint answered 2xx), or failed after its attempts.
+**`Levee.WebhookDeliveryState`**: Where a delivery stands: to be sent (again), sent (its endpoint answered 2xx), failed after its attempts, or a state this release doesn't know, written by a newer one sharing the database while both run.
 
 - `Failed = 2 -> Levee.WebhookDeliveryState`
 - `Pending = 0 -> Levee.WebhookDeliveryState`
 - `Sent = 1 -> Levee.WebhookDeliveryState`
+- `Unknown = 3 -> Levee.WebhookDeliveryState`
 
 **`Levee.WebhookEndpoint`**: One of the scope's endpoints: where it's sent (its origin, never its path), the events it's subscribed to, and, when Levee turned it off for failing, when and why.
 

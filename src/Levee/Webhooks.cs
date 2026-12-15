@@ -84,12 +84,16 @@ public sealed record WebhookEndpoint(Guid Id, string Origin, IReadOnlyList<strin
 public sealed record WebhookDelivery(Guid Id, string Event, string Message, DateTimeOffset RecordedAt, WebhookDeliveryState State, int Attempts,
     DateTimeOffset? NextAttemptAt, string? LastOutcome, DateTimeOffset? SentAt);
 
-/// <summary>Where a delivery stands: to be sent (again), sent (its endpoint answered 2xx), or failed after its attempts.</summary>
+/// <summary>
+/// Where a delivery stands: to be sent (again), sent (its endpoint answered 2xx), failed after its attempts, or a state this
+/// release doesn't know, written by a newer one sharing the database while both run.
+/// </summary>
 public enum WebhookDeliveryState
 {
     Pending,
     Sent,
     Failed,
+    Unknown,
 }
 
 /// <summary>Who each delivery is sent as: the platform, named so the access policy grants it the delivery operation alone.</summary>
@@ -135,12 +139,12 @@ internal static class WebhookChecks
         + "public sealed record {0}(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation, and its handler in Application.");
 
     public static readonly StartupCheck WebhookDeliveryMisdeclared = new(Area,
-        "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], "
+        "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, "
         + "an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, "
         + "(\"<your-access>\", {{ Subject: WebhookSender.Subject, Kind: SubjectKind.System }}) => null.");
 
     public static readonly StartupCheck WebhookDeliveryUnmade = new(Area,
-        "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: make it from the delivery alone, w.Deliver(d => new {0}(d.Delivery, d.Scope)).");
+        "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: make it from the delivery alone, w.Deliver(d => new {0}(d.Delivery, d.Scope)), naming no holder.");
 
     public static readonly StartupCheck WebhookJobsMissing = new(Area,
         "{0} delivers each webhook, and no jobs are registered for Levee's job to send them with, so nothing recorded would be sent. "
@@ -155,7 +159,7 @@ internal static class WebhookChecks
         + "Fix: configure the key ring every process shares so it protects and unprotects (its store reachable, its keys readable).");
 
     public static readonly StartupCheck WebhooksUntriggered = new(Area,
-        "The audit doesn't record webhooks' deliveries in {0}: its trigger is missing or disabled, so committed writes would send nothing. "
+        "The audit doesn't record webhooks' deliveries in {0}: its trigger is missing, disabled, or not as the module makes it (a replica's alone, another function, another event, a condition, deferred), so committed writes would send nothing. "
         + "Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, and never disable the trigger levee_webhook_record on levee_audit.");
 
     public static readonly StartupCheck WebhookTablesReached = new(Area,
