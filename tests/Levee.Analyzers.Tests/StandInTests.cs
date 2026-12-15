@@ -245,6 +245,57 @@ public sealed class StandInTests
         Assert.Contains("global::Levee.Http.StandInAnswer Find(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_file_local_answer_is_answered_in_the_wires_form()
+    {
+        var output = await Compile("""
+            [Provider("zip_lookup", Dev = DevUses.Off)]
+            file sealed class ZipApi(ProviderClient<ZipApi> zips)
+            {
+                [ProviderAction("zips.find", Acts.Reads)]
+                public async Task<Result<string>> FindAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Wire>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct)).Map(w => w.City);
+            }
+
+            [Provider("zip_places", Dev = DevUses.Off)]
+            internal sealed class ZipPlaces(ProviderClient<ZipPlaces> zips)
+            {
+                [ProviderAction("zips.place", Acts.Reads)]
+                public async Task<Result<string>> PlaceAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Wire>(ProviderRequest.Get($"places/{Uri.EscapeDataString(zip)}"), ct)).Map(w => w.City);
+            }
+
+            file sealed record Wire(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Contains("global::Levee.Http.StandInAnswer Place(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_inherited_static_isnt_an_action_as_a_send_from_it_finds_none()
+    {
+        var output = await Compile("""
+            internal abstract class Lettering
+            {
+                [ProviderAction("letters.count", Acts.Reads)]
+                public static Task<Result<Unit>> CountAsync(CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+
+            [Provider("letters")]
+            internal sealed class LettersApi(ProviderClient<LettersApi> letters) : Lettering
+            {
+                [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+                public Task<Result<Unit>> SendAsync(Letter letter, [SendId] string key, CancellationToken ct) =>
+                    letters.SendAsync<Unit>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(key), ct);
+            }
+
+            internal sealed record Letter(string To);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE205");
+    }
+
     private const string Inheriting = """
         internal abstract class Lookups<TClient>(ProviderClient<TClient> client)
             where TClient : class

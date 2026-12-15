@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 
 namespace Levee.Cli.Tests;
 
@@ -96,23 +94,44 @@ public sealed class DevProvidersTests : IDisposable
         Assert.Equal(["billing"], Dev.DeclaredIn(new CatalogCommand.Build(built, null)));
     }
 
-    /// <summary><paramref name="source"/> built as <paramref name="name"/>.dll beside the Levee assemblies it names, as a Host's output holds them.</summary>
-    private string Compile(string name, string source)
+    [Fact]
+    public async Task A_run_choosing_a_provider_its_built_hosts_dont_declare_is_refused_before_it_starts_anything()
     {
-        var output = Directory.CreateDirectory(Path.Combine(_dir, "bin")).FullName;
-        string[] levee = [typeof(Levee.LeveeRoleAttribute).Assembly.Location, typeof(Levee.Http.ProviderAttribute).Assembly.Location];
-        foreach (var dll in levee)
-        {
-            File.Copy(dll, Path.Combine(output, Path.GetFileName(dll)), overwrite: true);
-        }
-        var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source)],
-            [.. Generated.Framework(Generated.Runtime), .. levee.Select(dll => MetadataReference.CreateFromFile(dll))],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var path = Path.Combine(output, name + ".dll");
-        var emitted = compilation.Emit(path);
-        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        return path;
+        var root = Directory.CreateDirectory(Path.Combine(_dir, "Acme")).FullName;
+        File.WriteAllText(Path.Combine(root, "Acme.slnx"), """<Solution><Project Path="Acme.Host/Acme.Host.csproj" /></Solution>""");
+        Directory.CreateDirectory(Path.Combine(root, "Acme.Host"));
+        File.WriteAllText(Path.Combine(root, "Acme.Host", "Acme.Host.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <TargetFramework>net10.0</TargetFramework>
+                <LeveeRole>Host</LeveeRole>
+              </PropertyGroup>
+            </Project>
+            """);
+        // Its build as --no-build finds it: the Host's assembly where its TargetPath names it, declaring acme.
+        Compile("Acme.Host", """
+            [assembly: Levee.LeveeRole("Host")]
+
+            namespace Acme.Host;
+
+            [Levee.Http.Provider("acme")]
+            internal sealed class AcmeApi;
+
+            internal static class Program { private static void Main() { } }
+            """, Path.Combine(root, "Acme.Host", "bin", "Debug", "net10.0"));
+        using var error = new StringWriter();
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        bounded.CancelAfter(TimeSpan.FromMinutes(2));
+
+        var code = await global::Levee.Cli.Cli.RunAsync(["dev", "--no-build", "--no-database", "--off", "ghost"], TextWriter.Null, error, root, ct: bounded.Token);
+
+        Assert.Equal(1, code);
+        Assert.Contains("ghost: no Host this run starts in Development declares it", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Fix: name one of acme", error.ToString(), StringComparison.Ordinal);
     }
+
+    private string Compile(string name, string source, string? into = null) => BuiltAssembly.Compile(into ?? Path.Combine(_dir, "bin"), name, source);
 
     [Theory]
     [InlineData("--off", "acme", "--real", "acme")]

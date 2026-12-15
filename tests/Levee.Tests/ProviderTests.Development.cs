@@ -377,10 +377,95 @@ public sealed partial class ProviderTests
             s.AddSingleton(new DevProviderVariables(_ => null));
             Shipped<LettersAndLookups>(s, "https://letters.test/");
             Shipped<LettersOnly>(s, "https://letters-only.test/");
+            Shipped<LettersCounted>(s, "https://letters-counted.test/");
         });
 
         var problem = Assert.Single(await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct));
         Assert.StartsWith("letters_and_lookups is answered by a stand-in", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_body_with_a_getter_that_runs_once_is_recorded_from_what_was_sent()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, "");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.True((await vendor.StampAsync(new Flaky(), Ct)).IsSuccess);
+            Assert.Single(_transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recording_is_named_by_the_address_as_resolved_and_a_query_a_headers_credential_shares_a_name_with()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"one","price":1}""").Then(HttpStatusCode.OK, """{"part_number":"two","price":1}""")
+                .Then(HttpStatusCode.OK, """{"part_number":"elsewhere","price":1}""");
+            var variables = new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings };
+            var vendor = Developing(variables: variables);
+            var credential = ProviderCredential.Header("conn-acme", "api_key", "header-mark");
+
+            var one = await vendor.PriceQueriedAsync("one", credential, Ct);
+            var two = await vendor.PriceQueriedAsync("two", credential, Ct);
+            var elsewhere = await Developing(variables: variables, client: c => c.ConfigureHttpClient(h => h.BaseAddress = new Uri("https://vendor.test/v2/")))
+                .PriceQueriedAsync("one", credential, Ct);
+
+            Assert.Equal(("one", "two", "elsewhere"), (one.Value.PartNumber, two.Value.PartNumber, elsewhere.Value.PartNumber));
+            Assert.Equal(3, _transport.Sent.Count);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_query_credential_is_left_out_of_its_recording_where_it_was_placed()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"one","price":1}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            var first = await vendor.PriceQueriedAsync("one", ProviderCredential.Query("conn-acme", "key", "key-mark-1"), Ct);
+            var rotated = await vendor.PriceQueriedAsync("one", ProviderCredential.Query("conn-acme", "key", "key-mark-2"), Ct);
+
+            Assert.Equal(("one", "one"), (first.Value.PartNumber, rotated.Value.PartNumber));
+            Assert.Single(_transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_whose_getter_refuses_what_it_holds_is_read_and_kept_from_what_the_vendor_sent()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"level":-1}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.True((await vendor.GaugeAsync(Ct)).IsSuccess);
+            Assert.True((await vendor.GaugeAsync(Ct)).IsSuccess);
+            Assert.Single(_transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
     }
 
     /// <summary>The provider registered as one a shipping project declares: a test project's never needs a stand-in.</summary>
@@ -607,6 +692,22 @@ internal abstract class Mailing<TClient>(ProviderClient<TClient> client)
 /// <summary>A provider whose every action, inherited, is a delivery: its capture answers it.</summary>
 [Provider("letters_only", Dev = DevUses.StandIn)]
 internal sealed class LettersOnly(ProviderClient<LettersOnly> letters) : Mailing<LettersOnly>(letters);
+
+/// <summary>A static a base declares as an action: a provider deriving from it doesn't inherit it as one, so a send from it finds none.</summary>
+internal abstract class Counting
+{
+    [ProviderAction("letters.count", Acts.Reads)]
+    public static Task<Result<Unit>> CountAsync(CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+}
+
+/// <summary>A provider whose own actions all deliver, beside a base's static: its capture answers it, as the build holds it.</summary>
+[Provider("letters_counted", Dev = DevUses.StandIn)]
+internal sealed class LettersCounted(ProviderClient<LettersCounted> letters) : Counting
+{
+    [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
+        letters.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
+}
 
 /// <summary>A pixel's beacon, dropped in Development: a Unit action whose read takes only a 204, which a drop answers as sent all the same.</summary>
 [Provider("beacon", Dev = DevUses.Drop)]

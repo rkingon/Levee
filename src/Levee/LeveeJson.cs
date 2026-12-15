@@ -631,17 +631,67 @@ public static class LeveeJson
     }
 
     /// <summary>
-    /// <paramref name="value"/> as <paramref name="options"/> write it, each <see cref="SecretAttribute"/> value as its marker and
-    /// every other as those options write it (an offset as given, not made UTC), or null where it carries none.
+    /// <paramref name="node"/>, JSON <paramref name="options"/> wrote or will read as <paramref name="type"/>, held to that
+    /// type's shape by its contract alone, never a value of it or a getter of its: each member marked
+    /// <see cref="SecretAttribute"/> (and, with <paramref name="personal"/>, <see cref="PersonalAttribute"/>) has its value
+    /// replaced by its marker, and, with <paramref name="pruned"/>, each member the type doesn't name is left out. Every other
+    /// value stays as written. Whether anything was marked.
     /// </summary>
-    internal static byte[]? WithoutSecrets(object value, Type type, JsonSerializerOptions options)
+    internal static bool Mask(JsonNode? node, Type type, JsonSerializerOptions options, bool personal, bool pruned) =>
+        Mask(node, options.GetTypeInfo(type), options, personal, pruned);
+
+    private static bool Mask(JsonNode? node, System.Text.Json.Serialization.Metadata.JsonTypeInfo info, JsonSerializerOptions options, bool personal, bool pruned)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        FoundSecret = null;
-        var written = JsonSerializer.SerializeToUtf8Bytes(value, type, RedactingOf(options, secretsOnly: true));
-        var found = FoundSecret;
-        FoundSecret = null;
-        return found is null ? null : written;
+        if (Nullable.GetUnderlyingType(info.Type) is { } underlying)
+        {
+            return Mask(node, options.GetTypeInfo(underlying), options, personal, pruned);
+        }
+        var marked = false;
+        switch (node)
+        {
+            case JsonArray items when info.ElementType is { } element:
+                foreach (var item in items)
+                {
+                    marked |= Mask(item, options.GetTypeInfo(element), options, personal, pruned);
+                }
+                return marked;
+            case JsonObject entries when info.Kind == JsonTypeInfoKind.Dictionary && info.ElementType is { } value:
+                foreach (var (_, entry) in entries.ToList())
+                {
+                    marked |= Mask(entry, options.GetTypeInfo(value), options, personal, pruned);
+                }
+                return marked;
+            case JsonObject members when info.Kind == JsonTypeInfoKind.Object:
+                var comparer = options.PropertyNameCaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                var named = info.Properties.Where(p => !Ignored(p)).GroupBy(p => p.Name, comparer).ToDictionary(g => g.Key, g => g.First(), comparer);
+                foreach (var (name, member) in members.ToList())
+                {
+                    if (!named.TryGetValue(name, out var property))
+                    {
+                        if (pruned)
+                        {
+                            members.Remove(name);
+                        }
+                        continue;
+                    }
+                    var propertyInfo = options.GetTypeInfo(property.PropertyType);
+                    // Marked on the member, or carried by a value its converter writes whole.
+                    var mark = Mark(property.AttributeProvider, info.Type)
+                        ?? (propertyInfo.Kind == JsonTypeInfoKind.None ? CarriedMark(property.PropertyType) : null);
+                    if (mark == "[secret]" || (personal && mark == "[personal]"))
+                    {
+                        members[name] = mark;
+                        marked = true;
+                    }
+                    else
+                    {
+                        marked |= Mask(member, propertyInfo, options, personal, pruned);
+                    }
+                }
+                return marked;
+            default:
+                return false;
+        }
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Redacting = [];
