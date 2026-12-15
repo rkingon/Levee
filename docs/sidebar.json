@@ -131,7 +131,8 @@
         "planned-001-alpha5": "decisions/#built",
         "planned-001-alpha6": "decisions/#built",
         "open": "decisions/#built",
-        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
+        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
+        "a-sign-in-page-of-leveeidentitys-the-apps-own-component": "decisions/#sign-ins-pages-are-the-apps-own-components"
       }
     },
     "reference/startup-checks": {
