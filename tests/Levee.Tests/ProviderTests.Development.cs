@@ -1083,8 +1083,47 @@ public sealed class RecordedProviderTraceTests
         }
     }
 
+    [Fact]
+    public async Task A_retry_a_handler_of_the_apps_answers_before_the_wire_after_a_replayed_attempt_isnt_said_replayed()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            var transport = new Transport();
+            transport.Then(HttpStatusCode.ServiceUnavailable, "");
+            await using (var recording = Build(transport, recordings, record: true, standIn: false, retries: 0))
+            {
+                await recording.GetRequiredService<Vendor>().LookupAsync("p", Ct);
+            }
+            // The first attempt the recorded 503; the retry answered by the app's own handler, from its cache, say.
+            await using var built = Build(transport, recordings, record: true, standIn: false, retries: 1, handler: () => new SecondFromCache());
+
+            var trace = await TracedAsync(built.GetRequiredService<Vendor>(), times: 1);
+
+            Assert.Null(trace.Steps.Single(s => s.Name == DevStepName.Provider).Call!.Replayed);
+            Assert.Single(transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    private sealed class SecondFromCache : DelegatingHandler
+    {
+        private int _sent;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref _sent) == 1
+                ? base.SendAsync(request, cancellationToken)
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"part_number":"p","price":3}""", System.Text.Encoding.UTF8, "application/json"),
+                });
+    }
+
     private static ServiceProvider Build(Transport transport, string recordings, bool record, bool standIn, int? retries = null,
-        Func<StandInRequest, StandInAnswer?>? answer = null)
+        Func<StandInRequest, StandInAnswer?>? answer = null, Func<DelegatingHandler>? handler = null)
     {
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton<IHostEnvironment>(new DroppedProviderTests.Development());
@@ -1100,7 +1139,7 @@ public sealed class RecordedProviderTraceTests
         {
             StandInRegistry.Add<Vendor>(services, typeof(RecordedStandIn), null, (_, _, request) => answer?.Invoke(request) ?? VendorAnswers.Recorded());
         }
-        services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
+        var client = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
             {
                 if (retries is { } most)
                 {
@@ -1108,6 +1147,10 @@ public sealed class RecordedProviderTraceTests
                 }
             })
             .ConfigurePrimaryHttpMessageHandler(() => transport);
+        if (handler is not null)
+        {
+            client.AddHttpMessageHandler(handler);
+        }
         return services.BuildServiceProvider();
     }
 

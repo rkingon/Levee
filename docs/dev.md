@@ -70,8 +70,8 @@ words, or the JSON reader's about the input, can carry what the caller sent), or
 read from Npgsql's own spans, EF's and Levee's alike, and kept with every literal a `?` and every comment gone; a command
 Levee can't strip safely (a `SET`, DDL, a type modifier that isn't a number, a quote it can't be sure where Postgres ends)
 keeps its time and loses its text. Each names the login it ran as (`as app`, `role` in JSON): the one its data source
-signs in as, for a data source `LeveeDataSource.Create` built, read by the name Npgsql gives it, whatever name the app
-gives it. Levee sets no other role as it runs, so that's the role unless the app sets another (a `SET ROLE`, a
+signs in as, for a data source `LeveeDataSource.Create` built in Development, read by the name Npgsql gives it,
+whatever name the app gives it. Levee sets no other role as it runs, so that's the role unless the app sets another (a `SET ROLE`, a
 connection's initializer). A data source built otherwise names none, unless the app gives it a name one Levee built
 has; two Levee built that the app names alike for different logins name neither. A bug's message is Levee's own, with
 the trace to quote.

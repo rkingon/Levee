@@ -208,7 +208,6 @@ internal sealed partial class ProviderDev
     internal async Task<HttpResponseMessage> AnswerAsync(DevAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> wire, CancellationToken ct)
     {
         var (call, request) = (attempt.Call, attempt.Request);
-        call.DevReplayed = false;
         if (call.Provider.Owner is not null)
         {
             call.DevDisposition = DevDisposition.Captured;
@@ -221,7 +220,7 @@ internal sealed partial class ProviderDev
             if (attempt.Replayed is { } replayed)
             {
                 call.DevDisposition = DevDisposition.Captured;
-                call.DevReplayed = true;
+                call.Replayed();
                 return replayed;
             }
             call.DevDisposition = DevDisposition.PassedThrough;
@@ -270,7 +269,7 @@ internal sealed partial class ProviderDev
             if (RecordingFile(call) is { } file && await ReplayAsync(file, request, ct) is { } recorded)
             {
                 call.DevDisposition = DevDisposition.Captured;
-                call.DevReplayed = true;
+                call.Replayed();
                 return recorded;
             }
             call.DevDisposition = DevDisposition.Refused;

@@ -4,7 +4,7 @@ bump: patch
 
 ## Levee
 - **A dev trace names the login each statement ran as:** `dotnet levee dev trace` and the UI show `as <login>` beside each
-  statement (`role` in JSON), the login its connection signed in as, for a data source `LeveeDataSource.Create` built,
+  statement (`role` in JSON), the login its connection signed in as, for a data source `LeveeDataSource.Create` built in Development,
   whatever name the app gives it; one built otherwise names none ([trace](docs/dev.md#trace)).
 
 ## Levee.Http

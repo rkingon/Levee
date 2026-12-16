@@ -197,9 +197,10 @@ internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, stri
 internal sealed record DevStep(DevStepName Name, DateTimeOffset At, double DurationMs, string? Detail, DevProviderCall? Call);
 
 /// <summary>
-/// A call to a vendor's API under dev: captured (a declared delivery, answered without the network, its
-/// <see cref="DevSend"/> beside it), passed through to the real vendor (its provider let through), or refused before the
-/// network. <c>Status</c> is the vendor's HTTP status, when it was reached.
+/// A call to a vendor's API under dev: captured (answered without the network: a declared delivery, its
+/// <see cref="DevSend"/> beside it, a stand-in's answer, a drop, or a recording's, <c>Replayed</c>), passed through to the
+/// real vendor (its provider let through), or refused before the network. <c>Status</c> is the vendor's HTTP status, when
+/// it was reached.
 /// </summary>
 internal sealed record DevProviderCall(string Provider, string Action, DevDisposition Disposition, int? Status)
 {
