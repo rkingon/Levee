@@ -29,7 +29,7 @@ internal static partial class DevInbound
 
     private static readonly TimeSpan MessageWait = TimeSpan.FromSeconds(5);
 
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     // What a fixture can't set: how the request is framed and addressed, and the replay's own mark.
     private static readonly HashSet<string> Framing = new(StringComparer.OrdinalIgnoreCase)

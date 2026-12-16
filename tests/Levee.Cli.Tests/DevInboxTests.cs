@@ -85,6 +85,56 @@ public sealed class DevInboxTests : IAsyncLifetime
         Assert.Contains("It's 123456.", DevVerbs.Code(Send("c1", "ada@example.com", code: true)), StringComparison.Ordinal);
     }
 
+    /// <summary>A collector of the checkout's that answers a replay after <paramref name="after"/>, or never.</summary>
+    private static async Task<WebApplication> SlowCollectorAsync(TimeSpan after)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        var app = builder.Build();
+        app.MapPost("/inbound/replay", async (HttpContext http) =>
+        {
+            await Task.Delay(after, http.RequestAborted);
+            return Results.Json(new DevInbound.Replayed("Api", "/webhooks/acme/c1", 202, "AcmeHooks", "Standard Webhooks", null), DevJson.Served);
+        });
+        await app.StartAsync();
+        return app;
+    }
+
+    private static string UrlOf(WebApplication app) => app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+    [Fact]
+    public async Task A_replay_waits_out_the_collectors_own_wait_on_the_Host()
+    {
+        // The Host took 12 seconds: within the collector's own 30, so its answer is the one the CLI says.
+        await using var collector = await SlowCollectorAsync(TimeSpan.FromSeconds(12));
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(UrlOf(collector), "http://x.collector.localhost:1", "t0ken", DevProcess.Current));
+        var payload = Path.Combine(_root, "payload.json");
+        File.WriteAllText(payload, "{}");
+        using var output = new StringWriter();
+
+        var code = await DevVerbs.InboundAsync(Args.Parse(["inbound", "/webhooks/acme/c1", "--file", payload]), _root, output, Ct);
+
+        Assert.Equal(0, code);
+        Assert.Contains("answered 202", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_post_whose_answer_never_comes_says_what_may_have_happened_and_one_never_sent_says_no_collector_runs()
+    {
+        await using var collector = await SlowCollectorAsync(Timeout.InfiniteTimeSpan);
+        var file = new DevCollectorFile(UrlOf(collector), "http://x.collector.localhost:1", "t0ken", DevProcess.Current);
+        using var taken = new DevClient(DevClient.Http(file, TimeSpan.FromSeconds(1)));
+        using var unreached = new DevClient(DevClient.Http(file with { Url = "http://127.0.0.1:9/" }, TimeSpan.FromSeconds(1)));
+
+        var lost = await Assert.ThrowsAsync<CliException>(() => taken.PostAsync("/inbound/replay", new { }, Ct, lost: "It may have been taken."));
+        var never = await Assert.ThrowsAsync<CliException>(() => unreached.PostAsync("/inbound/replay", new { }, Ct, lost: "It may have been taken."));
+
+        Assert.Equal("It may have been taken.", lost.Message);
+        Assert.Equal(DevClient.NotRunning, never.Message);
+    }
+
     [Fact]
     public async Task A_code_asked_for_names_whose()
     {

@@ -278,14 +278,15 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Hosts_user_secrets_id_is_the_one_its_build_evaluates_wherever_its_set()
+    public async Task A_Hosts_user_secrets_id_and_assembly_name_are_the_ones_its_build_evaluates_wherever_theyre_set()
     {
         var host = Host(name: "Imported", listens: false);
-        File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), "<Project><PropertyGroup><UserSecretsId>acme-desk-imported</UserSecretsId></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), "<Project><PropertyGroup><UserSecretsId>acme-desk-imported</UserSecretsId><AssemblyName>Acme.Desk.Imported</AssemblyName></PropertyGroup></Project>");
 
-        var evaluated = await DevDatabase.SecretsAsync([host, Host(name: "Site") with { Web = true }], Ct);
+        var evaluated = await DevDatabase.EvaluatedAsync([host, Host(name: "Site") with { Web = true }], Ct);
 
         Assert.Equal(["acme-desk-imported", null], evaluated.Select(h => h.UserSecretsId));
+        Assert.Equal(["Acme.Desk.Imported", null], evaluated.Select(h => h.AssemblyName));
     }
 
     [Fact]

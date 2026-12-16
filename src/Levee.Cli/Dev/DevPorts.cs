@@ -351,10 +351,10 @@ internal static class DevPorts
         }
         try
         {
-            using var lsof = Process.Start(new ProcessStartInfo("lsof", ["-nP", $"-iTCP:{port.ToString(CultureInfo.InvariantCulture)}", "-sTCP:LISTEN", "-Fpc"])
+            using var lsof = Process.Start(Child.Unhanded(new ProcessStartInfo("lsof", ["-nP", $"-iTCP:{port.ToString(CultureInfo.InvariantCulture)}", "-sTCP:LISTEN", "-Fpc"])
             {
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-            })!;
+            }))!;
             var said = lsof.StandardOutput.ReadToEnd();
             if (!lsof.WaitForExit(TimeSpan.FromSeconds(5)))
             {

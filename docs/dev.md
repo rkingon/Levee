@@ -160,8 +160,8 @@ proves it holds the run's token, and the route takes a replay only from it; the 
 ## Diagram
 
 The collector serves the running app's model ([seen whole](shape.md#seen-whole)) at `/model`, read from the build dev
-made, as `dotnet levee diagram --json` reads it: the one Host's, or with several, the one `?host=<name>` names (asked
-without, it answers 400 naming each). `?format=mermaid&view=modules|roles|operations|data` draws one view, `?format=c4`
+made, as `dotnet levee diagram --json` reads it: the one Host's, or with several, the one `?host=` names, by its name in
+the run or its assembly's as its build names it (asked without, it answers 400 naming each). `?format=mermaid&view=modules|roles|operations|data` draws one view, `?format=c4`
 the containers.
 
 ## UI
@@ -227,7 +227,8 @@ dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any schem
 `dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
 its subject; anything else is a subject alone. It's good once, for two minutes, held to the web's client (`--client`, or
-the `Identity:ClientId` its appsettings name) and to `--scheme` or `--tenant` where given; adding a login to an account
+the `Identity:ClientId` its appsettings name; one kept in user secrets or the environment takes `--client`, and with
+neither nothing is armed) and to `--scheme` or `--tenant` where given; adding a login to an account
 never takes it. A browser signed in already goes straight back as whoever it is: sign out first. `--no-browser` prints the
 web's sign-in URL and opens nothing, for a browser of your own: the arm is the collector's, so whichever browser signs in
 next takes it.
