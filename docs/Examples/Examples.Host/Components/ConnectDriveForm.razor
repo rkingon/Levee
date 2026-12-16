@@ -1,0 +1,18 @@
+@using Microsoft.AspNetCore.Components.Forms
+@* begin-snippet: consent-host-form *@
+@* The form that begins a member's Drive consent: the token it renders is for the session the page required. *@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Connect Drive</title></head>
+<body>
+    <main>
+        <form method="post" action="@Action"><AntiforgeryToken /><button type="submit">Connect Drive</button></form>
+    </main>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Action { get; set; } = "";
+}
+@* end-snippet *@

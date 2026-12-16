@@ -53,6 +53,7 @@
     <!-- A test web's sign-in paths and pages, as an app names them. -->
     <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
     <Compile Include="../Fixtures/AppConsentRefused.cs" Link="AppConsentRefused.cs" />
+    <Compile Include="../Fixtures/AppConsentForm.cs" Link="AppConsentForm.cs" />
     <Using Include="Levee.Fixtures" />
   </ItemGroup>
 </Project>

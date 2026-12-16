@@ -509,30 +509,23 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 ```
 <!-- end-snippet -->
 
-An app with no web maps the same two routes in its Host (or a Host part), from `Levee.AspNetCore`, each sent as the caller the
-browser's own session makes: a vendor's redirect carries no bearer token. Where its people sign in on Levee's pages, the
-session is `LeveeIdentitySession.Scheme`: Identity's cookie, held as a sign-in is (its stamp as it is now, not locked out, not
-a guest's account), in a person's token's claims, so the app's generated `LeveeSignIn.Principal` makes its person, the
-sign-in's `sid` included. Only a route that names the scheme reads it; the operations keep their bearer tokens. The Host
-registers antiforgery (`services.AddAntiforgery()`), which the begin's POST is checked by, for that session:
+An app with no web maps the same two routes in its Host (or a Host part), from `Levee.AspNetCore`, beside the page whose
+form begins it, each sent as the caller the browser's own session makes: a vendor's redirect carries no bearer token. It
+takes four pieces, all in the Host: the form's page, the begin, the callback, and the refusal's page. Where its people
+sign in on Levee's pages, the session is `LeveeIdentitySession.Scheme`: Identity's cookie, held as a sign-in is (its stamp
+as it is now, not locked out, not a guest's account), in a person's token's claims, so the app's generated
+`LeveeSignIn.Principal` makes its person, the sign-in's `sid` included. Only a route that names the scheme reads it; the
+operations keep their bearer tokens.
 
 <!-- snippet: consent-host -->
 ```csharp
 // The browser's session is the caller (Identity's cookie, never a bearer token a browser doesn't send), and the routes are the web's.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The page with the form: it requires the session, so the token it renders is the one the begin checks.
-    app.MapGet("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection, HttpContext http, IAntiforgery antiforgery) =>
-    {
-        var token = antiforgery.GetAndStoreTokens(http);
-        var action = HtmlEncoder.Default.Encode($"{http.Request.PathBase}/{tenant}/drive/{connection}/connect");
-        return Results.Content($"""
-            <form method="post" action="{action}">
-              <input type="hidden" name="{HtmlEncoder.Default.Encode(token.FormFieldName)}" value="{HtmlEncoder.Default.Encode(token.RequestToken!)}">
-              <button>Connect Drive</button>
-            </form>
-            """, "text/html");
-    }).RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
+    // The page with the form, the app's component: it requires the session, so the token it renders is the one the begin checks.
+    app.MapGet("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection, HttpContext http) =>
+        new RazorComponentResult<Components.ConnectDriveForm>(new { Action = $"{http.Request.PathBase}/{tenant}/drive/{connection}/connect" }))
+        .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
 
     // Back to that page, as the browser reads it: under the Host's mount.
     app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
@@ -541,6 +534,39 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal);
     return app;
 }
+```
+<!-- end-snippet -->
+
+The form's page is the app's component, its token rendered by `<AntiforgeryToken />`:
+
+<!-- snippet: consent-host-form -->
+```razor
+@* The form that begins a member's Drive consent: the token it renders is for the session the page required. *@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Connect Drive</title></head>
+<body>
+    <main>
+        <form method="post" action="@Action"><AntiforgeryToken /><button type="submit">Connect Drive</button></form>
+    </main>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Action { get; set; } = "";
+}
+```
+<!-- end-snippet -->
+
+The refusal's page is named where the Host composes, the same page and state as a web's; naming it composes Razor
+components, and with them the antiforgery the begin checks its form by:
+
+<!-- snippet: consent-host-page -->
+```csharp
+// A consent that refused the browser is the app's page, at the refusal's status; not named, it's Levee's plain text. Naming
+// it composes Razor components, and the antiforgery the begin checks with them.
+builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefused>());
 ```
 <!-- end-snippet -->
 
@@ -556,15 +582,10 @@ Host's own route is none. The cookie proves the account; the connect operation's
 A Host whose browsers sign in some other way passes a delegate of its own instead
 (`Func<HttpContext, ValueTask<Principal?>>`), whose token is checked for the request's user.
 
-A Host part names its refusal's page where it composes, the same page and state as a web's; one that names none answers
-every refusal as Levee's plain text, since a Host with no web may render no components at all:
-
-<!-- snippet: consent-host-page -->
-```csharp
-// A consent that refused the browser is the app's page, at the refusal's status; not named, it's Levee's plain text.
-builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefused>());
-```
-<!-- end-snippet -->
+A Host that renders no components names no refusal's page, and answers every refusal as Levee's plain text. It registers
+antiforgery itself (`services.AddAntiforgery()`), which `MapLeveeConsent` refuses to map without, and writes its form's
+token from `IAntiforgery.GetAndStoreTokens(http)` (its `FormFieldName` and `RequestToken`), HTML-encoded, on the same
+session-required page.
 
 A connection that's the tenant's (a workspace's install) is begun the same way, by whoever its connect operation's access
 word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by that holder alone;
