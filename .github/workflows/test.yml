@@ -131,7 +131,7 @@ jobs:
       - if: matrix.shard.name == 'the rest'
         run: dotnet test tests/Levee.IntegrationTests -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
       # end-generated
-      - run: echo "$LEVEE_POSTGRES_IMAGE" > "$RUNNER_TEMP/shard/postgres.txt"
+      - run: echo "$LEVEE_POSTGRES_IMAGE" > "$RUNNER_TEMP/shard/group.txt"
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -145,53 +145,40 @@ jobs:
     needs: integration
     runs-on: ubuntu-latest
     steps:
+      # The run's own commit, as the workflow is: a release Publish tests may predate the script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: integration${{ inputs.ref && format('-{0}', inputs.ref) || '' }}-*
           path: shards
-      - shell: python
-        run: |
-          import glob, os, re, sys
-          import xml.etree.ElementTree as ET
+      - run: python3 .github/shards.py shards
 
-          ran, listed = {}, {}
-          for shard_dir in glob.glob("shards/*"):
-              postgres = open(f"{shard_dir}/postgres.txt").read().strip()
-              for path in glob.glob(f"{shard_dir}/*.trx"):
-                  shard = os.path.basename(path)[: -len(".trx")]
-                  for m in ET.parse(path).getroot().iter("{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}TestMethod"):
-                      ran.setdefault(postgres, {}).setdefault(m.get("className") + "." + m.get("name"), set()).add(shard)
-              # Shards split by method, so a theory's cases, listed with their arguments, count as their method.
-              if os.path.exists(f"{shard_dir}/listed.txt"):
-                  listed[postgres] = {re.sub(r"\(.*", "", line.strip()) for line in open(f"{shard_dir}/listed.txt") if line.startswith("    ")}
-
-          problems = [] if ran else ["no shard's results found"]
-          for postgres in sorted(ran.keys() | listed.keys()):
-              runs, tests = ran.get(postgres, {}), listed.get(postgres, set())
-              problems += [f"{postgres}: {t} ran in shards {sorted(s)}" for t, s in sorted(runs.items()) if len(s) > 1]
-              problems += [f"{postgres}: {t} ran in no shard" for t in sorted(tests - runs.keys())]
-              problems += [f"{postgres}: {t} ran but wasn't listed" for t in sorted(runs.keys() - tests)]
-              if not tests:
-                  problems.append(f"{postgres}: no tests listed")
-              print(f"{postgres}: {len(tests)} tests listed, {len(runs)} run across {len({s for v in runs.values() for s in v})} shards")
-          print("\n".join(problems))
-          sys.exit(1 if problems else 0)
-
-  # The CLI's suite is mostly scaffolds built from scratch, CPU-bound on a runner's few cores: split three ways by class,
-  # by measured time, the last shard everything the first two don't name, so a new class is never left out.
+  # The CLI's suite is mostly scaffolds built from scratch, CPU-bound on a runner's few cores: split by measured time, the
+  # last shard everything the others don't name, so a new class or method is never left out.
   cli:
     if: inputs.cli
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # The shards Inventory.CliShards names; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+        # generated: shards cli
         shard:
-          - name: one-line, dev
-            filter: FullyQualifiedName~.ScaffoldOneLineTests.|FullyQualifiedName~.ScaffoldDevTests.|FullyQualifiedName~.GeneratedDiffTests.
-          - name: adapter, pipeline, web
-            filter: FullyQualifiedName~.ScaffoldAdapterTests.|FullyQualifiedName~.ScaffoldPipelineTests.|FullyQualifiedName~.ScaffoldWebTests.
+          - name: one-line
+            filter: FullyQualifiedName~.ScaffoldOneLineTests.
+          - name: pipeline
+            filter: FullyQualifiedName~.ScaffoldPipelineTests.
+          - name: adapter
+            filter: FullyQualifiedName~.ScaffoldAdapterTests.An_action_that_acts
+          - name: dev
+            filter: FullyQualifiedName~.ScaffoldDevTests.
+          - name: web, check
+            filter: FullyQualifiedName~.ScaffoldWebTests.|FullyQualifiedName~.ScaffoldAdapterTests.The_scaffold_builds|FullyQualifiedName~.DiagramDiffGitTests.|FullyQualifiedName~.CliTests.
           - name: the rest
-            filter: FullyQualifiedName!~.ScaffoldOneLineTests.&FullyQualifiedName!~.ScaffoldDevTests.&FullyQualifiedName!~.GeneratedDiffTests.&FullyQualifiedName!~.ScaffoldAdapterTests.&FullyQualifiedName!~.ScaffoldPipelineTests.&FullyQualifiedName!~.ScaffoldWebTests.
+            filter: FullyQualifiedName!~.ScaffoldOneLineTests.&FullyQualifiedName!~.ScaffoldPipelineTests.&FullyQualifiedName!~.ScaffoldAdapterTests.An_action_that_acts&FullyQualifiedName!~.ScaffoldDevTests.&FullyQualifiedName!~.ScaffoldWebTests.&FullyQualifiedName!~.ScaffoldAdapterTests.The_scaffold_builds&FullyQualifiedName!~.DiagramDiffGitTests.&FullyQualifiedName!~.CliTests.
+        # end-generated
     name: cli (${{ matrix.shard.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,11 +187,32 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - run: dotnet build Levee.slnx -c Release
       # Each test project whose <LeveeTestLane> is Cli; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
       # generated: tests cli
-      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --filter "${{ matrix.shard.filter }}"
+      - run: dotnet build tests/Levee.Cli.Tests -c Release
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.shard.name }}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{ matrix.shard.filter }}"
+      - if: matrix.shard.name == 'the rest'
+        run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
       # end-generated
+      - run: echo cli > "$RUNNER_TEMP/shard/group.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli${{ inputs.ref && format('-{0}', inputs.ref) || '' }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard/*
+
+  # As integration-shards, for the CLI's.
+  cli-shards:
+    needs: cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli${{ inputs.ref && format('-{0}', inputs.ref) || '' }}-*
+          path: shards
+      - run: python3 .github/shards.py shards
 
   web:
     needs: playwright
