@@ -254,20 +254,54 @@ internal sealed partial class DevSignIn : IDisposable
     }
 
     /// <summary>
-    /// Whether <paramref name="options"/>, a stood-in scheme's as its handler is handed them, reach this provider alone: its
-    /// endpoints, and the backchannel and discovery it installed in that instance, none put in their place since; and, for
-    /// OpenID Connect, ask for the one flow it speaks.
+    /// Whether <paramref name="options"/>, a stood-in scheme's as its handler is handed them, reach this provider alone and as
+    /// it answers (<see cref="Unlike"/>).
     /// </summary>
-    public bool StoodIn(string name, RemoteAuthenticationOptions options) => _installed.TryGetValue(options, out var installed)
-        && ReferenceEquals(options.Backchannel, installed.Backchannel) && options switch
+    public bool StoodIn(string name, RemoteAuthenticationOptions options) => Unlike(name, options) is null;
+
+    /// <summary>
+    /// What of <paramref name="options"/>, a stood-in scheme's as its handler is handed them, isn't what this provider gave
+    /// them or answers, or null: its endpoints, and the backchannel and discovery it installed in that instance; and, for
+    /// OpenID Connect, the flow it speaks (a code, by query, asked for by a redirect, never pushed), and tokens it issues to
+    /// the client the challenge names that the handler's audience check takes.
+    /// </summary>
+    public string? Unlike(string name, RemoteAuthenticationOptions options)
+    {
+        if (!_installed.TryGetValue(options, out var installed) || !ReferenceEquals(options.Backchannel, installed.Backchannel))
         {
-            OpenIdConnectOptions oidc => ReferenceEquals(oidc.ConfigurationManager, installed.Discovery) && oidc.Configuration is null
-                && oidc.MetadataAddress == Marker(name, ".well-known/openid-configuration")
-                && oidc.ResponseType == OpenIdConnectResponseType.Code && oidc.ResponseMode == OpenIdConnectResponseMode.Query,
-            OAuthOptions oauth => oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
-                && oauth.UserInformationEndpoint == Marker(name, "userinfo"),
-            _ => false,
-        };
+            return "their backchannel isn't the one it gave them";
+        }
+        switch (options)
+        {
+            case OpenIdConnectOptions oidc:
+                if (!ReferenceEquals(oidc.ConfigurationManager, installed.Discovery) || oidc.Configuration is not null
+                    || oidc.MetadataAddress != Marker(name, ".well-known/openid-configuration"))
+                {
+                    return "their discovery isn't the one it gave them";
+                }
+                if (oidc.ResponseType != OpenIdConnectResponseType.Code || oidc.ResponseMode != OpenIdConnectResponseMode.Query)
+                {
+                    return $"they ask for a response of type {oidc.ResponseType} by {oidc.ResponseMode}, where it answers a code, by query";
+                }
+                if (oidc.AuthenticationMethod != OpenIdConnectRedirectBehavior.RedirectGet)
+                {
+                    return $"they send the authorization request by {oidc.AuthenticationMethod}, where it's asked by a redirect (RedirectGet)";
+                }
+                if (oidc.PushedAuthorizationBehavior == PushedAuthorizationBehavior.Require)
+                {
+                    return "they require pushed authorization, which it doesn't offer";
+                }
+                var validation = oidc.TokenValidationParameters;
+                var audiences = (validation.ValidAudiences ?? []).Append(validation.ValidAudience).OfType<string>().Where(a => a.Length > 0).ToList();
+                return !validation.ValidateAudience || audiences.Count == 0 || audiences.Contains(oidc.ClientId, StringComparer.Ordinal) ? null
+                    : $"the tokens it issues to their client ({oidc.ClientId}) fail their audience check ({string.Join(", ", audiences)})";
+            case OAuthOptions oauth:
+                return oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
+                    && oauth.UserInformationEndpoint == Marker(name, "userinfo") ? null : "their endpoints aren't the ones it gave them";
+            default:
+                return "they're neither OAuth 2.0's nor OpenID Connect's";
+        }
+    }
 
     /// <summary>
     /// What the picker holds a stood-in scheme's challenge to, from its options as its handler is handed them, once they're
@@ -884,11 +918,11 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
         + "\"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}, with its own settings; or add it as an OAuth or OpenID Connect handler.");
 
     public static readonly StartupCheck NotStoodIn = new("Security",
-        "Under dotnet levee dev, Levee's dev provider stands in for {0}, and the {1} its handler is handed don't reach it alone: their endpoints, "
-        + "backchannel, discovery or flow (a code, by query) aren't those it gave them. An options factory or monitor of the app's own builds them without each "
+        "Under dotnet levee dev, Levee's dev provider stands in for {0}, and the {1} its handler is handed don't reach it alone, as it answers: "
+        + "{2}. An options factory or monitor of the app's own builds them without each "
         + "IPostConfigureOptions<{1}>, or a post-configuration of {0} the app registered after AddLeveeIdentity changes them again. "
         + "Fix: let the app's IOptionsFactory<{1}> run every IPostConfigureOptions<{1}> it's given (OptionsFactory<{1}> does), and register a "
-        + "post-configuration of {0} that sets its endpoints, backchannel or discovery before AddLeveeIdentity; or sign in with the real provider under dev, its name "
+        + "post-configuration of {0} that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeIdentity; or sign in with the real provider under dev, its name "
         + "in the Host's appsettings.Development.json, \"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}.");
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
@@ -905,13 +939,13 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
             if (scheme.HandlerType is { } handler && OptionsOf(handler) is { } options && DevStandIn.Remote(options))
             {
                 var effective = Effective(services, options, scheme.Name);
-                if (provider.StoodIn(scheme.Name, effective))
+                if (provider.Unlike(scheme.Name, effective) is { } unlike)
                 {
-                    provider.Hold(scheme.Name, effective);
+                    problems.Add(DevSignInAtStart.NotStoodIn.Format(scheme.Name, options.Name, unlike));
                 }
                 else
                 {
-                    problems.Add(DevSignInAtStart.NotStoodIn.Format(scheme.Name, options.Name));
+                    provider.Hold(scheme.Name, effective);
                 }
                 standing.Add(scheme.Name);
             }
