@@ -31,8 +31,8 @@ public static class LeveeDevelopmentSignIn
     /// <summary>
     /// The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page at
     /// <see cref="LeveeWebPaths.SignIn"/> asking for <paramref name="fields"/>, in their order, each a claim of its name on the caller the
-    /// Host makes. Named for the web (<c>.Levee.DevelopmentSignIn.Acme.Admin</c>), so the app's webs on localhost each keep
-    /// their own. Map its endpoints with <see cref="MapLeveeDevelopmentSignIn"/>.
+    /// Host makes. Named for the web and its checkout (<c>.Levee.DevelopmentSignIn.Acme.Admin.&lt;checkout&gt;</c>), so the app's
+    /// webs on localhost, and two checkouts of one, each keep their own. Map its endpoints with <see cref="MapLeveeDevelopmentSignIn"/>.
     /// </summary>
     /// <param name="authentication">The web's authentication.</param>
     /// <param name="fields">
@@ -61,7 +61,7 @@ public static class LeveeDevelopmentSignIn
         authentication.AddCookie(Scheme);
         authentication.Services.AddOptions<CookieAuthenticationOptions>(Scheme).Configure<IHostEnvironment, IOptions<LeveeWebOptions>>((o, environment, web) =>
         {
-            o.Cookie.Name ??= LeveeCookies.Name(LeveeCookies.DevelopmentSignIn, environment.ApplicationName);
+            o.Cookie.Name ??= LeveeCookies.Name(LeveeCookies.DevelopmentSignIn, environment);
             (o.LoginPath, o.LogoutPath) = (web.Value.Paths.SignIn, web.Value.Paths.SignOut);
         });
         return authentication;

@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -13,7 +16,7 @@ namespace Levee.Web.Tests;
 /// <summary>
 /// Two webs of one app in one browser, as development runs them: both on localhost, where the browser sends each the
 /// cookies the other set. Each web's sign-in and antiforgery cookies are its own, so signing into one leaves the other
-/// signed in and its form still sends.
+/// signed in and its form still sends. So are two checkouts' of one web, in Development.
 /// </summary>
 public sealed partial class CookieTests : IAsyncDisposable
 {
@@ -24,17 +27,31 @@ public sealed partial class CookieTests : IAsyncDisposable
     /// <summary>localhost's cookies, sent to every web as a browser sends them to every port.</summary>
     private readonly Dictionary<string, string> _localhost = new(StringComparer.Ordinal);
 
+    private readonly List<string> _checkouts = [];
+
     public async ValueTask DisposeAsync()
     {
         foreach (var web in _webs)
         {
             await web.DisposeAsync();
         }
+        foreach (var checkout in _checkouts)
+        {
+            Directory.Delete(checkout, recursive: true);
+        }
     }
 
-    private async Task<HttpClient> WebAsync(string name)
+    /// <summary>A checkout of the web: its own directory, so its own content root and key ring.</summary>
+    private string Checkout()
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = name, EnvironmentName = "Development" });
+        var checkout = Directory.CreateTempSubdirectory("levee-checkout-").FullName;
+        _checkouts.Add(checkout);
+        return checkout;
+    }
+
+    private async Task<HttpClient> WebAsync(string name, string? checkout = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = name, EnvironmentName = "Development", ContentRootPath = checkout });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddAppSignIn();
@@ -84,6 +101,10 @@ public sealed partial class CookieTests : IAsyncDisposable
     [GeneratedRegex("""name="__RequestVerificationToken" value="([^"]+)" """)]
     private static partial Regex Token();
 
+    /// <summary>A cookie name's checkout: eight characters of base64url, last.</summary>
+    [GeneratedRegex("""\.[A-Za-z0-9_-]{8}$""")]
+    private static partial Regex Suffixed();
+
     [Fact]
     public async Task Two_webs_on_localhost_keep_their_own_sign_in_and_antiforgery_cookies()
     {
@@ -98,8 +119,94 @@ public sealed partial class CookieTests : IAsyncDisposable
         // The form the portal rendered before the admin's sign-in still sends: its token is checked against its own cookie.
         Assert.Equal(HttpStatusCode.Redirect, await SignInAsync(portal, "bob"));
         Assert.Equal(
-            [".Levee.Antiforgery.Acme.Admin", ".Levee.Antiforgery.Acme.Portal", ".Levee.DevelopmentSignIn.Acme.Admin", ".Levee.DevelopmentSignIn.Acme.Portal"],
-            _localhost.Keys.Order(StringComparer.Ordinal));
+            [".Levee.Antiforgery.Acme.Admin.", ".Levee.Antiforgery.Acme.Portal.", ".Levee.DevelopmentSignIn.Acme.Admin.", ".Levee.DevelopmentSignIn.Acme.Portal."],
+            _localhost.Keys.Order(StringComparer.Ordinal).Select(k => Suffixed().Replace(k, ".")));
+    }
+
+    [Fact]
+    public async Task Two_checkouts_of_one_web_on_localhost_keep_their_own_sign_in_and_antiforgery_cookies()
+    {
+        var first = await WebAsync("Acme.Admin", Checkout());
+        var second = await WebAsync("Acme.Admin", Checkout());
+
+        Assert.Equal(HttpStatusCode.Redirect, await SignInAsync(first, "ada"));
+        var rendered = Token().Match(await FormAsync(first)).Groups[1].Value;
+        Assert.Equal(HttpStatusCode.Redirect, await SignInAsync(second, "bob"));
+
+        Assert.Contains("Signed in as ada", await FormAsync(first), StringComparison.Ordinal);
+        Assert.Contains("Signed in as bob", await FormAsync(second), StringComparison.Ordinal);
+        // The form the first rendered before the second's sign-in still sends: its token is checked against its own cookie.
+        using var sent = await SendAsync(first, new HttpRequestMessage(HttpMethod.Post, "/sign-in")
+        {
+            Content = new FormUrlEncodedContent([new("__RequestVerificationToken", rendered), new("sub", "ada"), new("tenant", "acme")]),
+        });
+        Assert.Equal(HttpStatusCode.Redirect, sent.StatusCode);
+        Assert.Equal(4, _localhost.Count);
+    }
+
+    [Fact]
+    public async Task A_checkouts_web_neither_opens_nor_clears_the_session_credential_another_checkout_of_it_set_on_localhost()
+    {
+        var first = await SessionWebAsync(Checkout());
+        var second = await SessionWebAsync(Checkout());
+        var (ours, theirs) = (Credential(first), Credential(second));
+        using var client = first.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add("Cookie", $"{ours}=unreadable; {theirs}=unreadable");
+
+        using var answered = await client.SendAsync(request, Ct);
+        var cleared = answered.Headers.TryGetValues("Set-Cookie", out var set) ? set.Select(c => c[..c.IndexOf('=', StringComparison.Ordinal)]).ToList() : [];
+
+        // Its own it can't open is cleared, as always; the other checkout's is left to it.
+        Assert.Contains(ours, cleared);
+        Assert.DoesNotContain(theirs, cleared);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void Outside_development_a_webs_cookie_is_named_for_the_web_alone(string environment)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Acme.Admin", EnvironmentName = environment, ContentRootPath = Checkout() });
+
+        Assert.Equal(".Levee.Session.Acme.Admin", LeveeCookies.Name(LeveeCookies.Session, builder.Environment));
+    }
+
+    /// <summary>A credential cookie's name of <paramref name="web"/>'s: its prefix and a label.</summary>
+    private static string Credential(WebApplication web) =>
+        LeveeCookies.Name(LeveeCookies.Session, web.Services.GetRequiredService<IHostEnvironment>()) + ".AAAAAAAAAAAA";
+
+    /// <summary>A provider that answers its discovery document and nothing else.</summary>
+    private sealed class Discovery : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"issuer":"https://identity.test/","authorization_endpoint":"https://identity.test/connect/authorize","token_endpoint":"https://identity.test/connect/token","jwks_uri":"https://identity.test/.well-known/jwks"}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        });
+    }
+
+    private async Task<WebApplication> SessionWebAsync(string checkout)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Acme.Admin", EnvironmentName = "Development", ContentRootPath = checkout });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Identity:Authority"] = "https://identity.test/", ["Identity:ClientId"] = "web", ["Identity:ClientSecret"] = "web-secret",
+        });
+        builder.Services.AddSingleton<IWebSessionStore>(new MemorySessions(TimeProvider.System));
+        builder.Services.AddAppSignIn();
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true);
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.Backchannel = new HttpClient(new Discovery()));
+        builder.Services.AddAuthorization();
+        var web = builder.Build();
+        _webs.Add(web);
+        web.UseAuthentication();
+        web.MapLeveeSignIn();
+        web.MapGet("/", () => "page");
+        await web.StartAsync(Ct);
+        return web;
     }
 
     [Fact]
