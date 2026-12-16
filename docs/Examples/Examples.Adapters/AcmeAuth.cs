@@ -11,7 +11,7 @@ namespace Examples.Adapters;
 // begin-snippet: provider-form
 // RFC 7523's JWT bearer grant, which Levee doesn't make: a form, sent to the token endpoint's origin by a typed
 // client of its own.
-[Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
 {
     // Sent again, it issues another token and changes nothing else at Acme.
@@ -31,7 +31,7 @@ internal sealed record AcmeAssertionGrant(string GrantType, string Assertion);
 internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 // end-snippet
 
-[Provider("acme_lookups", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_lookups", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
 {
     // begin-snippet: provider-connection
@@ -82,7 +82,7 @@ internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
 
 internal sealed record AcmeConnection(string Id, string Account, string Key);
 
-[Provider("acme_reports", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_reports", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeReportsApi(ProviderClient<AcmeReportsApi> acme)
 {
     // begin-snippet: provider-credential-exchange

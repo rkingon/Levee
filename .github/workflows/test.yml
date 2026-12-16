@@ -49,17 +49,14 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build
-      - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build
-      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build
-      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build
-      - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
-        env:
-          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
-      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - run: dotnet pack Levee.slnx -c Release --no-build -o artifacts
@@ -72,6 +69,84 @@ jobs:
         with:
           name: packages${{ inputs.ref && format('-{0}', inputs.ref) || '' }}
           path: artifacts/*
+
+  # What reaches the database is most of a run, and its classes run in parallel but each one's tests in order: split four
+  # ways by measured time, IdentityHostTests (a quarter of the suite on its own) by its methods' leading words, the last
+  # shard everything the first three don't name, so a new class or method is never left out.
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["postgres:16-alpine", "postgres:17-alpine"]
+        shard:
+          - name: one
+            filter: FullyQualifiedName~.IdentityHostTests.A_l|FullyQualifiedName~.IdentityHostTests.A_n|FullyQualifiedName~.IdentityHostTests.A_s|FullyQualifiedName~.IdentityHostTests.A_w|FullyQualifiedName~.ExactKeyTests.|FullyQualifiedName~.InboundChildrenTests.|FullyQualifiedName~.InboundRootIsolationTests.|FullyQualifiedName~.JobTimeoutTests.|FullyQualifiedName~.OAuthGrantTests.|FullyQualifiedName~.PipelineTests.|FullyQualifiedName~.ProcessStepKeyTests.|FullyQualifiedName~.RoleResetTests.|FullyQualifiedName~.TestingTests.
+          - name: two
+            filter: FullyQualifiedName~.IdentityHostTests.A_c|FullyQualifiedName~.IdentityHostTests.A_d|FullyQualifiedName~.IdentityHostTests.A_g|FullyQualifiedName~.IdentityHostTests.A_r|FullyQualifiedName~.BilledSendUpgradeFromAlpha5Tests.|FullyQualifiedName~.InboundConnectionTests.|FullyQualifiedName~.InboundPlatformTests.|FullyQualifiedName~.InboundPollTests.|FullyQualifiedName~.JobEndTests.|FullyQualifiedName~.JobEndUpgradeTests.|FullyQualifiedName~.JoiningTests.|FullyQualifiedName~.ReleaseUpgradeTests.|FullyQualifiedName~.SealedCredentialTests.
+          - name: three
+            filter: FullyQualifiedName~.IdentityHostTests.A_f|FullyQualifiedName~.IdentityHostTests.A_h|FullyQualifiedName~.IdentityHostTests.A_m|FullyQualifiedName~.IdentityHostTests.A_p|FullyQualifiedName~.IdentityHostTests.A_t|FullyQualifiedName~.ChildRowTests.|FullyQualifiedName~.CredentialHandoverTests.|FullyQualifiedName~.HeldSocketTests.|FullyQualifiedName~.HostHealthTests.|FullyQualifiedName~.InboundSocketTests.|FullyQualifiedName~.InboundTests.|FullyQualifiedName~.LongStepTests.|FullyQualifiedName~.OAuthExchangeTests.|FullyQualifiedName~.SchemaAgainTests.
+          - name: the rest
+            filter: FullyQualifiedName!~.IdentityHostTests.A_l&FullyQualifiedName!~.IdentityHostTests.A_n&FullyQualifiedName!~.IdentityHostTests.A_s&FullyQualifiedName!~.IdentityHostTests.A_w&FullyQualifiedName!~.ExactKeyTests.&FullyQualifiedName!~.InboundChildrenTests.&FullyQualifiedName!~.InboundRootIsolationTests.&FullyQualifiedName!~.JobTimeoutTests.&FullyQualifiedName!~.OAuthGrantTests.&FullyQualifiedName!~.PipelineTests.&FullyQualifiedName!~.ProcessStepKeyTests.&FullyQualifiedName!~.RoleResetTests.&FullyQualifiedName!~.TestingTests.&FullyQualifiedName!~.IdentityHostTests.A_c&FullyQualifiedName!~.IdentityHostTests.A_d&FullyQualifiedName!~.IdentityHostTests.A_g&FullyQualifiedName!~.IdentityHostTests.A_r&FullyQualifiedName!~.BilledSendUpgradeFromAlpha5Tests.&FullyQualifiedName!~.InboundConnectionTests.&FullyQualifiedName!~.InboundPlatformTests.&FullyQualifiedName!~.InboundPollTests.&FullyQualifiedName!~.JobEndTests.&FullyQualifiedName!~.JobEndUpgradeTests.&FullyQualifiedName!~.JoiningTests.&FullyQualifiedName!~.ReleaseUpgradeTests.&FullyQualifiedName!~.SealedCredentialTests.&FullyQualifiedName!~.IdentityHostTests.A_f&FullyQualifiedName!~.IdentityHostTests.A_h&FullyQualifiedName!~.IdentityHostTests.A_m&FullyQualifiedName!~.IdentityHostTests.A_p&FullyQualifiedName!~.IdentityHostTests.A_t&FullyQualifiedName!~.ChildRowTests.&FullyQualifiedName!~.CredentialHandoverTests.&FullyQualifiedName!~.HeldSocketTests.&FullyQualifiedName!~.HostHealthTests.&FullyQualifiedName!~.InboundSocketTests.&FullyQualifiedName!~.InboundTests.&FullyQualifiedName!~.LongStepTests.&FullyQualifiedName!~.OAuthExchangeTests.&FullyQualifiedName!~.SchemaAgainTests.
+    name: integration (${{ matrix.postgres }}, ${{ matrix.shard.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build tests/Levee.IntegrationTests -c Release
+      - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.shard.name }}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{ matrix.shard.filter }}"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - if: matrix.shard.name == 'the rest'
+        run: dotnet test tests/Levee.IntegrationTests -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
+      - run: echo "$LEVEE_POSTGRES_IMAGE" > "$RUNNER_TEMP/shard/postgres.txt"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration${{ inputs.ref && format('-{0}', inputs.ref) || '' }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard/*
+
+  # Shards that overlap run a test twice, and one that names what another's negation doesn't drop it: every listed test
+  # must have run in exactly one, against each Postgres.
+  integration-shards:
+    needs: integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: integration${{ inputs.ref && format('-{0}', inputs.ref) || '' }}-*
+          path: shards
+      - shell: python
+        run: |
+          import glob, os, re, sys
+          import xml.etree.ElementTree as ET
+
+          ran, listed = {}, {}
+          for shard_dir in glob.glob("shards/*"):
+              postgres = open(f"{shard_dir}/postgres.txt").read().strip()
+              for path in glob.glob(f"{shard_dir}/*.trx"):
+                  shard = os.path.basename(path)[: -len(".trx")]
+                  for m in ET.parse(path).getroot().iter("{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}TestMethod"):
+                      ran.setdefault(postgres, {}).setdefault(m.get("className") + "." + m.get("name"), set()).add(shard)
+              # Shards split by method, so a theory's cases, listed with their arguments, count as their method.
+              if os.path.exists(f"{shard_dir}/listed.txt"):
+                  listed[postgres] = {re.sub(r"\(.*", "", line.strip()) for line in open(f"{shard_dir}/listed.txt") if line.startswith("    ")}
+
+          problems = [] if ran else ["no shard's results found"]
+          for postgres in sorted(ran.keys() | listed.keys()):
+              runs, tests = ran.get(postgres, {}), listed.get(postgres, set())
+              problems += [f"{postgres}: {t} ran in shards {sorted(s)}" for t, s in sorted(runs.items()) if len(s) > 1]
+              problems += [f"{postgres}: {t} ran in no shard" for t in sorted(tests - runs.keys())]
+              problems += [f"{postgres}: {t} ran but wasn't listed" for t in sorted(runs.keys() - tests)]
+              if not tests:
+                  problems.append(f"{postgres}: no tests listed")
+              print(f"{postgres}: {len(tests)} tests listed, {len(runs)} run across {len({s for v in runs.values() for s in v})} shards")
+          print("\n".join(problems))
+          sys.exit(1 if problems else 0)
 
   # The CLI's suite is mostly scaffolds built from scratch, CPU-bound on a runner's few cores: split three ways by class,
   # by measured time, the last shard everything the first two don't name, so a new class is never left out.
@@ -97,7 +172,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --filter "${{ matrix.shard.filter }}"
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --filter "${{ matrix.shard.filter }}"
 
   web:
     needs: playwright
@@ -121,7 +196,7 @@ jobs:
         with:
           node-version: 24
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
         env:
           LEVEE_BROWSERS: required
           # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.

@@ -10,11 +10,14 @@
     <ProjectReference Include="../Fixtures/Levee.Web.Sample/Levee.Web.Sample.csproj" />
     <!-- A second web, whose component shows an image: each web in this process starts held to its own images. -->
     <ProjectReference Include="../Fixtures/Levee.Web.Pictured/Levee.Web.Pictured.csproj" />
+    <!-- dev ui's page, served by the tool's collector; aliased, as its Program and PackageManager are the Sample's and Levee.Web's names too. -->
+    <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" Aliases="cli" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Playwright" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../Fixtures/Dev/send.v1.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
     <!-- A test web's sign-in paths and pages, as an app names them. -->
     <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
     <Using Include="Levee.Fixtures" />

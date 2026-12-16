@@ -22,9 +22,96 @@ internal sealed record HeldConnection(object Identity, string Name, Func<IServic
     }
 }
 
+/// <summary>
+/// Where a connection goes, as one pooler tells its pools apart: the address (a host's case is the DNS's to ignore), the
+/// port, the database and the user, each as the provider reads its connection string, its defaults filled in.
+/// </summary>
+internal sealed record DatabaseRoute(string Host, int Port, string Database, string Username);
+
 /// <param name="Source">The data source its connections come from; for a context, only one Levee made, null otherwise.</param>
 /// <param name="ConnectionString">What it connects with, without its password.</param>
 internal sealed record HeldDatabase(System.Data.Common.DbDataSource? Source, string ConnectionString);
+
+/// <summary>
+/// The data sources whose login's settings declare a pooler in transaction mode (<c>Postgres:Logins:&lt;login&gt;:PoolMode</c>):
+/// each transaction may run on another backend, so nothing a session holds (a LISTEN, a session advisory lock) is held on
+/// one. Kept by the instance, as Levee made it, with its route (the pooler's address, the database and the user, which a
+/// pooler may each give a pool mode of their own); a pooler nothing in the Host declared can't be told from Postgres.
+/// </summary>
+internal static class TransactionPools
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, Pool> Pooled = new();
+
+    // RoutesOf: how the provider that declared the pool reads a connection string's routes, so Levee's core reads none.
+    private sealed record Pool(string Login, IReadOnlyList<DatabaseRoute> Routes, Func<string, IReadOnlyList<DatabaseRoute>> RoutesOf);
+
+    /// <summary>
+    /// <paramref name="source"/>, <paramref name="login"/>'s, as a declared transaction pool; <paramref name="routesOf"/> the
+    /// routes a connection string of its provider may take (one for each host it lists), its aliases and defaults as it reads
+    /// them, none where it can't be read.
+    /// </summary>
+    public static void Add(System.Data.Common.DbDataSource source, string login, Func<string, IReadOnlyList<DatabaseRoute>> routesOf)
+    {
+        Pooled.AddOrUpdate(source, new Pool(login, routesOf(source.ConnectionString), routesOf));
+    }
+
+    /// <summary>Whether <paramref name="source"/> is a declared transaction pool, and the login that declared it.</summary>
+    public static bool Holds(System.Data.Common.DbDataSource? source, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
+    {
+        login = null;
+        if (source is not null && Pooled.TryGetValue(source, out var pool))
+        {
+            login = pool.Login;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="source"/> is a declared transaction pool, or takes the route of one this Host holds (a
+    /// <see cref="HeldConnection"/>), and the login that declared it. Only the Host's own: another's, in the same process
+    /// (a test's), is no route of this one's.
+    /// </summary>
+    public static bool Holds(System.Data.Common.DbDataSource? source, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login) =>
+        Holds(source is null ? null : new HeldDatabase(source, source.ConnectionString), services, out login);
+
+    /// <summary>
+    /// Whether <paramref name="held"/> is a declared transaction pool or takes the route of one this Host holds, as
+    /// <see cref="Holds(System.Data.Common.DbDataSource?, IServiceProvider, out string?)"/> judges a data source: a context's
+    /// connection by its connection string where no data source Levee made made it.
+    /// </summary>
+    public static bool Holds(HeldDatabase? held, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
+    {
+        if (Holds(held?.Source, out login))
+        {
+            return true;
+        }
+        if (held is null)
+        {
+            return false;
+        }
+        foreach (var connection in services.GetServices<HeldConnection>())
+        {
+            System.Data.Common.DbDataSource? other;
+            try
+            {
+                other = connection.Resolve(services)?.Source;
+            }
+            // What it lacks is the other checks' to name, as they reach it.
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
+            {
+                continue;
+            }
+            // Any route the connection may take that the pool takes: a host list's connection may be handed any of its hosts.
+            if (other is not null && other != held.Source && Pooled.TryGetValue(other, out var pool) && pool.RoutesOf(held.ConnectionString).Intersect(pool.Routes).Any())
+            {
+                login = pool.Login;
+                return true;
+            }
+        }
+        return false;
+    }
+}
 
 internal static class DatabaseTlsChecks
 {

@@ -889,7 +889,7 @@ failures, records and logs, as that action ([its decision](decisions/a-vendors-s
 <!-- snippet: provider-sdk -->
 ```csharp
 // Each SDK call made in an action, so what its request does at S3 is declared where it's made.
-[Provider("aws_s3")]
+[Provider("aws_s3", Dev = DevUses.Local)]
 internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
 {
     // The bucket keeps no versions: the same key and bytes land the same object however often they're sent. S3 bills each
@@ -1044,7 +1044,7 @@ The provider's actions carry no credential of their own:
 <!-- snippet: provider-client-credentials -->
 ```csharp
 // Sent with the token Levee had for the app's client: the action carries no credential of its own.
-[Provider("acme_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Off)]
 internal sealed class AcmeLedgerApi(ProviderClient<AcmeLedgerApi> ledger)
 {
     [ProviderAction("balances.find", Acts.Reads)]
@@ -1109,7 +1109,7 @@ assertion `reply.CredentialRefused`:
 ```csharp
 // RFC 7523's JWT bearer grant, which Levee doesn't make: a form, sent to the token endpoint's origin by a typed
 // client of its own.
-[Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_auth", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
 {
     // Sent again, it issues another token and changes nothing else at Acme.
@@ -1258,6 +1258,120 @@ transport of the app's own making (a test's fake, a vendor SDK's handler) is han
 writes itself is the app's to hold. There's no opt-in: a vendor that correlates by a request id of its own is sent one
 by a handler of the provider's, as its authentication is, and a keyed or billed send's key or send id is one already.
 
+## In development
+
+Every provider says on its declaration what its sends reach in Development, so no handler branches on the environment
+(no `if (IsDevelopment())`, no `enabled` flag): the difference is declared once, where a reader, the build and a PR's diff
+see it. By default, a stand-in the adapter declares beside it, which Levee generates the interface of from the provider's
+actions, one member per action: an action without an answer doesn't build.
+
+<!-- snippet: provider-standin -->
+```csharp
+// Acme in Development: each action answered as Acme would answer it, back through the provider's pipeline (its retries,
+// records and logs), so no handler asks which environment it's in.
+[StandIn(typeof(AcmeApi))]
+internal sealed class AcmeStandIn : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => request.Path switch
+    {
+        "rates/000" => Vendor.NotFound(),
+        var path => new AcmeRate(path["rates/".Length..], 4.95m),
+    };
+}
+
+// Another answer a run chooses, with no code changed: dotnet levee dev --scenario acme=rate_limited.
+[StandIn(typeof(AcmeApi), Scenario = "rate_limited")]
+internal sealed class AcmeRateLimited : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => Vendor.RateLimited(TimeSpan.FromSeconds(30));
+}
+```
+<!-- end-snippet -->
+
+An action that sends a typed request and reads its 2xx as a record by Levee's read (`SendAsync<AcmeRate>(request, ct)`, or
+an `Acts.Once` send's with its landed read) is answered a value of that record, sent back as a 200 on the provider's
+wire, or a vendor's failure: `Vendor.NotFound()`, `Vendor.RateLimited(wait)`, `Vendor.Timeout()` (no answer: the
+attempt's timeout ends it), `Vendor.Down()`, `Vendor.BadAnswer()` (a 200 the read can't read), `Vendor.Refuses(status,
+record)`, or `Vendor.Recorded()` (below). Any other action (one with its own read, an SDK's call, a stream) is answered as
+the wire carries it, a status and a body, and its own read takes it:
+
+<!-- snippet: provider-standin-wire -->
+```csharp
+// An action read by its own read is answered as the wire carries it, a status and its record, and that read takes it.
+[StandIn(typeof(AcmePartsApi))]
+internal sealed class AcmePartsStandIn : IAcmePartsApiStandIn
+{
+    public StandInAnswer Find(StandInRequest request) => request.Path switch
+    {
+        "parts/OLD-1" => Vendor.Refuses(HttpStatusCode.UnprocessableEntity, new AcmeRefusal("discontinued")),
+        "parts/NONE" => Vendor.NotFound(),
+        var path => StandInAnswer.Json(HttpStatusCode.OK, new AcmePart(path["parts/".Length..], "Gasket")),
+    };
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: provider-standin-stream -->
+```csharp
+// A stream answered as its frames: a bare one is an event's data, a named one is written as the vendor names it.
+[StandIn(typeof(AcmeChatApi))]
+internal sealed class AcmeChatStandIn : IAcmeChatApiStandIn
+{
+    public StandInAnswer Reply(StandInRequest request) => StandInAnswer.Events("""{"text":"Hello"}""", """{"text":", world"}""");
+
+    public StandInAnswer Messages(StandInRequest request) =>
+        StandInAnswer.Events("event: delta\ndata: {\"text\":\"Hello\"}", "event: stop\ndata: {}");
+}
+```
+<!-- end-snippet -->
+
+The answer is made at the transport's edge, after everything Levee holds a send to: the provider's timeouts and retries,
+its handlers (its authentication), a once marker's claim, a billed send's record and its log all run as they do for the
+vendor, so the app's handling of a 404, a rate limit's wait or an outage is what Development exercises. `StandInRequest`
+is the request as it reached the wire, its credentials left out: its `Method`, its `Path` under the base address, a
+`Query(name)` and its `Body<T>()`, read on the provider's wire.
+
+A provider that isn't stood in says what it uses instead:
+
+| `Dev =` | In Development | For |
+|---|---|---|
+| (unset) | its stand-in | most vendors |
+| `DevUses.Sandbox` | the vendor's test environment, which its Development settings point at | a payment API's test mode |
+| `DevUses.Local` | an emulator the dev stack runs, which its Development settings point at | S3 on MinIO, LocalStack, Azurite |
+| `DevUses.Real`, `Because = "..."` | the vendor, with a developer's credential, said why | what no stand-in, sandbox or emulator gives |
+| `DevUses.Off` | every attempt answered 503: retried, then the vendor unavailable | a vendor the app must work without |
+| `DevUses.Drop` | every action answered as sent, nothing sent, logged with what it would have sent (secrets left out) | a pixel, an analytics beacon: every action answers nothing |
+
+`Off` and `Drop` stay two choices on purpose: they promise opposite things to the caller (`Off` fails, as an outage
+would; `Drop` succeeds), and which one a provider takes is seen where it's declared. A Sandbox, Local or Real provider's
+settings in `appsettings.Development.json` are what point it there; Levee chooses no settings. A stood-in provider's
+settings are still checked as the Host starts: its Development values are placeholders the vendor never sees.
+
+A run chooses per provider without code, `dotnet levee dev --off acme` (the outage drill), `--real acme`, `--record acme`
+and `--scenario acme=rate_limited` ([providers in dev](dev.md#providers)). `--record` sends through once per request with
+the development credential the provider's settings give and keeps the answer in the checkout, for the stand-in's
+`Vendor.Recorded()` to replay.
+
+Where it holds: a Host whose environment is Development, and a pipeline test's Host run as Development
+(`WebApplicationFactory`'s default), which therefore uses the stand-ins; a test that fakes a provider's wire
+(`AddLeveeVendorWire`) has its fake alone, nothing of Development's meeting its sends. Anywhere else every provider reaches
+its vendor, and a Host handed a run's choices refuses to start.
+
+A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
+token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
+before its token is had. An SDK's call is answered as its vendor's wire (`StandInAnswer.Body`), which the SDK reads; such
+a vendor is usually `Local`. A provider authenticated by client credentials is handed a development token by Levee's own
+token endpoint stand-in, so none is had from the vendor.
+
+**Held:** a provider with neither a stand-in nor a `Dev =` doesn't build
+([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), nor one dropped whose action reads an answer
+([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)), nor `Real` without its `Because`
+([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a stand-in missing an action doesn't
+implement its generated interface, and one registered by hand is refused
+([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); outside Development a Host handed a run's choices
+doesn't start. **You decide:** which of the six each provider takes, its stand-in's answers and scenarios, and a
+Sandbox, Local or Real provider's Development settings.
+
 ## Testing an adapter
 
 The vendor's wire is the one thing faked, and only its provider's: compose as the app does
@@ -1386,7 +1500,8 @@ dotnet levee generate adapter AcmeRates --port IShippingRates --transport http -
 ```
 
 It builds the Application project and reads the port from it, then writes in the Adapter project the typed client (an
-action per port method, each answered by a vendor's record), the adapter, and its setup (the base address from
+action per port method, each answered by a vendor's record), its stand-in (each action answering `Vendor.Recorded()`
+until its answers are written, [above](#in-development)), the adapter, and its setup (the base address from
 `AcmeRates:Url`, a bearer key from `AcmeRates:Key`, options from `AcmeRates:Calls`); in the PipelineTest project, a test of
 the port as the app composes it over the vendor's wire, faked ([above](#testing-an-adapter)). It adds `Levee.Http`,
 `Levee.Testing` to the PipelineTest project, and the project references, and the
@@ -1419,6 +1534,12 @@ bearer key, whether it's `--billed`, and what each test holds.
 
 ## What holds it
 
+- **What it uses in development:** a provider declares a stand-in or `Dev = DevUses.<Way>`
+  ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), drops only where every action answers nothing
+  ([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)) and reaches the real vendor only saying why
+  ([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a missing stand-in, an unknown scenario, a
+  grant's provider answered in-process, or a run's choices outside Development stop the start
+  ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
   sends HTTP, the transport a typed client hands its vendor's SDK is handed straight to it, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place

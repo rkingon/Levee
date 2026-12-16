@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!--
+      A harness, as Levee.IntegrationTests is: it owns its transactions (the by-hand reads, the isolation proof), composes
+      its own Hosts and declares its own probes (sign-in's operations and callers), so its role is PipelineTest. Its assertions
+      (the isolation proof, the sentinels) fail the run; it's held to no declared outcome of the Sample's.
+    -->
+    <LeveeRole>PipelineTest</LeveeRole>
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+    <!-- The test SDK makes it a test project, as its role needs; it runs as its own program, not under a test runner. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../tests/Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
+    <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="compose.yaml;pgbouncer/*" />
+  </ItemGroup>
+</Project>

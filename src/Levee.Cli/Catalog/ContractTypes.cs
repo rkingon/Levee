@@ -21,8 +21,9 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     /// A declared type: its positional members (null when it has none in parentheses), every member (positional, then public
     /// properties), its bases, the [Operation] before it, an enum's members, its modifiers and the attributes before it.
     /// </summary>
+    /// <param name="Unread">Why its [Operation] isn't read from its source (several, conditional, or declared twice): what it names isn't guessed.</param>
     internal sealed record Type(string Name, string Namespace, string Kind, IReadOnlyList<Member>? Positional, IReadOnlyList<Member> Members, string Bases,
-        string Attribute, IReadOnlyList<string> Values, string Body, string Modifiers = "", string Attributes = "")
+        string Attribute, IReadOnlyList<string> Values, string Body, string Modifiers = "", string Attributes = "", string? Unread = null)
     {
         public string? FirstValue => Values.Count > 0 ? Values[0] : null;
 
@@ -46,11 +47,28 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             return null;
         }
 
-        /// <summary>The operation's name, its [Operation]'s first argument.</summary>
-        public string? Operation => Literals().ElementAtOrDefault(0);
+        /// <summary>
+        /// The operation's name, its [Operation]'s first argument where it's a literal without an escape, so its text is its
+        /// value (an operation's name needs none); null where it's anything else (a constant).
+        /// </summary>
+        public string? Operation => Literal("first");
 
-        /// <summary>What the caller needs, its [Operation]'s second argument.</summary>
-        public string? Access => Literals().ElementAtOrDefault(1);
+        /// <summary>
+        /// The operation's name as the platform serves it, which a generated test stubs it by; refused, writing nothing, where
+        /// its [Operation] isn't read here or names it otherwise than by a literal.
+        /// </summary>
+        public string Served => Operation ?? throw new CliException(Unread is { } why
+            ? $"{Name}'s [Operation] isn't read from its source alone ({why}), so what the platform serves it as isn't guessed; nothing was written. "
+                + $"Fix: write one [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", ...)] of plain literals on {Name}, with nothing but attributes between it and {Name}."
+            : $"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
+                + $"can't be read here; nothing was written. Fix: name it with a literal on {Name}, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].");
+
+        /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal without an escape.</summary>
+        public string? Access => Literal("second");
+
+        private string? Literal(string argument) =>
+            Unread is null && Arguments().Match(Attribute) is { Success: true } m && m.Groups[argument] is { Success: true } literal
+            && !literal.Value.Contains('\\', StringComparison.Ordinal) && !literal.Value.Contains('"', StringComparison.Ordinal) ? literal.Value : null;
 
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
@@ -68,12 +86,23 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
 
         public bool Abstract => Modifiers.Contains("abstract", StringComparison.Ordinal);
 
-        private IEnumerable<string> Literals() => Regex.Matches(Attribute, "\"((?:[^\"\\\\]|\\\\.)*)\"").Select(m => m.Groups[1].Value);
     }
 
     public IReadOnlyList<Type> Types { get; } = types;
 
     public Type? Find(string name) => Types.FirstOrDefault(t => t.Name == name.TrimEnd('?').Split('.')[^1]);
+
+    /// <summary>
+    /// The <paramref name="generic"/> (an IOperation, an ISubscription) a command names: by its type's name, or by its
+    /// operation's, as the catalog spells it (<c>notes.create</c>).
+    /// </summary>
+    public Type? Named(string name, string generic) => Types.FirstOrDefault(t => (t.Name == name || t.Operation == name) && t.Generic(generic) is not null);
+
+    /// <summary>
+    /// What <c>dotnet levee generate operation</c> is handed for an operation <paramref name="named"/> that isn't declared yet:
+    /// one shaped as the catalog spells an operation (<c>notes.create</c>, lower case) is the operation's name, else the type's.
+    /// </summary>
+    public static string Undeclared(string named) => OperationName().IsMatch(named) ? $"{named} <YourType>" : $"<your-area>.<your-verb> {named}";
 
     /// <summary>The Contracts project's types, then those of every project it references, each read once.</summary>
     public static ContractTypes Read(string contracts)
@@ -93,8 +122,14 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                 projects.Enqueue(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, reference.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar))));
             }
         }
-        return new(found);
+        // A type declared twice (its parts, or one a symbol keeps out) has no one [Operation] its text alone settles.
+        var twice = found.GroupBy(t => (t.Namespace, t.Name)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return new([.. found.Select(t => twice.Contains((t.Namespace, t.Name)) ? t with { Unread = t.Unread ?? Duplicated } : t)]);
     }
+
+    private const string Directive = "its file has a preprocessor directive (a line beginning #), so which declarations build isn't knowable here";
+
+    private const string Duplicated = "it's declared more than once, so which declaration's [Operation] holds isn't knowable here";
 
     private static List<Type> ReadProject(string project)
     {
@@ -107,8 +142,11 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             {
                 continue;
             }
-            var text = File.ReadAllText(file);
+            var source = File.ReadAllText(file);
+            var text = Code(source);
             var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
+            // Which declarations a directive keeps out isn't knowable from text, nor is telling one directive from another: in a file with any, no [Operation] is read.
+            var directed = Directed(source);
             var from = 0;
             foreach (Match declared in Declaration().Matches(text))
             {
@@ -137,17 +175,155 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                     end = bodyEnd;
                 }
                 var before = text[from..declared.Index];
-                var attribute = before.LastIndexOf("[Operation(", StringComparison.Ordinal) is var a and >= 0 ? before[a..] : "";
+                var attribute = OperationOpening().Matches(before).LastOrDefault() is { } opening ? before[opening.Index..] : "";
                 // What's after the last statement before it: its attributes, never a using's or a namespace's text.
                 var attributes = StatementEnd().Matches(before).LastOrDefault() is { } statement ? before[(statement.Index + statement.Length)..] : before;
                 var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
                 IReadOnlyList<string> values = kind == "enum" ? [.. EnumMember().Matches(body).Select(e => e.Groups[1].Value)] : [];
                 found.Add(new(declared.Groups["name"].Value, ns, kind, positional, [.. positional ?? [], .. kind == "enum" ? [] : properties], bases, attribute, values, body,
-                    declared.Groups["mods"].Value, attributes));
+                    declared.Groups["mods"].Value, attributes, directed ? Directive : Unreadable(before)));
                 from = end + 1;
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// <paramref name="source"/> with every comment blanked to spaces, its line breaks kept: what the compiler reads, so a
+    /// comment (an old <c>[Operation]</c>, a declaration commented out) is never read as code. A literal is kept as written,
+    /// what looks like a comment inside it too.
+    /// </summary>
+    internal static string Code(string source)
+    {
+        var code = source.ToCharArray();
+        var i = 0;
+        while (i < code.Length)
+        {
+            var next = i + 1 < code.Length ? code[i + 1] : '\0';
+            switch (code[i])
+            {
+                case '/' when next == '/':
+                    // Ended by any of C#'s line terminators, a bare carriage return too, so the line after it is read.
+                    for (; i < code.Length && code[i] is not ('\r' or '\n' or '\u0085' or '\u2028' or '\u2029'); i++)
+                    {
+                        code[i] = ' ';
+                    }
+                    break;
+                case '/' when next == '*':
+                    var closed = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    for (var end = closed < 0 ? code.Length : closed + 2; i < end; i++)
+                    {
+                        code[i] = code[i] is '\n' or '\r' ? code[i] : ' ';
+                    }
+                    break;
+                case '"':
+                    i = AfterString(source, i);
+                    break;
+                case '\'':
+                    // A char literal: '"' would otherwise open a string.
+                    i += i + 1 < code.Length && code[i + 1] == '\\' ? 3 : 2;
+                    i = i < code.Length && code[i] == '\'' ? i + 1 : i;
+                    break;
+                default:
+                    i++;
+                    break;
+            }
+        }
+        return new string(code);
+    }
+
+    /// <summary>
+    /// Whether any line of <paramref name="code"/> begins, after whatever C# counts as whitespace, with <c>#</c>: a directive,
+    /// or text inside a literal the reader takes for one. Never classified: any is enough.
+    /// </summary>
+    internal static bool Directed(string code) =>
+        code.Split(['\r', '\n', '\u0085', '\u2028', '\u2029']).Any(line => line.TrimStart().StartsWith('#'));
+
+    /// <summary>Where the string literal opening at <paramref name="at"/> ends: a raw one's, a verbatim one's or a regular one's.</summary>
+    private static int AfterString(string source, int at)
+    {
+        var quotes = 0;
+        while (at + quotes < source.Length && source[at + quotes] == '"')
+        {
+            quotes++;
+        }
+        if (quotes >= 3)
+        {
+            var fence = new string('"', quotes);
+            var end = source.IndexOf(fence, at + quotes, StringComparison.Ordinal);
+            return end < 0 ? source.Length : end + quotes;
+        }
+        var verbatim = at > 0 && (source[at - 1] == '@' || (source[at - 1] == '$' && at > 1 && source[at - 2] == '@'));
+        for (var i = at + 1; i < source.Length; i++)
+        {
+            switch (source[i])
+            {
+                case '\\' when !verbatim:
+                    i++;
+                    break;
+                case '"' when verbatim && i + 1 < source.Length && source[i + 1] == '"':
+                    i++;
+                    break;
+                case '"':
+                    return i + 1;
+                case '\n' when !verbatim:
+                    return i;
+            }
+        }
+        return source.Length;
+    }
+
+    /// <summary>
+    /// Why the [Operation] in <paramref name="before"/> (a declaration's source back to the one before it, its comments blanked)
+    /// can't be told for the declaration's own from text alone; null where it can, or there's none. It's read only as one
+    /// [Operation] of plain literals, followed by nothing but attribute lists: where it's one of several, or holds a string whose
+    /// text a pattern can't bound, which attribute the compiler took isn't knowable here. A file's conditional blocks are its reader's.
+    /// </summary>
+    internal static string? Unreadable(string before)
+    {
+        var openings = OperationOpening().Matches(before);
+        if (openings.Count == 0)
+        {
+            return null;
+        }
+        if (openings.Count > 1)
+        {
+            return "more than one [Operation] is written before it";
+        }
+        var opening = openings[0].Index;
+        if (ListEnd(before, opening + 1) is not { } end)
+        {
+            return "its attribute list doesn't close";
+        }
+        if (Unbounded().IsMatch(before[opening..end]))
+        {
+            return "a raw or interpolated string, or a verbatim one with an escape, is in it";
+        }
+        return OnlyAttributes().IsMatch(before[(end + 1)..]) ? null : "something other than attributes is between it and the declaration";
+    }
+
+    /// <summary>Where the attribute list open at <paramref name="from"/> closes: its brackets counted, a plain literal's text skipped.</summary>
+    private static int? ListEnd(string text, int from)
+    {
+        var depth = 1;
+        for (var i = from; i < text.Length; i++)
+        {
+            switch (text[i])
+            {
+                case '"':
+                    for (i++; i < text.Length && text[i] != '"'; i++)
+                    {
+                        i += text[i] == '\\' ? 1 : 0;
+                    }
+                    break;
+                case '[':
+                    depth++;
+                    break;
+                case ']' when --depth == 0:
+                    return i;
+            }
+        }
+        return null;
     }
 
     /// <summary>Whether a member's type is a list of something, shown joined.</summary>
@@ -216,6 +392,27 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         }
         return null;
     }
+
+    // As the analyzers hold an operation's name.
+    [GeneratedRegex(@"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$", RegexOptions.CultureInvariant)]
+    private static partial Regex OperationName();
+
+    // [Operation( however C# lets it be written: qualified, with its suffix, spaced, or after another attribute in its list.
+    [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
+    private static partial Regex OperationOpening();
+
+    // A raw (""") or interpolated ($") string, or a verbatim one holding a backslash or a doubled quote: text a plain
+    // literal's pattern doesn't bound. A verbatim one without either reads as the plain literal it equals.
+    [GeneratedRegex(@"""""""|\$@?""|@\$""|@""[^""]*(?:\\|"""")")]
+    private static partial Regex Unbounded();
+
+    // Attribute lists alone, each of plain literals and no nested list.
+    [GeneratedRegex(@"^\s*(?:\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")*\]\s*)*$")]
+    private static partial Regex OnlyAttributes();
+
+    // An attribute's first two positional arguments, each a literal or not: a named argument (Summary = "...") is neither.
+    [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:@?""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:@?""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]
+    private static partial Regex Arguments();
 
     [GeneratedRegex(@"\bExpectedVersion\s*(?:=>|\{\s*get\s*(?:=>|\{\s*return\b))\s*(?:this\s*\.\s*)?(\w+)")]
     private static partial Regex VersionRead();

@@ -96,6 +96,9 @@ public sealed class GenerateAdapterTests : IDisposable
         var http = Directory.GetFiles(AppContext.BaseDirectory, "*.dll")
             .Where(f => Path.GetFileName(f) is var n && (n == "Levee.Http.dll" || n.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal) || n.StartsWith("Polly", StringComparison.Ordinal)))
             .ToList();
+        // The tool references ASP.NET Core's shared framework, which then serves Microsoft.Extensions.* instead of the output.
+        var shared = Path.GetDirectoryName(typeof(Microsoft.Extensions.DependencyInjection.IHttpClientBuilder).Assembly.Location)!;
+        http.AddRange(Directory.GetFiles(shared, "Microsoft.Extensions.*.dll").Where(f => !http.Any(h => Path.GetFileName(h) == Path.GetFileName(f))));
         foreach (var project in Directory.GetFiles(_dir, "*.csproj", SearchOption.AllDirectories).Where(p => File.ReadAllText(p).Contains("<LeveeRole>Adapter</LeveeRole>", StringComparison.Ordinal)))
         {
             using var build = new Generated();
@@ -153,6 +156,19 @@ public sealed class GenerateAdapterTests : IDisposable
 
     private static string[] For(string port, string vendor = "AcmeRates") =>
         [.. Generate.Select(a => a == "IShippingRates" ? port : a == "AcmeRates" ? vendor : a)];
+
+    [Fact]
+    public async Task The_adapter_comes_with_its_providers_stand_in_answering_what_was_recorded()
+    {
+        App();
+
+        var (code, _, error) = await Run([.. Generate, "--write"]);
+
+        Assert.True(code == 0, error);
+        var adapter = Read("src/App.Adapters/AcmeRates.cs");
+        Assert.Contains("[StandIn(typeof(AcmeRatesApi))]\ninternal sealed class AcmeRatesStandIn : IAcmeRatesApiStandIn", adapter, StringComparison.Ordinal);
+        Assert.Contains("public StandInAnswer<AcmeRatesFindResponse> Find(StandInRequest request) => Vendor.Recorded();", adapter, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task The_preview_shows_the_diff_of_every_file_and_writes_nothing()

@@ -26,6 +26,9 @@ public sealed class LeveeIdentityOptions
     /// <summary>How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.</summary>
     public SignInMethods SignIn { get; } = new();
 
+    /// <summary>How the Host reads its process's environment, where <c>dotnet levee dev</c> hands it the collector: a test's own, in a test.</summary>
+    internal Func<string, string?> Variables { get; set; } = Environment.GetEnvironmentVariable;
+
     /// <summary>Third-party clients a member consents to, when the app takes them; null when it doesn't.</summary>
     internal LeveeThirdPartyClients? ThirdParty { get; private set; }
 

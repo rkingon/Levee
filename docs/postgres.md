@@ -611,7 +611,7 @@ rerun, or an owner that revoked it itself) there's nothing to revoke, and making
 
 ## In development
 
-`dotnet levee dev` runs the setup above for a Host it starts in Development with no `Postgres:Host` of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
+`dotnet levee dev` runs the setup above for a Host it starts in Development naming no server of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
 database up one way:
 
 - **The container:** Postgres in Docker, the checkout's own: `levee-acme-billing-dev-<checkout>`, the hash of the app
@@ -680,12 +680,13 @@ database up one way:
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
   app whose solution registers a drain (`AddLeveeEvents`), each Host `drain`, made and granted the drains' reads
   (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
-  with a `Postgres:Host` of its own (its appsettings, user secrets, launch profile or the environment) keeps its database,
+  naming a server of its own (its appsettings, user secrets, launch profile or the environment) keeps its database: a
+  `Postgres:Host`, or a login's own `Host` or `Port` under `Postgres:Logins`, which the login is reached at over the server's,
   and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
   named for the developer to set. Docker missing or not running fails the run with the fix.
 - **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
   so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
-  `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
+  server of their own (read for the environment each runs in) is refused: give them the same settings in the
   project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
   ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
   that doesn't exist is told which roles dev makes and the settings that name them.
@@ -815,6 +816,10 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
   then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.
+- **A signal listener of its own** (`AddLeveePostgres<TContext>(listen: ...)`, [behind a pooler](deploying.md#behind-a-pooler)):
+  a login of its own in the settings (`Postgres:Logins:listen`, the app's role), held to its own ceiling. Made for the
+  app's login again, it's a second data source of the login, refused at start as any is. Its pool is two at least: the
+  LISTEN holds one for as long as the Host runs, and readiness probes it with another.
 - **Outside it:** a drain given `o.ConnectionString`, and a context given a connection string, whose connection beside
   an operation is a clone; a Tool's data sources, which no start holds, and a second Host built in the same process
   (a test's). Postgres's own `max_connections`, and a role's `connection limit`, are the server's across every process.

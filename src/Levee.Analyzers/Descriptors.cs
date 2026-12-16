@@ -221,6 +221,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the sealed record [Settings(\"<YourSection>\")] and let its project's generated registration bind it; whatever needs it takes it by constructor");
 
+    public static readonly DiagnosticDescriptor StandInByHand = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} registers a stand-in by hand, where nothing holds it to answering every action of its provider's, or to the provider it names. Fix: declare it beside the provider, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action, and let its project's generated registration add it");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
@@ -703,7 +707,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0} is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. "
-        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);",
+        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); "
+        + "where a webhook's delivery for a connection a scope or a parent owns sends it, that caller is the connection, which only Levee makes in production and a test makes with "
+        + "InboundCallers.InScope(\"<your-source>\", \"public.<your_table>\", <yourConnection>, <yourScope>) (InboundCallers.UnderParent for a parent's), "
+        + "and one bound to the platform runs as the system its policy grants: a test posting the delivery to its route proves the route, not what this answers",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUnasserted = Rule(
@@ -1046,6 +1053,36 @@ internal static class Descriptors
         + "Fix: move the test to the BrowserTest project (<LeveeRole>BrowserTest</LeveeRole>), which drives the app's pages with Playwright",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor DevUndeclared = Rule(
+        "LEVEE205", "A provider declares what it uses in dev",
+        "{0} ([Provider(\"{1}\")]) {2}: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
+        + "Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action; "
+        + "[Provider(\"{1}\", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; "
+        + "Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; "
+        + "or Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\"",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DropAnswers = Rule(
+        "LEVEE206", "Drop is for a provider that answers nothing",
+        "{0} is dropped in Development (Dev = DevUses.Drop), and its action {1} {2}: dropped, it answers its caller as sent with nothing the caller can read, where Off would have failed it. "
+        + "Fix: answer it with a stand-in instead, [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn; or fail every action as the vendor down, Dev = DevUses.Off");
+
+    public static readonly DiagnosticDescriptor RealUnexplained = Rule(
+        "LEVEE207", "Development reaching the real vendor says why",
+        "{0} reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. "
+        + "Fix: [Provider(\"{1}\", Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\")]");
+
+    public static readonly DiagnosticDescriptor DeliveryUndeclared = Rule(
+        "LEVEE208", "A delivery's capture names a delivery",
+        "AddLeveeDelivery<{0}, ...> names {1}, which isn't one of {0}'s actions marked [Delivers]: nothing is captured for it under dotnet levee dev, and the Host refuses it as it registers. "
+        + "Fix: mark the action [Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction], or name the action that delivers: nameof({0}.<YourAction>)");
+
+    public static readonly DiagnosticDescriptor DeliversWithoutAction = Rule(
+        "LEVEE209", "A delivery is a provider action",
+        "{0}.{1} is marked [Delivers] and isn't one of {0}'s actions: a delivery is something the vendor is sent, declared by what it does there. "
+        + "Fix: beside it, [ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, "
+        + "or [ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1071,5 +1108,7 @@ internal static class Descriptors
         "LEVEE188", "LEVEE189",
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
+        "LEVEE205", "LEVEE206", "LEVEE207",
+        "LEVEE208", "LEVEE209",
     ];
 }

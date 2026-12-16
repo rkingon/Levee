@@ -34,7 +34,7 @@ public sealed record WebhookEvent(string Kind);
 // begin-snippet: endpoint-client
 // Tenants' endpoints, sent the app's events: no address of its own, each send to the endpoint it's handed, signed by the secrets
 // held to it, its webhook-id the send id the tenant deduplicates on.
-[Provider("tenant_webhooks")]
+[Provider("tenant_webhooks", Dev = DevUses.Drop)]
 internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
 {
     [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]

@@ -89,8 +89,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var settings = SettingsOf(own, role, composed, application, adapters, context);
         var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
+        var standIns = StandIns(context, compilation, role, own);
         var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0
-            || grants.Count > 0 || checks.Count > 0;
+            || grants.Count > 0 || checks.Count > 0 || standIns.Count > 0;
         var refusals = Refusals(own, context);
         var words = OwnWords(context, compilation, operations);
         var events = ProductEvents(own, role, compilation, context);
@@ -159,7 +160,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 .AppendLine("namespace Levee.Generated")
                 .AppendLine("{")
                 .AppendLine("    /// <summary>This assembly's handlers and adapters, for the composition root to register.</summary>")
-                .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+                .AppendLine("    " + Known.GeneratedCode)
                 .AppendLine("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]")
                 .AppendLine($"    public static class {registration}")
                 .AppendLine("    {")
@@ -203,6 +204,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             {
                 source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddEnumerable(services, "
                     + $"global::Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Scoped<global::Levee.IStartCheck, {check.ToDisplayString(Global)}>());");
+            }
+            // Each provider's stand-ins, inert but where a Host runs as Development (ProviderDev).
+            foreach (var line in standIns)
+            {
+                source.AppendLine(line);
             }
             const string Di = "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions";
             const string Resolve = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService";
@@ -404,7 +410,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             .AppendLine($"namespace {ns}")
             .AppendLine("{")
             .AppendLine("    /// <summary>The contract this project declares, for clients: no handlers, nothing internal.</summary>")
-            .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+            .AppendLine("    " + Known.GeneratedCode)
             .AppendLine("    public static class LeveeCatalog")
             .AppendLine("    {")
             .AppendLine("        /// <summary>Every operation this project declares that a client may call: internal ones aren't.</summary>")

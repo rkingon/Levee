@@ -25,7 +25,7 @@ public sealed partial class OperationGenerator
             source.AppendLine("namespace Levee.Generated")
                 .AppendLine("{")
                 .AppendLine("    /// <summary>This module's model, for the app's context to apply with MapModules().</summary>")
-                .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+                .AppendLine("    " + Known.GeneratedCode)
                 .AppendLine("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]")
                 .AppendLine($"    public static class {bridge}")
                 .AppendLine("    {")
@@ -52,7 +52,7 @@ public sealed partial class OperationGenerator
             }
             source.AppendLine($"namespace {space}")
                 .AppendLine("{")
-                .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+                .AppendLine("    " + Known.GeneratedCode)
                 .AppendLine("    internal static class LeveeModules")
                 .AppendLine("    {")
                 .AppendLine("        /// <summary>Every module's model this project references, mapped by the app's context in its OnModelCreating.</summary>")

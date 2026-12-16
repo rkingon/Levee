@@ -15,7 +15,7 @@ namespace Levee.Http;
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
 /// the call's total timeout on retries of its own.
 /// </summary>
-internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
+internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time, ProviderDev dev) : IHttpMessageHandlerBuilderFilter
 {
     private readonly Dictionary<string, ProviderRegistration> _providers = providers.ToDictionary(p => p.ClientName, StringComparer.Ordinal);
 
@@ -38,7 +38,7 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
             throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(provider.Client.Name, $"a handler of the app's, {added.GetType().Name}, would see each send"));
         }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options, time)));
-        builder.AdditionalHandlers.Add(new ProviderWire());
+        builder.AdditionalHandlers.Add(new ProviderWire(dev));
     };
 
     public static ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options, TimeProvider time)
@@ -182,7 +182,7 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 /// test's fake) is sent the request as held; what it writes itself is its own.
 /// </para>
 /// </summary>
-internal sealed class ProviderWire : DelegatingHandler
+internal sealed class ProviderWire(ProviderDev? dev = null) : DelegatingHandler
 {
     private readonly Lock _holding = new();
     private volatile bool _held;
@@ -269,7 +269,7 @@ internal sealed class ProviderWire : DelegatingHandler
                 case HttpClientHandler:
                     throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(call.Provider.Name));
             }
-            edge.InnerHandler = new TransportEdge { InnerHandler = transport };
+            edge.InnerHandler = new TransportEdge(dev) { InnerHandler = transport };
             _held = true;
         }
     }
@@ -285,7 +285,7 @@ internal sealed class ProviderWire : DelegatingHandler
 /// propagation copying a caller's, a handler of the app's): a vendor is a third party, the trace's id would join its logs
 /// to the platform's, and baggage is whatever a caller or the app put there.
 /// </summary>
-internal sealed class TransportEdge : DelegatingHandler
+internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
 {
     private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
 
@@ -354,10 +354,15 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             request.Headers.Remove(field);
         }
-        await call.Request.PlaceAsync(request, call.Now, ct);
         HttpResponseMessage response;
+        // Development's answer in place of the transport, past every hold above, so the pipeline runs as it does for the vendor.
+        // Begun before the admission that leaves: a recorded request's reservation is had first, and the send starts at once.
+        // Before the credential is placed, so nothing that fails in it leaves the credential on the request.
+        await using var developing = dev is { } d && d.Answers(call.Provider) ? await d.BeginAsync(call, request, ct) : null;
         try
         {
+            // Inside what takes it off again: a placement that fails part way (a signed body's buffering cancelled) leaves nothing.
+            await call.Request.PlaceAsync(request, call.Now, ct);
             // Held again with what went on only now: a credential's header can't name another site on the tenant's host.
             if (!call.Request.HostHeld(request))
             {
@@ -379,7 +384,7 @@ internal sealed class TransportEdge : DelegatingHandler
             try
             {
                 // Admitted again after everything awaited since: the attempt, its call, its cancellation, its time and the send's opening as they are now.
-                response = await admitted.LeaveAsync(t => base.SendAsync(request, t));
+                response = await admitted.LeaveAsync(t => developing is null ? base.SendAsync(request, t) : developing.SendAsync(w => base.SendAsync(request, w), t));
             }
             catch (Exception failure) when (admitted.Left)
             {
@@ -396,6 +401,19 @@ internal sealed class TransportEdge : DelegatingHandler
             call.Request.Unplace(request);
         }
         attempt.WireAnswered(response.StatusCode);
+        if (developing is not null)
+        {
+            try
+            {
+                response = await developing.KeepAsync(response, ct);
+            }
+            catch (Exception failure)
+            {
+                call.WireFailed(attempt, failure);
+                response.Dispose();
+                throw;
+            }
+        }
         try
         {
             await call.OpenAsync(response, ct);

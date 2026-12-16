@@ -5,7 +5,7 @@ using Levee.Http;
 
 namespace Examples.Wrong.Levee023;
 
-[Provider("acme_pay")]
+[Provider("acme_pay", Dev = DevUses.Sandbox)]
 internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
 {
     // begin-snippet: levee023-wrong

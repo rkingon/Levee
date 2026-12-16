@@ -47,7 +47,7 @@ public sealed class OutcomeTests
         using Levee;
         using Levee.Http;
         namespace App.Adapters;
-        [Provider("acme")]
+        [Provider("acme", Dev = DevUses.Sandbox)]
         internal sealed class AcmeApi(ProviderClient<AcmeApi> acme, Microsoft.Extensions.Logging.ILogger<AcmeApi> log)
         {
             [ProviderAction("parts.find", Acts.Reads)]
@@ -194,6 +194,18 @@ public sealed class OutcomeTests
         Assert.StartsWith("notes.count is declared and handled, and no test here sends it", message, StringComparison.Ordinal);
         Assert.Contains("Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.SendAsync(new CountNotes(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);",
             message, StringComparison.Ordinal);
+        // A hook's operation runs as a caller only Levee makes: the message says how a test makes it.
+        Assert.Contains("a test makes with InboundCallers.InScope(\"<your-source>\", \"public.<your_table>\", <yourConnection>, <yourScope>)", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_operation_a_webhooks_delivery_sends_counts_sent_as_its_connection()
+    {
+        var output = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);",
+            "await Dispatcher.SendAsync(new CountNotes(), InboundCallers.InScope(\"acme-events\", \"public.connections\", System.Guid.CreateVersion7(), \"acme\"), Ct);",
+            StringComparison.Ordinal)));
+
+        Assert.Empty(Messages(output, "LEVEE127"));
     }
 
     [Fact]

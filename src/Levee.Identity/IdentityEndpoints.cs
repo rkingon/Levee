@@ -85,6 +85,12 @@ public static class IdentityEndpoints
                 endpoints.MapPost(paths.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous().WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Register)));
             }
         }
+        // Only where dotnet levee dev handed the Host its collector, in Development: never a route of a Host deployed as it always is.
+        if (endpoints.ServiceProvider.GetService<DevSignIn>() is not null)
+        {
+            IdentityPathChecks.Picker(options);
+            DevSignInPages.Map(endpoints, paths.DevSignIn);
+        }
         RouteClashes.CheckOnceStarted(endpoints, nameof(MapLeveeIdentity), _ => IdentityPathChecks.Answered(options));
         return endpoints;
     }

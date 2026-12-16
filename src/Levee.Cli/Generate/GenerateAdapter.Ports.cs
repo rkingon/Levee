@@ -168,7 +168,8 @@ internal static partial class GenerateAdapter
         ];
 
         // Levee.Http isn't in an Application's build, so its public names are its own.
-        private static readonly string[] Http = ["Acts", "ProviderActionAttribute", "ProviderAttribute", "ProviderClient", "ProviderOptions", "ProviderReply", "ProviderRequest"];
+        private static readonly string[] Http = ["Acts", "ProviderActionAttribute", "ProviderAttribute", "ProviderClient", "ProviderOptions", "ProviderReply", "ProviderRequest",
+            "StandInAttribute", "StandInAnswer", "StandInRequest", "Vendor"];
 
         private readonly Dictionary<string, HashSet<string>> _named = new(StringComparer.Ordinal);
         private HashSet<string>? _ambiguous;

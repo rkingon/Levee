@@ -60,6 +60,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
+        StartChecks.Add(services, IdentityPoolAtStart.Instance);
         RouteClashes.Register(services);
         if (options.ThirdParty is { Registers: true })
         {
@@ -71,6 +72,14 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         var methods = options.SignIn;
         services.AddSingleton(options);
         services.AddSingleton(methods);
+        // A code's delivery captured under dotnet levee dev is shown only to the collector's /codes lookup.
+        foreach (var codes in new[] { methods.Email, methods.Sms })
+        {
+            if (codes is not null)
+            {
+                services.AddSingleton(new CodeBearingOperation(codes.Operation));
+            }
+        }
         services.TryAddSingleton(TimeProvider.System);
         var identity = services.AddIdentityCore<IdentityUser>(o =>
             {
@@ -252,6 +261,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             // What AddOpenIdConnect adds at start, for handlers whose options are built as the app runs.
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
         }
+        DevSignInComposition.Add(services, configuration, environment, methods, options.Variables);
         authentication.AddIdentityCookies(cookies =>
         {
             cookies.ApplicationCookie?.Configure(o =>

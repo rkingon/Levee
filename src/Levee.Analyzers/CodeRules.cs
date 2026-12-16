@@ -29,7 +29,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.WebWallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
             Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller, Descriptors.HostPartCaller,
-            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel, Descriptors.CancelByHand);
+            Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StandInByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel, Descriptors.CancelByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -147,6 +147,12 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     private static bool IsLevee(INamedTypeSymbol? type, string name) =>
         type is not null && type.Name == name && type.ContainingNamespace?.ToDisplayString() == "Levee";
 
+    /// <summary>The registration Levee generates on a provider's stand-in interface (<c>I&lt;YourApi&gt;StandIn.AddStandIn</c>), a way to <c>StandInRegistry.Add</c>.</summary>
+    private static bool GeneratedStandInRegistration(IMethodSymbol method) =>
+        method is { Name: "AddStandIn", IsStatic: true, ContainingType.TypeKind: TypeKind.Interface }
+        && method.ContainingType.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute"
+            && a.ConstructorArguments.FirstOrDefault().Value as string == "Levee");
+
     private static bool Derives(INamedTypeSymbol? type, string name)
     {
         for (var t = type; t is not null; t = t.BaseType)
@@ -207,6 +213,11 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         if (IsLevee(method.ContainingType, "SettingsBinding"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
+            return;
+        }
+        if (method.ContainingType.ToDisplayString() == "Levee.Http.StandInRegistry" || GeneratedStandInRegistration(method))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.StandInByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
         // The ways around the run-time guard and the scope, for a Tool's owner work.

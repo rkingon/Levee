@@ -153,6 +153,7 @@ Each is rendered from the code it describes by `tests/Levee.Docs.Tests`, which f
 | `docs/reference/run-time-checks.md` | each `RunTimeCheck` field: a refusal no check at start could make (a call's argument, what an operation did), declared and raised the same way |
 | `docs/reference/options.md` | each public `*Options` type in `src/`, read from its source |
 | `docs/reference/api.md` | each package's `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt`, with the summaries of its XML docs |
+| `docs/reference/architecture.md` | `docs/Examples`' build, as `dotnet levee diagram` draws it (`src/Levee.Cli/Diagram`); the solution's build first |
 | The package tables in `README.md` and `docs/quickstart.md` | each packable csproj's `<Description>`, between `<!-- generated: packages -->` and `<!-- end-generated -->` |
 
 The rules' long form (`docs/rules.md`) is written by hand, as `dotnet levee explain` prints it; the decisions' index and

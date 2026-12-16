@@ -17,7 +17,7 @@ public sealed class GrantByHandTests
 
             {{form}}
 
-            [Provider("acme_auth", Naming = System.Text.Json.Serialization.JsonKnownNamingPolicy.SnakeCaseLower)]
+            [Provider("acme_auth", Naming = System.Text.Json.Serialization.JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
             public sealed class AcmeAuth(ProviderClient<AcmeAuth> auth)
             {
                 private const string Refresh = "refresh_token";

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Levee.EntityFrameworkCore;
 
@@ -17,6 +18,29 @@ public static class LeveePostgresServiceCollectionExtensions
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
+        return Add<TContext>(services, listen: null);
+    }
+
+    /// <summary>
+    /// As <see cref="AddLeveePostgres{TContext}(IServiceCollection)"/>, with the change signals listened for on
+    /// <paramref name="listen"/>'s connection instead of the context's own: where the app's login goes through a pooler in
+    /// transaction mode (<c>Postgres:Logins:&lt;login&gt;:PoolMode</c>), which hands a backend to another client between
+    /// transactions and the LISTEN with it.
+    /// </summary>
+    /// <param name="listen">A data source reaching Postgres itself, the same database the context's does
+    /// (<c>LeveeDataSource.Create(configuration, environment, "listen")</c>, a login of its own in the settings): made once,
+    /// disposed with the Host. Signals are still sent in each operation's transaction, on the context's.</param>
+    public static IServiceCollection AddLeveePostgres<TContext>(this IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource> listen)
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(listen);
+        return Add<TContext>(services, listen);
+    }
+
+    private static IServiceCollection Add<TContext>(IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource>? listen)
+        where TContext : DbContext
+    {
         services.AddScoped<IUnitOfWorkFactory, PostgresUnitOfWorkFactory<TContext>>();
         services.TryAddSingleton<IsolationChecked>();
         services.AddScoped<IFlush, EfFlush<TContext>>();
@@ -24,6 +48,13 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAmbientTransaction>(provider => provider.GetRequiredService<AmbientTransaction>());
         services.AddSingleton<SignalHub<TContext>>();
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
+        if (listen is not null)
+        {
+            services.AddKeyedSingleton(SignalListener.DataSource, (sp, _) => listen(sp));
+            HeldConnection.Add(services, new HeldConnection(SignalListener.DataSource, $"{typeof(TContext).Name}'s signal listener",
+                sp => sp.GetRequiredKeyedService<NpgsqlDataSource>(SignalListener.DataSource) is var source ? new HeldDatabase(source, source.ConnectionString) : null));
+        }
+        StartChecks.Add(services, new ListenerAtStart<TContext>());
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
@@ -86,6 +117,9 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
+        // Here, since every Host (one that only works jobs too) has a unit of work, and this package has hosting, which the core doesn't.
+        DevSinks.Register(services, Environment.GetEnvironmentVariable,
+            provider => provider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName);
         // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
         HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());

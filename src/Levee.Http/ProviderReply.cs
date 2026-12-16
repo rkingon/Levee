@@ -91,7 +91,6 @@ public sealed class ProviderReply
     /// its schema: a body that isn't one (a required member missing, a null the record doesn't allow, what isn't JSON) is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. <see cref="Unit"/> reads nothing, whatever was sent.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever reading a vendor's body throws is the vendor's answer refused, never text to repeat.")]
     public Result<T> Read<T>()
         where T : notnull
     {
@@ -101,24 +100,19 @@ public sealed class ProviderReply
         }
         VendorRecords.Hold(typeof(T));
         var body = _body ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name}'s answer is streamed: its read takes it as it arrives, never whole.");
-        T? value;
-        try
+        var value = VendorRecords.Read(body, typeof(T), _call.Provider.Wire, out var refused);
+        // What refused it was thrown by what the vendor sent, and its message and path may quote it: no body is logged, so
+        // neither is that. The caller hears only that it wasn't read, and the log its record and the failure's type.
+        if (refused is not null)
         {
-            value = JsonSerializer.Deserialize<T>(body, _call.Provider.Wire);
-        }
-        // Whatever reading it throws (the wire's refusal, a converter's, a record's constructor refusing a value) was thrown
-        // by what the vendor sent, and its message and path may quote it: no body is logged, so neither is that. The caller
-        // hears only that it wasn't read, and the log its record and the failure's type.
-        catch (Exception e)
-        {
-            _call.Unread(typeof(T), e);
+            _call.Unread(typeof(T), refused);
             return Unexpected($"its body isn't {typeof(T).Name}");
         }
         if (value is null)
         {
             return Unexpected($"its body is null, not {typeof(T).Name}");
         }
-        return value;
+        return (T)value;
     }
 
     /// <summary>

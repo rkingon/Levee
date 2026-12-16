@@ -79,7 +79,15 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             services.AddSingleton(new KeyedActions(provider.Name, keyed));
         }
+        // Here, not only with a capture, so a delivery declared and never mapped is refused under dev rather than sent.
+        if (DeliveredActions.Of<TClient>() is { ByAction.Count: > 0 } delivered)
+        {
+            services.AddSingleton(delivered);
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderDevWire, DevDeliveries>());
+        }
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ProviderDev>();
+        StartChecks.Add(services, ProviderDevAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
         services.AddTransient(s =>
         {
@@ -92,7 +100,8 @@ public static class LeveeProviderServiceCollectionExtensions
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
                 ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>(),
-                grants: s.GetKeyedService<ProviderGrants>(provider.ClientName), keyring: s.GetService<IVendorKeyring>());
+                grants: s.GetKeyedService<ProviderGrants>(provider.ClientName), keyring: s.GetService<IVendorKeyring>(),
+                dev: s.GetRequiredService<ProviderDev>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -148,7 +157,7 @@ public static class LeveeProviderServiceCollectionExtensions
         configure?.Invoke(options);
         options.Checked(provider.Name);
         var endpoint = new ProviderRegistration(typeof(ClientCredentialsEndpoint), $"{provider.Name}_client_credentials", $"{provider.ClientName}:client_credentials",
-            provider.Options, ClientCredentialsEndpoint.Wire());
+            provider.Options, ClientCredentialsEndpoint.Wire()) { Owner = provider.Name };
         NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
         ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
         builder.Services.AddSingleton(endpoint);
@@ -194,7 +203,7 @@ public static class LeveeProviderServiceCollectionExtensions
         configure?.Invoke(options);
         options.Checked(provider.Name);
         var endpoint = new ProviderRegistration(typeof(ClientCredentialsEndpoint), $"{provider.Name}_client_credentials", $"{provider.ClientName}:client_credentials",
-            provider.Options, ClientCredentialsEndpoint.Wire());
+            provider.Options, ClientCredentialsEndpoint.Wire()) { Owner = provider.Name };
         NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
         Uri Endpoint(IServiceProvider services) => tokenEndpoint(services.GetRequiredService<TSettings>());
         builder.Services.AddSingleton(endpoint);

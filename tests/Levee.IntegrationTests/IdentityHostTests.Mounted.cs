@@ -340,6 +340,7 @@ public sealed partial class IdentityHostTests
     [InlineData("Token", "/Identity/Account/Token", "o.Paths.Account")]
     [InlineData("Revoke", "/connect/token", "o.Paths.Token")]
     [InlineData("Login", "/Identity/Account/Register", "o.Paths.Pages.Register")]
+    [InlineData("DevSignIn", "/_levee/dev;sign-in", "a ; ends it in a cookie's path")]
     public async Task A_provider_path_that_isnt_its_own_route_is_refused_as_it_composes(string name, string path, string why)
     {
         var db = await DatabaseAsync();

@@ -1606,7 +1606,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
 
-- `static Create(Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, string! login, System.Action<Levee.EntityFrameworkCore.LeveeDataSourceOptions!>? configure = null) -> Npgsql.NpgsqlDataSource!`: The data source `login` connects as: `Postgres:Host`, `Postgres:Port` (5432 unset), `Postgres:Database`, `Postgres:RootCertificate` (the CA's path, where the server's certificate doesn't chain to the OS's trust store) and `Postgres:SslMode`, shared; `Postgres:Logins:<login>:Username` and `:Password`, the login's own. Outside Development its SSL Mode is VerifyFull, and anything weaker is refused: by a Host's start, naming every data source at once, and by a Tool here. Every setting missing is named at once. `Postgres:Logins:<login>:MaxConnections`, where it's set, holds the login's pools to it together, one connection kept for Levee's writes beside an operation's; a Host refuses to hold two data sources of such a login.
+- `static Create(Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, string! login, System.Action<Levee.EntityFrameworkCore.LeveeDataSourceOptions!>? configure = null) -> Npgsql.NpgsqlDataSource!`: The data source `login` connects as: `Postgres:Host`, `Postgres:Port` (5432 unset), `Postgres:Database`, `Postgres:RootCertificate` (the CA's path, where the server's certificate doesn't chain to the OS's trust store) and `Postgres:SslMode`, shared; `Postgres:Logins:<login>:Username` and `:Password`, the login's own. Outside Development its SSL Mode is VerifyFull, and anything weaker is refused: by a Host's start, naming every data source at once, and by a Tool here. Every setting missing is named at once. `Postgres:Logins:<login>:MaxConnections`, where it's set, holds the login's pools to it together, one connection kept for Levee's writes beside an operation's; a Host refuses to hold two data sources of such a login. `Postgres:Logins:<login>:Host` and `:Port`, where they're set, are where the login is reached instead (a pooler in front of the database). `Postgres:Logins:<login>:PoolMode``Transaction` says that pooler hands a backend to another client between transactions: nothing a session holds is held there, so a Host refuses to listen for signals, hold a lock across transactions or let Oxbow listen on it.
 
 **`Levee.EntityFrameworkCore.LeveeDataSourceOptions`**: How `LeveeDataSource.Create` builds a data source beyond its settings.
 
@@ -1675,6 +1675,7 @@ there to write it with.
 **`Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions`**
 
 - `static AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
+- `static AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! listen) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
 
 **`Levee.EntityFrameworkCore.LeveeSchema`**: Levee's schema in Postgres: the scope functions RLS policies call, and the audit table, append-only and scope-isolated. Everything is qualified by the schema it lives in (`public` unless an app keeps its tables elsewhere), so policies and grants hold whatever a role's `search_path` is.
 
@@ -1860,6 +1861,7 @@ there to write it with.
 
 - `Account { get; set; } -> string!`: Where the sign-in pages are (`{Account}/Login`, `{Account}/Code`, a device's approval at `{Account}/Device`): every page of the Identity area, an app's own restyled page among them.
 - `Authorize { get; set; } -> string!`: The authorization endpoint, where a browser is sent to sign in.
+- `DevSignIn { get; set; } -> string!`: Where Levee's dev provider asks who signs in (`{DevSignIn}/{handle}`), standing in for an external scheme's provider under `dotnet levee dev` in Development alone: a Host deployed as it always is maps nothing here.
 - `Device { get; set; } -> string!`: The device authorization endpoint.
 - `EndSession { get; set; } -> string!`: The end-session endpoint, where a web sends a browser to sign out.
 - `External { get; set; } -> string!`: Where a tenant's own provider answers (`{External}/{scheme}`), each supplied scheme's callback.
@@ -2046,6 +2048,37 @@ there to write it with.
 - `ExpirySkew { get; set; } -> System.TimeSpan`: How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter.
 - `Scope { get; set; } -> string?`: The scope the token is asked for, space-separated, where the vendor takes one; none when unset.
 
+**`Levee.Http.DeliversAttribute`**: On a provider action, beside its `ProviderActionAttribute`: it delivers to a person or another system (a mail, a text, a push, a webhook). Under `dotnet levee dev` the send is captured instead, answered with the response its mapping declares (`LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery`) and kept in the checkout's inbox, unless the provider is let through to its vendor. An action not marked is never taken for a delivery.
+
+- `Channel { get; } -> Levee.Http.DeliveryChannel`
+- `DeliversAttribute(Levee.Http.DeliveryChannel channel) -> void`
+
+**`Levee.Http.DeliveryChannel`**: What a delivery reaches someone by, as the inbox lists it.
+
+- `Email = 0 -> Levee.Http.DeliveryChannel`
+- `Other = 4 -> Levee.Http.DeliveryChannel`
+- `Push = 2 -> Levee.Http.DeliveryChannel`
+- `Sms = 1 -> Levee.Http.DeliveryChannel`
+- `Webhook = 3 -> Levee.Http.DeliveryChannel`
+
+**`Levee.Http.DevDelivery`**: What a captured delivery shows in the inbox: who it's to (an address, a number, a device), and what it says. A sign-in code or an invitation sent from the operation sign-in or membership sends is code-bearing without saying so; one the app sends from elsewhere (its own magic link) says `DevDelivery.CodeBearing`, so its subject and bodies are shown only to `dotnet levee dev inbox --code --to`.
+
+- `CodeBearing { get; init; } -> bool`
+- `DevDelivery(System.Collections.Generic.IReadOnlyList<string!>! to) -> void`
+- `Html { get; init; } -> string?`: Shown inert: rendered in a sandboxed frame, never inline.
+- `Subject { get; init; } -> string?`
+- `Text { get; init; } -> string?`
+- `To { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+
+**`Levee.Http.DevUses`**: What a provider's sends reach in Development (`ProviderAttribute.Dev`), and in a test Host run as Development. Every choice sends through the provider's whole pipeline (its timeouts, retries, once markers, billed records and logs): only the wire differs. Never anywhere else: outside Development every provider reaches its vendor.
+
+- `Drop = 6 -> Levee.Http.DevUses`: Fire-and-forget (a marketing pixel): every action answered as sent, nothing sent, and logged as dropped with what it would have sent, its secrets left out. For a provider whose every action answers nothing (`Unit`); unlike `DevUses.Off`, which fails, the caller sees success.
+- `Local = 3 -> Levee.Http.DevUses`: An emulator the dev stack runs (MinIO, LocalStack, Azurite), which the app's Development settings point the provider at.
+- `Off = 5 -> Levee.Http.DevUses`: Unavailable: every attempt answered as the vendor down (a 503), so the app's handling of an outage runs, retries included. The outage drill a run can choose for any provider (`dotnet levee dev --off <provider>`).
+- `Real = 4 -> Levee.Http.DevUses`: The vendor itself, with a developer's credential: said why (`ProviderAttribute.Because`).
+- `Sandbox = 2 -> Levee.Http.DevUses`: The vendor's own test environment, which the app's Development settings point the provider at.
+- `StandIn = 1 -> Levee.Http.DevUses`: The stand-in its adapter declares (`StandInAttribute`), answering at the wire: what `ProviderAttribute.Dev` unset means.
+
 **`Levee.Http.EventRead`**: An event's read that answers no item, said of the event (`ProviderEvent.Skip`, `ProviderEvent.End`): taken as any `EventRead`.
 
 - `EventRead() -> void`
@@ -2058,6 +2091,11 @@ there to write it with.
 - `Map<TOut>(System.Func<TEvent, TOut>! map) -> Levee.Http.EventRead<TOut>`
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Error! error) -> Levee.Http.EventRead<TEvent>`
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Http.EventRead word) -> Levee.Http.EventRead<TEvent>`
+
+**`Levee.Http.LeveeDeliveryServiceCollectionExtensions`**
+
+- `static AddLeveeDelivery<TClient, TBody, TAnswer>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery, System.Func<TBody!, TAnswer>! answer) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
+- `static AddLeveeDelivery<TClient, TBody>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
 
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
@@ -2081,6 +2119,8 @@ there to write it with.
 
 **`Levee.Http.ProviderAttribute`**: On a typed provider client: the vendor it speaks for, by the name its calls are logged and traced under, and how the vendor names members on the wire. The class is the vendor's API as the vendor writes it (its records and actions): it takes `ProviderClient` of itself, is registered with `LeveeProviderServiceCollectionExtensions.AddLeveeProvider`, and the adapter that takes it maps its records into the app's own types, so none of the vendor's leaves the adapter.
 
+- `Because { get; set; } -> string?`: Why Development reaches the real vendor (`DevUses.Real`): what no stand-in, sandbox or emulator gives.
+- `Dev { get; set; } -> Levee.Http.DevUses`: What its sends reach in Development: unset, the stand-in its adapter declares (`StandInAttribute`), so a handler holds no branch on the environment and a reader sees the difference here.
 - `Name { get; } -> string!`
 - `Naming { get; set; } -> System.Text.Json.Serialization.JsonKnownNamingPolicy`: The vendor's naming of members (snake_case, say) where a record's `[JsonPropertyName]` doesn't say; camelCase when unset.
 - `ProviderAttribute(string! name) -> void`
@@ -2178,10 +2218,56 @@ there to write it with.
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`: Lets go of the answer: its call ends as its content ended, or let go of, if nothing ended it before.
 - `GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TEvent>!`
 
+**`Levee.Http.StandInAnswer`**: A stand-in's answer as the wire carries it: a status and a body the action's own read takes, for an action whose answer Levee can't type from its send (its own read, an SDK's request, a stream).
+
+- `static Body(System.Net.HttpStatusCode status, string! contentType, byte[]! body) -> Levee.Http.StandInAnswer!`: A body as the vendor writes it (an SDK's XML, say), under its media type.
+- `static Empty(System.Net.HttpStatusCode status) -> Levee.Http.StandInAnswer!`: `status` with no body.
+- `static Events(params string![]! frames) -> Levee.Http.StandInAnswer!`: A 200 of server-sent events, each a frame (`event: done\ndata: {}`, or a bare JSON data line), in order, then the stream's end.
+- `static Json<TRecord>(System.Net.HttpStatusCode status, TRecord record) -> Levee.Http.StandInAnswer!`
+- `static implicit operator Levee.Http.StandInAnswer!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInAnswer!`
+
+**`Levee.Http.StandInAnswer<T>`**: A stand-in's answer to an action that sends a typed request and reads its 2xx as `T`: a value, sent as the vendor's 200 on the provider's wire (`Unit`, none), or a vendor's failure.
+
+- `static implicit operator Levee.Http.StandInAnswer!(Levee.Http.StandInAnswer<T>! answer) -> Levee.Http.StandInAnswer!`
+- `static implicit operator Levee.Http.StandInAnswer<T>!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInAnswer<T>!`
+- `static implicit operator Levee.Http.StandInAnswer<T>!(T value) -> Levee.Http.StandInAnswer<T>!`
+
+**`Levee.Http.StandInAttribute`**: On the class that answers for `StandInAttribute.Provider`'s vendor in Development: it implements the interface Levee generates beside the provider (`I<YourApi>StandIn`), one member per action but a delivery (`DeliversAttribute`, captured instead), so an action without an answer doesn't build. Each answer goes back through the provider's pipeline as the vendor's would. Registered by its project's generated registration; named by `StandInAttribute.Scenario`, an alternative a run chooses (`dotnet levee dev --scenario <provider>=<name>`).
+
+- `Provider { get; } -> System.Type!`
+- `Scenario { get; set; } -> string?`: The scenario it answers as, chosen per run; unset, the provider's stand-in every run uses unless one is chosen.
+- `StandInAttribute(System.Type! provider) -> void`
+
+**`Levee.Http.StandInRegistry`**: Generated: a project's stand-ins, registered by its generated registration. Never called by hand (LEVEE020).
+
+- `static Add<TClient>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Type! standIn, string? scenario, System.Func<object!, string!, Levee.Http.StandInRequest!, Levee.Http.StandInAnswer?>! answer) -> void`
+
+**`Levee.Http.StandInRequest`**: What a stand-in is asked: the request its action sent, as it reached the wire, its credentials left out (no header is shown, and a credential's place in the path reads `{credential}`).
+
+- `Attempt { get; } -> int`: Which attempt of the call this is, from 1: a retry asks again.
+- `Body<T>() -> T`
+- `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Path { get; } -> string!`: The path under the provider's base address, as the action wrote it (escaped), without its query.
+- `Query(string! name) -> string?`: The query parameter's value, or null where it isn't sent; never a credential's.
+- `Scenario { get; } -> string?`: The scenario the run chose, or null for the provider's stand-in.
+
 **`Levee.Http.TokenEndpointAuthentication`**: How a client authenticates at a token endpoint (RFC 6749 §2.3.1).
 
 - `Basic = 0 -> Levee.Http.TokenEndpointAuthentication`: HTTP Basic, the client id and secret as its user and password (`client_secret_basic`).
 - `Body = 1 -> Levee.Http.TokenEndpointAuthentication`: The client id and secret as fields of the form (`client_secret_post`).
+
+**`Levee.Http.Vendor`**: The vendor's failures a stand-in answers with, each what the wire would carry, so the action's own read takes it.
+
+- `static BadAnswer() -> Levee.Http.VendorFailure!`: A 200 whose body isn't what the action reads: the vendor's answer unexpected.
+- `static Down() -> Levee.Http.VendorFailure!`: A 503 naming no wait: tried again within the call, then the vendor unavailable.
+- `static NotFound() -> Levee.Http.VendorFailure!`: A 404: the action's read says what none means.
+- `static RateLimited(System.TimeSpan? retryAfter = null) -> Levee.Http.VendorFailure!`: A 429, naming its wait when `retryAfter` is given: the caller's to keep.
+- `static Recorded() -> Levee.Http.VendorFailure!`: What `dotnet levee dev --record <provider>` saved for this request, replayed; nothing saved is refused, saying how to record it.
+- `static Refuses(System.Net.HttpStatusCode status) -> Levee.Http.VendorFailure!`: The vendor's refusal: `status`, with no body.
+- `static Refuses<TRecord>(System.Net.HttpStatusCode status, TRecord record) -> Levee.Http.VendorFailure!`
+- `static Timeout() -> Levee.Http.VendorFailure!`: No answer: the attempt's timeout ends it, and the provider's retries try again.
+
+**`Levee.Http.VendorFailure`**: A vendor's failure as a stand-in answers it (`Vendor`): sent back through the pipeline as the vendor's would be.
 
 ## Levee.Client
 

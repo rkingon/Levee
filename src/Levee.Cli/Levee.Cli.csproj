@@ -13,9 +13,13 @@
     <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />
     <AssemblyMetadata Include="LeveeTree" Value="$(LeveeTree)" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <!-- dev's collector is a small Kestrel server of the tool's own, never a Host's. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <InternalsVisibleTo Include="Levee.Cli.Tests" />
+    <!-- dev ui in a browser. -->
+    <InternalsVisibleTo Include="Levee.Web.Tests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
     <EmbeddedResource Include="../../docs/rules.md" LogicalName="Levee.Cli.rules.md" />
@@ -25,6 +29,9 @@
     <EmbeddedResource Include="../../docs/reference/*.md" LogicalName="Levee.Cli.docs/reference/%(Filename).md" />
     <!-- A page's links to its decisions open from the tool too. -->
     <EmbeddedResource Include="../../docs/decisions/*.md" LogicalName="Levee.Cli.decisions/%(Filename).md" />
+    <!-- dev ui's page and its files, Mermaid's among them, served from the tool itself: no CDN, and a diagram offline. -->
+    <EmbeddedResource Include="Dev/Ui/index.html;Dev/Ui/app.js;Dev/Ui/app.css;Dev/Ui/mermaid.min.js" LogicalName="Levee.Cli.ui/%(Filename)%(Extension)" />
+    <None Include="Dev/Ui/mermaid.LICENSE" Pack="true" PackagePath="licenses/mermaid.LICENSE" />
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/AccessLines.cs" Link="AccessLines.cs" />
@@ -34,6 +41,13 @@
     <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
     <Compile Include="../Shared/DevPostgresImage.cs" Link="DevPostgresImage.cs" />
     <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
+    <Compile Include="../Shared/DevShapes.cs" Link="DevShapes.cs" />
+    <Compile Include="../Shared/DevProviders.cs" Link="DevProviders.cs" />
+    <Compile Include="../Shared/DevReplay.cs" Link="DevReplay.cs" />
+    <Compile Include="../Shared/ProviderActionSet.cs" Link="ProviderActionSet.cs" />
+    <Compile Include="../Levee/AppPaths.cs" Link="AppPaths.cs" />
+    <Compile Include="../Shared/JobFailures.cs" Link="JobFailures.cs" />
+    <Compile Include="../Shared/JobQueue.cs" Link="JobQueue.cs" />
     <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->
     <Compile Include="../Shared/PackageManager.cs" Link="PackageManager.cs" />
   </ItemGroup>

@@ -630,6 +630,150 @@ public static class LeveeJson
         return found is null ? null : written;
     }
 
+    /// <summary>
+    /// <paramref name="node"/>, JSON <paramref name="options"/> wrote or will read as <paramref name="type"/>, held to that
+    /// type's shape by its contract alone, never a value of it or a getter of its: each value marked
+    /// <see cref="SecretAttribute"/> (and, with <paramref name="personal"/>, <see cref="PersonalAttribute"/>) replaced by its
+    /// marker wherever it is (the whole of it, a member, an element, a dictionary's value), and, with <paramref name="pruned"/>,
+    /// each member the type doesn't name left out. A value a converter writes whole (the type's, or its property's) is its
+    /// marker where what its type carries is marked, as <see cref="Redact"/> writes it. Every other value stays as written.
+    /// </summary>
+    internal static Masked Mask(JsonNode? node, Type type, JsonSerializerOptions options, bool personal, bool pruned)
+    {
+        var walk = new MaskWalk(options, personal, pruned);
+        return new(walk.Value(node, type, wholeByConverter: false), walk.Marked, walk.Unaccounted);
+    }
+
+    /// <summary>
+    /// What <see cref="Mask"/> left: the node in the given one's place, whether it marked anything, and whether a value's marks
+    /// couldn't be told from its contract (a declared type's derived ones, a dictionary's marked key, an object or a list a
+    /// converter reads as it will), so it's neither kept nor shown.
+    /// </summary>
+    internal sealed record Masked(JsonNode? Node, bool Marked, bool Unaccounted);
+
+    /// <summary>
+    /// Whether every value of <paramref name="type"/>'s shape, as <paramref name="options"/> write it, is the type its contract
+    /// declares: each object's type, and each a converter writes whole, sealed (or a value type) and none declaring derived
+    /// ones, so a member's marks read from the declared contract are the ones its value carries, with no override of a
+    /// getter's to mark it otherwise. A collection is judged by its elements, which its own type doesn't write.
+    /// </summary>
+    internal static bool Closed(Type type, JsonSerializerOptions options) => Closed(type, options, []);
+
+    private static bool Closed(Type type, JsonSerializerOptions options, HashSet<Type> seen)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (!seen.Add(type))
+        {
+            return true;
+        }
+        var info = options.GetTypeInfo(type);
+        return info.Kind switch
+        {
+            // A member its own converter writes is written as that converter will, whatever its type's contract says: unprovable.
+            JsonTypeInfoKind.Object => (type.IsSealed || type.IsValueType) && info.PolymorphismOptions is null
+                && info.Properties.Where(p => !Ignored(p)).All(p => p.CustomConverter is null && Closed(p.PropertyType, options, seen)),
+            JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary => info.ElementType is not { } element || Closed(element, options, seen),
+            // Written whole by a converter, which may read a derived type's getter: closed only where no derived type can be.
+            _ => type.IsSealed || type.IsValueType,
+        };
+    }
+
+    private sealed class MaskWalk(JsonSerializerOptions options, bool personal, bool pruned)
+    {
+        public bool Marked { get; private set; }
+
+        public bool Unaccounted { get; private set; }
+
+        private bool Applies(string? mark) => mark == "[secret]" || (personal && mark == "[personal]");
+
+        private JsonValue Marker(string mark)
+        {
+            Marked = true;
+            return JsonValue.Create(mark);
+        }
+
+        /// <summary>What stands in <paramref name="node"/>'s place: its marker, or the node itself, what it holds masked.</summary>
+        public JsonNode? Value(JsonNode? node, Type type, bool wholeByConverter)
+        {
+            if (node is null)
+            {
+                return null;
+            }
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            var info = options.GetTypeInfo(type);
+            // Written whole by a converter, or in a shape its contract doesn't walk: all there is to go by is what its type carries.
+            if (wholeByConverter || info.Kind == JsonTypeInfoKind.None || !Walks(node, info))
+            {
+                // An object or a list a converter reads as it will: what else it holds, under any name, its contract can't tell.
+                if (node is JsonObject or JsonArray)
+                {
+                    Unaccounted = true;
+                }
+                return Applies(CarriedMark(type)) ? Marker(CarriedMark(type)!) : node;
+            }
+            if (Applies(Mark(type, type)))
+            {
+                return Marker(Mark(type, type)!);
+            }
+            // A declared type its derived ones may stand in for, or a key the wire writes as a name: what they carry can't be told here.
+            if (info.PolymorphismOptions?.DerivedTypes.Any(d => Applies(CarriedMark(d.DerivedType))) == true
+                || (info.Kind == JsonTypeInfoKind.Dictionary && info.KeyType is { } key && Applies(CarriedMark(key))))
+            {
+                Unaccounted = true;
+            }
+            switch (node)
+            {
+                case JsonArray items:
+                    for (var at = 0; at < items.Count; at++)
+                    {
+                        Replace(items[at], Value(items[at], info.ElementType!, wholeByConverter: false), masked => items[at] = masked);
+                    }
+                    return node;
+                case JsonObject entries when info.Kind == JsonTypeInfoKind.Dictionary:
+                    foreach (var (name, entry) in entries.ToList())
+                    {
+                        Replace(entry, Value(entry, info.ElementType!, wholeByConverter: false), masked => entries[name] = masked);
+                    }
+                    return node;
+                default:
+                    var members = (JsonObject)node;
+                    var comparer = options.PropertyNameCaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                    var named = info.Properties.Where(p => !Ignored(p)).GroupBy(p => p.Name, comparer).ToDictionary(g => g.Key, g => g.First(), comparer);
+                    foreach (var (name, member) in members.ToList())
+                    {
+                        if (!named.TryGetValue(name, out var property))
+                        {
+                            if (pruned)
+                            {
+                                members.Remove(name);
+                            }
+                            continue;
+                        }
+                        var mark = Mark(property.AttributeProvider, info.Type);
+                        var masked = Applies(mark) ? Marker(mark!) : Value(member, property.PropertyType, wholeByConverter: property.CustomConverter is not null);
+                        Replace(member, masked, replaced => members[name] = replaced);
+                    }
+                    return node;
+            }
+        }
+
+        private static bool Walks(JsonNode node, System.Text.Json.Serialization.Metadata.JsonTypeInfo info) => (node, info.Kind) switch
+        {
+            (JsonArray, JsonTypeInfoKind.Enumerable) => info.ElementType is not null,
+            (JsonObject, JsonTypeInfoKind.Dictionary) => info.ElementType is not null,
+            (JsonObject, JsonTypeInfoKind.Object) => true,
+            _ => false,
+        };
+
+        private static void Replace(JsonNode? node, JsonNode? masked, Action<JsonNode?> put)
+        {
+            if (!ReferenceEquals(node, masked))
+            {
+                put(masked);
+            }
+        }
+    }
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Redacting = [];
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Unsecreting = [];

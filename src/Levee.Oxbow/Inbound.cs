@@ -86,17 +86,50 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
     /// <param name="before">The code the attempt before this one ended with, if it told one.</param>
     private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, string? before, CancellationToken ct)
     {
-        var seal = queue.Seal ?? throw new OperationUnavailableException(InboundChecks.UnsealedAtStart.Format("here"));
-        var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
-        // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
-        if (receipt is null || receipt.Id != named || receipt.State != "pending")
+        // Under a dev capture the delivery's attempt is one call, from the worker's first look at it to how it settles it or
+        // hands it back: of its job until its delivery is read.
+        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Inbound, "levee_inbound", "inbound", principal: null, scope: null,
+            DateTimeOffset.UtcNow) : null;
+        Exception? ending = null;
+        try
         {
-            return;
+            using (DevCapture.Enter(traced))
+            {
+                var seal = queue.Seal ?? throw new OperationUnavailableException(InboundChecks.UnsealedAtStart.Format("here"));
+                var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
+                // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
+                if (receipt is null || receipt.Id != named || receipt.State != "pending")
+                {
+                    return;
+                }
+                traced?.Of(receipt.Source, receipt.Binding.Partition);
+                await ProcessPendingAsync(receipt, job, attempted, before, seal, traced, ct);
+            }
         }
+        catch (Exception e)
+        {
+            ending = e;
+            throw;
+        }
+        finally
+        {
+            traced?.EndRun(ending is null ? DevRunEnding.Completed : DevRunEnding.Failed);
+        }
+    }
+
+    private async Task ProcessPendingAsync(InboundReceipt receipt, JobLink job, DateTimeOffset attempted, string? before, ResultSeal seal, DevCapture? traced,
+        CancellationToken ct)
+    {
         async Task Settle(string state, string? code, string? reason = null)
         {
             await OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
             Telemetry.Delivery(receipt.Source, state, log);
+            traced?.Settled(new DevOutcome(state switch
+            {
+                "processed" => DevStatus.Ok,
+                "failed" => DevStatus.Failed,
+                _ => DevStatus.Refused,
+            }, LeveesOwn(code), null, null, null));
         }
         if (receipt.Attempts > receipt.MaxAttempts)
         {
@@ -132,6 +165,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         InboundAcceptor.Fits(source, connection.Caller, binding);
         // This attempt's own copy: a Connect that hands every delivery the same principal would otherwise share its holds.
         var caller = connection.Caller with { };
+        traced?.As(caller);
         var run = ProcessRun.OfDelivery(receipt.Id, (sent, token) => sent.GetRequiredService<IInbox>().HoldAsync(receipt.Id, job, attempted, token), seal);
         Dispatcher.HoldToAttempt(caller, run);
         Dispatcher.BindToDelivery(caller, binding);
@@ -182,8 +216,13 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             await (raced ? Settle("refused", error.Code) : Settle("failed", LeveeErrors.InboundAttemptsSpent, error.Code));
             return;
         }
+        // Handed back to be tried again: this attempt failed, with the code it's retried for.
+        traced?.Settled(new DevOutcome(DevStatus.Failed, LeveesOwn(error.Code), null, null, null));
         throw Run.Ending(raced ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace } : error);
     }
+
+    // A code a delivery's trace carries: Levee's own, never one an app's hook made up.
+    private static string? LeveesOwn(string? code) => code is not null && LeveeErrors.All.Contains(code) ? code : null;
 
     /// <summary>
     /// A refusal a fresh run may not repeat, since another delivery of the same aggregate may have committed first: deliveries

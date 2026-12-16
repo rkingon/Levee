@@ -36,9 +36,23 @@ internal static class Child
     private static string Executable =>
         Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path) == "dotnet" ? path : "dotnet";
 
+    /// <summary>
+    /// <paramref name="start"/> without what dev hands a Host it runs (its collector and token, its providers' choice and
+    /// recordings), whatever the shell that ran the tool holds: a build, an install, git or docker is no Host, and dev hands
+    /// its own run's to the Hosts it runs alone, after this.
+    /// </summary>
+    public static ProcessStartInfo Unhanded(ProcessStartInfo start)
+    {
+        foreach (var variable in (string[])[DevShapes.CollectorVariable, DevShapes.TokenVariable, DevProviders.Variable, DevProviders.RecordingsVariable])
+        {
+            start.Environment.Remove(variable);
+        }
+        return start;
+    }
+
     public static ProcessStartInfo Dotnet(IEnumerable<string> args, string? directory = null, IReadOnlyDictionary<string, string>? environment = null)
     {
-        var start = new ProcessStartInfo(Executable);
+        var start = Unhanded(new ProcessStartInfo(Executable));
         if (directory is not null)
         {
             start.WorkingDirectory = directory;

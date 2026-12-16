@@ -18,5 +18,8 @@
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <!-- The architecture page is the examples' build, drawn: built first, never referenced. -->
+    <ProjectReference Include="../../docs/Examples/Examples.Host/Examples.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../docs/Examples/Examples.Tool/Examples.Tool.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

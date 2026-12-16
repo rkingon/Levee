@@ -15,6 +15,8 @@
     <!-- Readiness: the queue's leader and this process's producers. -->
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
+    <Compile Include="../Shared/JobFailures.cs" Link="JobFailures.cs" />
+    <Compile Include="../Shared/JobQueue.cs" Link="JobQueue.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

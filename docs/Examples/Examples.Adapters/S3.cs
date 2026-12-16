@@ -13,7 +13,7 @@ namespace Examples.Adapters;
 
 // begin-snippet: provider-sdk
 // Each SDK call made in an action, so what its request does at S3 is declared where it's made.
-[Provider("aws_s3")]
+[Provider("aws_s3", Dev = DevUses.Local)]
 internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
 {
     // The bucket keeps no versions: the same key and bytes land the same object however often they're sent. S3 bills each

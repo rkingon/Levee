@@ -10,7 +10,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
     // Its real path: MSBuild resolves the stand-in's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.
     private readonly string _dir = Real(Directory.CreateTempSubdirectory("levee-scaffold-").FullName);
 
-    private static string Real(string path)
+    internal static string Real(string path)
     {
         var real = Path.GetPathRoot(path)!;
         foreach (var part in path[real.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))

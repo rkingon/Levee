@@ -96,6 +96,22 @@ internal sealed partial class ProviderCall
     /// <summary>The job's mark that its run handed this send over, committed at the edge before each attempt leaves; null where none is kept.</summary>
     public Func<CancellationToken, Task>? Reach { get; init; }
 
+    /// <summary>
+    /// How Development answered it (<see cref="ProviderDev"/>): captured (a stand-in's, a delivery's, a drop's or a recording's
+    /// answer), passed through (sent on to the vendor, its answer recorded), refused (off, or no answer to give); null where
+    /// nothing of Development's met it, which is the vendor's own path.
+    /// </summary>
+    public DevDisposition? DevDisposition { get; set; }
+
+    /// <summary>
+    /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a
+    /// <c>Unit</c> action succeeds whatever status its read takes.
+    /// </summary>
+    public HttpResponseMessage? Dropped { get; set; }
+
+    /// <summary>The record its 2xx is read as, where the action reads it by Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>); null for its own read.</summary>
+    public Type? Reads { get; init; }
+
     /// <summary>Whether any attempt of it was handed to the wire, but one whose connection was never made.</summary>
     public bool EverReached => Volatile.Read(ref _everReached) > 0;
 
@@ -606,7 +622,7 @@ internal sealed partial class ProviderCall
         wait is { } after ? Error.Unavailable(code, message, after) : Error.Unavailable(code, message);
 
     /// <summary>When the vendor says to come back: after a delay, or at a time, which is a delay from now.</summary>
-    private TimeSpan? RetryAfter(RetryConditionHeaderValue? header) =>
+    internal TimeSpan? RetryAfter(RetryConditionHeaderValue? header) =>
         header?.Delta ?? (header?.Date is { } at ? (at - _time.GetUtcNow() is { Ticks: > 0 } wait ? wait : TimeSpan.Zero) : null);
 
     [LoggerMessage(Level = LogLevel.Information,

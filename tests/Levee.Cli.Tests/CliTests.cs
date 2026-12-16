@@ -46,6 +46,18 @@ public sealed partial class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_long_help_is_read_in_paragraphs_each_wrapped_on_its_own()
+    {
+        var (_, output, _) = await Run(_dir, "dev", "--help");
+        var lines = output.ReplaceLineEndings("\n").Split('\n');
+
+        Assert.All(lines.Where(line => line.StartsWith("      ", StringComparison.Ordinal)), line => Assert.True(line.Length <= 116, line));
+        Assert.Contains("", lines[2..^1]);
+        Assert.Contains(lines, line => line.StartsWith("      Database: a Host it runs in Development", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.StartsWith("      Stopping: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_commands_first_word_alone_with_help_prints_each_it_names_and_an_options_value_is_never_help()
     {
         var (code, output, _) = await Run(_dir, "generate", "--help");

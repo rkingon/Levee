@@ -122,6 +122,10 @@ public sealed class ScaffoldWebTests : IDisposable
         await Edit(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "Notes", "CreateNoteTests.cs"), "new CreateNote(Unwritten<string>(\"the Tenant it's sent in\"))",
             "new CreateNote(Guid.CreateVersion7(), Unwritten<string>(\"the Tenant it's sent in\"), \"Hello\", 1, NoteState.Open, null, false)");
         await Levee(app, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes", "--web", "Site");
+        // The same on the web that signs in through the Host, the operation named as the catalog spells it: their tests start the
+        // web with its identity provider's settings, which it reads as it starts.
+        await Levee(app, "generate", "live", "Notes", "--from", "WatchNotes", "--web", "Portal");
+        await Levee(app, "generate", "form", "NewNote", "--operation", "notes.create", "--on", "Notes", "--web", "Portal");
         await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
         await Levee(app, "generate", "operation", "health.recent", "RecentTicks", "--result", "IReadOnlyList<Pong>", "--unscoped", "--access", "anyone", "--summary", "The platform's last times.");
         await Levee(app, "generate", "live", "Ticks", "--from", "WatchTicks", "--web", "Admin");
@@ -151,13 +155,14 @@ public sealed class ScaffoldWebTests : IDisposable
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.BrowserTests", "bin", Configuration, "net10.0", "Acme.Billing.BrowserTests.dll"),
             "-class", "Acme.Billing.BrowserTests.Site.SitePagesTests", "-class", "Acme.Billing.BrowserTests.Admin.AdminPagesTests",
             "-class", "Acme.Billing.BrowserTests.Site.NotesPageTests", "-class", "Acme.Billing.BrowserTests.Admin.TicksPageTests", "-class", "Acme.Billing.BrowserTests.Site.ArchiveActionTests",
-            "-class", "Acme.Billing.BrowserTests.Site.NewNoteFormTests", "-class", "Acme.Billing.BrowserTests.Portal.PortalPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
+            "-class", "Acme.Billing.BrowserTests.Site.NewNoteFormTests", "-class", "Acme.Billing.BrowserTests.Portal.PortalPagesTests",
+            "-class", "Acme.Billing.BrowserTests.Portal.NotesPageTests", "-class", "Acme.Billing.BrowserTests.Portal.NewNoteFormTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
         // The form's: a send, a refusal, and its five fields' keys and one as a path; and the anonymous call published. Each
         // live page's three: its first paint, a change, and a write between its render and its stream's opening. The Portal's
-        // four, its signed-in call carrying the session's token.
-        Assert.Equal(30, ran.Count);
+        // four, its signed-in call carrying the session's token, and its own live page and form, as the Site's.
+        Assert.Equal(30 + 3 + 8, ran.Count);
         Assert.Contains(ran, t => ((string?)t.Attribute("name"))!.EndsWith("Signed_in_each_platform_call_carries_the_callers_token", StringComparison.Ordinal)
             && ((string?)t.Attribute("type"))!.EndsWith("PortalPagesTests", StringComparison.Ordinal));
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));

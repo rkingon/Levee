@@ -25,6 +25,7 @@ public sealed class BriefTests
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
         ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
         ["Levee.Identity.IGuestAttestation"] = "Levee.Identity.LeveeIdentitySetup",
+        ["Levee.Http.StandInAttribute"] = "Levee.Http.DevUses",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";

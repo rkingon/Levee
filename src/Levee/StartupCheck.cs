@@ -15,7 +15,7 @@ internal sealed class StartupCheck(string area, string message)
 
     public string Message { get; } = message;
 
-    public string Format(params object?[] found) => string.Format(CultureInfo.InvariantCulture, Message, found);
+    public string Format(params object?[] found) => DevChecks.Formatted(this, string.Format(CultureInfo.InvariantCulture, Message, found));
 
     /// <summary>Text written into a message as it is: its braces doubled, so the format holds them.</summary>
     public static string Literal(string text) => text.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);

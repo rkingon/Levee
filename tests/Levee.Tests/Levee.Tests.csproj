@@ -12,6 +12,8 @@
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
+    <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
+    <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
@@ -25,6 +27,8 @@
     <None Include="Vectors/wycheproof-ed25519.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The dev records' wire, fixed: the Host's writer and the collector's reader are each held to it, not to each other. -->
+    <None Include="../Fixtures/Dev/*.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
     <!-- A test web's sign-in paths and pages, as an app names them. -->
     <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
     <Using Include="Levee.Fixtures" />

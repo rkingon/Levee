@@ -107,6 +107,8 @@ internal static class AmbientOperation
         Running.Value = null;
         Hook.Value = null;
         Checked.Value = null;
+        // Nor is what it runs part of the call's dev trace: an outcome recorder's statements are its own.
+        var captured = DevCapture.Enter(null);
         try
         {
             // Nor the long step's it was started in: it acts for no step either.
@@ -114,6 +116,7 @@ internal static class AmbientOperation
         }
         finally
         {
+            captured?.Dispose();
             Running.Value = outer;
             Hook.Value = hook;
             Checked.Value = checkedFor;

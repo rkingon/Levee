@@ -50,11 +50,23 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>The key the action was handed (<c>WithIdempotencyKey</c>), which the vendor's is made of; an <see cref="Acts.Once"/> action's marker's.</summary>
     public string? Handed => handed;
 
+    /// <summary>The headers its action set, in order: never its key's, its send id's or its credential's, which go on apart.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers => headers;
+
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
 
     /// <summary>Whether its answer is streamed as server-sent events, which it asks for.</summary>
     public bool Streamed { get; set; }
+
+    /// <summary>Its body as sent, written once; null for none.</summary>
+    public ProviderBody? Body => body;
+
+    /// <summary>The record the action handed its request as its body, before it was written; null for none, and for a taken request.</summary>
+    public object? Typed { get; set; }
+
+    /// <summary>The type <see cref="Typed"/> was handed as.</summary>
+    public Type? TypedType { get; set; }
 
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()

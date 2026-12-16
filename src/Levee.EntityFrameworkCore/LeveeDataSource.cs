@@ -23,6 +23,20 @@ public static class LeveeDataSource
     private const string Section = "Postgres";
 
     /// <summary>
+    /// The settings that say where a login is reached, each the login's own (<c>Postgres:Logins:&lt;login&gt;:Host</c>) over the
+    /// server's (<c>Postgres:Host</c>): a pooler in front of the database is reached apart from it. <c>dotnet levee dev</c> reads
+    /// them by this rule too, so it never gives its database to a Host whose login is reached elsewhere.
+    /// </summary>
+    internal static readonly string[] Endpoint = ["Host", "Port"];
+
+    /// <summary>The key of <paramref name="login"/>'s own <paramref name="name"/>, one of <see cref="Endpoint"/>: <c>Postgres:Logins:&lt;login&gt;:Host</c>.</summary>
+    internal static string LoginKey(string login, string name) => $"{Section}:Logins:{login}:{name}";
+
+    /// <summary>The key under <c>Postgres</c> that <paramref name="name"/>, one of <see cref="Endpoint"/>, is read from for <paramref name="login"/>.</summary>
+    internal static string Reached(IConfiguration configuration, string login, string name) =>
+        string.IsNullOrWhiteSpace(configuration[LoginKey(login, name)]) ? name : $"Logins:{login}:{name}";
+
+    /// <summary>
     /// The data source <paramref name="login"/> connects as: <c>Postgres:Host</c>, <c>Postgres:Port</c> (5432 unset),
     /// <c>Postgres:Database</c>, <c>Postgres:RootCertificate</c> (the CA's path, where the server's certificate doesn't chain to
     /// the OS's trust store) and <c>Postgres:SslMode</c>, shared; <c>Postgres:Logins:&lt;login&gt;:Username</c> and
@@ -30,6 +44,10 @@ public static class LeveeDataSource
     /// Host's start, naming every data source at once, and by a Tool here. Every setting missing is named at once.
     /// <c>Postgres:Logins:&lt;login&gt;:MaxConnections</c>, where it's set, holds the login's pools to it together, one
     /// connection kept for Levee's writes beside an operation's; a Host refuses to hold two data sources of such a login.
+    /// <c>Postgres:Logins:&lt;login&gt;:Host</c> and <c>:Port</c>, where they're set, are where the login is reached instead (a
+    /// pooler in front of the database). <c>Postgres:Logins:&lt;login&gt;:PoolMode</c> <c>Transaction</c> says that pooler hands
+    /// a backend to another client between transactions: nothing a session holds is held there, so a Host refuses to listen
+    /// for signals, hold a lock across transactions or let Oxbow listen on it.
     /// </summary>
     /// <param name="environment">The host's: only Development connects unverified, and is Prefer unless <c>Postgres:SslMode</c> says.</param>
     /// <param name="login">The login's key under <c>Postgres:Logins</c>: <c>app</c>, <c>jobs</c>, <c>owner</c>.</param>
@@ -60,16 +78,31 @@ public static class LeveeDataSource
             }
             return value;
         }
-        var host = Read("Host", required: true)?.Trim();
+        var host = Read(Reached(configuration, login, "Host"), required: true)?.Trim();
         var database = Read("Database", required: true)?.Trim();
         var username = Read($"Logins:{login}:Username", required: true)?.Trim();
         // A password's own spaces are part of it; it's never written into a message.
         var password = configuration[$"{Section}:Logins:{login}:Password"];
         var root = Read("RootCertificate", required: false)?.Trim();
         var port = 5432;
-        if (Read("Port", required: false) is { } portText && !(int.TryParse(portText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and < 65536))
+        var portKey = Reached(configuration, login, "Port");
+        if (Read(portKey, required: false) is { } portText && !(int.TryParse(portText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and < 65536))
         {
-            problems.Add(($"{Section}:Port", $"{Section}:Port ({Variable($"{Section}:Port")}): '{portText}' isn't a port, a whole number from 1 to 65535"));
+            var key = $"{Section}:{portKey}";
+            problems.Add((key, $"{key} ({Variable(key)}): '{portText}' isn't a port, a whole number from 1 to 65535"));
+        }
+        var transactionPool = false;
+        if (Read($"Logins:{login}:PoolMode", required: false) is { } poolMode)
+        {
+            if (string.Equals(poolMode.Trim(), "Transaction", StringComparison.OrdinalIgnoreCase))
+            {
+                transactionPool = true;
+            }
+            else if (!string.Equals(poolMode.Trim(), "Session", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = $"{Section}:Logins:{login}:PoolMode";
+                problems.Add((key, $"{key} ({Variable(key)}): '{poolMode}' isn't a pool mode: Transaction (a pooler hands the backend to another client between transactions) or Session"));
+            }
         }
         SslMode? mode = null;
         if (Read("SslMode", required: false) is { } modeText)
@@ -117,6 +150,12 @@ public static class LeveeDataSource
             settings.RootCertificate = root;
             settings.SslMode = mode ?? (development || DatabaseTls.Socket(host!) ? SslMode.Prefer : SslMode.VerifyFull);
             options.Builder?.Invoke(builder);
+            // Npgsql's reset as a connection goes back to its pool (DISCARD ALL) would run on whichever backend the pooler
+            // hands it then, outside any transaction: the pooler resets its own backends.
+            if (transactionPool)
+            {
+                settings.NoResetOnClose = true;
+            }
             if (beside)
             {
                 settings.Enlist = false;
@@ -144,6 +183,10 @@ public static class LeveeDataSource
             source.Dispose();
             throw new InvalidOperationException(DataSourceChecks.CeilingUnheld.Format(login, "", ceiling!.Value, unheld));
         }
+        if (transactionPool)
+        {
+            TransactionPools.Add(source, login, NpgsqlRoute.Of);
+        }
         var weak = DatabaseTls.Weakness(source.ConnectionString);
         // A Host's start refuses every unverified data source at once; a Tool has no start, so it's refused as it's made.
         if (!development && options.VerifiedElsewhere is null && weak is not null && LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
@@ -166,6 +209,10 @@ public static class LeveeDataSource
             {
                 beside.Dispose();
                 throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  the {login} login's data source, as built again beside an operation: {weaker}"));
+            }
+            if (transactionPool)
+            {
+                TransactionPools.Add(beside, login, NpgsqlRoute.Of);
             }
             return beside;
         })));
@@ -379,12 +426,17 @@ internal sealed class CeilingAtStart : ILeveeStartCheck
                 ceilings.Hold(source, made);
             }
         }
-        IReadOnlyList<string> problems = [.. held
+        var split = held
             .GroupBy(h => h.Made.Login, StringComparer.OrdinalIgnoreCase)
             .Where(login => login.Any(h => h.Made.Ceiling is not null) && login.Select(h => h.Source).Distinct().Count() > 1)
             .OrderBy(login => login.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(login => DataSourceChecks.CeilingSplit.Format(login.Key, login.Max(h => h.Made.Ceiling)!.Value,
-                string.Join(", ", login.Select(h => h.Name)), login.Select(h => h.Source).Distinct().Count()))];
+            .ToList();
+        foreach (var login in split)
+        {
+            ceilings.Refused(login.Key);
+        }
+        IReadOnlyList<string> problems = [.. split.Select(login => DataSourceChecks.CeilingSplit.Format(login.Key, login.Max(h => h.Made.Ceiling)!.Value,
+            string.Join(", ", login.Select(h => h.Name)), login.Select(h => h.Source).Distinct().Count()))];
         return Task.FromResult(problems);
     }
 }
@@ -399,14 +451,19 @@ internal sealed class CeilingChecked
     // A login is a configuration key, whose case its settings ignore.
     private readonly ConcurrentDictionary<string, (NpgsqlDataSource Source, int? Ceiling)> _held = new(StringComparer.OrdinalIgnoreCase);
 
+    // A login the start already refused, naming each holder: a later check reaching one of them would refuse it again, naming fewer.
+    private readonly ConcurrentDictionary<string, byte> _refused = new(StringComparer.OrdinalIgnoreCase);
+
     public void Hold(NpgsqlDataSource source, MadeDataSource made) => _held.TryAdd(made.Login, (source, made.Ceiling));
+
+    public void Refused(string login) => _refused.TryAdd(login, 0);
 
     /// <summary>Refuses <paramref name="db"/>'s data source where another of its login's is held and either has a ceiling.</summary>
     public void Verify(DbContext db) => Verify(DatabaseTls.Of(db).Source, $"{db.GetType().Name}'s, chosen per call");
 
     public void Verify(System.Data.Common.DbDataSource? chosen, string name)
     {
-        if (chosen is NpgsqlDataSource source && DatabaseTls.Made.TryGetValue(source, out var made)
+        if (chosen is NpgsqlDataSource source && DatabaseTls.Made.TryGetValue(source, out var made) && !_refused.ContainsKey(made.Login)
             && _held.GetOrAdd(made.Login, (source, made.Ceiling)) is var held && held.Source != source && (held.Ceiling ?? made.Ceiling) is { } ceiling)
         {
             throw new InvalidOperationException(DataSourceChecks.CeilingSplit.Format(made.Login, ceiling, $"{name}, and the one held before it", 2));

@@ -429,6 +429,11 @@ internal sealed class ProviderGrants
     {
         const string action = "consent";
         var call = AmbientOperation.Current as OperationContext;
+        // Before the code is recorded spent: a consent Development would answer for the provider is one it can't keep.
+        if (_services.GetService<ProviderDev>() is { } dev && dev.InProcess(_provider))
+        {
+            throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action, $"DevUses.{dev.Way(_provider)}"));
+        }
         if (Reconciling.Active)
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name}'s consent"));

@@ -44,6 +44,18 @@ public sealed class GenerateLiveTests : IDisposable
     private string[] Tree() => [.. Directory.EnumerateFiles(App, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(f => $"{f}:{File.GetLastWriteTimeUtc(f).Ticks}")];
 
     [Fact]
+    public async Task Its_test_gives_the_web_the_identity_providers_settings()
+    {
+        await Scaffold("Site");
+        await List();
+
+        Assert.Equal(0, (await Run(App, "generate", "live", "Notes", "--from", "WatchNotes")).Code);
+
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NotesPageTests.cs");
+        Assert.Contains("web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n        web.UseSetting(\"Identity:ClientId\", \"web\");\n        web.UseSetting(\"Identity:ClientSecret\", \"web-secret\");", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task It_writes_the_list_the_stream_pushing_it_the_page_following_it_and_their_test()
     {
         await Scaffold("Site");

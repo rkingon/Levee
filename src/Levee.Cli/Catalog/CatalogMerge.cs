@@ -236,7 +236,7 @@ internal static class CatalogMerge
     /// <summary>What git would have done without the driver: its line merge into <paramref name="ours"/>, markers and all.</summary>
     private static async Task<int> LinesAsync(string @base, string ours, string theirs, string path, string? markers, TextWriter error, CancellationToken ct)
     {
-        var start = new ProcessStartInfo("git");
+        var start = Child.Unhanded(new ProcessStartInfo("git"));
         string[] sized = markers is null ? [] : ["--marker-size", markers];
         foreach (var arg in (string[])["merge-file", .. sized, "-L", $"{path} (ours)", "-L", $"{path} (base)", "-L", $"{path} (theirs)", ours, @base, theirs])
         {

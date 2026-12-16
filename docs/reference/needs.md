@@ -75,7 +75,8 @@ what's still missing as Levee's gap.
 - [A vendor's answer read as it arrives (a model's tokens)](#a-vendors-answer-read-as-it-arrives-a-models-tokens) → `StreamAsync<TEvent>(request, ct)`
 - [A vendor's callback answered with an operation's result (a synchronous webhook)](#a-vendors-callback-answered-with-an-operations-result-a-synchronous-webhook) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`
 - [A vendor's deliveries kept, processed as the connection with each write once, polled, replayed](#a-vendors-deliveries-kept-processed-as-the-connection-with-each-write-once-polled-replayed) → `IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler; `o.PolledBy<TPoll>(every)`; `AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...))` where the app composes
-- [A vendor's stand-in on a developer's machine](#a-vendors-stand-in-on-a-developers-machine) → a provider's stand-in: https under a development CA its handler trusts
+- [A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent](#a-vendors-delivery-a-mail-a-text-a-push-a-webhook-captured-in-development-not-sent) → `[Delivers(DeliveryChannel.Email)]` on the action, `AddLeveeDelivery<TClient, TBody>(nameof(...), ...)` where it's registered (`<TClient, TBody, TAnswer>` for one that reads an answer)
+- [A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)](#a-vendors-emulator-or-local-server-on-a-developers-machine-dev--devuseslocal) → a provider's local server (`DevUses.Local`): https under a development CA its handler trusts
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
 - [A webhook written once across an organization's projects, its conversation kept where it began](#a-webhook-written-once-across-an-organizations-projects-its-conversation-kept-where-it-began) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent's read
@@ -106,6 +107,7 @@ what's still missing as Levee's gap.
 - [The app's own facts about an operation (which agent may call it, its feature)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-its-feature) → an app attribute marked `[OperationMetadata]`
 - [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
+- [What a provider uses in development (no if (IsDevelopment()) in a handler)](#what-a-provider-uses-in-development-no-if-isdevelopment-in-a-handler) → `[StandIn(typeof(YourApi))]` implementing the generated `IYourApiStandIn`, or `[Provider(..., Dev = DevUses.X)]`
 - [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
 - [Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)](#whether-a-host-is-up-and-ready-for-traffic-an-orchestrators-probes-a-load-balancers-health-check) → `app.MapLeveeHealth().AllowAnonymous()` in the Host
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
@@ -353,7 +355,11 @@ what's still missing as Levee's gap.
 - `IInboundPoll<TRecord>`: An IInboundPoll&lt;TRecord> in a Projection, o.PolledBy&lt;TPoll>(every), or o.PollFrom&lt;TRoot>(where) with no webhook (an IInboundHook&lt;TRecord> source): PollAsync reads past poll.Cursor via poll.ReadAsync, answering an InboundPage of InboundPolled(eventId, record). No cursor or poll job of the app's. ([A vendor's deliveries: Polled](../inbound.md#polled))
 - `LeveeInboundServiceCollectionExtensions`: AddLeveeInbound&lt;TSource, TRecord>(name, o => o.ConnectFrom&lt;TRoot, TKey>([r => r.&lt;YourKeySlotA>, r => r.&lt;YourKeySlotB>], k => k.&lt;YourSecret>, where: r => r.&lt;YourEnabled>)); a key in settings: o.Connect = (services, connection, ct) => an InboundConnection. Never a key opened by hand in Connect. ([A vendor's deliveries: Processed as the connection](../inbound.md#processed-as-the-connection))
 
-### A vendor's stand-in on a developer's machine
+### A vendor's delivery (a mail, a text, a push, a webhook) captured in development, not sent
+
+- `[Delivers]`: [Delivers(DeliveryChannel.Email)] beside the action's [ProviderAction], and no member for it on the provider's stand-in (a delivery is captured, never stood in); where the provider is registered, services.AddLeveeDelivery&lt;&lt;YourProvider>, &lt;YourBody>>(nameof(&lt;YourProvider>.&lt;YourAction>), body => new DevDelivery([body.&lt;YourRecipient>]) { Subject = ..., Text = ... }); for an action that reads the vendor's answer, all three type arguments, which C# can't infer: services.AddLeveeDelivery&lt;&lt;YourProvider>, &lt;YourBody>, &lt;YourAnswer>>(nameof(&lt;YourProvider>.&lt;YourAction>), body => new DevDelivery([body.&lt;YourRecipient>]) { ... }, body => new &lt;YourAnswer>(...)). Never an IsDevelopment() branch or an adapter of the app's own that writes files. ([Developing locally: Inbox](../dev.md#inbox))
+
+### A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)
 
 - `[Provider]`: https, under a development CA the provider's own SocketsHttpHandler trusts (SslOptions.CertificateChainPolicy, CustomRootTrust) where the app's [AdapterSetup] registers it, the CA and the stand-in's address in appsettings.Development.json alone. Never http, nor trust widened beyond the provider's own client. ([A tenant's vendor connection: Where it's opened](../connections.md#where-its-opened))
 
@@ -491,6 +497,10 @@ what's still missing as Levee's gap.
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 
 - `IConsents`: o.ThirdPartyClients() on AddLeveeIdentity; MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
+
+### What a provider uses in development (no if (IsDevelopment()) in a handler)
+
+- `DevUses`: [Provider("name")] with a stand-in, [StandIn(typeof(&lt;YourApi>))] internal sealed class &lt;YourApi>StandIn : I&lt;YourApi>StandIn, one member per action but a delivery ([Delivers], captured, never stood in); or [Provider("name", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = "&lt;why>". Per run: dotnet levee dev --real|--off|--record &lt;provider>, --scenario &lt;provider>=&lt;name>. ([Vendor calls: In development](../providers.md#in-development))
 
 ### What an access word lets an app do, said to the person consenting
 

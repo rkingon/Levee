@@ -65,15 +65,16 @@ internal static partial class GenerateForm
 
     private static ContractTypes.Type Operation(ContractTypes contracts, string name)
     {
-        var found = contracts.Types.FirstOrDefault(t => t.Name == name && t.Generic("IOperation") is not null);
+        var found = contracts.Named(name, "IOperation");
         if (found is null)
         {
-            throw new CliException(contracts.Types.Any(t => t.Name == name && t.Generic("ISubscription") is not null)
+            throw new CliException(contracts.Named(name, "ISubscription") is not null
                 ? $"{name} is a subscription, which streams what changes rather than taking what a reader types; nothing was written. Fix: --operation the write the form sends."
                 : $"Contracts declares no operation {name}; nothing was written. Fix: --operation one it declares, or write it first: "
-                    + $"dotnet levee generate operation <your-area>.<your-verb> {name} --writes --idempotency <your-idempotency> --scoped-by <YourScopeKey> --access <your-access> --summary \"<YourSummary>\", "
+                    + $"dotnet levee generate operation {ContractTypes.Undeclared(name)} --writes --idempotency <your-idempotency> --scoped-by <YourScopeKey> --access <your-access> --summary \"<YourSummary>\", "
                     + "then give it what the form takes.");
         }
+        name = found.Name;
         if (found.Positional is null)
         {
             throw new CliException($"{name} isn't a positional record, so which fields its form has isn't clear; nothing was written. Fix: declare what it takes as the record's parameters, "
@@ -701,7 +702,7 @@ internal static partial class GenerateForm
 
         private string Test(string tests)
         {
-            var operation = _operation.Operation ?? _operation.Name;
+            var operation = _operation.Served;
             var url = Sample(Route, _route);
             var fields = Fields.ToList();
             var typed = fields.ToDictionary(f => f, Typed);
@@ -787,7 +788,7 @@ internal static partial class GenerateForm
                     public {{_name}}FormTests() => _web = new WebApplicationFactory<{{_web.Project}}.Entry>().WithWebHostBuilder(web =>
                     {
                         web.UseEnvironment("Development");
-                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
+                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{GenerateLive.IdentitySettings}}
                         web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                     });
 

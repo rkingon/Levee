@@ -99,7 +99,7 @@ internal static class Roles
         Allowed.Keys.OrderBy(r => r).Select(r => (r, (IEnumerable<Role>)Allowed.Keys.Where(Allowed[r].Contains).OrderBy(x => x)));
 
     /// <summary>Tests and what they share: the code rules don't hold them, and nothing that ships references them.</summary>
-    public static bool IsTest(Role role) => RunsTests(role) || role == Role.TestSupport;
+    public static bool IsTest(Role role) => TestRoles.Includes(role.ToString());
 
     /// <summary>A test project: what runs tests, each of the three a test is split into by what it needs.</summary>
     public static bool RunsTests(Role role) => role is Role.UnitTest or Role.PipelineTest or Role.BrowserTest;
@@ -158,6 +158,14 @@ internal static class Roles
 
 internal static class Known
 {
+    /// <summary>
+    /// The mark on each type Levee generates, naming the release that generated it: the analyzer's own version, which every
+    /// package shares, without its build metadata.
+    /// </summary>
+    public static readonly string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \""
+        + (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Known).Assembly)?.InformationalVersion.Split('+')[0] ?? "0.0.0")
+        + "\")]";
+
     /// <summary>Levee's own generated output, by where the generator puts it: everything else generated is held to the rules.</summary>
     public static bool IsLeveeGenerated(SyntaxTree? tree) =>
         tree?.FilePath.Replace('\\', '/') is { } path

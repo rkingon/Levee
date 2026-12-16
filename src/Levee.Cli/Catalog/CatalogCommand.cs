@@ -103,7 +103,7 @@ internal static partial class CatalogCommand
     /// assembly, or a build's directory.
     /// </summary>
     /// <returns>The app's solution too, when the project is its one Host, found in it.</returns>
-    private static async Task<(Build Target, string? Project, string? Solution)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
+    internal static async Task<(Build Target, string? Project, string? Solution)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
         var solution = target is null ? Files.Solution(Files.AppRoot(workingDirectory)) : null;
@@ -135,13 +135,15 @@ internal static partial class CatalogCommand
     /// <param name="Types">Every named type its input and result reach, by name.</param>
     /// <param name="Event">What its product events are called where it isn't its name, or that it's none; null, and not written, when it's its name.</param>
     /// <param name="Versioned">Held to the version its caller saw (<c>IVersionedOperation</c>), so a stale edit is refused; written only when it is.</param>
+    /// <param name="Assembly">The assembly declaring it, as the build read it; never written, so a catalog read back has none.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         [property: JsonPropertyOrder(1)] IReadOnlyDictionary<string, TypeShape> Types,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Join Joins = Join.None)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Join Joins = Join.None,
+        [property: JsonIgnore] string Assembly = "")
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -274,10 +276,11 @@ internal static partial class CatalogCommand
     {
         var assembly = File.Exists(target);
         var directory = assembly ? Path.GetDirectoryName(Path.GetFullPath(target))! : target;
-        string[] roots = assembly ? [Path.GetFullPath(target)] : Directory.GetFiles(directory, "*.dll");
+        // In order, so the first of two copies found wins the same way on every machine.
+        string[] roots = assembly ? [Path.GetFullPath(target)] : [.. Directory.GetFiles(directory, "*.dll").Order(StringComparer.Ordinal)];
         var deps = assembly
             ? Path.ChangeExtension(roots[0], ".deps.json") is var own && File.Exists(own) ? [own] : []
-            : Directory.GetFiles(directory, "*.deps.json");
+            : Directory.GetFiles(directory, "*.deps.json").Order(StringComparer.Ordinal).ToArray();
         var folders = packages ?? [GlobalPackagesFolder()];
         var restored = new Dictionary<string, Restore>(StringComparer.OrdinalIgnoreCase);
         foreach (var asset in deps.SelectMany(d => Restored(d, folders)))
@@ -587,7 +590,8 @@ internal static partial class CatalogCommand
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
             EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"),
-            named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None);
+            named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None,
+            type.Assembly.GetName().Name!);
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
@@ -725,13 +729,14 @@ internal static partial class CatalogCommand
 
     /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
     /// <param name="properties">Arguments the build was made with that move what it reads (<see cref="Check.Apart"/>).</param>
-    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null)
+    /// <param name="directory">Where it's built, so the SDK that directory's global.json names builds it; the tool's own where null.</param>
+    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null, string? directory = null)
     {
         // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
         string[] args = noBuild
             ? ["msbuild", project, .. Child.NoNodeReuse, .. properties ?? []]
             : ["build", project, "-t:Build", .. Child.NoBuildServers, .. properties ?? []];
-        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-getProperty:LeveeRole", "-nologo"]),
+        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-getProperty:LeveeRole", "-nologo"], directory),
             noBuild ? Child.Evaluate : Child.Build, ct);
         var (path, assets, role) = ran.Code == 0 ? Properties(ran.Output) : (null, null, null);
         if (path is null || !File.Exists(path))
