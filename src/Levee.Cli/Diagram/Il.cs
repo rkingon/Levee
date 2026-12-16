@@ -333,6 +333,12 @@ internal static class Il
         {
             return new(Kind.CredentialLeadsSql);
         }
+        // Levee's installers hand back the builder they were given, so a call chained on one is on it.
+        if (callee.Assembly == "Levee.EntityFrameworkCore" && callee.Type == "Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions"
+            && arguments is [{ Kind: Kind.Parameter }, ..])
+        {
+            return new(Kind.Parameter);
+        }
         if (callee.Name.StartsWith("Property", StringComparison.Ordinal) && arguments is [{ Kind: Kind.Parameter }, { Kind: Kind.String } name, ..])
         {
             return new(Kind.Property, name.Text);

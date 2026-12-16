@@ -208,9 +208,11 @@ internal static partial class Dev
         if (runnable.Listens)
         {
             var (d, a) = (Handed(DotnetEnvironment), Handed(AspNetCoreEnvironment));
-            // Handed an empty one beside another, which wins is the host builder's: it runs in the other where that one wins.
-            var mixed = d is { Length: > 0 } || a is { Length: > 0 };
-            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>().Where(n => n.Length > 0 || !mixed)
+            // Handed an empty one beside another, which wins is the host builder's: one read as Development from the profile as
+            // written stays so, since it runs in Development where the other wins, and one that wasn't isn't made so.
+            var kept = (d is { Length: > 0 } || a is { Length: > 0 })
+                && (value is not null ? [value] : dotnet.Concat(aspNetCore)).All(n => string.Equals(n, Development, StringComparison.OrdinalIgnoreCase));
+            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>().Where(n => n.Length > 0 || !kept)
                 .Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
             {
                 Effective = d is null || a is null || d == a ? d ?? a : null,

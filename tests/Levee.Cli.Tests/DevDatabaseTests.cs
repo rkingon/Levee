@@ -325,6 +325,9 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.True(Dev.EnvironmentOf(mixed, None).Development);
         Assert.Null(Dev.EnvironmentOf(mixed, None).Effective);
         Assert.Equal([mixed], DevDatabase.Unset([mixed], jobs: false, None).Keys);
+        // One that wasn't, as written, isn't made so by its expansion.
+        var unsure = Host(name: "Unsure", profile: """{ "DOTNET_ENVIRONMENT": "", "ASPNETCORE_ENVIRONMENT": "%SITE_ENV%" }""");
+        Assert.False(Dev.EnvironmentOf(unsure, name => name == "SITE_ENV" ? "Development" : null).Development);
         // What dev sets is read from the profile as written: two values, disagreeing as written, leave a worker unset, Production.
         var expanding = Host(name: "Expanding", listens: false, profile: """{ "ASPNETCORE_ENVIRONMENT": "%SITE_ENV%" }""");
         string? Shell(string name) => name is "SITE_ENV" or Dev.AspNetCoreEnvironment ? "Development" : null;

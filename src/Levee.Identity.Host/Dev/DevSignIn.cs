@@ -297,7 +297,8 @@ internal sealed partial class DevSignIn : IDisposable
                 Exception refused;
                 try
                 {
-                    Validators.ValidateAudience([oidc.ClientId!], Issued(name, oidc), oidc.TokenValidationParameters);
+                    // Each probe on a copy, as the handler validates on one: a validator may change what it's handed.
+                    Validators.ValidateAudience([oidc.ClientId!], Issued(name, oidc), oidc.TokenValidationParameters.Clone());
                     return null;
                 }
                 catch (Exception e)
@@ -306,7 +307,7 @@ internal sealed partial class DevSignIn : IDisposable
                 }
                 try
                 {
-                    Validators.ValidateAudience([oidc.ClientId!], null, oidc.TokenValidationParameters);
+                    Validators.ValidateAudience([oidc.ClientId!], null, oidc.TokenValidationParameters.Clone());
                     return null;
                 }
                 catch (Exception e) when (e is SecurityTokenException or ArgumentException)

@@ -358,8 +358,8 @@ read wrongly; each is development's alone, and no Host deployed as it always is 
 - **Dev sign-in stands in only for options it can see whole:** a scheme whose effective options the dev provider can't
   answer (built by a factory or monitor that skips post-configuration, an OpenID Connect authorization sent by form
   post or requiring pushed authorization, an audience the client's own tokens would fail: an `AudienceValidator` of the
-  app's is asked of one the provider issues the client, for a subject of its own) refuses the start; name it in
-  `Identity:Dev:Real` to use the real provider.
+  app's is asked of one the provider issues the client, for a subject of its own, and where it refuses that, of none)
+  refuses the start; name it in `Identity:Dev:Real` to use the real provider.
 - **`dotnet levee dev signin` arms for the client dev read:** where the web's client id comes from a source dev doesn't
   compose, or the `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` it's handed differ (an empty one too), pass
   `--client`.

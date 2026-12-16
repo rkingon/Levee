@@ -189,7 +189,7 @@ public sealed class DevSignInCompositionTests
     [InlineData("validator")]
     [InlineData("validator reading the token")]
     [InlineData("validator reading the token, by the security token validator")]
-    // Each took no token in 0.17.0 and judges a real one by who signs in, which the issued one can't say: still asked without.
+    // Each takes the check without a token and judges a real one by who signs in, which the issued one can't say.
     [InlineData("validator reading a claim of the person's")]
     [InlineData("validator taking no token alone")]
     public async Task An_openid_connect_audience_the_handlers_own_check_takes_starts(string audience)
@@ -234,6 +234,25 @@ public sealed class DevSignInCompositionTests
         });
 
         Assert.Empty(await StartAsync(services));
+    }
+
+    [Fact]
+    public async Task An_audience_validator_that_changes_what_its_handed_changes_nothing_of_the_schemes()
+    {
+        using var services = Composed(_ => { }, s =>
+        {
+            s.AddAuthentication().AddOpenIdConnect("Acme", "Acme", o => (o.Authority, o.ClientId) = ("https://login.acme.test", "acme-client"));
+            s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>("Acme", o =>
+                o.TokenValidationParameters.AudienceValidator = (_, _, parameters) =>
+                {
+                    parameters.ValidAudience = "changed";
+                    return true;
+                });
+        });
+
+        Assert.Empty(await StartAsync(services));
+        Assert.Equal("acme-client", services.GetRequiredService<IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>()
+            .Get("Acme").TokenValidationParameters.ValidAudience);
     }
 
     [Fact]

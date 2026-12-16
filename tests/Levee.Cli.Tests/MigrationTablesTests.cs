@@ -292,12 +292,42 @@ public sealed class MigrationTablesTests : IDisposable
     }
 
     [Fact]
-    public void A_table_raw_sql_may_have_dropped_and_made_again_by_sql_isnt_proved_the_one_named()
+    public void A_table_raw_sql_names_is_read_as_postgres_folds_its_name_and_proves_none_made_again()
     {
-        // Postgres folds the unquoted name: notes, which isn't "Notes".
-        var read = Whole(Create("Notes"), """migrationBuilder.Sql("drop table \"Notes\";");""", """migrationBuilder.Sql("create table Notes (id uuid);");""");
+        // Postgres folds the unquoted name: notes, a table of its own beside "Notes".
+        var other = Whole(Create("Notes"), """migrationBuilder.Sql("drop table \"Notes\";");""", """migrationBuilder.Sql("create table Notes (id uuid);");""");
+        // The same notes, made again by SQL the reader doesn't hold to the one before.
+        var same = Whole(Create("notes"), """migrationBuilder.Sql("drop table notes;");""", """migrationBuilder.Sql("create table Notes (id uuid);");""");
+
+        Assert.Equal("notes", Assert.Single(other.Nodes).Name);
+        Assert.Empty(same.Nodes);
+    }
+
+    [Fact]
+    public void A_table_made_if_not_exists_after_unread_sql_isnt_proved_a_table()
+    {
+        var read = Whole("""migrationBuilder.Sql("create view notes as select 1 as id;");""",
+            """migrationBuilder.Sql("create table if not exists notes (id integer);");""");
 
         Assert.Empty(read.Nodes);
+    }
+
+    [Fact]
+    public void A_call_chained_on_what_levees_installer_hands_back_is_on_the_builder()
+    {
+        var read = Whole(Notes, """
+            migrationBuilder.UpgradeLeveeSchema().DropTable(name: "notes");
+            migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads { ApiKeys = new("acme_") }));
+            """);
+
+        Assert.Empty(read.Nodes);
+        Assert.Equal(Evidence.Of(0, "every migration of it read, every table it makes, drops or renames proved"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void A_table_made_and_installed_on_under_one_branching_up_is_never_proved()
+    {
+        Assert.Empty(Read(Notes + """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); }"""));
     }
 
     [Fact]

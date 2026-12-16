@@ -341,11 +341,13 @@ internal static partial class MigrationTables
             context.Unlist(branched ?? $"{id} makes {name} again without dropping it");
             return;
         }
-        var table = context.Tables[name] = new Table(name, id);
+        // What something unread made of that name (a view, a table with its policies) is left as it was, and isn't proved a table.
         if (ifNotExists && context.Opaque is { } opaque)
         {
-            table.Unknown(opaque);
+            context.Seen(name, id, opaque);
+            return;
         }
+        context.Tables[name] = new Table(name, id);
     }
 
     private static void Install(Call call, Context context, string id, string? branched, PEReader image, MetadataReader metadata, TypeDefinition migration,
@@ -651,7 +653,7 @@ internal static partial class MigrationTables
                     continue;
                 }
                 if (Il.Read(image, metadata, method).Calls.Any(c => c.Callee.Name == "HasAnnotation" && c.Arguments.Length >= 2
-                    && (c.Arguments[1].Literal == ScopeAnnotation || c.Arguments[1].Is(Kind.Opaque))))
+                    && (c.Arguments[1].Literal == ScopeAnnotation || c.Arguments[1].Is(Kind.Opaque) || c.Arguments[1].Is(Kind.CredentialLeadsSql))))
                 {
                     return true;
                 }
@@ -682,7 +684,7 @@ internal static partial class MigrationTables
             depth += text[i] switch { '(' => 1, ')' => -1, _ => 0 };
             if (depth == 0)
             {
-                return i == text.Length - 1 ? head.Groups["name"].Value.Replace("\"", "", StringComparison.Ordinal) : null;
+                return i == text.Length - 1 ? string.Join('.', Identifier().Matches(head.Groups["name"].Value).Select(Folded)) : null;
             }
         }
         return null;
@@ -696,4 +698,10 @@ internal static partial class MigrationTables
 
     [GeneratedRegex(@"\A\s*(?i:create\s+table\s+if\s+not\s+exists)\b")]
     private static partial Regex IfNotExists();
+
+    [GeneratedRegex(@"""[^""]+""|[A-Za-z_][A-Za-z0-9_]*")]
+    private static partial Regex Identifier();
+
+    // As Postgres reads a name: one unquoted folded to lower case, one quoted as written.
+    private static string Folded(Match part) => part.Value.StartsWith('"') ? part.Value[1..^1] : part.Value.ToLowerInvariant();
 }
