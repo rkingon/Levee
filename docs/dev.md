@@ -15,6 +15,13 @@ would hide them ([the decision](decisions/local-development-stands-in-for-what-t
 Nothing, to start: `dotnet levee dev` runs every Host and web of the app, and each Host it runs in Development sends the
 checkout's collector what each call did. The rest is To be written.
 
+It builds the solution first, once, less its tests (each project whose `LeveeRole` is a test's), through a filter of it
+it writes to `.levee/dev-build.slnf`: an outcome no test asserts yet
+([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)) fails the test project's build, under
+`dotnet test` and a build of the solution as always, and keeps no Host from starting and saying what it refuses as it
+starts ([the decision](decisions/dev-builds-the-solution-less-its-tests.md)). So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without
+`--no-build`.
+
 ## The collector
 
 `dotnet levee dev` runs one collector per checkout, on 127.0.0.1 at a port the system picks, with a token new each run.

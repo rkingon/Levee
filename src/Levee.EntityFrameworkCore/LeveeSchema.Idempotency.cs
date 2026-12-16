@@ -30,15 +30,16 @@ public static partial class LeveeSchema
             alter table {schema}.{IdempotencyTable} add column if not exists holder text not null default '';
             -- Whether it reached every holder's rows (Holders.Any), so an answer isn't replayed to a retry reaching only its own.
             alter table {schema}.{IdempotencyTable} add column if not exists every_holder boolean not null default false;
+            {HolderKeyColumn(schema, IdempotencyTable)}
             do $levee$
             declare v_key name;
             begin
               select c.conname into v_key from pg_catalog.pg_constraint c
                 where c.conrelid = '{schema}.{IdempotencyTable}'::regclass and c.contype = 'p'
                   and not exists (select 1 from pg_catalog.pg_attribute a
-                                  where a.attrelid = c.conrelid and a.attname = 'holder' and a.attnum = any (c.conkey));
+                                  where a.attrelid = c.conrelid and a.attname = 'holder_key' and a.attnum = any (c.conkey));
               if v_key is not null then
-                execute format('alter table {schema}.{IdempotencyTable} drop constraint %I, add primary key (scope, subject, operation, key, holder)', v_key);
+                execute format('alter table {schema}.{IdempotencyTable} drop constraint %I, add primary key (scope, subject, operation, key, holder_key)', v_key);
               end if;
             end $levee$;
             alter table {schema}.{IdempotencyTable} enable row level security;
@@ -57,11 +58,12 @@ public static partial class LeveeSchema
               as $$
               declare v_scope text := {schema}.levee_scope();
               declare v_holder text := {schema}.levee_holder();
+              declare v_holder_key bytea := {schema}.levee_holder_key(v_holder);
               declare r record;
               begin
                 loop
                   delete from {schema}.{IdempotencyTable} i
-                    where i.scope = v_scope and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key
+                    where i.scope = v_scope and i.holder_key = v_holder_key and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key
                       and i.expires_at <= clock_timestamp();
                   -- Until it commits it holds no lifetime: one counts from when its result is kept.
                   insert into {schema}.{IdempotencyTable} (scope, holder, subject, operation, key, input_hash, expires_at, parent, every_holder)
@@ -71,11 +73,15 @@ public static partial class LeveeSchema
                     return jsonb_build_object('state', 'claimed');
                   end if;
                   -- One read of the row: its result only when it may be replayed.
-                  select i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
+                  select i.holder, i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
                     and i.every_holder = {schema}.levee_holders_any() then i.result end as result
                     into r from {schema}.{IdempotencyTable} i
-                    where i.scope = v_scope and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
+                    where i.scope = v_scope and i.holder_key = v_holder_key and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
                   if found then
+                    -- Another holder's row under this one's holder_key (two long holders of one SHA-256): neither claimed nor read.
+                    if r.holder <> v_holder then
+                      raise exception 'Idempotency key % is held under another holder with the same key', p_key;
+                    end if;
                     return case when r.input_hash <> p_hash then jsonb_build_object('state', 'mismatch')
                                 when r.result is null then jsonb_build_object('state', 'replayed')
                                 else jsonb_build_object('state', 'kept', 'result', r.result) end;
@@ -88,11 +94,13 @@ public static partial class LeveeSchema
             create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text, p_lifetime interval)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = clock_timestamp() + p_lifetime
-                    where scope = {schema}.levee_scope() and holder = {schema}.levee_holder() and subject = p_subject and operation = p_operation and key = p_key $$;
+                    where scope = {schema}.levee_scope() and holder_key = {schema}.levee_holder_key({schema}.levee_holder()) and holder = {schema}.levee_holder()
+                      and subject = p_subject and operation = p_operation and key = p_key $$;
             create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
-                    where scope = {schema}.levee_scope() and holder = {schema}.levee_holder() and subject = p_subject and operation = p_operation and key = p_key $$;
+                    where scope = {schema}.levee_scope() and holder_key = {schema}.levee_holder_key({schema}.levee_holder()) and holder = {schema}.levee_holder()
+                      and subject = p_subject and operation = p_operation and key = p_key $$;
             -- The job tables whose processes' keys the sweep may release: the owner's to name (ProcessJobTable), as it installs
             -- Oxbow's tables, so the sweep reads no table the owner didn't.
             create table if not exists {schema}.levee_process_job_table (job_table regclass primary key);

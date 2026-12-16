@@ -148,6 +148,42 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         Assert.Equal(0, await page.Locator("iframe").CountAsync());
     }
 
+    [Fact]
+    public async Task A_view_left_before_its_answer_came_never_replaces_the_next()
+    {
+        var (page, _, _) = await OpenAsync();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        static bool Left(string url) => url.Contains("/traces?", StringComparison.Ordinal) && url.Contains("status=refused", StringComparison.Ordinal);
+        page.RequestFinished += (_, request) => { if (Left(request.Url)) settled.TrySetResult(); };
+        page.RequestFailed += (_, request) => { if (Left(request.Url)) settled.TrySetResult(); };
+        await page.RouteAsync(u => Left(u), async r =>
+        {
+            reached.TrySetResult();
+            await held.Task;
+            try
+            {
+                await r.ContinueAsync();
+            }
+            catch (PlaywrightException)
+            {
+                // The page aborted it: what the view does.
+            }
+        });
+
+        await page.EvaluateAsync("location.hash = '#/traces?refused=1'");
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await page.EvaluateAsync("location.hash = '#/playground'");
+        await Assertions.Expect(page.Locator("#main h1")).ToHaveTextAsync("Playground");
+        held.SetResult();
+        await settled.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // Its answer, had it been read, is rendered within a few frames of arriving.
+        await page.WaitForTimeoutAsync(500);
+
+        Assert.Equal(["Playground"], await page.Locator("#main h1").AllInnerTextsAsync());
+    }
+
     /// <summary>A Host dev runs in Development the page can call, listed at a port nothing answers on.</summary>
     private void Callable() => _collector.Run.Add(new DevLaunch("one", DevProcess.Current,
         [new DevRunnable("Api", "/app/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: "http://127.0.0.1:9")]));
