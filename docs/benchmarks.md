@@ -164,7 +164,8 @@ back. An earlier run of 10 minutes with 4 workers didn't keep up: a queue fetche
 
 **`hot`:** 64 workers over 20 tenants for 45 seconds, `lock_timeout` 2s. Spread, the workers were split across all 20
 tenants, three or four each. Hot, 58 of the 64 workers kept to one tenant's 8 notes and one team, and 6 to six of the
-other 19, one each: the share is of the workers, and each group's calls are its ok/s below.
+other 19, one each: the share is of the workers. The table gives, for the operations shown, the successful calls a second
+(ok/s, refusals not among them) and the refusals; that run's report had no count of each group's calls.
 
 | Traffic | Operation | ok/s | p99 | Refused `store.stale` |
 |---|---|---:|---:|---:|

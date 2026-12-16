@@ -40,7 +40,9 @@ public sealed class ArchMermaidTests
 
         Assert.Contains("t0[(\"notes<br/>scope(Tenant) · feed\")]", drawn, StringComparison.Ordinal);
         Assert.Contains("t1[(\"notes.archive<br/>declared scope(Tenant), not proved\")]", drawn, StringComparison.Ordinal);
-        Assert.Contains("class t1 unknown", drawn, StringComparison.Ordinal);
+        // A context whose tables aren't proved is drawn as that, not left out as if it had none.
+        Assert.Contains("u0[\"App.ArchiveDb · App.Adapters<br/>tables unknown: 003_Move keeps its MigrationBuilder", drawn, StringComparison.Ordinal);
+        Assert.Contains("class t1,u0 unknown", drawn, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -77,7 +79,7 @@ public sealed class ArchMermaidTests
         var c4 = ArchMermaid.C4(DiagramTests.Model());
 
         Assert.Contains("Container(a2, \"App.Host\", \"Host\", \"1 operation, 0 subscriptions\")", c4, StringComparison.Ordinal);
-        Assert.Contains("ContainerDb(db, \"PostgreSQL\", \"\", \"2 tables its migrations make\")", c4, StringComparison.Ordinal);
+        Assert.Contains("ContainerDb(db, \"PostgreSQL\", \"\", \"2 tables its migrations make, and those of 1 context(s) not proved\")", c4, StringComparison.Ordinal);
         Assert.Contains("Rel(a2, db, \"migrations in App.Adapters\")", c4, StringComparison.Ordinal);
         Assert.Contains("Rel(a3, a2, \"references App.Contracts\")", c4, StringComparison.Ordinal);
         Assert.Contains("Rel(a2, v0, \"declares provider\")", c4, StringComparison.Ordinal);

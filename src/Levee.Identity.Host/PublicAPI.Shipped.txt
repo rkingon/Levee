@@ -60,3 +60,5 @@ Levee.Identity.LeveeIdentityPages.Register.set -> void
 Levee.Identity.LeveeIdentityPages.SignedOut.get -> string?
 Levee.Identity.LeveeIdentityPages.SignedOut.set -> void
 Levee.Identity.LeveeIdentityPaths.Pages.get -> Levee.Identity.LeveeIdentityPages!
+Levee.Identity.LeveeIdentityPaths.DevSignIn.get -> string!
+Levee.Identity.LeveeIdentityPaths.DevSignIn.set -> void

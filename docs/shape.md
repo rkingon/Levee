@@ -148,7 +148,9 @@ What the build doesn't prove is unknown, saying why, never drawn as if it were k
 operation, what a handler writes or enqueues, which adapter a setting chooses, the sign-in methods Identity is configured
 with. A table's isolation is read from each migration's `Up` as compiled; raw SQL, a helper of the app's given the
 `MigrationBuilder`, a branch or a table named at run time leaves what it could change unknown, and a policy installed after
-it only declared, since what came before may have left another. [The examples' architecture](reference/architecture.md)
+it only declared, since what came before may have left another. Which tables there are is held the same way: one such may
+have made or dropped any, so its context's count of tables is unknown, and a table made before it isn't listed unless a
+call read acts on it after; one a copy of the builder could touch leaves the context with no list at all. [The examples' architecture](reference/architecture.md)
 is the docs' examples, drawn.
 
 ### In a pull request

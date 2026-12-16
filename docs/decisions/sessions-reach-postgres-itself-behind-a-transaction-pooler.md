@@ -1,12 +1,12 @@
 ---
-status: open
-release: next
+status: built
+release: 0.16.0
 from: the maintainer
 ---
 
 # Sessions reach Postgres itself behind a transaction pooler
 
-Open, slotted into [0.16.0](../roadmap.md#0160): an app can't keep `LISTEN` on a direct connection while its operations
+Built: an app can't keep `LISTEN` on a direct connection while its operations
 go through PgBouncer in transaction mode, since the signal listener holds the app context's own connection, and nothing
 tells Levee a login is pooled. `Postgres:Logins:<login>:PoolMode=Transaction` declares it, with the login's own `Host`
 and `Port` where the pooler is; `AddLeveePostgres<TContext>(listen: ...)` hands the listener a data source of its own,

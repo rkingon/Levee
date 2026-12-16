@@ -360,12 +360,12 @@ internal static partial class DevDatabase
     }
 
     /// <summary>
-    /// Each Host with what its build names, as MSBuild evaluates it (its project, the app's Directory.Build.props, an import):
+    /// Each Host and web with what its build names, as MSBuild evaluates it (its project, the app's Directory.Build.props, an import):
     /// its user secrets (<see cref="Dev.Runnable.UserSecretsId"/>), the id the SDK compiles into its <c>UserSecretsIdAttribute</c>,
-    /// and its assembly's name (<see cref="Dev.Runnable.AssemblyName"/>), which a model is asked for by.
+    /// and its assembly's name (<see cref="Dev.Runnable.AssemblyName"/>), which a model is asked for by; a web's secrets, where its client may be.
     /// </summary>
     internal static async Task<IReadOnlyList<Dev.Runnable>> EvaluatedAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
-        await Task.WhenAll(found.Select(async r => r.Web ? r : await EvaluatedAsync(r, ct)));
+        await Task.WhenAll(found.Select(r => EvaluatedAsync(r, ct)));
 
     private static async Task<Dev.Runnable> EvaluatedAsync(Dev.Runnable host, CancellationToken ct)
     {
@@ -562,6 +562,15 @@ internal static partial class DevDatabase
 
     private static readonly string[] Given = [AppLogin, JobsLogin, IdentityLogin, DrainLogin];
 
+    /// <summary>
+    /// The client id a web runs with, read in the one environment it runs in (its files and, in Development, its user
+    /// secrets); null where that environment can't be said, so a sign-in armed for it names its client.
+    /// </summary>
+    internal static string? ClientId(Dev.Runnable web, Func<string, string?> environment) =>
+        Dev.EnvironmentOf(web, environment).Effective is { } effective
+            ? HostSettings.Set(HostSettings.Of(web, environment, environments: [effective]), "Identity:ClientId")?.Value
+            : null;
+
     /// <summary>A Host's <paramref name="key"/> as its run reads it, set and not blank, and where that's set.</summary>
     internal static (string Value, string Where)? Setting(Dev.Runnable host, string key, Func<string, string?> environment) =>
         HostSettings.Set(HostSettings.Of(host, environment), key);
@@ -578,9 +587,11 @@ internal static partial class DevDatabase
     internal static class HostSettings
     {
         /// <param name="inherited">The names of the variables the Host inherits, which <paramref name="environment"/> reads: the process's, unless named.</param>
-        public static IConfigurationRoot Of(Dev.Runnable host, Func<string, string?> environment, IEnumerable<string>? inherited = null)
+        /// <param name="environments">The environments its files are read for: those its environment values name, unless named.</param>
+        public static IConfigurationRoot Of(Dev.Runnable host, Func<string, string?> environment, IEnumerable<string>? inherited = null,
+            IReadOnlyList<string>? environments = null)
         {
-            var environments = Dev.EnvironmentOf(host, environment).Names;
+            environments ??= Dev.EnvironmentOf(host, environment).Names;
             var dir = Path.GetDirectoryName(host.Project)!;
             var launched = new Dictionary<string, string>(LaunchVariables(host.Project), StringComparer.OrdinalIgnoreCase);
             var names = (inherited ?? Environment.GetEnvironmentVariables().Keys.Cast<string>()).ToList();

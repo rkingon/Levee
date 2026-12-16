@@ -47,6 +47,9 @@ internal static partial class MigrationTables
         public Evidence<bool> Feed { get; set; } = Evidence.Of(false, "none of its migrations enables its feed");
         public Evidence<bool> AppendOnly { get; set; } = Evidence.Of(false, "none of its migrations makes it append-only");
 
+        /// <summary>Whether it's still there isn't proved: something unread since it was made may have dropped or renamed it.</summary>
+        public bool Unlisted { get; set; }
+
         /// <summary>Why a policy installed on it now proves nothing alone: what came before may have left another.</summary>
         public string? Taint { get; set; }
 
@@ -78,7 +81,26 @@ internal static partial class MigrationTables
                 table.Unknown(Opaque ?? $"made where its migrations don't show, first named in {migration}");
             }
             table.Migration = migration;
+            // A call read that acts on it fails its migration where it isn't there: it's there again, whatever ran unread before.
+            table.Unlisted = false;
             return table;
+        }
+
+        /// <summary>Why which tables it has isn't proved (raw SQL, a helper, a branch, a name at run time): its first reason.</summary>
+        public string? Unproved { get; private set; }
+
+        /// <summary>
+        /// Something may have made, dropped or renamed a table unseen: no count of its tables is proved, and none it has now is
+        /// proved still there. One made after this, by a call read, is.
+        /// </summary>
+        public void Unlist(string why)
+        {
+            Unproved ??= why;
+            All(why);
+            foreach (var table in Tables.Values)
+            {
+                table.Unlisted = true;
+            }
         }
 
         public void All(string why)
@@ -94,20 +116,20 @@ internal static partial class MigrationTables
     private sealed record Migration(string Id, string Context, TypeDefinitionHandle Type);
 
     /// <param name="graph">The assemblies the one at <paramref name="path"/> is read with: its Levee.EntityFrameworkCore names the installers' parameters.</param>
-    public static IReadOnlyList<TableNode> Read(string path, IReadOnlyList<string> graph) => Read(path, Installers.From(graph));
+    public static Tables Read(string path, IReadOnlyList<string> graph) => Read(path, Installers.From(graph));
 
-    internal static IReadOnlyList<TableNode> Read(string path, Installers installers)
+    internal static Tables Read(string path, Installers installers)
     {
         using var file = File.OpenRead(path);
         using var image = new PEReader(file);
         if (!image.HasMetadata)
         {
-            return [];
+            return new([], []);
         }
         var metadata = image.GetMetadataReader();
         if (!metadata.IsAssembly)
         {
-            return [];
+            return new([], []);
         }
         var assembly = metadata.GetString(metadata.GetAssemblyDefinition().Name);
         var migrations = new List<Migration>();
@@ -145,29 +167,52 @@ internal static partial class MigrationTables
             }
         }
         var tables = new List<TableNode>();
+        var inventories = new List<TableInventory>();
         foreach (var chain in migrations.GroupBy(m => m.Context, StringComparer.Ordinal))
         {
-            var context = new Context(chain.Key);
-            foreach (var migration in chain.OrderBy(m => m.Id, StringComparer.Ordinal))
+            var read = chain.OrderBy(m => m.Id, StringComparer.Ordinal).Select(m => (Migration: m, Body: Up(image, metadata, m))).ToList();
+            // Decided before any table is made or dropped: a call through a copy of the builder (or on one written over it) may
+            // make, drop or rename any table, and the reader follows no copy, so no list of the context's tables is proved.
+            if (read.FirstOrDefault(r => r.Body is { Escapes: true }) is { Body: not null } escaped)
             {
-                Apply(image, metadata, migration, context, installers);
+                inventories.Add(new(chain.Key, assembly, Evidence.Unknown<int>(
+                    $"{escaped.Migration.Id} keeps its MigrationBuilder in a local, a field or another slot, or writes over it, and the reader follows no copy of it")));
+                continue;
             }
-            tables.AddRange(context.Tables.Values.Select(t => new TableNode(t.Name, context.Name, assembly, t.Migration, t.Isolation, t.Declared, t.Child,
-                t.Parents, t.Feed, t.AppendOnly, Evidence.Unknown<IReadOnlyList<string>>("what writes a table isn't published: handlers write through the unit of work"))));
+            var context = new Context(chain.Key);
+            foreach (var (migration, body) in read)
+            {
+                if (body is not null)
+                {
+                    Apply(image, metadata, migration, body, context, installers);
+                }
+            }
+            // A table something unread may have dropped since it was made isn't listed, as if it were still there; where any such
+            // thing ran, how many tables the context has isn't known either.
+            tables.AddRange(context.Tables.Values.Where(t => !t.Unlisted).Select(t => new TableNode(t.Name, context.Name, assembly, t.Migration, t.Isolation, t.Declared,
+                t.Child, t.Parents, t.Feed, t.AppendOnly, Evidence.Unknown<IReadOnlyList<string>>("what writes a table isn't published: handlers write through the unit of work"))));
+            inventories.Add(new(chain.Key, assembly, context.Unproved is { } unproved ? Evidence.Unknown<int>(unproved)
+                : Evidence.Of(context.Tables.Count, "every migration of it read, every table it makes, drops or renames proved")));
         }
-        return [.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)];
+        return new([.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)],
+            [.. inventories.OrderBy(i => i.Context, StringComparer.Ordinal)]);
     }
 
-    private static void Apply(PEReader image, MetadataReader metadata, Migration migration, Context context, Installers installers)
+    /// <summary>What an assembly's migrations make: the tables proved, and each context's count of them, unknown where none is proved.</summary>
+    internal sealed record Tables(IReadOnlyList<TableNode> Nodes, IReadOnlyList<TableInventory> Inventories);
+
+    /// <summary>A migration's <c>Up(MigrationBuilder)</c> as compiled; null where it has none.</summary>
+    private static Body? Up(PEReader image, MetadataReader metadata, Migration migration)
     {
         var type = metadata.GetTypeDefinition(migration.Type);
         var up = type.GetMethods().FirstOrDefault(m => metadata.GetString(metadata.GetMethodDefinition(m).Name) == "Up"
             && metadata.GetMethodDefinition(m).DecodeSignature(Names.Instance, null).ParameterTypes is [Builder]);
-        if (up.IsNil)
-        {
-            return;
-        }
-        var body = Il.Read(image, metadata, up);
+        return up.IsNil ? null : Il.Read(image, metadata, up);
+    }
+
+    private static void Apply(PEReader image, MetadataReader metadata, Migration migration, Body body, Context context, Installers installers)
+    {
+        var type = metadata.GetTypeDefinition(migration.Type);
         var id = migration.Id;
         var branched = body.Linear ? null : $"{id}'s Up branches, so what it installs isn't proved to run";
         foreach (var call in body.Calls)
@@ -187,13 +232,8 @@ internal static partial class MigrationTables
             // The builder handed to anything else (an app's own helper): it may install or undo anything.
             if (args.Any(a => a.Is(Kind.Parameter)))
             {
-                context.All($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
+                context.Unlist($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
             }
-        }
-        // Calls through a copy of the builder aren't read as its own: whatever they made, dropped or changed, nothing here is proved.
-        if (body.Escapes)
-        {
-            context.All($"{id} keeps its MigrationBuilder in a local, a field or another slot, and the reader follows no copy of it");
         }
     }
 
@@ -213,11 +253,11 @@ internal static partial class MigrationTables
             case "DropTable":
                 if (Qualified(1, 2) is not { } dropped)
                 {
-                    context.All($"{id} drops a table it names at run time");
+                    context.Unlist($"{id} drops a table it names at run time");
                 }
                 else if (branched is not null)
                 {
-                    context.Seen(dropped, id).Unknown(branched);
+                    context.Unlist(branched);
                 }
                 else
                 {
@@ -231,7 +271,7 @@ internal static partial class MigrationTables
                     : null;
                 if (from is null || to is null || branched is not null)
                 {
-                    context.All(branched ?? $"{id} renames a table it names at run time");
+                    context.Unlist(branched ?? $"{id} renames a table it names at run time");
                     return;
                 }
                 if (context.Tables.Remove(from, out var moved))
@@ -248,7 +288,7 @@ internal static partial class MigrationTables
                 }
                 else
                 {
-                    context.All($"raw SQL in {id}, which the reader doesn't read");
+                    context.Unlist($"raw SQL in {id}, which the reader doesn't read");
                 }
                 return;
             case var neutral when Neutral.Contains(neutral):
@@ -271,7 +311,7 @@ internal static partial class MigrationTables
                 }
                 return;
             default:
-                context.All($"{id}'s {name}, which the reader doesn't read");
+                context.Unlist($"{id}'s {name}, which the reader doesn't read");
                 return;
         }
     }
@@ -280,12 +320,12 @@ internal static partial class MigrationTables
     {
         if (name is null)
         {
-            context.Opaque = $"{id} makes a table it names at run time";
+            context.Unlist($"{id} makes a table it names at run time");
             return;
         }
         if (branched is not null || context.Tables.ContainsKey(name))
         {
-            context.Seen(name, id).Unknown(branched ?? $"{id} makes it again without dropping it");
+            context.Unlist(branched ?? $"{id} makes {name} again without dropping it");
             return;
         }
         context.Tables[name] = new Table(name, id);

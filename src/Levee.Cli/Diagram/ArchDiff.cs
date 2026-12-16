@@ -32,7 +32,7 @@ internal sealed class ArchDiff
             ("Host", diff.Host(@base, head)),
             ("Operations", diff.Operations(@base, head)),
             ("Subscriptions", diff.Subscriptions(@base, head)),
-            ("Tables", diff.Tables(@base, head)),
+            ("Tables", [.. diff.Inventories(@base, head), .. diff.Tables(@base, head)]),
             ("Ports", diff.Ports(@base, head)),
             ("Vendors", diff.Vendors(@base, head)),
             ("Projects and references", diff.Projects(@base, head)),
@@ -125,7 +125,33 @@ internal sealed class ArchDiff
             return changes;
         });
 
-    private List<string> Tables(ArchModel @base, ArchModel head) => Keyed(@base.Tables, head.Tables, t => $"{t.Context}\n{t.Name}\n{t.Assembly}",
+    /// <summary>Each context's count of its tables: a list no longer proved (its tables left out of the model) is said, not read as tables dropped.</summary>
+    private List<string> Inventories(ArchModel @base, ArchModel head) => Keyed(@base.Inventories, head.Inventories, i => $"{i.Context}\n{i.Assembly}",
+        i => $"{Inventory(i)}: {Fact(i.Tables, Count)} tables",
+        Inventory,
+        (a, b) =>
+        {
+            var changes = new List<string>();
+            Fact(changes, "tables", a.Tables, b.Tables, Count);
+            return changes;
+        });
+
+    private static string Inventory(TableInventory inventory) =>
+        $"context {Code(inventory.Context.Length == 0 ? "(unnamed)" : inventory.Context)} (migrations in {Code(inventory.Assembly)})";
+
+    private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The tables of each context whose list is proved on both sides: one unknown on either says so in <see cref="Inventories"/>
+    /// alone, so a table it left out is never read as added or removed, nor counted.
+    /// </summary>
+    private List<string> Tables(ArchModel @base, ArchModel head)
+    {
+        var unproved = @base.Inventories.Concat(head.Inventories).Where(i => !i.Tables.Known).Select(i => (i.Context, i.Assembly)).ToHashSet();
+        return Compared(@base.Tables.Where(t => !unproved.Contains((t.Context, t.Assembly))), head.Tables.Where(t => !unproved.Contains((t.Context, t.Assembly))));
+    }
+
+    private List<string> Compared(IEnumerable<TableNode> before, IEnumerable<TableNode> after) => Keyed(before, after, t => $"{t.Context}\n{t.Name}\n{t.Assembly}",
         t => $"{Table(t)}: isolation {Isolation(t)}"
             + (t.Child is { Known: true, Value: null } ? "" : $" · child {Fact(t.Child, Child)}")
             + (t.Parents is { Known: true, Value: null } ? "" : $" · parents {Fact(t.Parents, Parents)}")
