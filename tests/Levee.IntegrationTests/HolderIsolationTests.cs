@@ -298,17 +298,25 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
     /// A held aggregate's root and its part, the part keyed to the root over its id, scope and holder: where the root's holder
     /// may be null, that key holds a part to no root's holder, though every column of the part's side is never null.
     /// </summary>
+    /// <remarks>Where the part's holder is wider than its root's, it's held as its root is all the same.</remarks>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_held_aggregates_root_with_parts_keeps_its_holder_never_null(bool nullable)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_held_aggregates_root_with_parts_keeps_its_holder_never_null(bool nullable, bool wider)
     {
-        var (units, slots) = nullable ? ("held_units_nullable", "held_slots_nullable") : ("held_units", "held_slots");
+        var (units, slots) = (nullable, wider) switch
+        {
+            (true, _) => ("held_units_nullable", "held_slots_nullable"),
+            (_, true) => ("held_units_wider", "held_slots_wider"),
+            _ => ("held_units", "held_slots"),
+        };
+        var (unitHolder, slotHolder) = wider ? ("varchar(32)", "varchar(64)") : ("text", "text");
         await postgres.ExecuteAsync($"""
-            create table {units} (id uuid primary key, tenant text not null, holder text {(nullable ? "" : "not null")}, unique (id, tenant, holder));
+            create table {units} (id uuid primary key, tenant text not null, holder {unitHolder} {(nullable ? "" : "not null")}, unique (id, tenant, holder));
             {LeveeSchema.Isolation(units, "tenant")}
             {LeveeSchema.HolderIsolation(units, "holder")}
-            create table {slots} (id uuid primary key, unit_id uuid not null, tenant text not null, holder text not null,
+            create table {slots} (id uuid primary key, unit_id uuid not null, tenant text not null, holder {slotHolder} not null,
               foreign key (unit_id, tenant, holder) references {units} (id, tenant, holder) on delete cascade);
             {LeveeSchema.Isolation(slots, "tenant")}
             {LeveeSchema.HolderIsolation(slots, "holder")}

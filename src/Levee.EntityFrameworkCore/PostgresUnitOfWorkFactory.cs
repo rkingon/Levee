@@ -506,11 +506,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     private sealed record KeyedRelation(long Oid, string Name);
 
-    /// <summary>How row-level security holds a table, policy by policy, with the columns each reads written as the policy writes them.</summary>
-    private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check);
+    /// <summary>
+    /// How row-level security holds a table, policy by policy: the names of the table's own columns each reads, and each
+    /// predicate as Postgres stores it, a tree in which a column is its number in the table (<see cref="PolicyTree"/>), and as
+    /// it prints it.
+    /// </summary>
+    private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check,
+        string? PrintedUsing, string? PrintedCheck);
 
-    /// <summary>A key from a child table to its root's, column to column, as the policies write their names.</summary>
-    private sealed record Reference(string[] Child, string[] Root, bool Valid, long[] Operators, string Name, string Definition, string Index);
+    /// <summary>A key from a child table to its root's, column to column, by their names, as a policy prints them, and their numbers.</summary>
+    private sealed record Reference(string[] Child, string[] Root, string[] ChildPrinted, string[] RootPrinted, int[] ChildNumbers, int[] RootNumbers,
+        bool Valid, long[] Operators, string Name, string Definition, string Index);
 
     /// <summary>
     /// Each child table held as its root is: its own policies the root's, over its own copy of the root's scope, and a key
@@ -528,19 +534,25 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 async Task<List<Policy>> PoliciesAsync(string relation) => await db.Database.SqlQuery<Policy>($"""
                     select p.polname::text as "Name", p.polcmd::text as "Command", p.polpermissive as "Permissive",
                       array_to_string(array(select r::regrole::text from unnest(p.polroles) r order by 1), ',') as "Roles",
-                      array(select quote_ident(a.attname) from pg_catalog.pg_depend d
+                      array(select distinct a.attname::text from pg_catalog.pg_depend d
                             join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
                             where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
-                              and d.refobjsubid > 0 order by 1) as "Columns",
-                      pg_catalog.pg_get_expr(p.polqual, p.polrelid) as "Using", pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as "Check"
+                              and d.refobjid = p.polrelid and d.refobjsubid > 0 order by 1) as "Columns",
+                      p.polqual::text as "Using", p.polwithcheck::text as "Check",
+                      pg_catalog.pg_get_expr(p.polqual, p.polrelid) as "PrintedUsing", pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as "PrintedCheck"
                     from pg_catalog.pg_policy p where p.polrelid = to_regclass({relation})
                     """).ToListAsync(ct);
                 var (rootPolicies, childPolicies) = (await PoliciesAsync(rootTable), await PoliciesAsync(childTable));
                 var references = await db.Database.SqlQuery<Reference>($"""
-                    select array(select quote_ident(a.attname) from unnest(c.conkey) with ordinality k(n, i)
+                    select array(select a.attname::text from unnest(c.conkey) with ordinality k(n, i)
                                  join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "Child",
-                      array(select quote_ident(a.attname) from unnest(c.confkey) with ordinality k(n, i)
+                      array(select a.attname::text from unnest(c.confkey) with ordinality k(n, i)
                             join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root",
+                      array(select quote_ident(a.attname) from unnest(c.conkey) with ordinality k(n, i)
+                            join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "ChildPrinted",
+                      array(select quote_ident(a.attname) from unnest(c.confkey) with ordinality k(n, i)
+                            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "RootPrinted",
+                      c.conkey::int4[] as "ChildNumbers", c.confkey::int4[] as "RootNumbers",
                       -- A key not validated proves nothing of the rows before it, and one over a null column holds no row at all.
                       c.convalidated and not exists (select 1 from unnest(c.conkey) k(n)
                         join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n where not a.attnotnull) as "Valid",
@@ -553,12 +565,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var childTableName = TableOf(part.Type);
                 var rootTableName = TableOf(root);
                 var pairs = part.Parent.Properties.Zip(part.Parent.PrincipalKey.Properties,
-                    (c, r) => (Child: Ident(c.GetColumnName(childTableName)!), Root: Ident(r.GetColumnName(rootTableName)!))).ToList();
+                    (c, r) => (Child: c.GetColumnName(childTableName)!, Root: r.GetColumnName(rootTableName)!)).ToList();
                 var scope = rootPolicies.SelectMany(p => p.Columns).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
                 var held = references.FirstOrDefault(r => r.Valid && pairs.All(p => Paired(r, p.Child, p.Root)) && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
-                var example = scope.FirstOrDefault()?.Trim('"') ?? "tenant";
+                var example = scope.FirstOrDefault() ?? "tenant";
                 object[] found = [childTableName.Name, root.ClrType.Name, part.Navigation.Name, rootTableName.Name, part.Type.ClrType.Name, example,
-                    pairs[0].Child.Trim('"'), pairs[0].Root.Trim('"'), string.Join(", ", scope)];
+                    pairs[0].Child, pairs[0].Root, string.Join(", ", scope)];
                 if (scope.Count > 0 && held is null)
                 {
                     refusals.Add(PostgresChecks.ChildUnkeyed.Format(found));
@@ -573,8 +585,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         select a.attrelid::regclass::text || '.' || a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod)
                           || coalesce(' collate ' || c.collname, '') as "Value"
                         from pg_catalog.pg_attribute a left join pg_catalog.pg_collation c on c.oid = a.attcollation
-                        where ((a.attrelid = to_regclass({0}) and quote_ident(a.attname) = any ({1}))
-                            or (a.attrelid = to_regclass({2}) and quote_ident(a.attname) = any ({3})))
+                        where ((a.attrelid = to_regclass({0}) and a.attname = any ({1}))
+                            or (a.attrelid = to_regclass({2}) and a.attname = any ({3})))
                           and (a.atttypid not in (key_types) or not coalesce(c.collisdeterministic, true))
                         """.Replace("key_types", LeveeSchema.KeyTypeList, StringComparison.Ordinal);
                     var loose = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
@@ -597,14 +609,19 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         continue;
                     }
                 }
-                // The child's policies, its scope columns written as the root's: the same, or a root could load what its child table hides.
+                // The child's policies, its key's columns read as the root's: the same, or a root could load what its child table hides.
                 var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
+                var roots = rootPolicies.Select(p => p with { Using = PolicyTree.Renumbered(p.Using), Check = PolicyTree.Renumbered(p.Check) }).ToList();
+                // The same as Postgres stores them, or, as 0.17.1 compared them, as it prints them once renamed: a pair the latter
+                // held is held still (one that reads a column's type, the same in print, among them) until 0.18 compares the
+                // former alone.
                 bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
-                    && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal) && a.Using == b.Using && a.Check == b.Check;
+                    && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal)
+                    && ((a.Using == b.Using && a.Check == b.Check) || (a.PrintedUsing == b.PrintedUsing && a.PrintedCheck == b.PrintedCheck));
                 // Each column a child's policy reads is one of its key's to the root, so it's the root's scope by the key, never a
                 // column of the child's own that only shares the root's name (a root whose scope is its id, a child on its own id).
                 var keyed = held is null || childPolicies.All(p => p.Columns.All(c => held.Child.Contains(c, StringComparer.Ordinal)));
-                if (!keyed || mapped.Count != rootPolicies.Count || !rootPolicies.All(r => mapped.Any(m => Same(r, m))))
+                if (!keyed || mapped.Count != roots.Count || !roots.All(r => mapped.Any(m => Same(r, m))))
                 {
                     refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
                 }
@@ -616,25 +633,24 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private static Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier TableOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType type) =>
         Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema());
 
-    /// <summary>A column's name as Postgres's <c>quote_ident</c> writes it, and so as a policy's expression does.</summary>
-    private static string Ident(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_$]*$") ? name : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
-
     private static bool Paired(Reference reference, string child, string root) =>
         reference.Child.Select((c, i) => (c, r: reference.Root[i])).Any(p => p.c == child && p.r == root);
 
-    /// <summary>A child's policy with each scope column it reads renamed to the root's it's keyed to.</summary>
+    /// <summary>
+    /// A child's policy with each column of its key to the root read as the root's column it's keyed to: in its tree, by
+    /// number; in print, each scope column it reads renamed to the root's.
+    /// </summary>
     private static Policy Mapped(Policy policy, Reference? held)
     {
-        if (held is null)
-        {
-            return policy;
-        }
+        // With no key, no column of the child's is the root's.
+        var numbers = held is null ? new Dictionary<int, int>() : held.ChildNumbers.Zip(held.RootNumbers).ToDictionary(p => p.First, p => p.Second);
+        var columns = held is null ? policy.Columns
+            : [.. policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal)];
         string? Rename(string? expression)
         {
-            if (expression is null)
+            if (expression is null || held is null)
             {
-                return null;
+                return expression;
             }
             // The key's collation and a subquery's alias are no column, nor is a call, whatever a column is named.
             string[] masked = ["COLLATE \"C\"", "AS \"nullif\")", "AS levee_platform)", "AS levee_parent)", "AS levee_holders_any)"];
@@ -642,7 +658,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 expression = expression.Replace(masked[i], $"\0{i}\0", StringComparison.Ordinal);
             }
-            foreach (var (c, r) in held.Child.Zip(held.Root).Where(p => policy.Columns.Contains(p.First, StringComparer.Ordinal)))
+            foreach (var (c, r) in held.ChildPrinted.Zip(held.RootPrinted).Where((_, i) => policy.Columns.Contains(held.Child[i], StringComparer.Ordinal)))
             {
                 expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""(])", r.Replace("$", "$$", StringComparison.Ordinal));
             }
@@ -652,8 +668,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             return expression;
         }
-        var columns = policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal).ToArray();
-        return policy with { Columns = columns, Using = Rename(policy.Using), Check = Rename(policy.Check) };
+        return policy with
+        {
+            Columns = columns, Using = PolicyTree.Renumbered(policy.Using, numbers), Check = PolicyTree.Renumbered(policy.Check, numbers),
+            PrintedUsing = Rename(policy.PrintedUsing), PrintedCheck = Rename(policy.PrintedCheck),
+        };
     }
 
     private void Verify()
