@@ -2352,9 +2352,12 @@ work calls as its client, by client credentials ([Clients](#clients)).
 A sign-in code is delivered by the app's own operation in development too, through its mail port: Levee sends no mail of
 its own ([why](decisions/a-development-mailer-for-sign-in-codes.md)). Under `dotnet levee dev` that port's adapter is the
 vendor's, as in production: its provider's send, marked `[Delivers(DeliveryChannel.Email)]` with its capture registered,
-is answered at the transport's edge and never sent (unless a run lets it through, `--real`), and the code is read with
-`dotnet levee dev inbox --code --to <address>` or in `dotnet levee dev ui` ([the inbox](dev.md#inbox)). The port and its
-message, its adapter chosen by a setting:
+is captured at the transport's edge and never sent where Development answers the provider itself (its stand-in, declared
+or by default, or `DevUses.Drop`), and the code is read with `dotnet levee dev inbox --code --to <address>` or in
+`dotnet levee dev ui` ([the inbox](dev.md#inbox)). Any other way captures nothing: `DevUses.Off` or `--off` refuses the
+send as the vendor down; `DevUses.Sandbox`, `Local` or `Real`, or `--real`, sends it, the code with it, to the vendor
+its settings name; and `--record` replays what it recorded for the request, or sends it where nothing is
+([what a provider uses in development](dev.md#providers)). The port and its message, its adapter chosen by a setting:
 
 <!-- snippet: mail-port -->
 ```csharp

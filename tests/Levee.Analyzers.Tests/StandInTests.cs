@@ -273,6 +273,58 @@ public sealed class StandInTests
     }
 
     [Fact]
+    public async Task An_answer_nested_in_a_type_constructed_of_a_file_local_one_is_answered_in_the_wires_form()
+    {
+        var output = await Compile("""
+            [Provider("zip_places", Dev = DevUses.Off)]
+            internal sealed class ZipPlaces(ProviderClient<ZipPlaces> zips)
+            {
+                [ProviderAction("zips.place", Acts.Reads)]
+                public async Task<Result<string>> PlaceAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Box<Wire>.Place>(ProviderRequest.Get($"places/{Uri.EscapeDataString(zip)}"), ct)).Map(p => p.City);
+            }
+
+            internal static class Box<T>
+            {
+                internal sealed record Place(string City);
+            }
+
+            file sealed record Wire(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Contains("global::Levee.Http.StandInAnswer Place(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_explicit_implementation_isnt_an_action_as_a_send_from_it_finds_none()
+    {
+        var output = await Compile("""
+            internal interface IAddressBook
+            {
+                Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct);
+            }
+
+            [Provider("letters")]
+            internal sealed class LettersApi(ProviderClient<LettersApi> letters) : IAddressBook
+            {
+                [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+                public Task<Result<Unit>> SendAsync(Letter letter, [SendId] string key, CancellationToken ct) =>
+                    letters.SendAsync<Unit>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(key), ct);
+
+                [ProviderAction("addresses.find", Acts.Reads)]
+                Task<Result<ZipPlace>> IAddressBook.FindAsync(string zip, CancellationToken ct) => Task.FromResult(Result<ZipPlace>.Success(new ZipPlace(zip)));
+            }
+
+            internal sealed record Letter(string To);
+
+            internal sealed record ZipPlace(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE205");
+    }
+
+    [Fact]
     public async Task An_inherited_static_isnt_an_action_as_a_send_from_it_finds_none()
     {
         var output = await Compile("""

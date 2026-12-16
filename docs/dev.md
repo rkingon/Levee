@@ -290,12 +290,13 @@ profile; a Host handed them outside Development refuses to start, as does one ha
 declare.
 
 `--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request, named by a
-hash of the request as it was sent, never its record read again (its method, its address as resolved with its credential
-left out where it was placed, the headers it sets, its connection, its key, and its body as written with each value its
-record marks `[Secret]` blanked): a request answered once is replayed, never sent again, and two Hosts recording into the
-checkout send it once. Only an answer the action reads as a record Levee knows is kept, as the bytes the vendor sent held
-to that record (what it doesn't name left out, its `[Secret]` and `[Personal]` values and anything named like a
-credential replaced), and only where the action's own read takes it, before and after; one read by its own read, a
+hash of the request as it was sent, never its record read again (its method, its request target as resolved, no
+fragment and its credential left out where it was placed, the headers it sets, its connection, its key, and its body as
+written with each value its record marks `[Secret]` blanked): a request answered once is replayed, never sent again, and
+two Hosts recording into the checkout send it once. Only an answer the action reads as a record Levee knows is kept, as
+the bytes the vendor sent held to that record (what it doesn't name left out, its `[Secret]` and `[Personal]` values,
+the whole of one a converter writes, and anything named like a credential replaced; one whose marks the record can't
+tell isn't kept), and only where the action's own read takes it, before and after; one read by its own read, a
 stream, a record holding JSON it doesn't model (`JsonElement`, extension data), an empty body for a record, or one its
 replacements leave unreadable (a number named like a token) is passed through for the action to read as sent and not
 kept, the log saying why, as is one whose keeping fails anyhow. An answer past the provider's cap fails as it would

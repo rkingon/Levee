@@ -128,28 +128,18 @@ public sealed partial class OperationGenerator
 
     /// <summary>
     /// Whether the generated file, at the assembly's namespace level and outside any type, can name <paramref name="type"/>:
-    /// a private nested record, a file-local one (or one nested in it) or a type parameter it can't.
+    /// itself, each type argument, and the type it's nested in as constructed (<c>Box&lt;Wire&gt;.Place</c> names <c>Wire</c>).
+    /// A private nested record, a file-local one or a type parameter it can't.
     /// </summary>
     private static bool Nameable(Compilation compilation, ITypeSymbol type) => type switch
     {
         ITypeParameterSymbol => false,
         IArrayTypeSymbol array => Nameable(compilation, array.ElementType),
-        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && !FileLocal(named)
-            && named.TypeArguments.All(t => Nameable(compilation, t)),
+        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && !named.IsFileLocal
+            && named.TypeArguments.All(t => Nameable(compilation, t))
+            && (named.ContainingType is null || Nameable(compilation, named.ContainingType)),
         _ => false,
     };
-
-    private static bool FileLocal(INamedTypeSymbol type)
-    {
-        for (INamedTypeSymbol? at = type; at is not null; at = at.ContainingType)
-        {
-            if (at.IsFileLocal)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private static ITypeSymbol? TypedAnswer(Compilation compilation, IMethodSymbol action)
     {

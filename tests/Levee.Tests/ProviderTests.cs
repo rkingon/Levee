@@ -92,6 +92,9 @@ internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("lease", Acts.Reads)]
     public Task<Result<Lease>> LeaseAsync(CancellationToken ct) => vendor.SendAsync<Lease>(ProviderRequest.Get("lease"), ct);
 
+    [ProviderAction("mailing", Acts.Reads)]
+    public Task<Result<Mailing>> MailingAsync(CancellationToken ct) => vendor.SendAsync<Mailing>(ProviderRequest.Get("mailing"), ct);
+
     [ProviderAction("gauge", Acts.Reads)]
     public Task<Result<Gauge>> GaugeAsync(CancellationToken ct) => vendor.SendAsync<Gauge>(ProviderRequest.Get("gauge"), ct);
 
