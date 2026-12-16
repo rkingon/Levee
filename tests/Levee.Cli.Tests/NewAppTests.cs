@@ -150,6 +150,12 @@ public sealed class NewAppTests : IDisposable
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        // Outside Development the scaffold registers no scheme at all: its summary says so, never a JwtBearer it doesn't write.
+        foreach (var summary in new[] { Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), Read("Full", "src", "Full.Host", "Authentication.cs") })
+        {
+            Assert.Contains("anywhere else, none until the app's own (JwtBearer) is added, so every caller there is anonymous", summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("everywhere else", summary, StringComparison.Ordinal);
+        }
         Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.PipelineTests", "JobPrincipalsTests.cs")));
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);

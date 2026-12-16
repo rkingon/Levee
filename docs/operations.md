@@ -568,6 +568,8 @@ keeps it out of every client's projection; it commits in a unit of work of its o
 
 None now. 0.17.0's, a holder's length in the idempotency and once-send ledgers' keys, is gone in 0.17.1: a holder of
 any length is keyed by its SHA-256 once it's long ([the decision](decisions/a-holder-of-any-length-in-the-ledgers.md)).
+In 0.17.2 so is a whole key's: each ledger holds its key by the SHA-256
+([the decision](decisions/a-ledger-key-of-any-length.md)).
 
 ## What holds it
 

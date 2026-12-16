@@ -247,9 +247,13 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                 {
                     _ready!.TrySetResult();
                 }
+                // Npgsql's unbounded wait can miss a cancellation that lands as it begins (a Host stopped on what was just
+                // delivered, or on the refresh above) and then waits for a notification forever; a bounded one looks at the
+                // token again. A keepalive bounds each read already, and a wait shorter than it would never send one.
+                var recheck = new NpgsqlConnectionStringBuilder(connection.ConnectionString).KeepAlive > 0 ? Timeout.InfiniteTimeSpan : Recheck;
                 while (!ct.IsCancellationRequested)
                 {
-                    await connection.WaitAsync(ct).ConfigureAwait(false);
+                    await connection.WaitAsync(recheck, ct).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -271,6 +275,8 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
             }
         }
     }
+
+    private static readonly TimeSpan Recheck = TimeSpan.FromSeconds(1);
 
     private void Refresh()
     {

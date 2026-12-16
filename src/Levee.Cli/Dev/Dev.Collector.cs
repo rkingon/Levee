@@ -16,9 +16,10 @@ internal static partial class Dev
     /// Sets the collector's variables on a process dev starts where it's a Host run in Development, and removes them from
     /// every other (a web, the Tool, a Host in another environment), so none inherits a token from the shell that ran dev.
     /// </summary>
-    internal static void Hand(ProcessStartInfo start, Runnable? runnable, Func<string, string?> inherited, Handoff? collector)
+    /// <param name="names">The names of the variables it inherits, which <paramref name="inherited"/> reads: the process's, unless named.</param>
+    internal static void Hand(ProcessStartInfo start, Runnable? runnable, Func<string, string?> inherited, Handoff? collector, IEnumerable<string>? names = null)
     {
-        if (collector is not null && runnable is { Web: false } && EnvironmentOf(runnable, inherited).Development)
+        if (collector is not null && runnable is { Web: false } && EnvironmentOf(runnable, inherited, names).Development)
         {
             start.Environment[DevShapes.CollectorVariable] = collector.Url;
             start.Environment[DevShapes.TokenVariable] = DevCollector.HostCredential(collector.Token, collector.Launch, runnable.Project);

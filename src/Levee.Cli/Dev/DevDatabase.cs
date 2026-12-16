@@ -299,7 +299,7 @@ internal static partial class DevDatabase
     /// <param name="inherited">The names of the variables the Hosts inherit, which <paramref name="environment"/> reads: the process's, unless named.</param>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment,
         bool drains = false, IEnumerable<string>? inherited = null) =>
-        chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Own(r, environment, inherited: inherited) is null)
+        chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment, inherited).Development && Own(r, environment, inherited: inherited) is null)
             .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. r.SignsIn ? [IdentityLogin] : Array.Empty<string>(),
                 .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
@@ -592,12 +592,17 @@ internal static partial class DevDatabase
         public static IConfigurationRoot Of(Dev.Runnable host, Func<string, string?> environment, IEnumerable<string>? inherited = null,
             IReadOnlyList<string>? environments = null)
         {
-            environments ??= Dev.EnvironmentOf(host, environment).Names;
+            var names = (inherited ?? Dev.InheritedNames()).ToList();
+            environments ??= Dev.EnvironmentOf(host, environment, names).Names;
             var dir = Path.GetDirectoryName(host.Project)!;
             // Expanded from what the process is started with: what it inherits, under what dev sets.
-            var started = Dev.Variables(host, environment);
-            var launched = new Dictionary<string, string>(LaunchVariables(host.Project, n => started.GetValueOrDefault(n) ?? environment(n)), StringComparer.OrdinalIgnoreCase);
-            var names = (inherited ?? Environment.GetEnvironmentVariables().Keys.Cast<string>()).ToList();
+            var started = Dev.Variables(host, environment, names);
+            // Of two spellings of one name, which the host reads isn't dev's to say: the last stands.
+            var launched = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in LaunchVariables(host.Project, n => started.GetValueOrDefault(n) ?? environment(n)))
+            {
+                launched[name] = value;
+            }
             var builder = new ConfigurationBuilder();
             if (host.Listens)
             {
@@ -1290,7 +1295,9 @@ internal static partial class DevDatabase
     /// </summary>
     /// <param name="args">What it's run with, after its own: none for its owner setup.</param>
     /// <param name="urls">Each web's and listening Host's URL (<see cref="Dev.Urls"/>): a web's is where a Tool registers its sign-in redirects.</param>
-    internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build, IReadOnlyDictionary<string, string>? urls = null)
+    /// <param name="inherits">What it inherits, where that isn't this process's own environment.</param>
+    internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build, IReadOnlyDictionary<string, string>? urls = null,
+        IReadOnlyDictionary<string, string>? inherits = null)
     {
         var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
         foreach (var (name, url) in urls ?? new Dictionary<string, string>())
@@ -1305,7 +1312,7 @@ internal static partial class DevDatabase
             }
         }
         var start = Child.Dotnet(["run", "--project", tool, .. build ? Array.Empty<string>() : ["--no-build"], "--no-launch-profile", .. args.Count > 0 ? ["--", .. args] : Array.Empty<string>()],
-            Path.GetDirectoryName(tool), given);
+            Path.GetDirectoryName(tool), given, inherits);
         // The Tool isn't a Host the collector hears from: a token the shell holds isn't passed on to it.
         Dev.Hand(start, null, Environment.GetEnvironmentVariable, null);
         return start;

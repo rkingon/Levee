@@ -193,25 +193,6 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.Empty(_collector.Run.Launches());
     }
 
-    [Fact]
-    public async Task It_listens_on_127_0_0_1_alone_whatever_the_environment_names()
-    {
-        Environment.SetEnvironmentVariable("ASPNETCORE_URLS", "http://0.0.0.0:0");
-        Environment.SetEnvironmentVariable("Kestrel__Endpoints__Extra__Url", "http://0.0.0.0:0");
-        try
-        {
-            await using var another = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
-
-            Assert.Equal([$"http://127.0.0.1:{another.Port}"], another.Addresses);
-            Assert.True(DevShapes.Loopback(another.Url.ToString()));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("ASPNETCORE_URLS", null);
-            Environment.SetEnvironmentVariable("Kestrel__Endpoints__Extra__Url", null);
-        }
-    }
-
     [Theory]
     [InlineData("attacker.example:80")]
     [InlineData("localhost")]
@@ -520,5 +501,37 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.Equal(["joined"], _collector.Run.Launches().Select(l => l.Id));
         Assert.Equal(HttpStatusCode.NoContent, (await Send(Request(HttpMethod.Delete, "/run/launches/joined"))).StatusCode);
         Assert.Empty(_collector.Run.Launches());
+    }
+}
+
+/// <summary>The collector's one listener, whatever the shell's environment names beside it.</summary>
+[Collection(nameof(ProcessEnvironmentAlone))]
+public sealed class DevCollectorListenerTests
+{
+    [Fact]
+    public async Task It_listens_on_127_0_0_1_alone_whatever_the_environment_names()
+    {
+        string[] names = ["ASPNETCORE_URLS", "Kestrel__Endpoints__Extra__Url"];
+        var before = names.Select(Environment.GetEnvironmentVariable).ToList();
+        var root = Directory.CreateTempSubdirectory("levee-collector-").FullName;
+        foreach (var name in names)
+        {
+            Environment.SetEnvironmentVariable(name, "http://0.0.0.0:0");
+        }
+        try
+        {
+            await using var collector = await DevCollector.StartAsync(root, new DevRun(root), TestContext.Current.CancellationToken);
+
+            Assert.Equal([$"http://127.0.0.1:{collector.Port}"], collector.Addresses);
+            Assert.True(DevShapes.Loopback(collector.Url.ToString()));
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+            {
+                Environment.SetEnvironmentVariable(names[i], before[i]);
+            }
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

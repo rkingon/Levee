@@ -9,7 +9,9 @@ from: a trial
 Built: `dotnet levee dev`'s first build is a filter of the solution, `.levee/dev-build.slnf`. It lists every entry as
 the solution spells it, except each project whose own file sets a test's `LeveeRole` (`UnitTest`, `PipelineTest`,
 `BrowserTest`, `TestSupport`) in an unconditioned top-level `PropertyGroup` ([developing locally](../dev.md#you-write)).
-A project whose role is imported, conditioned or said beside another is built, as it was. LEVEE127 is unchanged, and
+A project whose role is imported, conditioned or said beside another is built, as it was; from 0.17.2, so is one MSBuild
+evaluates as another role after its imports (a `Directory.Build.targets`, an import after its role), or can't evaluate,
+since a test's role read from its file alone can be wrong. LEVEE127 is unchanged, and
 `dotnet test` and a build of the solution still fail on an outcome no test asserts.
 
 **Why:** LEVEE127 fails the PipelineTest project's build until each operation and declared code is sent by a test. When

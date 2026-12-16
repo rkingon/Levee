@@ -107,10 +107,18 @@ internal static partial class GenerateAdapter
         }
         var hosts = Files.ProjectsOf(root, "Host");
         // A port no setting selects is served by this adapter wherever it's composed, so the Host needs its address to start.
-        if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted)
-            && Address(hosted, name, $"https://{scaffold.AdapterName.Replace('_', '-')}.example/") is { } address)
+        var placeholder = false;
+        if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted))
         {
-            plan.Edit(hosted, address);
+            if (Address(hosted, name, scaffold.Placeholder) is { } address)
+            {
+                plan.Edit(hosted, address);
+                placeholder = true;
+            }
+            else
+            {
+                placeholder = DevDatabase.HostSettings.File(hosted)[$"{name}:Url"] == scaffold.Placeholder;
+            }
         }
         if (port.SelectedBy is { } setting)
         {
@@ -159,7 +167,7 @@ internal static partial class GenerateAdapter
             await output.WriteLineAsync(plan.Changes.Count == 0 ? "\nNothing to write." : "\nNothing was written: run it again with --write to write it.");
         }
         await output.WriteLineAsync($"\nLeft for you, from {name}'s documentation and the product:");
-        foreach (var line in left.Concat(scaffold.Left(plan.Display(adapterFile), tests is not null)))
+        foreach (var line in left.Concat(scaffold.Left(plan.Display(adapterFile), tests is not null, placeholder)))
         {
             await output.WriteLineAsync($"  - {line}");
         }

@@ -68,7 +68,7 @@ internal static partial class NewApp
 
         var authentication = $$"""
             /// <summary>
-            /// Who a {{(shape.Http ? "request" : "call")}} runs as, from what the Host's authentication verified{{(shape.Http ? ": in Development, a web's Development sign-in; the app's own (JwtBearer) everywhere else" : "")}}.
+            /// Who a {{(shape.Http ? "request" : "call")}} runs as, from what the Host's authentication verified{{(shape.Http ? ": in Development, a web's Development sign-in; anywhere else, none until the app's own (JwtBearer) is added, so every caller there is anonymous" : "")}}.
             /// {{(shape.Http && shape.Mcp ? "/ops and MCP alike" : shape.Mcp ? "MCP's" : "/ops's")}}: on Levee.Identity, LeveeSignIn.Principal(user) takes its place.
             /// </summary>
             internal static class Authentication

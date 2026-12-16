@@ -14,6 +14,7 @@ namespace Levee.Cli.Tests;
 /// What dev hands each process of the collector, which origin each web is reached at, and how the CLI and a second dev
 /// of the checkout find the collector.
 /// </summary>
+[Collection(nameof(ProcessEnvironmentAlone))]
 public sealed class DevHandoffTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-handoff-").FullName;
@@ -67,6 +68,7 @@ public sealed class DevHandoffTests : IDisposable
     [Fact]
     public void A_host_run_in_another_environment_is_handed_none_not_even_what_the_shell_holds()
     {
+        var before = Environment.GetEnvironmentVariable(DevShapes.TokenVariable);
         Environment.SetEnvironmentVariable(DevShapes.TokenVariable, "stale");
         try
         {
@@ -77,7 +79,7 @@ public sealed class DevHandoffTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable(DevShapes.TokenVariable, null);
+            Environment.SetEnvironmentVariable(DevShapes.TokenVariable, before);
         }
     }
 
@@ -85,6 +87,7 @@ public sealed class DevHandoffTests : IDisposable
     public void The_build_an_install_and_every_other_process_dev_starts_inherit_none_of_what_the_shell_holds()
     {
         string[] handed = [DevShapes.CollectorVariable, DevShapes.TokenVariable, DevProviders.Variable, DevProviders.RecordingsVariable];
+        var before = handed.Select(Environment.GetEnvironmentVariable).ToList();
         foreach (var variable in handed)
         {
             Environment.SetEnvironmentVariable(variable, "stale");
@@ -98,9 +101,9 @@ public sealed class DevHandoffTests : IDisposable
         }
         finally
         {
-            foreach (var variable in handed)
+            for (var i = 0; i < handed.Length; i++)
             {
-                Environment.SetEnvironmentVariable(variable, null);
+                Environment.SetEnvironmentVariable(handed[i], before[i]);
             }
         }
     }
@@ -108,6 +111,7 @@ public sealed class DevHandoffTests : IDisposable
     [Fact]
     public void The_tool_is_handed_none_of_it()
     {
+        var before = Environment.GetEnvironmentVariable(DevShapes.TokenVariable);
         Environment.SetEnvironmentVariable(DevShapes.TokenVariable, "stale");
         try
         {
@@ -117,7 +121,7 @@ public sealed class DevHandoffTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable(DevShapes.TokenVariable, null);
+            Environment.SetEnvironmentVariable(DevShapes.TokenVariable, before);
         }
     }
 

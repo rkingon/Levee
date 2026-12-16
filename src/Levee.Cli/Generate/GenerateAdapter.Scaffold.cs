@@ -17,6 +17,9 @@ internal static partial class GenerateAdapter
 
         public string AdapterName { get; } = Snake(name);
 
+        /// <summary>The address the one Host's settings are given where nothing of the vendor's is there: one that resolves nowhere.</summary>
+        public string Placeholder => $"https://{AdapterName.Replace('_', '-')}.example/";
+
         private string Api => $"{name}Api";
 
         public string AdapterClass => $"{name}{Bare(port.Name)}";
@@ -352,7 +355,8 @@ internal static partial class GenerateAdapter
                 """;
         }
 
-        public IEnumerable<string> Left(string file, bool tested)
+        /// <param name="placeholder">Whether the one Host's appsettings.json holds <see cref="Placeholder"/> as the vendor's address.</param>
+        public IEnumerable<string> Left(string file, bool tested, bool placeholder)
         {
             yield return $"{Api} ({file}): each action's request (its method, path and query) and its answer's members, as {name} documents them, "
                 + "and Naming if they aren't camelCase; an answer it documents beyond 2xx (a 404, a refusal) is read with SendAsync's reply overload.";
@@ -387,7 +391,7 @@ internal static partial class GenerateAdapter
             }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
             yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the address "
-                + $"{name}'s documentation gives{(port.SelectedBy is null ? $", for the placeholder written in the Host's appsettings.json (https://{AdapterName.Replace('_', '-')}.example/, which resolves nowhere)" : "")}; the key in the environment "
+                + $"{name}'s documentation gives{(placeholder ? $", for the placeholder written in the Host's appsettings.json ({Placeholder}, which resolves nowhere)" : "")}; the key in the environment "
                 + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
                 + $"{name}:Calls tunes its timeouts and retries.";
             if (!billed)

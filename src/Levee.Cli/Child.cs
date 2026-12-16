@@ -50,9 +50,20 @@ internal static class Child
         return start;
     }
 
-    public static ProcessStartInfo Dotnet(IEnumerable<string> args, string? directory = null, IReadOnlyDictionary<string, string>? environment = null)
+    /// <param name="inherits">What it inherits, where that isn't this process's own environment.</param>
+    public static ProcessStartInfo Dotnet(IEnumerable<string> args, string? directory = null, IReadOnlyDictionary<string, string>? environment = null,
+        IReadOnlyDictionary<string, string>? inherits = null)
     {
-        var start = Unhanded(new ProcessStartInfo(Executable));
+        var start = new ProcessStartInfo(Executable);
+        if (inherits is not null)
+        {
+            start.Environment.Clear();
+            foreach (var (name, value) in inherits)
+            {
+                start.Environment[name] = value;
+            }
+        }
+        Unhanded(start);
         if (directory is not null)
         {
             start.WorkingDirectory = directory;
@@ -63,9 +74,22 @@ internal static class Child
         }
         foreach (var (name, value) in environment ?? new Dictionary<string, string>())
         {
-            start.Environment[name] = value;
+            Set(start, name, value);
         }
         return start;
+    }
+
+    /// <summary>
+    /// <paramref name="name"/> set for the child, every other spelling of it that it would inherit removed: a .NET process's
+    /// configuration and MSBuild read a name in any case, so one left beside it could be the one read.
+    /// </summary>
+    private static void Set(ProcessStartInfo start, string name, string value)
+    {
+        foreach (var other in start.Environment.Keys.Where(k => k != name && string.Equals(k, name, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            start.Environment.Remove(other);
+        }
+        start.Environment[name] = value;
     }
 
     /// <summary>

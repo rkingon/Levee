@@ -190,7 +190,7 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
         Levee.EntityFrameworkCore.Aggregates.AuditRead.Value = heard.Enqueue;
         var squad = long.Parse((await dispatcher.SendAsync(new SquadProbe(tenant, "form", null), ada, Ct)).Value, System.Globalization.CultureInfo.InvariantCulture);
 
-        foreach (var (act, text) in new (string, string?)[] { ("add-shaped", null), ("set-pin", "1234"), ("set-pin", "5678"), ("edit-shaped-call", null), ("set-pin", null), ("elapse-edited", null) })
+        foreach (var (act, text) in new (string, string?)[] { ("add-shaped", null), ("set-pin", "pin-1234"), ("set-pin", "pin-5678"), ("edit-shaped-call", null), ("set-pin", null), ("elapse-edited", null) })
         {
             Assert.True((await dispatcher.SendAsync(new SquadProbe(tenant, act, squad, text), ada, Ct)).IsSuccess, Logged);
         }
@@ -199,14 +199,14 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
         var id = await postgres.TextAsync("select id::text from squad_hands where squad_id = $1 and call = 'edited'", squad);
         Task<long> Changed(string column) => postgres.CountAsync(
             $"select count(*) from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? '{column}'", id);
-        // Null to 1234, 1234 to 5678 and 5678 to null are changes; the edit of the call alone changes none of them.
+        // Null to pin-1234, on to pin-5678 and back to null are changes; the edit of the call alone changes none of them.
         Assert.Equal((3L, 1L, 1L), (await Changed("Pin"), await Changed("Window"), await Changed("Hint")));
-        // Quoted, as a change carries a value, its quotes escaped if it's rendered inside a string: the tenant's hex beside it
-        // can hold the digits bare.
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and changes::text ~ '\\\\?\"(1234|5678|kept)\\\\?\"'", id));
+        // Quoted, as a change carries a value, its quotes escaped if it's rendered inside a string.
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and changes::text ~ '\\\\?\"(pin-1234|pin-5678|kept)\\\\?\"'", id));
         // What the audit's queries read: never a marked value, its rendering, or an md5 of either.
-        // The marked values no unmarked column shares (Window's interval is Span's too, which is read as it should be).
-        var marked = new[] { "1234", "5678", "kept", "b-1234" }
+        // The marked values no unmarked column shares (Window's interval is Span's too, which is read as it should be), nor
+        // could: a bare number is one a row's key or version can read as.
+        var marked = new[] { "pin-1234", "pin-5678", "kept", "b-1234" }
             .SelectMany(v => new[] { v, $"\"{v}\"", $"v\"{v}\"" }).ToList();
         var forbidden = marked.ToHashSet(StringComparer.Ordinal);
         foreach (var value in marked)

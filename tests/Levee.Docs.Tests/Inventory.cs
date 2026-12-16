@@ -137,7 +137,7 @@ internal static class Inventory
     private static IReadOnlyList<Shard> CliShards =>
     [
         new("one-line", ["ScaffoldOneLineTests"]),
-        new("pipeline", ["ScaffoldPipelineTests"]),
+        new("pipeline, tool", ["ScaffoldPipelineTests", "ScaffoldToolTests"]),
         new("adapter", ["ScaffoldAdapterTests.An_action_that_acts"]),
         new("dev", ["ScaffoldDevTests"]),
         new("web, check", ["ScaffoldWebTests", "ScaffoldAdapterTests.The_scaffold_builds", "DiagramDiffGitTests", "CliTests"]),

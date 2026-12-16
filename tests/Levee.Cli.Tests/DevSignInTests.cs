@@ -10,6 +10,7 @@ namespace Levee.Cli.Tests;
 /// <c>dotnet levee dev signin</c>'s side of the dev provider: the collector's one armed identity, which the CLI (or the UI's
 /// session) arms and only a Host's bearer takes, once, while it fits and is live; and the web and client the verb names.
 /// </summary>
+[Collection(nameof(ProcessEnvironmentAlone))]
 public sealed class DevSignInTests : IAsyncLifetime
 {
     private readonly string _root = Directory.CreateTempSubdirectory("levee-signin-").FullName;
@@ -245,6 +246,8 @@ public sealed class DevSignInTests : IAsyncLifetime
         var site = new Dev.Runnable("Site", Path.Combine(web, "Site.csproj"), Web: true);
         string? Development(string name) => name == "ASPNETCORE_ENVIRONMENT" ? "Development" : Environment.GetEnvironmentVariable(name);
         DevRunnable Launched() => Assert.Single(Dev.Launch([site], [], Development).Runnables);
+        var before = Environment.GetEnvironmentVariable("Identity__ClientId");
+        Environment.SetEnvironmentVariable("Identity__ClientId", null);
         try
         {
             Assert.Null(Launched().Client);
@@ -256,7 +259,7 @@ public sealed class DevSignInTests : IAsyncLifetime
         }
         finally
         {
-            Environment.SetEnvironmentVariable("Identity__ClientId", null);
+            Environment.SetEnvironmentVariable("Identity__ClientId", before);
             Directory.Delete(web, recursive: true);
         }
     }
