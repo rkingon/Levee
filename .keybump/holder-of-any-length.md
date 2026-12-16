@@ -4,7 +4,8 @@ bump: patch
 
 ## Upgrading
 - **A new migration of the app's runs `migrationBuilder.UpgradeLeveeSchema()`:** it keys the idempotency keys and once
-  markers by a holder's key, holding both tables until it commits; 0.17.0 Hosts keep serving through it
+  markers by a holder's key, holding both tables until it commits: a call reaching either waits for it. 0.17.0 Hosts
+  keep working after it, but for a key at Postgres's index limit whose long holder compressed small, which it refuses
   ([From 0.17.0 to 0.17.1](docs/deploying.md#from-0170-to-0171)).
 
 ## Levee.EntityFrameworkCore

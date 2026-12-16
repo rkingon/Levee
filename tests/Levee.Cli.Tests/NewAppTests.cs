@@ -316,15 +316,16 @@ public sealed class NewAppTests : IDisposable
         var migration = Assert.Single(app.Migrations);
         Assert.Equal((NewApp.InitialMigration, true), (migration.Id, migration.AddsLeveeSchema));
         Assert.True(app.DotnetEf);
-        Assert.Equal((tool && jobs, tool, tool), (app.ToolInstallsJobs, app.ToolGrants, app.ToolGrantsDrains));
+        // No drain's grants: the scaffold composes no Levee.Events, and a role it granted them would read every tenant's audit.
+        Assert.Equal((tool && jobs, tool, false), (app.ToolInstallsJobs, app.ToolGrants, app.ToolGrantsDrains));
         if (!tool)
         {
             return;
         }
         var program = Read("Ledger", "src", "Ledger.Tool", "Program.cs");
         string[] order = jobs
-            ? ["MigrateAsync()", "LeveeJobsSchema.Create()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeJobsSchema.Grants(app, jobs)", "LeveeSchema.DrainGrants(drain)", "CommitAsync()"]
-            : ["MigrateAsync()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeSchema.DrainGrants(drain)", "CommitAsync()"];
+            ? ["MigrateAsync()", "LeveeJobsSchema.Create()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeJobsSchema.Grants(app, jobs)", "CommitAsync()"]
+            : ["MigrateAsync()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "CommitAsync()"];
         Assert.Equal(order, order.OrderBy(step => program.IndexOf(step, StringComparison.Ordinal)));
         Assert.All(order, step => Assert.Contains(step, program, StringComparison.Ordinal));
         Assert.Equal(jobs, program.Contains("Oxbow", StringComparison.Ordinal));
