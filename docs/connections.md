@@ -541,6 +541,7 @@ The form's page is the app's component, its token rendered by `<AntiforgeryToken
 
 <!-- snippet: consent-host-form -->
 ```razor
+@using Microsoft.AspNetCore.Components.Forms
 @* The form that begins a member's Drive consent: the token it renders is for the session the page required. *@
 <!DOCTYPE html>
 <html lang="en">

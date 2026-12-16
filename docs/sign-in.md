@@ -2232,7 +2232,7 @@ four pieces, each where the app already composes that part:
   https issuer the Host doesn't start.
 - **The resource:** a mark on each endpoint a client may be issued a token for, `.LeveeResource(name, words)`, in the Host.
   A word it's marked for that no operation declares, or no line describes, doesn't start; a Host that marks none starts,
-  and issues no client a token.
+  and issues no third-party client a token.
 - **The token's caller:** the app's `[SignedIn(Caller.Delegate)]` record, in the Composition beside its others. A Host
   whose mapping can make no such record doesn't build; what the record may do is its access policy's arm, as for any caller.
 - **Each word's line:** `[assembly: AccessWord(...)]` beside the operations that declare it, in Contracts
