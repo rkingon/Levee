@@ -29,15 +29,21 @@ Not changed with the load tests: the policy's text is a contract. What it holds 
 - Fresh and upgraded installations both, proven as the least-privilege role: each tenant's reads and writes still kept
   to its own rows.
 
-Staged across two releases, so no Host reads a policy it can't prove. 0.17.1 ships the readers: `TableIsolation`
-(`InboundRoots`, a sealed row's handover, a plan's tables, the start's exact keys and holders), `levee_oauth_grant_kind`
-and the start's comparison of an aggregate's child with its root each accept a policy in today's form or the read-once
-form, each policy whole in one or the other; `levee_scope_parents_unheld` each expression of a write policy in either,
-since each alone admits the platform alone; no installer writes it and no upgrade moves to
-it. 0.17.2's Tool switches, once 0.17.1 Hosts are what's deployed: its gate is a published 0.17.1 Host against a switched
-database, through its start and a runtime proof (a sealed row's handover, an OAuth grant). Its installers write one form,
-and `UpgradeLeveeSchema` moves every policy of Levee's in an installation in one transaction: a child and its root are
-compared byte for byte, so a pair in two forms is refused at the start.
+Staged, so no Host reads a policy it can't prove. 0.17.1 ships the readers: `TableIsolation` (`InboundRoots`, a sealed
+row's handover, a plan's tables, the start's exact keys and holders), `levee_oauth_grant_kind` and the start's
+comparison of an aggregate's child with its root each accept a policy in today's form or the read-once form, each policy
+whole in one or the other; `levee_scope_parents_unheld` each expression of a write policy in either, since each alone
+admits the platform alone; no installer writes it and no upgrade moves to it. 0.17.2 mends two of them:
+`levee_oauth_grant_kind` proves a table's holder policy whole, as `TableIsolation` does, where it had taken any
+expression over Levee's two holder functions; and the start compares a child's policies with its root's as Postgres
+stores them too, a column its number, where renaming the printed text alone misread a key column named `text` or
+`nullif`. No
+installer writes the read-once form in 0.17.2 either: a 0.17.0 Host, restarted on a switched database, would refuse its
+own tables, its readers knowing one form. 0.18's Tool switches, once 0.17.2 Hosts are what's deployed; the
+oldest Host it starts beside is set by a trial of each published Host against a switched database, through its start and
+a runtime proof (a sealed row's handover, an OAuth grant, a child under its root, its key column named `text` or
+`nullif`). Its installers write one form, and `UpgradeLeveeSchema` moves every policy of Levee's in an installation in
+one transaction: a child and its root are compared node for node, so a pair in two forms is refused at the start.
 
 The read-once form, schema `public` shown, each call of Levee's in its own scalar subquery:
 

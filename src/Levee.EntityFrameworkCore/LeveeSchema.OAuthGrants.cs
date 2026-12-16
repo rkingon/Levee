@@ -160,13 +160,30 @@ public static partial class LeveeSchema
                   where p.polrelid = v_relation and p.polname = 'levee_scope' and p.polcmd = '*' and p.polpermissive and p.polroles = '{0}'::oid[]
                     and c.relrowsecurity and c.relforcerowsecurity
                     and pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) = pg_catalog.pg_get_expr(p.polqual, p.polrelid)
-                    -- Beside it, Levee's holder policy alone (0.17.0): restrictive, so it only narrows what the scope's admits.
+                    -- Beside it, Levee's holder policy alone (0.17.0), whole, as TableIsolation proves it: restrictive, for every command,
+                    -- its check its using, over one column of a key's type, reading Levee's two holder functions alone, its predicate
+                    -- exactly the one EnableScopeHolderIsolation writes, or that one with each call read once a statement.
                     and not exists (select 1 from pg_catalog.pg_policy o where o.polrelid = p.polrelid and o.oid <> p.oid
-                      and not (o.polname = 'levee_holder' and not o.polpermissive and o.polcmd = '*'
+                      -- Unknown is no proof: a holder policy with no check is refused, not passed over.
+                      and (o.polname = 'levee_holder' and not o.polpermissive and o.polcmd = '*' and o.polroles = '{0}'::oid[]
+                        and pg_catalog.pg_get_expr(o.polwithcheck, o.polrelid) = pg_catalog.pg_get_expr(o.polqual, o.polrelid)
+                        and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = o.oid
+                          and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = o.polrelid)))
                         and array(select distinct d.refobjid from pg_catalog.pg_depend d
                               where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = o.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
                           = array(select f from unnest(array[to_regprocedure('{{schema}}.levee_holder()')::oid,
-                              to_regprocedure('{{schema}}.levee_holders_any()')::oid]) f order by 1)))
+                              to_regprocedure('{{schema}}.levee_holders_any()')::oid]) f order by 1)
+                        and exists (select 1 from pg_catalog.pg_attribute a
+                          cross join lateral (select pg_catalog.quote_ident(a.attname) as name,
+                            case when a.atttypid = 'pg_catalog.text'::regtype then pg_catalog.quote_ident(a.attname) else '(' || pg_catalog.quote_ident(a.attname) || ')::text' end as owner) h
+                          where a.attrelid = o.polrelid and a.atttypid in ({{KeyTypeList}})
+                            and a.attnum = (select min(d.refobjsubid) from pg_catalog.pg_depend d
+                              where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = o.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
+                                and d.refobjsubid > 0 having count(distinct d.refobjsubid) = 1)
+                            and pg_catalog.pg_get_expr(o.polqual, o.polrelid) in (
+                              '(levee_holders_any() OR (' || h.name || ' IS NULL) OR (' || h.owner || $s$ = (NULLIF(levee_holder(), ''::text) COLLATE "C")))$s$,
+                              '(( SELECT levee_holders_any() AS levee_holders_any) OR (' || h.name || ' IS NULL) OR (' || h.owner
+                                || $s$ = (( SELECT NULLIF(levee_holder(), ''::text) AS "nullif") COLLATE "C")))$s$))) is not true)
                     and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
                       and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid)))
                     and array(select distinct d.refobjid from pg_catalog.pg_depend d
