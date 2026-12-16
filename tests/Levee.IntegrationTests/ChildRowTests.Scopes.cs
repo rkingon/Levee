@@ -414,15 +414,15 @@ public sealed partial class ChildRowTests
     }
 
     /// <summary>
-    /// An abacus's scope an integer, its beads' a bigint: Levee's policy reads each as its text, held alike; a policy of the
-    /// app's that reads the column's own type isn't the same on the two, and is refused.
+    /// An abacus's scope an integer, its beads' a bigint: Levee's policy reads each as its text, held alike, and a policy of
+    /// the app's comparing each with a number, an operator of each one's type, held as 0.17.1 held it, the same in print.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_childs_scope_of_another_integer_is_held_by_its_roots_policies_and_a_policy_reading_its_type_isnt(bool typed)
+    public async Task A_childs_scope_of_another_integer_is_held_by_its_roots_policies(bool positive)
     {
-        const string Typed = "create policy app_typed on {0} as restrictive for select using (pg_typeof(tenant) = 'integer'::regtype);";
+        const string Positive = "create policy app_positive on {0} as restrictive for select using (tenant > 0);";
         await postgres.ExecuteAsync($"""
             drop table if exists abacus_beads, abacuses;
             create table abacuses (id uuid primary key, tenant integer not null);
@@ -430,7 +430,7 @@ public sealed partial class ChildRowTests
             create table abacus_beads (id uuid primary key, abacus_id uuid not null, tenant bigint not null);
             {LeveeSchema.Isolation("abacus_beads", "tenant")}
             {LeveeSchema.ChildOf("abacus_beads", "abacus_id", "abacuses", "id", "tenant")}
-            {(typed ? string.Format(CultureInfo.InvariantCulture, Typed, "abacuses") + string.Format(CultureInfo.InvariantCulture, Typed, "abacus_beads") : "")}
+            {(positive ? string.Format(CultureInfo.InvariantCulture, Positive, "abacuses") + string.Format(CultureInfo.InvariantCulture, Positive, "abacus_beads") : "")}
             """);
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
@@ -439,27 +439,20 @@ public sealed partial class ChildRowTests
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
-        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
-
-        if (typed)
-        {
-            Assert.Contains("abacus_beads, where Abacus's Beads are kept, isn't held by the policies abacuses is", failure?.Message ?? "", StringComparison.Ordinal);
-        }
-        else
-        {
-            Assert.Null(failure);
-            await host.StopAsync(Ct);
-        }
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     /// <summary>
-    /// A root and its child both shared across scopes, with no key between them: their policies the same, held; a policy of the
-    /// app's on each that reads which table a row is in, never the same on two tables, refused.
+    /// A root and its child both shared across scopes, with no key between them: their policies the same, held, a policy of
+    /// the app's on each that reads a system column among them, the same in print, as 0.17.1 held it; one that reads another
+    /// of the child's columns, refused.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_child_shared_as_its_root_is_with_no_key_is_compared_by_what_its_policies_read(bool tableoid)
+    [InlineData("", true)]
+    [InlineData("tableoid is not null", true)]
+    [InlineData("crew_id is not null", false)]
+    public async Task A_child_shared_as_its_root_is_with_no_key_is_compared_by_what_its_policies_read(string own, bool held)
     {
         await postgres.ExecuteAsync($"""
             drop table if exists unkeyed_shared_hands, unkeyed_shared_crews;
@@ -467,8 +460,8 @@ public sealed partial class ChildRowTests
             {LeveeSchema.Shared("unkeyed_shared_crews")}
             create table unkeyed_shared_hands (id uuid primary key, crew_id uuid not null, tenant text not null);
             {LeveeSchema.Shared("unkeyed_shared_hands")}
-            {(tableoid ? "create policy app_table on unkeyed_shared_crews as restrictive for select using (tableoid is not null);"
-                + "create policy app_table on unkeyed_shared_hands as restrictive for select using (tableoid is not null);" : "")}
+            {(own == "" ? "" : "create policy app_table on unkeyed_shared_crews as restrictive for select using (tableoid is not null);"
+                + $"create policy app_table on unkeyed_shared_hands as restrictive for select using ({own});")}
             """);
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
@@ -479,7 +472,7 @@ public sealed partial class ChildRowTests
 
         var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
 
-        if (tableoid)
+        if (!held)
         {
             Assert.Contains("unkeyed_shared_hands, where Crew's Hands are kept, isn't held by the policies unkeyed_shared_crews is", failure?.Message ?? "",
                 StringComparison.Ordinal);

@@ -36,7 +36,8 @@ whole in one or the other; `levee_scope_parents_unheld` each expression of a wri
 admits the platform alone; no installer writes it and no upgrade moves to it. 0.17.2 mends two of them:
 `levee_oauth_grant_kind` proves a table's holder policy whole, as `TableIsolation` does, where it had taken any
 expression over Levee's two holder functions; and the start compares a child's policies with its root's as Postgres
-stores them, a column its number, where renaming the printed text misread a key column named `text` or `nullif`. No
+stores them too, a column its number, where renaming the printed text alone misread a key column named `text` or
+`nullif`. No
 installer writes the read-once form in 0.17.2 either: a 0.17.0 Host, restarted on a switched database, would refuse its
 own tables, its readers knowing one form. 0.18's Tool switches, once 0.17.2 Hosts are what's deployed; the
 oldest Host it starts beside is set by a trial of each published Host against a switched database, through its start and
