@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -226,7 +227,76 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_listener_of_its_own_reads_again_when_its_connection_comes_back()
+    public async Task A_listener_of_its_own_idle_past_its_rechecks_keeps_its_backend_and_hears_the_next_commit()
+    {
+        var name = $"listener-{Guid.CreateVersion7():N}";
+        var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
+        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using var watch = await WatchAsync(host, tenant, ada, watching.Token);
+        Assert.Equal("ready", await Next(watch));
+        var backend = await ListenerAsync(name);
+
+        await Task.Delay(TimeSpan.FromSeconds(3.5), Ct);
+        Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new SignalProbe(tenant, "after_idling", Refuse: false), ada, Ct)).IsSuccess);
+
+        Assert.Equal("after_idling", await Next(watch));
+        Assert.Equal(backend, await ListenerAsync(name));
+        await watching.CancelAsync();
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_listener_whose_connection_keeps_alive_sends_its_keepalives_while_it_waits()
+    {
+        var name = $"listener-{Guid.CreateVersion7():N}";
+        var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
+        var logs = new EventLogs();
+        using var npgsql = LoggerFactory.Create(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b =>
+        {
+            b.ConnectionStringBuilder.ApplicationName = name;
+            b.ConnectionStringBuilder.KeepAlive = 1;
+            b.UseLoggerFactory(npgsql);
+        }));
+        var (tenant, ada) = NewTenant();
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using var watch = await WatchAsync(host, tenant, ada, watching.Token);
+        Assert.Equal("ready", await Next(watch));
+
+        // Npgsql's idle connections keep alive on a timer of their own: only one sent inside the listener's wait counts.
+        await KeptAliveWhileWaiting().WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await watching.CancelAsync();
+
+        async Task KeptAliveWhileWaiting()
+        {
+            while (!logs.Entries.SkipWhile(e => !e.Message.StartsWith("Starting to wait", StringComparison.Ordinal)).Any(e => e.Message == "Completed keepalive"))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+            }
+        }
+    }
+
+    private async Task<int> ListenerAsync(string name)
+    {
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var listener = new NpgsqlCommand("select pid from pg_stat_activity where application_name = $1 and query = 'listen levee_signals'", connection)
+        {
+            Parameters = { new() { Value = name } },
+        };
+        return Assert.IsType<int>(await listener.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public Task A_listener_of_its_own_reads_again_when_its_connection_comes_back() => ReadsAgainAsync(started: false);
+
+    [Fact]
+    public Task A_started_host_whose_listener_came_back_stops_and_is_let_go() => ReadsAgainAsync(started: true);
+
+    private async Task ReadsAgainAsync(bool started)
     {
         var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
@@ -236,6 +306,10 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         Exception? failed = null;
         try
         {
+            if (started)
+            {
+                await Within(host.StartAsync(Ct), "starting the Host");
+            }
             var (tenant, ada) = NewTenant();
             watch = await Within(WatchAsync(host, tenant, ada, watching.Token), "opening the watch");
             Assert.Equal("ready", await Next(watch));
@@ -253,27 +327,29 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         }
         finally
         {
-            await watching.CancelAsync();
-            var released = ReleaseAsync(watch, host);
-            // A step that failed above is what the test reports, not a release that then hangs behind it.
-            if (failed is null)
+            try
             {
-                await Within(released, "letting the watch and the Host go");
+                await ReleaseAsync(watching, watch, host, stop: started);
             }
-            else
+            // A step that failed above is what the test reports, not a release that then fails behind it.
+            catch (Exception) when (failed is not null)
             {
-                await Task.WhenAny(released, Task.Delay(TimeSpan.FromSeconds(30), CancellationToken.None));
             }
         }
     }
 
-    private static async Task ReleaseAsync(IAsyncEnumerator<string>? watch, IHost host)
+    private static async Task ReleaseAsync(CancellationTokenSource watching, IAsyncEnumerator<string>? watch, IHost host, bool stop)
     {
+        await Within(watching.CancelAsync(), "cancelling the watch");
         if (watch is not null)
         {
-            await watch.DisposeAsync();
+            await Within(watch.DisposeAsync().AsTask(), "letting the watch go");
         }
-        await ((IAsyncDisposable)host).DisposeAsync();
+        if (stop)
+        {
+            await Within(host.StopAsync(CancellationToken.None), "stopping the Host");
+        }
+        await Within(((IAsyncDisposable)host).DisposeAsync().AsTask(), "letting the Host go");
     }
 
     /// <summary>
