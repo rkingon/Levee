@@ -269,6 +269,43 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_declared_guid"), firm));
     }
 
+    /// <summary>
+    /// A table whose policy reads Levee's calls once a statement, as a later Tool may write it, keeps its grants where it does
+    /// today: a scope's in that scope, a partition's in the partition every subscope shares. Read once but loosened, none.
+    /// </summary>
+    [Fact]
+    public async Task A_table_read_once_a_statement_keeps_its_grant_where_its_isolation_says()
+    {
+        await TablesAsync();
+        await postgres.ExecuteAsync($"""
+            create table oauth_once_scope (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("oauth_once_scope", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_scope", ReadOnce.Owns("tenant", ReadOnce.Scope))}
+            create table oauth_once_partition (id uuid primary key, tenant uuid not null);
+            {LeveeSchema.PartitionIsolation("oauth_once_partition", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_partition", ReadOnce.Owns("tenant", ReadOnce.Partition))}
+            create table oauth_once_lookalike (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("oauth_once_lookalike", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_lookalike", $"{ReadOnce.Platform} or tenant = (select levee_scope())")}
+            """);
+        try
+        {
+            var firm = Guid.CreateVersion7().ToString();
+            var (live, test) = (WorkScope.Partitioned(firm, "live"), WorkScope.Partitioned(firm, "test"));
+
+            // Each subscope its own grant on a scope's table; one grant every subscope shares on a partition's.
+            Assert.Equal((live, (string?)null), await AsAppAsync(Decide(live, NewKey(), "home", "oauth_once_scope"), live));
+            Assert.Equal((test, (string?)null), await AsAppAsync(Decide(test, NewKey(), "home", "oauth_once_scope"), test));
+            Assert.Equal((firm, (string?)null), await AsAppAsync(Decide(live, NewKey(), "home", "oauth_once_partition"), live));
+            Assert.Equal((firm, (string?)null), await AsAppAsync(Decide(test, NewKey(), "home", "oauth_once_partition"), test));
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_lookalike"), firm)).Refused);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop table oauth_once_scope, oauth_once_partition, oauth_once_lookalike;");
+        }
+    }
+
     [Fact]
     public async Task Tokens_reach_the_table_sealed()
     {

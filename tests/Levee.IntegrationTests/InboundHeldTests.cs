@@ -238,10 +238,11 @@ public sealed partial class InboundHeldTests(OwnPostgresFixture postgres) : ICla
         Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, eight, sevenKey, "x1", new AgentBody(Tenant, "forged")));
         Assert.Equal(0L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound where event_key = 'x1'"));
 
-        // Seven's delivery naming eight's line finds none; naming its own, it writes.
+        // Seven's delivery naming eight's line finds none; naming its own, it writes. Settled one at a time: touching seven
+        // disables its line, which the source's where then leaves out, so a delivery of seven's still waiting is refused as moved.
         Assert.Equal(HttpStatusCode.OK, await PostAsync(host, seven, sevenKey, "t8", new AgentBody(Tenant, "touch", eight)));
-        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, seven, sevenKey, "t7", new AgentBody(Tenant, "touch", seven)));
         Assert.Equal("agent:7=refused|probe.unseen", await SettledAsync(db, "t8"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, seven, sevenKey, "t7", new AgentBody(Tenant, "touch", seven)));
         Assert.Equal("agent:7=processed", await SettledAsync(db, "t7"));
         Assert.Equal("true", await OwnerAsync(db.Owner, $"select enabled::text from agent_lines where id = '{eight}'"));
         Assert.Equal("false", await OwnerAsync(db.Owner, $"select enabled::text from agent_lines where id = '{seven}'"));

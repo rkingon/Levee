@@ -99,8 +99,8 @@ name and projects, its Host part's routes, and the needs its `[Brief]` names.
 Each of what a module brings is the app's own shape, documented where the app's is:
 
 - **Its tables:** in the app's one context, its model declared in its Adapters, its isolation installed by the app's
-  migration ([A module's tables](postgres.md#a-modules-tables)). An app still as the scaffold wrote it has no migration,
-  no `dotnet ef` and no design-time factory: it sets up all three first, its first migration calling `AddLeveeSchema()`
+  migration ([A module's tables](postgres.md#a-modules-tables)). The scaffold ships `dotnet ef`, the design-time factory
+  and a first migration calling `AddLeveeSchema()`; an app scaffolded before 0.17.1 sets up all three first
   ([Migrations](postgres.md#migrations)).
 - **Who may run its operations:** an `IAccessGrants` in its Application, for the access words its operations alone
   declare, which the app's policy accepts with one arm ([A module's grants](security.md#a-modules-grants)).

@@ -42,9 +42,11 @@ public sealed class DevTraceVerbTests : IAsyncLifetime
             new DevStep(DevStepName.Scope, At, 0, "scoped acme", null),
             new DevStep(DevStepName.Authorize, At.AddMilliseconds(0.2), 0.4, "Acme.Policy", null),
             new DevStep(DevStepName.Handler, At.AddMilliseconds(1), 8, null, null),
+            new DevStep(DevStepName.Provider, At.AddMilliseconds(2), 1, null, new DevProviderCall("Zips", "lookup", DevDisposition.Captured, 200) { Replayed = true }),
+            new DevStep(DevStepName.Provider, At.AddMilliseconds(3), 1, null, new DevProviderCall("Mail", "send", DevDisposition.Captured, 200)),
             new DevStep(DevStepName.Commit, At.AddMilliseconds(0.5), 11, "committed", null),
         ],
-        [new DevSql("insert into notes (id, text) values ($1, $2)", 1.2, 1)],
+        [new DevSql("insert into notes (id, text) values ($1, $2)", 1.2, 1) { Role = "notes_app" }],
         [new DevEnqueued("job", "notes.remind")],
         new DevOutcome(DevStatus.Ok, null, null, null, null));
 
@@ -113,6 +115,22 @@ public sealed class DevTraceVerbTests : IAsyncLifetime
         Assert.Contains("  job notes.remind", one, StringComparison.Ordinal);
         Assert.Contains("linked to it", one, StringComparison.Ordinal);
         Assert.Contains(Attempt, one, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_statement_names_the_role_it_ran_as_and_one_whose_role_is_unknown_names_none()
+    {
+        Assert.Contains("as notes_app  insert into notes (id, text) values ($1, $2)", await Run("trace", Outer), StringComparison.Ordinal);
+        Assert.DoesNotContain(" as ", await Run("trace", Attempt), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_call_answered_from_a_recording_reads_replayed_and_a_delivery_captured()
+    {
+        var one = await Run("trace", Outer);
+
+        Assert.Contains("Zips.lookup replayed 200", one, StringComparison.Ordinal);
+        Assert.Contains("Mail.send captured 200", one, StringComparison.Ordinal);
     }
 
     [Fact]

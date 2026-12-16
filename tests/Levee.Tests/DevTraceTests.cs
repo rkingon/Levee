@@ -215,6 +215,41 @@ public sealed class DevTraceTests
     }
 
     [Fact]
+    public void Each_statement_names_the_login_its_data_source_signs_in_as_and_none_where_Levee_didnt_build_it()
+    {
+        var (notes, reports) = ($"notes-{Guid.NewGuid():N}", $"reports-{Guid.NewGuid():N}");
+        DevStatements.Named(notes, "notes_app");
+        DevStatements.Named(reports, "notes_jobs");
+        using var sink = new RecordingSink();
+        var (traced, _) = Attempt(sink);
+
+        using (DevCapture.Enter(traced))
+        {
+            DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 1").SetTag("db.npgsql.data_source", notes).Stop();
+            DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 2").SetTag("db.npgsql.data_source", reports).Stop();
+            DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 3").SetTag("db.npgsql.data_source", "Host=db;Username=notes_app").Stop();
+            DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 4").Stop();
+        }
+        traced.EndRun(DevRunEnding.Completed);
+
+        Assert.Equal(["notes_app", "notes_jobs", null, null], Assert.Single(sink.Traces).Sql.Select(s => s.Role));
+    }
+
+    [Fact]
+    public void Two_data_sources_of_one_name_signing_in_as_different_logins_name_neither()
+    {
+        var pool = $"pool-{Guid.NewGuid():N}";
+        DevStatements.Named(pool, "notes_app");
+        DevStatements.Named(pool, "notes_app");
+        Assert.Equal("notes_app", DevStatements.RoleOf(pool));
+
+        DevStatements.Named(pool, "notes_jobs");
+        DevStatements.Named(pool, "notes_app");
+
+        Assert.Null(DevStatements.RoleOf(pool));
+    }
+
+    [Fact]
     public async Task An_attempt_that_fails_after_its_call_ended_ok_ends_as_its_worker_told_the_queue()
     {
         using var sink = new RecordingSink();

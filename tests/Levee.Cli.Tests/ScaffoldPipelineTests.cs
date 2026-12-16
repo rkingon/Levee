@@ -84,12 +84,11 @@ public sealed class ScaffoldPipelineTests : IDisposable
                 <ProjectReference Include="../../src/Acme.Billing.Admin/Acme.Billing.Admin.csproj" />
                 <ProjectReference Include="../../src/Acme.Billing.Tool/Acme.Billing.Tool.csproj" />
             """);
-        // The Tool's owner work, internal and on Levee.Oxbow, seen by the tests: the Tool composes the app as the Host and the
-        // tests each do, and none of those compositions may be another's.
+        // The Tool's owner work, internal, seen by the tests: the Tool composes the app as the Host and the tests each do, and
+        // none of those compositions may be another's.
         await Edit(Path.Combine(app, "src", "Acme.Billing.Tool", "Acme.Billing.Tool.csproj"), """
                 <PackageReference Include="Microsoft.Extensions.Hosting" />
             """, """
-                <PackageReference Include="Levee.Oxbow" />
                 <PackageReference Include="Microsoft.Extensions.Hosting" />
                 <InternalsVisibleTo Include="Acme.Billing.PipelineTests" />
             """);

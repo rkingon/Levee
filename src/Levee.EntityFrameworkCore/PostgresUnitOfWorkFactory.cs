@@ -636,14 +636,21 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 return null;
             }
-            // The key's collation is no column, whatever a column is named.
-            const string Collated = "COLLATE \"C\"";
-            expression = expression.Replace(Collated, "\0", StringComparison.Ordinal);
+            // The key's collation and a subquery's alias are no column, nor is a call, whatever a column is named.
+            string[] masked = ["COLLATE \"C\"", "AS \"nullif\")", "AS levee_platform)", "AS levee_parent)", "AS levee_holders_any)"];
+            for (var i = 0; i < masked.Length; i++)
+            {
+                expression = expression.Replace(masked[i], $"\0{i}\0", StringComparison.Ordinal);
+            }
             foreach (var (c, r) in held.Child.Zip(held.Root).Where(p => policy.Columns.Contains(p.First, StringComparer.Ordinal)))
             {
-                expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""])", r.Replace("$", "$$", StringComparison.Ordinal));
+                expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""(])", r.Replace("$", "$$", StringComparison.Ordinal));
             }
-            return expression.Replace("\0", Collated, StringComparison.Ordinal);
+            for (var i = 0; i < masked.Length; i++)
+            {
+                expression = expression.Replace($"\0{i}\0", masked[i], StringComparison.Ordinal);
+            }
+            return expression;
         }
         var columns = policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal).ToArray();
         return policy with { Columns = columns, Using = Rename(policy.Using), Check = Rename(policy.Check) };

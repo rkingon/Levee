@@ -94,13 +94,15 @@ public sealed class LoadMeasureTests
     [Fact]
     public async Task A_closed_loop_keeps_only_what_ran_after_its_warmup()
     {
-        var steps = 0;
-        var run = await Driver.RunAsync(2, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100), async (_, n, ct) =>
+        // Each step moves the run's clock on by 10ms, so its warmup's steps and its measured ones are counted in steps, not
+        // in how the machine schedules them.
+        var (now, steps) = (0L, 0);
+        var run = await Driver.RunAsync(2, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100), (_, n, _) =>
         {
             Interlocked.Increment(ref steps);
-            await Task.Delay(5, ct);
-            return n % 2 == 0 ? new Outcome("even") : new Outcome("odd", "refused");
-        }, Ct);
+            Interlocked.Add(ref now, Stopwatch.Frequency / 100);
+            return ValueTask.FromResult(n % 2 == 0 ? new Outcome("even") : new Outcome("odd", "refused"));
+        }, () => Volatile.Read(ref now), Ct);
 
         Assert.NotEmpty(run.Samples);
         Assert.True(run.Samples.Count < steps);
@@ -112,11 +114,18 @@ public sealed class LoadMeasureTests
     [Fact]
     public async Task A_group_of_workers_counts_every_call_they_sent_one_that_threw_included()
     {
-        var run = await Driver.RunAsync(2, TimeSpan.Zero, TimeSpan.FromMilliseconds(100), async (worker, _, ct) =>
+        // The run's clock moves on only once both workers have sent a step: each sends some, however the machine schedules them.
+        var (now, arrived, together) = (0L, 0, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var run = await Driver.RunAsync(2, TimeSpan.Zero, TimeSpan.FromMilliseconds(100), async (worker, n, ct) =>
         {
-            await Task.Delay(5, ct);
+            if (n == 0 && Interlocked.Increment(ref arrived) == 2)
+            {
+                together.SetResult();
+            }
+            await together.Task.WaitAsync(ct);
+            Interlocked.Add(ref now, Stopwatch.Frequency / 100);
             return worker == 1 ? throw new TimeoutException() : new Outcome("notes.edit, hot");
-        }, Ct);
+        }, () => Volatile.Read(ref now), Ct);
 
         var (hotCalls, hotOk) = run.SentBy(w => w == 0);
         var (coldCalls, coldOk) = run.SentBy(w => w == 1);

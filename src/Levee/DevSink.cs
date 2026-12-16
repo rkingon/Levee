@@ -97,7 +97,7 @@ internal static class DevSinks
     }
 }
 
-/// <summary>The collector dev handed the Host, and the run's token: resolved with <c>GetService</c>, null wherever the sink is.</summary>
+/// <summary>The collector dev handed the Host, and the Host's own credential for it: resolved with <c>GetService</c>, null wherever the sink is.</summary>
 internal sealed record DevHandoff(Uri Collector, string Token)
 {
     public override string ToString() => $"DevHandoff {{ Collector = {Collector} }}";

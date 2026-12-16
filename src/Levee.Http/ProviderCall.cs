@@ -98,10 +98,25 @@ internal sealed partial class ProviderCall
 
     /// <summary>
     /// How Development answered it (<see cref="ProviderDev"/>): captured (a stand-in's, a delivery's, a drop's or a recording's
-    /// answer), passed through (sent on to the vendor, its answer recorded), refused (off, or no answer to give); null where
-    /// nothing of Development's met it, which is the vendor's own path.
+    /// answer, the last <see cref="DevReplayed"/>), passed through (sent on to the vendor, its answer recorded), refused (off,
+    /// or no answer to give); null where nothing of Development's met it, which is the vendor's own path.
     /// </summary>
     public DevDisposition? DevDisposition { get; set; }
+
+    /// <summary>
+    /// The current attempt answered from what a recorded provider kept, which its trace says apart from a capture: the
+    /// attempt's own, so a retry answered otherwise (a handler of the app's, before the wire) never inherits it.
+    /// </summary>
+    public bool DevReplayed => Current?.DevReplayed == true;
+
+    /// <summary>Development answered the current attempt from what a recorded provider kept.</summary>
+    public void Replayed()
+    {
+        if (Current is { } attempt)
+        {
+            attempt.DevReplayed = true;
+        }
+    }
 
     /// <summary>
     /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a
@@ -704,6 +719,7 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
     private int _handoffs;
     private int _wireStatus;
     private string? _wireFailure;
+    private bool _devReplayed;
     private volatile bool _closed;
 
     public int Number => number;
@@ -750,6 +766,9 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
     public string? WireFailure => Volatile.Read(ref _wireFailure);
 
     public void WireFailed(string code) => Volatile.Write(ref _wireFailure, code);
+
+    /// <summary>Development answered it from what a recorded provider kept.</summary>
+    public bool DevReplayed { get => Volatile.Read(ref _devReplayed); set => Volatile.Write(ref _devReplayed, value); }
 }
 
 /// <summary>An attempt the call's total timeout stopped at the transport's edge, before anything of it was handed over: its timer hadn't fired.</summary>

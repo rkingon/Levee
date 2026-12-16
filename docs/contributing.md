@@ -172,8 +172,8 @@ The rules' long form (`docs/rules.md`) is written by hand, as `dotnet levee expl
 
 A new project touches only its own folder: its csproj, and for a package `<IsPackable>`, `<Description>` and both
 `PublicAPI.*.txt` files, for a test project `<LeveeTestLane>` (`Build`, `Integration`, `Cli` or `Web`, the CI job that
-runs it; `None` for a harness run as its own program; an `Integration` class or method its shards don't name runs in
-`the rest`, and `Inventory.IntegrationShards` moves one between them). Then `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` puts it in the
+runs it; `None` for a harness run as its own program; an `Integration` or `Cli` class or method its shards don't name
+runs in `the rest`, and `Inventory.IntegrationShards` or `Inventory.CliShards` moves one between them). Then `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` puts it in the
 solution, the package tables, the API page and CI; the CLI's brief and the Docs tests' references find a package
 themselves. Where two branches each add one, a conflict in a generated list is resolved by regenerating: `Levee.slnx`
 from either side, a page or the workflow with its hand-written parts merged first.

@@ -34,13 +34,13 @@ public sealed class DevSignInTests : IAsyncLifetime
         Directory.Delete(_root, recursive: true);
     }
 
-    private async Task<HttpResponseMessage> PostAsync(string path, object body, bool bearer = true, string? origin = null)
+    private async Task<HttpResponseMessage> PostAsync(string path, object body, bool bearer = true, string? origin = null, string? token = null)
     {
         // The CLI's own writer: an arm the route reads is one dotnet levee dev signin can send.
         using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/')) { Content = DevClient.JsonContent(body) };
         if (bearer)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token ?? _collector.Token);
         }
         if (origin is not null)
         {
@@ -150,6 +150,25 @@ public sealed class DevSignInTests : IAsyncLifetime
         using var armed = new HttpRequestMessage(HttpMethod.Get, DevShapes.SignInArm.TrimStart('/'));
         armed.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
         Assert.Equal(HttpStatusCode.NoContent, (await _http.SendAsync(armed, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_Host_that_signs_people_in_takes_with_its_own_credential_and_one_that_signs_no_one_in_takes_nothing()
+    {
+        var identity = new DevRunnable("Identity", "/app/Identity/Identity.csproj", Web: false, Listens: true, SignsIn: true, Development: true, Url: "http://localhost:5100");
+        var worker = new DevRunnable("Worker", "/app/Worker/Worker.csproj", Web: false, Listens: false, SignsIn: false, Development: true, Url: null);
+        _run.Add(new DevLaunch("l1", DevProcess.Current, [identity, worker], OwnCredentials: true));
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, "site")))
+        {
+        }
+
+        using var refused = await PostAsync(DevShapes.SignInTake, new DevSignInTake("google", null, "site"), token: DevCollector.HostCredential(_collector.Token, "l1", worker.Project));
+        using var taken = await PostAsync(DevShapes.SignInTake, new DevSignInTake("google", null, "site"), token: DevCollector.HostCredential(_collector.Token, "l1", identity.Project));
+        using var again = await PostAsync(DevShapes.SignInTake, new DevSignInTake("google", null, "site"), token: DevCollector.HostCredential(_collector.Token, "l1", identity.Project));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal("ada@example.com", JsonNode.Parse(await taken.Content.ReadAsStringAsync(Ct))!["as"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
     }
 
     [Fact]

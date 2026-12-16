@@ -19,7 +19,8 @@ namespace Levee.Cli;
 /// <summary>
 /// The checkout's dev collector, run by <c>dotnet levee dev</c> and never by a Host: what each Host it runs did (its calls,
 /// its captured sends), kept in rings for the CLI and the UI to read. It listens on 127.0.0.1 alone, at a port the system
-/// picks, and every request needs the run's token: as a bearer (a Host, the CLI), or as the session cookie a one-time
+/// picks, and every request needs the run's token (a Host holds only its own credential, <see cref="HostCredential"/>, which
+/// reaches only what a Host sends, <see cref="HostRoute"/>): as a bearer (the CLI), or as the session cookie a one-time
 /// launch URL sets in a browser, on an origin of the checkout's own (<see cref="BrowserHost"/>) so no app's cookies
 /// pile up beside it. A request that changes anything, from a browser, needs its own origin and the session's
 /// antiforgery header besides; from the CLI, no origin. A route mapped here later is held to all of it without asking.
@@ -85,8 +86,23 @@ internal sealed class DevCollector : IAsyncDisposable
     internal static string BrowserHostOf(string root) =>
         $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(root)))[..8]}.collector.localhost";
 
-    /// <summary>A new run's token: what every request to the collector carries.</summary>
+    /// <summary>A new run's token: what the CLI carries to the collector, and each Host's credential is made from.</summary>
     internal static string NewToken() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>
+    /// What dev hands one Host in place of the run's token: its own, derived from it, so a Host can't read another's records,
+    /// drive the CLI's routes, or prove itself as another Host. Derived rather than kept, so a dev that joined the checkout's
+    /// collector makes its Hosts' from the run's token it read, and a Host its watch restarts keeps its own.
+    /// </summary>
+    internal static string HostCredential(string token, string launch, string project) =>
+        Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"levee-dev-host\n{launch}\n{project}")));
+
+    internal const string EarlierTool = "This checkout's dotnet levee dev and this one are of different Levee tools: one hands each Host the run's token, "
+        + "the other each its own credential, so their Hosts can't share a collector. Fix: stop the running dotnet levee dev (Ctrl+C in its terminal), "
+        + "then start both with the same tool (dotnet tool restore).";
+
+    /// <summary>A Host is handed a credential where dev runs it in Development: it's the one process that sends the collector anything.</summary>
+    internal static bool Handed(DevRunnable runnable) => !runnable.Web && runnable.Development;
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -134,12 +150,19 @@ internal sealed class DevCollector : IAsyncDisposable
         None,
         Bearer,
         Cookie,
+        Host,
     }
 
     /// <summary>Metadata on a route only a Host or the CLI may call (ingestion, minting a launch URL): a browser's cookie isn't enough.</summary>
     internal sealed class BearerOnly
     {
         public static readonly BearerOnly Instance = new();
+    }
+
+    /// <summary>Metadata on a route a Host calls with its own credential (its records, a sign-in's take); every other refuses one.</summary>
+    internal sealed class HostRoute
+    {
+        public static readonly HostRoute Instance = new();
     }
 
     /// <summary>Metadata on the one route a nonce authenticates: the launch URL's redemption.</summary>
@@ -181,6 +204,11 @@ internal sealed class DevCollector : IAsyncDisposable
             await Refuse(http, StatusCodes.Status403Forbidden, "This route takes the run's token as a bearer, never a browser's session.");
             return;
         }
+        if (caller == Caller.Host && endpoint?.Metadata.GetMetadata<HostRoute>() is null)
+        {
+            await Refuse(http, StatusCodes.Status403Forbidden, "A Host's own credential reaches only what a Host sends the collector (its records, a sign-in's take); this route takes the run's token.");
+            return;
+        }
         if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) && !HttpMethods.IsOptions(http.Request.Method)
             && Mutation(http, caller, session) is { } refused)
         {
@@ -204,8 +232,21 @@ internal sealed class DevCollector : IAsyncDisposable
         if (authorization.Length > 0)
         {
             // A request that names a bearer is judged by it alone, never by a cookie beside it.
-            return authorization.StartsWith("Bearer ", StringComparison.Ordinal) && Same(authorization["Bearer ".Length..], _token)
-                ? (Caller.Bearer, null) : (Caller.None, null);
+            if (!authorization.StartsWith("Bearer ", StringComparison.Ordinal))
+            {
+                return (Caller.None, null);
+            }
+            var bearer = authorization["Bearer ".Length..];
+            if (Same(bearer, _token))
+            {
+                return (Caller.Bearer, null);
+            }
+            if (HostHolding(bearer) is { } host)
+            {
+                http.Items[typeof(DevRunnable)] = host;
+                return (Caller.Host, null);
+            }
+            return (Caller.None, null);
         }
         if (http.Request.Cookies.TryGetValue(Cookie, out var id) && id is not null && _sessions.TryGetValue(id, out var antiforgery))
         {
@@ -214,10 +255,27 @@ internal sealed class DevCollector : IAsyncDisposable
         return (Caller.None, null);
     }
 
+    /// <summary>The Host whose credential <paramref name="bearer"/> is, of a live launch: one that left, or whose dev ended, takes its Hosts' with it.</summary>
+    private DevRunnable? HostHolding(string bearer)
+    {
+        DevRunnable? held = null;
+        foreach (var launch in Run.Launches())
+        {
+            foreach (var runnable in launch.Runnables.Where(Handed))
+            {
+                if (Same(bearer, Encoding.UTF8.GetBytes(HostCredential(Token, launch.Id, runnable.Project))))
+                {
+                    held = runnable;
+                }
+            }
+        }
+        return held;
+    }
+
     private string? Mutation(HttpContext http, Caller caller, Session? session)
     {
         var origin = http.Request.Headers.Origin.ToString();
-        if (caller == Caller.Bearer)
+        if (caller is Caller.Bearer or Caller.Host)
         {
             return origin.Length == 0 || origin == BrowserOrigin || origin == Url.GetLeftPart(UriPartial.Authority) ? null
                 : $"A change from {origin} is refused: the collector takes one from its own origin or the CLI's, which sends none.";
@@ -282,11 +340,11 @@ internal static class DevCollectorRoutes
     public static void Map(IEndpointRouteBuilder routes, DevCollector collector)
     {
         routes.MapPost(DevShapes.TracesIngest, (Delegate)((HttpContext http) => IngestAsync(http, DevShapes.TraceBytes, (DevTrace t) => Valid(t), collector.Traces.Add)))
-            .WithMetadata(DevCollector.BearerOnly.Instance);
+            .WithMetadata(DevCollector.BearerOnly.Instance, DevCollector.HostRoute.Instance);
         // A keyed delivery's id is its key's own, so a repeat from another Host, or one its Host forgot, is kept once.
         routes.MapPost(DevShapes.SendsIngest, (Delegate)((HttpContext http) => IngestAsync(http, DevShapes.SendBytes, (DevSend s) => Valid(s),
                 (DevSend s) => collector.Sends.AddNew(s, kept => kept.Id == s.Id))))
-            .WithMetadata(DevCollector.BearerOnly.Instance);
+            .WithMetadata(DevCollector.BearerOnly.Instance, DevCollector.HostRoute.Instance);
 
         routes.MapGet("/health", () => Results.Json(new { ok = true }, DevJson.Served));
         routes.MapGet("/run", () => Results.Json(new { root = collector.Run.Root, launches = collector.Run.Launches() }, DevJson.Served));
@@ -297,8 +355,13 @@ internal static class DevCollectorRoutes
             {
                 return Results.Json(new { message = "A launch names its process, alive, and what it runs." }, DevJson.Served, statusCode: StatusCodes.Status400BadRequest);
             }
+            // An earlier tool hands its Hosts the run's token, which reaches every route here: its launch joins no collector that gives each Host its own.
+            if (!launch.OwnCredentials)
+            {
+                return Results.Json(new { message = DevCollector.EarlierTool }, DevJson.Served, statusCode: StatusCodes.Status409Conflict);
+            }
             collector.Run.Add(launch);
-            return Results.Json(new { id = launch.Id }, DevJson.Served);
+            return Results.Json(new { id = launch.Id, ownCredentials = true }, DevJson.Served);
         }).WithMetadata(DevCollector.BearerOnly.Instance);
         routes.MapDelete("/run/launches/{id}", (string id) => collector.Run.Remove(id) ? Results.NoContent() : Results.NotFound())
             .WithMetadata(DevCollector.BearerOnly.Instance);

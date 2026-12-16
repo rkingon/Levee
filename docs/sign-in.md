@@ -40,7 +40,7 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
 // decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeNamedConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
@@ -2225,19 +2225,31 @@ its attestation is asked.
 
 An app that serves MCP lets Claude's and ChatGPT's connectors, and any MCP client, act for a member, as the [MCP
 authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) has it. It's
-opt-in: `o.ThirdPartyClients()` on `AddLeveeIdentity`, with `o.Issuer` set to the Host's public origin, and a mark on
-each endpoint a client may be issued a token for. An app that takes none has no consent page, no metadata route and no
-client but the Tool's. Where the Host composes sign-in:
+opt-in, and an app that takes none has no consent page, no metadata route and no client but the Tool's. Taking them is
+four pieces, each where the app already composes that part:
+
+- **The Host's options:** `o.Issuer`, the Host's public origin, and `o.ThirdPartyClients()` on `AddLeveeIdentity`. With no
+  https issuer the Host doesn't start.
+- **The resource:** a mark on each endpoint a client may be issued a token for, `.LeveeResource(name, words)`, in the Host.
+  A word it's marked for that no operation declares, or no line describes, doesn't start; a Host that marks none starts,
+  and issues no third-party client a token.
+- **The token's caller:** the app's `[SignedIn(Caller.Delegate)]` record, in the Composition beside its others. A Host
+  whose mapping can make no such record doesn't build; what the record may do is its access policy's arm, as for any caller.
+- **Each word's line:** `[assembly: AccessWord(...)]` beside the operations that declare it, in Contracts
+  ([below](#an-access-words-line)): what the consent page tells the member they're granting.
+
+What's left out has a default: a partition is shown by its key ([A partition's name](#a-partitions-name)), the consent
+page is Levee's, on `_LeveeIdentityLayout`, until `o.Pages.Consent<T>()` names the app's, dynamic registration is off, and
+no client's metadata document is fetched from this machine. Where the Host composes sign-in:
 
 <!-- snippet: third-party-clients -->
 ```csharp
 // Third-party clients (an MCP connector) a member lets act for them: every URL they're told is the Host's public https
-// origin (Identity:Issuer; in Development, its https launch URL), a tenant is named on the consent page by the app's own
-// read, and in Development a connector's metadata document may be served from this machine.
+// origin (Identity:Issuer; in Development, its https launch URL).
 public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
 {
     o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
-    return o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
+    return o.ThirdPartyClients();
 }
 ```
 <!-- end-snippet -->
@@ -2265,8 +2277,7 @@ The token's caller is the app's `[SignedIn(Caller.Delegate)]` record, beside its
 what it is (`ConnectedApp`): never `Delegate`, which `System`, in every file's implicit usings, already names. A Host that
 takes third-party clients, and whose mapping can make no such record, doesn't build
 ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)). A person's consents are theirs to list and revoke from
-their own unscoped operations, and a partition is named on the consent page by the app's own read, sent as the system in
-that partition:
+their own unscoped operations:
 
 <!-- snippet: consents-contract -->
 ```csharp
@@ -2300,18 +2311,6 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
 ```
 <!-- end-snippet -->
 
-<!-- snippet: partition-name-contract -->
-```csharp
-// What a tenant is called where its member picks one (the consent page, Connected apps): sent by sign-in as the system, in
-// the tenant it names, for each tenant the member belongs to.
-[Operation("tenants.name", "sign-in", Summary = "What a tenant is called: its first team's name, as its founder named it.", Internal = true)]
-public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOperation
-{
-    string IScopedOperation.ScopeKey => Tenant;
-}
-```
-<!-- end-snippet -->
-
 - **The resource:** a request on a marked endpoint with no credential the Host takes is 401, `WWW-Authenticate` naming
   its metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`); every URL there and in discovery (RFC 8414 and
   OpenID's) is the issuer's, never the host a request names. A token is issued for one resource (RFC 8707's `resource`,
@@ -2334,10 +2333,9 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
   each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
-  registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by the name
-  `t.PartitionNames(...)` gives it, asked only of partitions the member belongs to as the page shows them, its key where
-  the app names none. It grants only words the member's role there grants (`access.beyond_issuer` otherwise, as
-  `invalid_scope`), and is answered once.
+  registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by its
+  name ([below](#a-partitions-name)), its key where the app names none. It grants only words the member's role there grants
+  (`access.beyond_issuer` otherwise, as `invalid_scope`), and is answered once.
 - **The token:** the app's `[SignedIn(Caller.Delegate)]` record, `(string Subject, string ScopeKey, string Client,
   IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
@@ -2369,6 +2367,43 @@ dispatcher holds a delegate to its one partition, the words consented and the me
 (`access.not_granted`, `scope.violation`), and a consent grants only words the member's role there grants.
 **You decide:** whether to take them, the resources marked and their words, dynamic registration, what a partition is
 called on the consent page, and their limits and lifetime.
+
+### A partition's name
+
+A partition's key often means nothing to its member (a workspace's id, a promoted guest's subject), so the consent page and
+Connected apps may show a name instead: `t.PartitionNames(...)` makes the app's internal read in that partition, sent as
+the system (`levee.identity`), for each partition the member belongs to as the page shows them:
+
+<!-- snippet: third-party-clients-named -->
+```csharp
+// As above, each tenant named by the app's own read where a member picks one, and in Development a connector's
+// metadata document served from this machine.
+public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
+{
+    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
+    return o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: partition-name-contract -->
+```csharp
+// What a tenant is called where its member picks one (the consent page, Connected apps): sent by sign-in as the system, in
+// the tenant it names, for each tenant the member belongs to.
+[Operation("tenants.name", "sign-in", Summary = "What a tenant is called: its first team's name, as its founder named it.", Internal = true)]
+public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Left out, each partition is shown by its key. The key stands in too where the read answers blank or fails (logged), and
+for a partition the member has left, which is never asked; whatever is shown, the key is what the form posts.
+
+**Held:** a naming read that isn't an internal read in the partition it names doesn't start
+([startup checks](reference/startup-checks.md#security)), and one made for another partition is never sent. **You decide:**
+whether to name partitions, and what a partition is called.
 
 ### An access word's line
 
@@ -2644,11 +2679,14 @@ steps, in this order, each building and its tests passing:
    (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
    server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)), once it knows the web's URL
    (`Levee:Webs:<Web>`, which `dotnet levee dev` sets when it knows it). The
-   scaffold's Tool migrates the app and writes its [credential leads](#your-credentials-prefix), and leaves the rest to
-   `dotnet levee dev`; a production deploy's Tool also makes
-   the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
-   `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
-   as [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner).
+   scaffold's Tool already migrates the app, installs the queue's tables, makes the roles the Hosts connect as and grants
+   them, with its [credential leads](#your-credentials-prefix) and the drains' role where one is named; to it sign-in adds
+   its role (`identity`, among `LeveeSchema.Roles`), the store's setup and grants after Levee's, and the clients, as
+   [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner). A Tool
+   scaffolded before 0.17.1 migrates and writes the leads alone, leaving the rest to `dotnet levee dev`; a production
+   deploy's also makes the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`,
+   `LeveeJobsSchema.Create`, `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which
+   the Tool then references), as the Tool, whole, does.
 7. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
    `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
    client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
@@ -2663,8 +2701,9 @@ steps, in this order, each building and its tests passing:
 
 Sign-in's own store is migrated by the Tool and `dev`; what the app keeps for it (a tenant's provider and its sealed
 client secret, [Its client secret](#its-client-secret); a module's tables, [A module](modules.md#its-parts)) is a
-migration of the app's context, which the scaffold hasn't set up: no migration, no `dotnet ef` and no design-time
-factory. Set up all three first, its first migration calling `AddLeveeSchema()` ([Migrations](postgres.md#migrations)).
+migration of the app's context, written by the `dotnet ef` the scaffold pins ([Migrations](postgres.md#migrations)). An
+app scaffolded before 0.17.1 has no migration, no `dotnet ef` and no design-time factory: it sets up all three first, its
+first migration calling `AddLeveeSchema()`.
 
 ## An external provider
 
