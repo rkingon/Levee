@@ -653,8 +653,9 @@ public static class LeveeJson
 
     /// <summary>
     /// Whether every value of <paramref name="type"/>'s shape, as <paramref name="options"/> write it, is the type its contract
-    /// declares: each object's type sealed (or a value type) and none declaring derived ones, so a member's marks read from the
-    /// declared contract are the ones its value carries, with no override of a getter's to mark it otherwise.
+    /// declares: each object's type, and each a converter writes whole, sealed (or a value type) and none declaring derived
+    /// ones, so a member's marks read from the declared contract are the ones its value carries, with no override of a
+    /// getter's to mark it otherwise. A collection is judged by its elements, which its own type doesn't write.
     /// </summary>
     internal static bool Closed(Type type, JsonSerializerOptions options) => Closed(type, options, []);
 
@@ -671,7 +672,8 @@ public static class LeveeJson
             JsonTypeInfoKind.Object => (type.IsSealed || type.IsValueType) && info.PolymorphismOptions is null
                 && info.Properties.Where(p => !Ignored(p)).All(p => Closed(p.PropertyType, options, seen)),
             JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary => info.ElementType is not { } element || Closed(element, options, seen),
-            _ => true,
+            // Written whole by a converter, which may read a derived type's getter: closed only where no derived type can be.
+            _ => type.IsSealed || type.IsValueType,
         };
     }
 

@@ -307,8 +307,8 @@ to record it.
 
 A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
 with credentials left out, and the record it carried with its secrets replaced, or `a body, not shown` where the record
-isn't the type its action declares, or holds a value of a type that isn't sealed, whose marks its declared type can't
-vouch for.
+isn't the type its action declares, or holds a value of a type that isn't sealed (one a converter writes whole included), whose
+marks its declared type can't vouch for.
 
 ## Origins and cookies
 

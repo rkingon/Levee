@@ -812,6 +812,11 @@ internal sealed class Beacon(ProviderClient<Beacon> beacon)
         beacon.SendAsync(ProviderRequest.Put($"visits/{visit.Page}", visit),
             (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
 
+    [ProviderAction("badges.track", Acts.Idempotently)]
+    public Task<Result<Unit>> BadgeAsync(BeaconBadge badge, CancellationToken ct) =>
+        beacon.SendAsync(ProviderRequest.Put("badges", badge),
+            (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
+
     [ProviderAction("stops.track", Acts.Idempotently)]
     public Task<Result<Unit>> StopAsync(BeaconStop stop, CancellationToken ct) =>
         beacon.SendAsync(ProviderRequest.Put("stops", stop),
@@ -819,6 +824,30 @@ internal sealed class Beacon(ProviderClient<Beacon> beacon)
 }
 
 internal sealed record BeaconVisit(string Page, [property: Secret] string Visitor);
+
+/// <summary>A sealed body holding a pass its converter writes whole, from a getter a derived pass's override marks personal.</summary>
+internal sealed record BeaconBadge(Pass Pass);
+
+[System.Text.Json.Serialization.JsonConverter(typeof(PassWriter))]
+internal class Pass
+{
+    public virtual string Holder => "";
+}
+
+internal sealed class NamedPass(string holder) : Pass
+{
+    [Personal]
+    public override string Holder => holder;
+}
+
+internal sealed class PassWriter : System.Text.Json.Serialization.JsonConverter<Pass>
+{
+    public override Pass Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        new NamedPass(reader.GetString()!);
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, Pass value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Holder);
+}
 
 /// <summary>A stop whose page a derived stop's override marks secret: the base's contract says nothing of it.</summary>
 internal record BeaconStop
@@ -866,6 +895,28 @@ public sealed class DroppedProviderTests
         var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
         Assert.Contains("a body, not shown", dropped, StringComparison.Ordinal);
         Assert.DoesNotContain("page-mark", dropped, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dropped_body_holding_a_value_its_converter_writes_from_a_type_that_isnt_sealed_is_logged_as_not_shown()
+    {
+        var logs = new Logs();
+        var services = new ServiceCollection().AddLogging(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        services.AddSingleton<IHostEnvironment>(new Development());
+        services.AddLeveeProvider<Beacon>(http => http.BaseAddress = new Uri("https://beacon.test/")).ConfigurePrimaryHttpMessageHandler(() => new Transport());
+        using var built = services.BuildServiceProvider();
+
+        Result<Unit> tracked;
+        using (AmbientOperation.Enter(new OperationContext(new Member("ada", "acme"), Levee.Generated.LeveeComposition.Catalog.Find("probe.charge")!,
+            new WorkScope("acme", ReadOnly: false), DateTimeOffset.UnixEpoch)))
+        {
+            tracked = await built.GetRequiredService<Beacon>().BadgeAsync(new BeaconBadge(new NamedPass("holder-mark")), Ct);
+        }
+
+        Assert.True(tracked.IsSuccess);
+        var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
+        Assert.Contains("a body, not shown", dropped, StringComparison.Ordinal);
+        Assert.DoesNotContain("holder-mark", dropped, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -25,8 +25,8 @@ bump: patch
   included (a list's element, a dictionary's value, the body itself); a value whose marks its record can't tell (a
   declared type a marked derived one stands in for, an object or a list a converter of the app's reads as it will) is
   neither kept nor shown. A dropped send's log is written from its bytes the same way, and shows "a body, not shown"
-  where the record handed isn't its declared type, or holds a value its declared type can't be sure of (one not sealed),
-  so an override's mark is never missed.
+  where the record handed isn't its declared type, or holds a value its declared type can't be sure of (one whose type
+  isn't sealed, a converter's included), so an override's mark is never missed.
 - **A recorded send that fails before it leaves takes its credential off the request,** as any other send does.
 
 ## Levee.Analyzers
