@@ -258,6 +258,17 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void A_launch_profiles_spelling_of_the_environment_is_the_one_its_settings_file_is_read_by_over_the_one_inherited()
+    {
+        var worker = Host(name: "Profiled", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "development" }""");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(worker.Project)!, "appsettings.development.json"), """{ "Postgres": { "Host": "db.internal" } }""");
+        string? Shell(string name) => name == Dev.DotnetEnvironment ? "Development" : null;
+
+        Assert.True(Dev.EnvironmentOf(worker, Shell).Development);
+        Assert.Equal("Postgres:Host in appsettings.development.json", DevDatabase.Own(worker, Shell, inherited: []));
+    }
+
+    [Fact]
     public void The_user_secrets_a_Hosts_build_names_are_read_where_its_project_doesnt_name_them()
     {
         var id = $"levee-dev-db-{Guid.NewGuid():N}";

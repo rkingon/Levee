@@ -182,8 +182,10 @@ internal static partial class Dev
     internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
     {
         var profile = DevDatabase.LaunchVariables(runnable.Project);
+        // The launch profile's first, as dotnet watch sets it over what the Host inherits: of two that differ only in case, its
+        // spelling is the one the Host reads its environment's settings file by.
         string[] Given(string variable) =>
-            [.. new[] { inherited(variable), profile.GetValueOrDefault(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            [.. new[] { profile.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
         var dotnet = Given(DotnetEnvironment);
         var aspNetCore = Given(AspNetCoreEnvironment);
         if (runnable.Listens)
