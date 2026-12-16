@@ -143,7 +143,17 @@ internal sealed partial class SendWebhooksWorker(Dispatcher dispatcher, WebhookO
     private async Task<(string Code, string Why)?> SendAsync(WebhookDeliverer delivery, Due due, CancellationToken ct)
     {
         var owed = new WebhookDue(due.Id, due.Scope);
-        var operation = delivery.Make(owed);
+        IOperation<Unit> operation;
+        try
+        {
+            operation = delivery.Make(owed);
+        }
+        // The start checked the factory on a probe alone: one that throws for this delivery is an attempt never sent, counted
+        // toward its budget, and the run goes on to the next.
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (Unsent, WebhookChecks.WebhookDeliveryUnmade.Format(delivery.Operation.Name, $"threw {e.GetType().Name} for it: {e.Message}"));
+        }
         if (WebhooksCheck.Unmade(delivery, operation, owed) is { } unmade)
         {
             return (Unsent, WebhookChecks.WebhookDeliveryUnmade.Format(delivery.Operation.Name, unmade));

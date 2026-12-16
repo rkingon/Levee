@@ -375,6 +375,29 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
 
     /// <summary>What counts toward turning an endpoint off is its own answer: a handler that swallows it still has it counted, one that never sends doesn't.</summary>
     [Fact]
+    public async Task A_delivery_its_factory_throws_on_spends_an_attempt_unsent_and_the_run_sends_the_next()
+    {
+        Guid? thrownOn = null;
+        var (host, dispatcher, tenant, ada) = Start(w => w.Attempts = 1, due =>
+            due.Scope != "probe:scope" && (thrownOn ??= due.Delivery) == due.Delivery
+                ? throw new InvalidOperationException("this delivery can't be made")
+                : new DeliverHookQuietly(due.Delivery, due.Scope));
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note", "Hook Noted");
+        _wire.Answers(HttpStatusCode.NoContent);
+        await NotedAsync(dispatcher, tenant, ada, "two", track: true);
+
+        Assert.Equal(2, await RunAsync(host));
+
+        Assert.Single(_wire.Sent);
+        var deliveries = await DeliveriesAsync(dispatcher, endpoint, tenant, ada);
+        Assert.Equal(("Failed", 1, SendWebhooksWorker.Unsent), Assert.Single(deliveries, d => d.Id == thrownOn) is var thrown ? (thrown.State, thrown.Attempts, thrown.LastOutcome) : default);
+        Assert.Equal(("Sent", 1, "ok"), Assert.Single(deliveries, d => d.Id != thrownOn) is var sent ? (sent.State, sent.Attempts, sent.LastOutcome) : default);
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("this delivery can't be made", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync(host));
+    }
+
+    [Fact]
     public async Task An_endpoints_refusal_counts_whatever_the_handler_answers_and_a_send_never_made_doesnt()
     {
         var (host, dispatcher, tenant, ada) = Start(w => w.TurnOffAfter = 1, due => new DeliverHookQuietly(due.Delivery, due.Scope));
