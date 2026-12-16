@@ -139,7 +139,7 @@ through, is a step of its call's trace.
 
 A provider's settings are checked as the Host starts whatever answers its sends, so one whose every action is captured
 still needs its key: without the vendor's account, set a value of your own in user secrets
-(`dotnet user-secrets set AcmeMail:Key <your-dev-value>`), never in a committed file. Levee can't yet prove a key is
+(`dotnet user-secrets set AcmeMail:Key <your-dev-value> --project <YourHost>`), never in a committed file. Levee can't yet prove a key is
 used by that provider's sends alone ([its decision](decisions/a-captured-providers-key-in-development.md)).
 
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build

@@ -19,12 +19,11 @@ public sealed partial class WebChecksTests
         var nesting = messages.Where(m => Nested().IsMatch(m.Message)).ToList();
 
         Assert.NotEmpty(nesting);
-        Assert.All(nesting, m =>
+        Assert.All(nesting, m => Assert.All(Nested().Matches(m.Message), nested =>
         {
-            var nested = Nested().Match(m.Message);
             var named = m.Message.IndexOf($"in place of {nested.Groups["placeholder"].Value}", StringComparison.Ordinal);
             Assert.True(named >= 0 && named < nested.Index, $"{m.Name} nests {nested.Groups["placeholder"].Value} without naming it first.");
-        });
+        }));
     }
 
     [GeneratedRegex(@"<(?<placeholder><Your[^<>]*>)>")]
