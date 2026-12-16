@@ -34,7 +34,9 @@ bump: major
   `LeveeSchema.Modules`, `LeveeSchema.CredentialLeads` and `LeveeOwner.AdoptClientAsync`, so none waits on another in turn.
 - **`LeveeSchema.Modules` is one statement**, holding its locks to its end wherever it runs.
 - **`LeveeSchema.CredentialLeads` installs API access where it isn't at this release**, so a migration from before the
-  module keeps working; refused where a newer release installed it.
+  module keeps working; refused where a newer release installed it. On a schema from before 0.17.0 (a 0.16 migration
+  rotating the leads, still pending when the packages move, which EF runs before the release's upgrade) it writes the
+  leads as 0.16 did, and the deploy's modules step installs API access over them.
 
 ## Levee.Testing
 - **`LeveePostgresOptions.CredentialLeads`:** the app's leads, written after `Modules` and before the grants.

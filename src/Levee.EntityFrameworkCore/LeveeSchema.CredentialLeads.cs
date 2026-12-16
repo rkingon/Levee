@@ -73,7 +73,9 @@ public static partial class LeveeSchema
     /// (<c>o.CredentialLeads(...)</c>), or in a migration (<c>migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))</c>, the leads
     /// written there as literals); the Host doesn't start where they differ. Where API access isn't installed at this release's
     /// version, it's installed first, as <see cref="Modules"/> would, so a migration from before the module keeps working; one
-    /// installed by a newer release is refused before anything changes. Refused, in a transaction at read committed, while a client
+    /// installed by a newer release is refused before anything changes. On a schema from before 0.17.0, which records no modules
+    /// (a migration of then, pending when the packages moved, runs before the upgrade's), the leads are written as that release
+    /// wrote them, and the modules' step after the upgrade installs API access over them. Refused, in a transaction at read committed, while a client
     /// Levee made is under a registered client's lead these drop, or a live key under a key's (keep it in
     /// <see cref="CredentialLead.Retired"/>), or an adopted client's id, in any schema of the database, starts with one of them.
     /// One statement, safe to run again.
@@ -98,16 +100,18 @@ public static partial class LeveeSchema
               perform {{CredentialLeadsLock}};
               -- Apart from what reads it: a statement naming a table that isn't there fails before any branch of it is taken.
               if to_regclass('{{schema}}.{{ModuleTable}}') is null then
-                raise exception 'Levee''s schema in {{schema}} records no modules (an installation from before 0.17.0, or none)'
-                  using hint = 'Fix: as the owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) before the app''s credential leads.';
-              end if;
-              if exists (select from {{schema}}.{{ModuleTable}} m where m.name = '{{module.Name}}' and m.version > {{module.Version}}) then
+                -- A schema from before 0.17.0, its leads written as that release wrote them: a migration from then, still pending
+                -- when the packages move, runs before the one that upgrades it, whose modules' step then takes these tables over.
+                if to_regclass('{{schema}}.{{CredentialLeadTable}}') is null then
+                  raise exception 'Levee''s schema in {{schema}} records no modules and keeps no credential leads (an installation from before 0.15.0, or none)'
+                    using hint = 'Fix: as the owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) before the app''s credential leads.';
+                end if;
+              elsif exists (select from {{schema}}.{{ModuleTable}} m where m.name = '{{module.Name}}' and m.version > {{module.Version}}) then
                 raise exception 'Levee''s module {{module.Name}} in {{schema}} is from a newer release than this one (this package''s {{module.Version}})'
                   using hint = 'Fix: run the owner''s deploy step of the release the newer Hosts run, never an older one''s.';
-              end if;
               -- Installed where it isn't at this release's version: what a migration from before the module calls this for. Otherwise
               -- the leads alone, so a rotation takes no lock on the credentials' tables.
-              if not exists (select from {{schema}}.{{ModuleTable}} m where m.name = '{{module.Name}}' and m.version >= {{module.Version}}) then
+              elsif not exists (select from {{schema}}.{{ModuleTable}} m where m.name = '{{module.Name}}' and m.version >= {{module.Version}}) then
             {{ModuleInstall(schema, [module])}}
               end if;
             do $levee$
