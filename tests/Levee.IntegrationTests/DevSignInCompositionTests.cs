@@ -123,6 +123,31 @@ public sealed class DevSignInCompositionTests
     }
 
     [Fact]
+    public async Task A_callback_the_app_moves_after_sign_in_is_the_one_the_picker_holds_a_challenge_to()
+    {
+        using var services = Composed(_ => { }, s => s.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.CallbackPath = "/signin-elsewhere"));
+
+        Assert.Empty(await StartAsync(services));
+        Assert.Equal(new DevExpected("app-client", "/signin-elsewhere", DevSignIn.Marker(GoogleDefaults.AuthenticationScheme, "")),
+            services.GetRequiredService<DevSignIn>().Expected(GoogleDefaults.AuthenticationScheme));
+    }
+
+    [Fact]
+    public async Task An_openid_connect_flow_the_app_changes_after_sign_in_refuses_the_start()
+    {
+        using var services = Composed(_ => { }, s =>
+        {
+            s.AddAuthentication().AddOpenIdConnect("Acme", "Acme", o => (o.Authority, o.ClientId) = ("https://login.acme.test", "acme-client"));
+            s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>("Acme", o => o.ResponseMode = "form_post");
+        });
+
+        var problems = await StartAsync(services);
+
+        Assert.Contains(problems, p => p.Contains("stands in for Acme, and the OpenIdConnectOptions its handler is handed don't reach it alone", StringComparison.Ordinal));
+        Assert.Null(services.GetRequiredService<DevSignIn>().Expected("Acme"));
+    }
+
+    [Fact]
     public void One_registration_of_the_authentication_service_in_the_collection_twice_is_decorated_where_it_answers()
     {
         var once = ServiceDescriptor.Scoped<IAuthenticationService, AuthenticationService>();

@@ -185,7 +185,8 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var collector = new ArmedCollector { Armed = new DevSignInArm("grace@example.com", "Google", null, null) };
-        await using var app = await DevHostAsync(db, Google(collector));
+        var logs = new Logs();
+        await using var app = await DevHostAsync(db, Google(collector, also: s => s.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(logs)));
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
@@ -203,6 +204,9 @@ public sealed partial class IdentityHostTests
         Assert.NotNull(await LoginHolderAsync(app, "Google", "grace@example.com"));
         Assert.Contains("grace@example.com", offered, StringComparison.Ordinal);
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
+        // Who signed in is the collector's and the page's to show, never the Host's log.
+        Assert.Equal(2, logs.Entries.Count(e => e.Message == "Signed in with Google, through Levee's dev provider."));
+        Assert.DoesNotContain(logs.Entries, e => e.Message.StartsWith("Signed in with", StringComparison.Ordinal) && e.Message.Contains("grace", StringComparison.Ordinal));
     }
 
     [Fact]
