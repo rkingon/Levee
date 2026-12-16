@@ -435,30 +435,9 @@ Each table the migrations make and the isolation they install, a dashed one wher
 title: "Data: each table its migrations make, the isolation they install, and the root each child is held to"
 ---
 flowchart LR
-  subgraph c0["Examples.Adapters.AppDbContext · Examples.Adapters"]
-    t0[("bills<br/>isolation unknown")]
-    t1[("campaign_estimates<br/>isolation unknown")]
-    t2[("campaigns<br/>isolation unknown")]
-    t3[("digests<br/>isolation unknown")]
-    t4[("drive_connections<br/>isolation unknown")]
-    t5[("notes<br/>isolation unknown")]
-    t6[("onboarding_checklists<br/>isolation unknown")]
-    t7[("operators<br/>isolation unknown")]
-    t8[("platform_accounts<br/>isolation unknown")]
-    t9[("reminders<br/>isolation unknown")]
-    t10[("restore_attempts<br/>isolation unknown")]
-    t11[("sent_messages<br/>isolation unknown")]
-    t12[("sign_on_domains<br/>isolation unknown")]
-    t13[("sign_on_providers<br/>isolation unknown")]
-    t14[("subscriptions<br/>isolation unknown")]
-    t15[("team_members<br/>isolation unknown")]
-    t16[("teams<br/>isolation unknown")]
-    t17[("tenant_connections<br/>isolation unknown")]
-    t18[("tenant_webhooks<br/>isolation unknown")]
-    t19[("text_lines<br/>isolation unknown")]
-  end
+  u0["Examples.Adapters.AppDbContext · Examples.Adapters<br/>tables unknown: raw SQL in 20261213120000_CredentialLeads, which the reader doesn't read"]
   classDef unknown stroke-dasharray: 4 4
-  class t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19 unknown
+  class u0 unknown
 ```
 
 ## Containers
@@ -471,7 +450,7 @@ C4Container
   Container(a6, "Examples.Host", "Host", "115 operations, 1 subscription")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
-  ContainerDb(db, "PostgreSQL", "", "20 tables its migrations make")
+  ContainerDb(db, "PostgreSQL", "", "0 tables its migrations make, and those of 1 context(s) not proved")
   System_Ext(v0, "acme", "a vendor")
   System_Ext(v1, "acme_auth", "a vendor")
   System_Ext(v2, "acme_chat", "a vendor")
