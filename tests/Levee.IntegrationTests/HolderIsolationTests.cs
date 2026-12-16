@@ -107,6 +107,28 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("a1,a1b,a2,p,p2", await SeenAsync(new As("acme", Any: true), "held_writes"));
     }
 
+    /// <summary>Both policies with each call read once a statement, as a later Tool may write them: rows held as they are today.</summary>
+    [Fact]
+    public async Task A_holder_read_once_a_statement_holds_its_rows_as_today()
+    {
+        await HeldTableAsync("held_once", LeveeSchema.Isolation("held_once", "Project"));
+        await postgres.ExecuteAsync(ReadOnce.Alter("levee_scope", "held_once", ReadOnce.Owns("\"Project\"", ReadOnce.Scope))
+            + ReadOnce.Alter("levee_holder", "held_once", ReadOnce.Holder("\"Holder\"")));
+        var one = new As("acme", "agent:1");
+
+        Assert.Equal("a1,p", await SeenAsync(one, "held_once"));
+        Assert.Equal("p", await SeenAsync(new As("acme"), "held_once"));
+        Assert.Equal("a1,a2,p", await SeenAsync(new As("acme", Any: true), "held_once"));
+        Assert.Equal("gp,p", await SeenAsync(new As("", Platform: true), "held_once"));
+        Assert.Equal("p", await SeenAsync(new As("acme", "AGENT:1"), "held_once"));
+        Assert.Equal(0, (await AsAppAsync(one, """update held_once set "Name" = 'taken' where "Name" = 'a2'""")).Answer);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await AsAppAsync(one, """insert into held_once ("Project", "Holder", "Name") values ('acme', 'agent:2', 'planted')""")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await AsAppAsync(one, """insert into held_once ("Project", "Holder", "Name") values ('globex', 'agent:1', 'planted')""")).Refused);
+        Assert.Equal(1, (await AsAppAsync(one, """insert into held_once ("Project", "Holder", "Name") values ('acme', null, 'p2')""")).Answer);
+    }
+
     [Fact]
     public async Task A_holder_is_held_inside_a_partition_as_inside_a_scope()
     {

@@ -288,32 +288,17 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
             {LeveeSchema.Isolation("oauth_once_lookalike", "tenant")}
             {ReadOnce.Alter("levee_scope", "oauth_once_lookalike", $"{ReadOnce.Platform} or tenant = (select levee_scope())")}
             """);
-        async Task<(string Home, bool Partitioned)> HomeAsync(string scope, string table)
-        {
-            await using var owner = new NpgsqlConnection(postgres.Owner);
-            await owner.OpenAsync(Ct);
-            await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, false)", owner) { Parameters = { new() { Value = scope } } })
-            {
-                await set.ExecuteNonQueryAsync(Ct);
-            }
-            await using var command = new NpgsqlCommand("select home, partitioned from levee_oauth_grant_home($1, 'public', $2)", owner)
-            {
-                Parameters = { new() { Value = scope }, new() { Value = table } },
-            };
-            await using var reader = await command.ExecuteReaderAsync(Ct);
-            await reader.ReadAsync(Ct);
-            return (reader.GetString(0), reader.GetBoolean(1));
-        }
         try
         {
             var firm = Guid.CreateVersion7().ToString();
             var (live, test) = (WorkScope.Partitioned(firm, "live"), WorkScope.Partitioned(firm, "test"));
 
-            Assert.Equal((live, false), await HomeAsync(live, "oauth_once_scope"));
-            Assert.Equal((firm, true), await HomeAsync(live, "oauth_once_partition"));
-            Assert.Equal((firm, true), await HomeAsync(test, "oauth_once_partition"));
             Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_scope"), firm));
-            Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(live, NewKey(), table: "oauth_once_partition"), live));
+            // Each subscope its own grant on a scope's table; one grant every subscope shares on a partition's.
+            Assert.Equal((live, (string?)null), await AsAppAsync(Decide(live, NewKey(), "home", "oauth_once_scope"), live));
+            Assert.Equal((test, (string?)null), await AsAppAsync(Decide(test, NewKey(), "home", "oauth_once_scope"), test));
+            Assert.Equal((firm, (string?)null), await AsAppAsync(Decide(live, NewKey(), "home", "oauth_once_partition"), live));
+            Assert.Equal((firm, (string?)null), await AsAppAsync(Decide(test, NewKey(), "home", "oauth_once_partition"), test));
             Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_lookalike"), firm)).Refused);
         }
         finally
