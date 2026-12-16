@@ -15,9 +15,9 @@ using Sample.Adapters;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// The idempotency keys and once markers keyed by their holder's <c>holder_key</c>, as the app's role sends their writers: a
-/// holder of any length claims, keeps and replays as a short one does, each holder's apart, and a row another holder's under
-/// the same key is neither claimed nor read.
+/// The idempotency keys and once markers keyed by their whole key's <c>ledger_key</c>, beside the holder's <c>holder_key</c>, as
+/// the app's role sends their writers: a key of any length, its holder's too, claims, keeps and replays as a short one does,
+/// each apart, and a row of another key under the same ledger key is neither claimed nor read.
 /// </summary>
 public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -126,6 +126,22 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
         Assert.Equal(Expected("agent:1"), await KeyOfAsync("levee_idempotency", owned, "agent:1"));
         await postgres.ExecuteAsync($"update levee_idempotency set holder = 'agent:2' where scope = '{owned}'");
         Assert.Equal(Expected("agent:2"), await KeyOfAsync("levee_idempotency", owned, "agent:2"));
+
+        // The whole key's likewise: a ledger key given is the row's all the same, and follows each part of its key.
+        await postgres.ExecuteAsync($"""
+            insert into levee_once (id, scope, holder, every_holder, effect, key, state, at, ledger_key)
+              values (gen_random_uuid(), '{owned}', 'agent:1', false, 'meter.charge', 'e', 'pending', now(), '\x00');
+            update levee_idempotency set ledger_key = '\x00' where scope = '{owned}';
+            """);
+        const string ledgerKeys = """
+            select count(*) from levee_idempotency i where i.scope = $1 and i.ledger_key = levee_ledger_key(i.scope, i.subject, i.operation, i.key, i.holder)
+            union all
+            select count(*) from levee_once o where o.scope = $1 and o.ledger_key = levee_ledger_key(o.scope, o.holder, o.every_holder::text, o.effect, o.key)
+            """;
+        Assert.Equal(2L, await postgres.CountAsync($"select sum(c)::int8 from ({ledgerKeys}) x(c)", owned));
+        await postgres.ExecuteAsync($"update levee_idempotency set subject = 'bob', operation = 'notes.edit', key = 'k2' where scope = '{owned}'");
+        await postgres.ExecuteAsync($"update levee_once set holder = 'agent:2', every_holder = true, effect = 'meter.refund', key = 'e2' where scope = '{owned}'");
+        Assert.Equal(2L, await postgres.CountAsync($"select sum(c)::int8 from ({ledgerKeys}) x(c)", owned));
     }
 
     /// <summary>On a database not in UTF-8, a short holder's key is its bytes as that database keeps them: no more room than 0.17.0's.</summary>
