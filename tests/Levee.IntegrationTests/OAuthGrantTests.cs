@@ -306,6 +306,76 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         }
     }
 
+    public static TheoryData<string, bool, bool> Holders()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var partition in new[] { false, true })
+        {
+            data.Add("today's", partition, true);
+            data.Add("read once", partition, true);
+            data.Add("its scope's read once", partition, true);
+            data.Add("its holder's read once", partition, true);
+        }
+        data.Add("a uuid's", false, true);
+        data.Add("a uuid's, read once", false, true);
+        // Each reading Levee's two holder functions and the holder's column alone, as the one Levee writes does.
+        data.Add("case-blind", false, false);
+        data.Add("without the project's rows", false, false);
+        data.Add("half read once", false, false);
+        data.Add("with no check", false, false);
+        data.Add("with another check", false, false);
+        return data;
+    }
+
+    /// <summary>
+    /// A table held by holder inside its scope or its partition keeps its grants where that isolation says, its holder's policy
+    /// proven whole as Levee's installer writes it, each policy as it is or read once a statement: one that only reads what Levee's
+    /// does keeps none.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Holders))]
+    public async Task A_held_tables_grant_is_kept_only_where_its_holders_policy_is_levees_whole(string holder, bool partition, bool kept)
+    {
+        await TablesAsync();
+        var (column, type) = holder.StartsWith("a uuid's", StringComparison.Ordinal) ? ("\"Holder\"", "uuid") : ("holder", "text");
+        var scope = partition ? ReadOnce.Partition : ReadOnce.Scope;
+        var (scopeOnce, holderOnce) = (ReadOnce.Alter("levee_scope", "oauth_held", ReadOnce.Owns("tenant", scope)),
+            ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder(column)));
+        const string CaseBlind = "public.levee_holders_any() or holder is null or lower(holder) = lower(public.levee_holder())";
+        var policies = holder switch
+        {
+            "read once" or "a uuid's, read once" => scopeOnce + holderOnce,
+            "its scope's read once" => scopeOnce,
+            "its holder's read once" => holderOnce,
+            "case-blind" => ReadOnce.Alter("levee_holder", "oauth_held", CaseBlind),
+            "without the project's rows" => ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder("holder").Replace(" or holder is null", "", StringComparison.Ordinal)),
+            "half read once" => ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder("holder").Replace("(select nullif(public.levee_holder(), ''))", "nullif(public.levee_holder(), '')", StringComparison.Ordinal)),
+            "with no check" => $"drop policy levee_holder on oauth_held; create policy levee_holder on oauth_held as restrictive using ({ReadOnce.Holder("holder")});",
+            "with another check" => $"alter policy levee_holder on oauth_held using ({ReadOnce.Holder("holder")}) with check ({CaseBlind});",
+            _ => "",
+        };
+        await postgres.ExecuteAsync($"""
+            drop table if exists oauth_held;
+            create table oauth_held (id uuid primary key, tenant text not null, {column} {type});
+            {(partition ? LeveeSchema.PartitionIsolation("oauth_held", "tenant") : LeveeSchema.Isolation("oauth_held", "tenant"))}
+            {LeveeSchema.HolderIsolation("oauth_held", column.Trim('"'))}
+            {policies}
+            """);
+        try
+        {
+            var firm = Guid.CreateVersion7().ToString();
+            var asked = partition ? WorkScope.Partitioned(firm, "live") : firm;
+
+            var decided = await AsAppAsync(Decide(asked, NewKey(), "home", "oauth_held"), asked);
+
+            Assert.Equal(kept ? (firm, null) : (null, LeveeSchema.GrantUnisolatedState), decided);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop table oauth_held;");
+        }
+    }
+
     [Fact]
     public async Task Tokens_reach_the_table_sealed()
     {
