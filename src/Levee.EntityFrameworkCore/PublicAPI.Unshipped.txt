@@ -1,2 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! listen) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

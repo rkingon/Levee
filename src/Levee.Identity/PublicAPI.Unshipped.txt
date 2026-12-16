@@ -1,3 +1,1 @@
 #nullable enable
-Levee.Identity.LeveeIdentityPaths.DevSignIn.get -> string!
-Levee.Identity.LeveeIdentityPaths.DevSignIn.set -> void
