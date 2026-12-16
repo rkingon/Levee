@@ -10,8 +10,9 @@ Built: a trace's `principal` carries `holder` (the app's opaque key, `agent:42`:
 held to, or, for one refused before it ran in a scope, the one its caller holds; absent for a call of the whole scope), and
 its `kind` says `client` for a server's client or a key (`[SignedIn(Caller.Client)]`, `Caller.ParentClient`, or a scoped
 principal that's no member) and `delegate` for a third-party client acting for a member, beside `member`, `guest`,
-`staff`, `platform` and `anonymous`. `[SignedIn]` decides where the principal declares it; a job's stored principal, before
-it's restored, is a client where an access-limited caller enqueued it. `dotnet levee dev trace` writes it as
+`staff`, `platform` and `anonymous`. `[SignedIn]` decides where the principal declares it, over the kind it records (the
+platform's back office, recorded as an operator, is `platform`); a job's stored principal, before it's restored, is a
+member, guest or client as whoever enqueued it was. `dotnet levee dev trace` writes it as
 `client agent-1 in acme holding agent:42`, as does the UI; `--json` serves the records as kept.
 
 **Why:** in a release about holders, a held write's trace (and its job's) said `principal {subject, kind, scope}` and an

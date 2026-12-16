@@ -167,8 +167,8 @@ public sealed class GenerateWebTests : IDisposable
         var parameters = System.Text.RegularExpressions.Regex.Matches(Read("src", "Acme.Billing.Site", "Components", "Shell.razor"),
             @"\[Parameter\] public [^ ]+ (\w+) \{").Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
         var given = Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs"), "*.md")
-            .SelectMany(doc => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(doc), @"<Shell((?: \w+=""[^""]*"")*)>")
-                .SelectMany(m => System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, @"(\w+)=").Select(a => (Doc: Path.GetFileName(doc), a.Groups[1].Value))))
+            .SelectMany(doc => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(doc), @"<Shell\b([^>]*)>")
+                .SelectMany(m => System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, @"\s([\w-]+)\s*=\s*""").Select(a => (Doc: Path.GetFileName(doc), a.Groups[1].Value))))
             .ToList();
         Assert.Contains(given, g => g is ("connections.md", "Plain"));
         Assert.All(given, g => Assert.True(parameters.Contains(g.Value), $"{g.Doc} gives <Shell> {g.Value}, which the scaffold's Shell doesn't declare."));

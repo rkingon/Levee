@@ -80,6 +80,29 @@ public sealed class DevTraceTests
     }
 
     [Fact]
+    public void A_runs_caller_is_as_the_app_declares_it_and_a_stored_jobs_as_whoever_enqueued_it()
+    {
+        using var sink = new RecordingSink();
+        Principal[] callers =
+        [
+            new JobPrincipal("agent-1", System: false, "acme") { Holder = "agent:1" },
+            new JobPrincipal("ada", System: false, "acme") { Member = true },
+            new BackOffice("ops", new HashSet<string> { "member" }),
+        ];
+
+        foreach (var caller in callers)
+        {
+            DevCapture.Run(sink, DevCallKind.Job, "probe.dev_outer", "job", caller, "acme", DateTimeOffset.UtcNow)!.EndRun(DevRunEnding.Completed);
+        }
+
+        Assert.Equal([
+            new DevPrincipal("agent-1", DevPrincipalKind.Client, "acme") { Holder = "agent:1" },
+            new DevPrincipal("ada", DevPrincipalKind.Member, "acme"),
+            new DevPrincipal("ops", DevPrincipalKind.Platform, "acme"),
+        ], sink.Traces.Select(t => t.Principal));
+    }
+
+    [Fact]
     public async Task A_refusal_names_who_refused_it_and_carries_none_of_their_words()
     {
         using var sink = new RecordingSink();
@@ -394,6 +417,13 @@ public sealed class DevTraceTests
         Assert.Equal("select ?", Assert.Single(Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer").Sql).Text);
         _ = text;
     }
+}
+
+/// <summary>The platform's back office, recorded as an operator and declared the platform's client.</summary>
+[SignedIn(Levee.Caller.Platform)]
+public sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
 }
 
 internal sealed class RecordingSink : DevSink, IDisposable

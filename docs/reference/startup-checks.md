@@ -1665,7 +1665,7 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 ### Webhook delivery undeclared
 
 ```text wrap
-The app composes what takes IWebhooks (…), and declares no operation that delivers a webhook, so the first endpoint subscribed would be refused as it runs. Fix: where the app composes, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), [Operation("<your.name>", "<your-access>", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record <YourDeliverWebhook>(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation, its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).
+The app composes what takes IWebhooks (…), and declares no operation that delivers a webhook, so the first endpoint subscribed would be refused as it runs. Fix: where the app composes, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), [Operation("<your.name>", "<your-access>", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record <YourDeliverWebhook>(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Scope; }, its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).
 ```
 
 ### Webhook delivery unknown

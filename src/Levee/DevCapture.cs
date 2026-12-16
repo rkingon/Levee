@@ -285,7 +285,7 @@ internal sealed class DevCapture
     {
         if (observed.Scope is { } scope)
         {
-            _principal = _principal with { Scope = scope.Key ?? scope.Parent, Holder = scope.Holder ?? _principal.Holder };
+            _principal = _principal with { Scope = scope.Key ?? scope.Parent, Holder = scope.Holder };
         }
         var outcome = () => DevOutcomes.Of(observed.Error, observed.Error is { } error ? code(error.Code) : null, _rule, _threw);
         if (_run)
@@ -378,30 +378,45 @@ internal sealed class DevCapture
         var recorded = Dispatcher.KindOf(principal);
         var kind = recorded == SubjectKind.Anonymous ? DevPrincipalKind.Anonymous
             : Guests.Confined(principal) ? DevPrincipalKind.Guest
+            : Declared(principal) is { } declared ? declared
             : recorded == SubjectKind.Operator ? DevPrincipalKind.Staff
             : recorded == SubjectKind.System ? DevPrincipalKind.Platform
-            : Called(principal);
+            // A job's, before its principal is restored: as whoever enqueued it was, a key or an agent by its words or its holder.
+            : principal is JobPrincipal job ? (job.Guest ? DevPrincipalKind.Guest
+                : !job.Member && (job.Access is not null || !string.IsNullOrWhiteSpace(job.Holder)) ? DevPrincipalKind.Client
+                : DevPrincipalKind.Member)
+            : principal is IDelegatePrincipal ? DevPrincipalKind.Delegate
+            : principal is IMemberPrincipal ? DevPrincipalKind.Member
+            : principal is IScopedPrincipal or IParentScopedPrincipal ? DevPrincipalKind.Client
+            : DevPrincipalKind.Member;
         return kind == DevPrincipalKind.Anonymous ? new DevPrincipal(null, kind, null)
-            : new DevPrincipal(principal.Subject, kind, null) { Holder = Dispatcher.HeldBy(principal) };
+            : new DevPrincipal(principal.Subject, kind, null) { Holder = HeldBy(principal) };
     }
 
-    // As the app declares its principal ([SignedIn]), else by what it implements; a person's is a member.
-    private static DevPrincipalKind Called(Principal principal) =>
-        principal.GetType().GetCustomAttribute<SignedInAttribute>()?.Caller switch
+    // The app's getter, read here before the dispatcher's guarded read: one that throws leaves the record without it, never the call.
+    private static string? HeldBy(Principal principal)
+    {
+        try
         {
-            Caller.Client or Caller.ParentClient => DevPrincipalKind.Client,
-            Caller.Platform => DevPrincipalKind.Platform,
-            Caller.Delegate => DevPrincipalKind.Delegate,
-            Caller.Guest => DevPrincipalKind.Guest,
-            Caller.Staff => DevPrincipalKind.Staff,
-            Caller.Person => DevPrincipalKind.Member,
-            // A job's, before its principal is restored: as whoever enqueued it was.
-            _ when principal is JobPrincipal job => job.Member || job.Access is null ? DevPrincipalKind.Member : DevPrincipalKind.Client,
-            _ => principal is IDelegatePrincipal ? DevPrincipalKind.Delegate
-                : principal is IMemberPrincipal ? DevPrincipalKind.Member
-                : principal is IScopedPrincipal or IParentScopedPrincipal ? DevPrincipalKind.Client
-                : DevPrincipalKind.Member,
-        };
+            return Dispatcher.HeldBy(principal);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // As the app declares its principal ([SignedIn]), which outranks the kind it records (the platform's back office an operator).
+    private static DevPrincipalKind? Declared(Principal principal) => principal.GetType().GetCustomAttribute<SignedInAttribute>()?.Caller switch
+    {
+        Caller.Client or Caller.ParentClient => DevPrincipalKind.Client,
+        Caller.Platform => DevPrincipalKind.Platform,
+        Caller.Delegate => DevPrincipalKind.Delegate,
+        Caller.Guest => DevPrincipalKind.Guest,
+        Caller.Staff => DevPrincipalKind.Staff,
+        Caller.Person => DevPrincipalKind.Member,
+        _ => null,
+    };
 
     // Who a run learned it runs as, keeping the scope and holder it already knew.
     private DevPrincipal Kept(DevPrincipal learned) => learned with { Scope = _principal.Scope, Holder = _principal.Holder ?? learned.Holder };
