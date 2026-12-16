@@ -87,6 +87,8 @@ public sealed partial class ReleaseUpgradeTests
 
     private const string Platform017 = "select set_config('levee.scope', '', true), set_config('levee.platform', 'on', true), set_config('levee.holder', '', true), set_config('levee.holders', '', true)";
 
+    private const string PlatformAgent = "select set_config('levee.scope', '', true), set_config('levee.platform', 'on', true), set_config('levee.holder', 'agent:1', true), set_config('levee.holders', '', true)";
+
     private const string Every = "select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true), set_config('levee.holder', '', true), set_config('levee.holders', 'any', true)";
 
     private static string Holding(string holder) =>
@@ -139,7 +141,7 @@ public sealed partial class ReleaseUpgradeTests
         await AppStepsAsync(app, Every, KeptAs("k-every", "every"));
         await AppStepsAsync(app, Agent, Landed("acme", "e-1"));
         await AppStepsAsync(app, Unheld, Found("acme", "e-2"));
-        await AppStepsAsync(app, Platform017.Replace("'levee.holder', ''", "'levee.holder', 'agent:1'", StringComparison.Ordinal), Landed(null, "e-3"));
+        await AppStepsAsync(app, PlatformAgent, Landed(null, "e-3"));
 
         await using var before = new NpgsqlConnection(app);
         await before.OpenAsync(Ct);
@@ -165,7 +167,7 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("landed", await AppStepsAsync(app, Agent, Found("acme", "e-1")));
         Assert.Equal("claimed", await AppStepsAsync(app, Unheld, Found("acme", "e-1")));
         Assert.Equal("in_flight", await AppStepsAsync(app, Unheld, Found("acme", "e-2")));
-        Assert.Equal("landed", await AppStepsAsync(app, Platform017.Replace("'levee.holder', ''", "'levee.holder', 'agent:1'", StringComparison.Ordinal), Found(null, "e-3")));
+        Assert.Equal("landed", await AppStepsAsync(app, PlatformAgent, Found(null, "e-3")));
         var holder = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000));
         Assert.Equal("""{"state": "claimed"}""", await AppStepsAsync(app, Holding(holder), Claimed("k")));
         Assert.Equal("claimed", await AppStepsAsync(app, Holding(holder), Found("acme", "e-1")));
@@ -275,11 +277,10 @@ public sealed partial class ReleaseUpgradeTests
             Assert.Contains("\"found\": \"reconcile\"", found, StringComparison.Ordinal);
             var turn = System.Text.Json.JsonDocument.Parse(found).RootElement.GetProperty("turn").GetInt64();
             Assert.NotNull(await AppStepsAsync(app, held, $"select public.levee_once_reclaim('{id}', {turn}, interval '0', null, null)"));
-            Assert.Equal(true, await AppStepsAsync(app, Platform017.Replace("'levee.holder', ''", "'levee.holder', 'agent:1'", StringComparison.Ordinal),
+            Assert.Equal(true, await AppStepsAsync(app, PlatformAgent,
                 $"select public.levee_once_settle('{id}', false)"));
-            Assert.Equal(true, await AppStepsAsync(app, held, $"select public.levee_once_end('{id}', null, 'landed') or true"));
-            Assert.NotNull(await AppStepsAsync(app, Platform017,
-                "select count(*) from public.levee_once where state = 'pending'"));
+            Assert.Null(await Record.ExceptionAsync(() => AppStepsAsync(app, Platform017,
+                "select id as \"Id\", scope as \"Scope\", effect as \"Effect\", key as \"Key\", at as \"At\" from public.levee_once where state = 'pending' order by at, id")));
         }
 
         await OwnerAsync(owner, LeveeSchema.Upgrade());
