@@ -59,6 +59,8 @@ class Refusal extends Error {
 }
 
 let antiforgery = null;
+// The view being shown: the next one aborts its reads, so an answer it was waiting on, arriving late, never replaces the next.
+let routing = null;
 let antiforgeryHeader = 'X-Levee-Antiforgery';
 
 async function read(response) {
@@ -74,7 +76,7 @@ async function read(response) {
 }
 
 async function get(path) {
-  return read(await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json, text/plain' } }));
+  return read(await fetch(path, { credentials: 'same-origin', signal: routing?.signal, headers: { Accept: 'application/json, text/plain' } }));
 }
 
 function change(method, path, body) {
@@ -648,6 +650,9 @@ function go(hash) {
 }
 
 async function route() {
+  routing?.abort();
+  routing = new AbortController();
+  const { signal } = routing;
   const [path, search] = (location.hash.slice(1) || '/traces').split('?');
   const [, section, id] = path.split('/');
   const params = new URLSearchParams(search ?? '');
@@ -665,7 +670,7 @@ async function route() {
       default: location.hash = '#/traces';
     }
   } catch (e) {
-    show(refusal(e));
+    if (!signal.aborted) show(refusal(e));
   }
 }
 

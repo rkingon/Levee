@@ -2,13 +2,15 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Levee.Web.Vite;
 
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of what it runs and one
 /// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
 /// before it has built, so no two start by building the projects they share together. Each that listens does on the port
 /// <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them
@@ -102,8 +104,10 @@ internal static partial class Dev
         if (!args.Flag("no-build"))
         {
             // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
-            output.WriteLine($"dotnet build {Path.GetFileName(solution)} (a project at a time; the first build takes a few minutes)");
-            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(solution), root), Child.Build, stop.Token,
+            var filter = BuildFilter(root, solution);
+            output.WriteLine($"dotnet build {Path.GetRelativePath(root, filter)} ({Path.GetFileName(solution)} without its tests, which dotnet test builds; "
+                + "a project at a time; the first build takes a few minutes)");
+            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(filter), root), Child.Build, stop.Token,
                 line => Say(output, line), line => Say(error, line));
             if (built.Code != 0)
             {
@@ -156,8 +160,51 @@ internal static partial class Dev
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
 
-    /// <summary>The solution's build, at minimal verbosity.</summary>
+    /// <summary>The solution's build, or a filter of it, at minimal verbosity.</summary>
     internal static string[] BuildArguments(string solution) => ["build", solution, "-nologo", "-v:m", .. Child.NoBuildServers];
+
+    internal static string BuildFilterFile(string root) => Path.Combine(root, ".levee", "dev-build.slnf");
+
+    /// <summary>
+    /// What dev builds: the solution less its tests, each other entry as the solution spells it. The app's PipelineTest
+    /// project is held to every outcome the catalog declares (LEVEE127): built here, it would keep a Host from starting, and
+    /// saying what it refuses as it starts, until every test is written. <c>dotnet test</c> and a build of the solution hold
+    /// the tests as they always did. A test is known by its role as its project file writes it, unconditioned, and only
+    /// that: one whose role is imported, conditioned, or said along with another is built.
+    /// </summary>
+    internal static string BuildFilter(string root, string solution)
+    {
+        var filter = BuildFilterFile(root);
+        var directory = Path.GetDirectoryName(filter)!;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
+        var projects = Files.SolutionEntries(solution)
+            .Where(e => Path.GetExtension(e.Listed).EndsWith("proj", StringComparison.OrdinalIgnoreCase) && !Test(e.Path))
+            .Select(e => e.Listed).Distinct(StringComparer.Ordinal);
+        // Written whole, then moved over the last: a second dev of the checkout may be building from it.
+        var temporary = Path.Combine(directory, $"dev-build.{Environment.ProcessId}.tmp");
+        File.WriteAllText(temporary, JsonSerializer.Serialize(new { solution = new { path = Path.GetRelativePath(directory, solution), projects } }, FilterJson) + "\n");
+        File.Move(temporary, filter, overwrite: true);
+        return filter;
+    }
+
+    private static bool Test(string project)
+    {
+        try
+        {
+            var roles = XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "LeveeRole").ToList();
+            return roles.Count > 0
+                && roles.All(r => r.Attribute("Condition") is null && r.Parent?.Attribute("Condition") is null && TestRoles.Contains(r.Value.Trim()));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly HashSet<string> TestRoles = new(["UnitTest", "PipelineTest", "BrowserTest", "TestSupport"], StringComparer.Ordinal);
+
+    private static readonly JsonSerializerOptions FilterJson = new() { WriteIndented = true };
 
     internal const string AspNetCoreEnvironment = "ASPNETCORE_ENVIRONMENT";
 

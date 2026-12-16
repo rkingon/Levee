@@ -272,7 +272,8 @@ public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 **Held:** the app's role owns nothing and doesn't bypass row-level security, and a Host given the owner's connection
 doesn't start ([the runtime role](postgres.md#the-runtime-role)); `LeveePostgres.StartAsync` refuses options that can't
 make the database production has ([run-time checks](reference/run-time-checks.md#testing)); each declared outcome no
-test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). **You decide:**
+test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), the test
+project's, which `dotnet levee dev` leaves out of its build ([developing locally](dev.md#you-write)). **You decide:**
 the vendors' wires the fixture fakes, the tenants and principals each test sends as, and what it asserts beyond the
 codes.
 
