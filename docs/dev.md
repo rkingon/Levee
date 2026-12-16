@@ -197,11 +197,11 @@ The page reads what the CLI reads, from the same routes, and shows nothing an ag
 The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
 listens on this machine: first the Host says where it maps its operations (asked at its root by `LEVEE-DEV-OPERATIONS`,
 answered with the run's token over the paths it names, by a Host that maps them on the app; the path it routes, without a
-`UsePathBase` base), then proves, at that path, that it holds the run's token, and the call rides the connection those
-came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
-of its own, `LEVEE-DEV-HELLO`, answered only by a Host dev handed its collector; a webhook's replay asks it at the Host's
-root, naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay
-whose answer never comes may have been taken, and isn't sent again.
+`UsePathBase` base), then proves, at that path, that it holds the run's token (asked there by `LEVEE-DEV-HELLO`), and the
+call rides the connection those came on, or isn't sent. Neither takes a path of the app's: each is asked by a method of
+its own, answered only by a Host dev handed its collector. A webhook's replay asks `LEVEE-DEV-HELLO` at the Host's root,
+naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay whose
+answer never comes may have been taken, and isn't sent again.
 
 ## Sign in
 

@@ -97,18 +97,26 @@ internal static partial class DevPlayground
         var connection = new DevHostConnection();
         using var http = new HttpClient(connection.Handler(Deadline), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
         var path = named;
-        if (path is null)
+        try
         {
-            var (found, unfound) = await FoundAsync(http, at, token, host.Name, deadline.Token);
-            if (unfound is not null)
+            if (path is null)
             {
-                return unfound.Value;
+                var (found, unfound) = await FoundAsync(http, at, token, host.Name, deadline.Token);
+                if (unfound is not null)
+                {
+                    return unfound.Value;
+                }
+                path = found ?? Prefix;
             }
-            path = found ?? Prefix;
+            if (await ProvenAsync(http, at, path, token, host.Name, deadline.Token) is { } unproven)
+            {
+                return (StatusCodes.Status502BadGateway, unproven, null);
+            }
         }
-        if (await ProvenAsync(http, at, path, token, host.Name, deadline.Token) is { } unproven)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return (StatusCodes.Status502BadGateway, unproven, null);
+            // The deadline, not the caller: nothing of the call has left before the Host is proved.
+            return (StatusCodes.Status502BadGateway, $"{host.Name} didn't answer at {at} within {Deadline.TotalSeconds:0} seconds: nothing was sent.", null);
         }
         var proven = connection.Written;
         using var request = DevHostConnection.Request(ask.Operation is null ? HttpMethod.Get : HttpMethod.Post,
@@ -245,10 +253,6 @@ internal static partial class DevPlayground
         {
             return (null, (StatusCodes.Status502BadGateway, $"{name} isn't answering at {at}: nothing was sent. Fix: dotnet levee dev, with {name} up, then this again.", null));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return (null, (StatusCodes.Status502BadGateway, $"{name} didn't answer at {at}: nothing was sent.", null));
-        }
         catch (JsonException)
         {
         }
@@ -291,10 +295,6 @@ internal static partial class DevPlayground
         catch (Exception e) when (e is HttpRequestException or IOException)
         {
             return $"{name} isn't answering at {at}: nothing was sent. Fix: dotnet levee dev, with {name} up, then this again.";
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return $"{name} didn't answer at {at}: nothing was sent.";
         }
         catch (JsonException)
         {

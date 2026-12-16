@@ -538,11 +538,12 @@ async function playground(params) {
   const schema = h('div');
   let listed = [];
 
-  const claim = (name = '', value = '') => {
-    const row = [h('input', { placeholder: 'claim', value: name }), h('input', { placeholder: 'value', value }), h('button', { type: 'button', onclick: () => row.forEach((e) => e.remove()) }, '×')];
+  const claim = (named = 'claim') => {
+    const row = [h('input', { placeholder: named }), h('input', { placeholder: 'value' }), h('button', { type: 'button', onclick: () => row.forEach((e) => e.remove()) }, '×')];
     append(claims, row);
   };
-  if (!identity) claim('sub', '');
+  // Empty, sub only suggested: a row left as it starts is no claim, so the call goes as anyone rather than as half a claim.
+  if (!identity) claim('sub');
 
   const credential = () => {
     if (identity || token.value.trim()) return { token: token.value };

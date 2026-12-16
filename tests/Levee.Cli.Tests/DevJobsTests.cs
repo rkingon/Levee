@@ -651,23 +651,30 @@ public sealed class DevJobsTests : IAsyncLifetime
             new(Now.AddMinutes(-3), 1, $"OperationUnavailableException: internal (trace {first})", null),
             // Its record says none, though another attempt of the same trace threw: a shared trace joins nothing.
             new(Now.AddMinutes(-2), 2, $"JobRetryException: internal (trace {shared})", null),
-            // No record of it: the row's word stands, and a process's own exception can say anything, never taken for what threw.
+            // No record of it in this queue (another run's database has a job 9 too): the row's word stands, and a process's
+            // own exception can say anything, never taken for what threw.
             new(Now.AddMinutes(-1), 3, $"JobRetryException: internal (trace {shared}) thrown System.Secret", null),
+            // Two records of it: neither is guessed between.
+            new(Now.AddMinutes(-1), 4, "JobRetryException: internal", null),
         ]));
         // Recorded with no listener running: no trace id, still the attempt's own.
-        _collector.Traces.Add(Trace(new(9, 1), null, Bug("System.ArgumentOutOfRangeException")));
-        _collector.Traces.Add(Trace(new(9, 2), shared, Bug(null)));
-        _collector.Traces.Add(Trace(new(8, 2), shared, Bug("System.TimeoutException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 1), null, Bug("System.ArgumentOutOfRangeException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 2), shared, Bug(null)));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 8, 2), shared, Bug("System.TimeoutException")));
         _collector.Traces.Add(Trace(null, shared, Bug("System.InvalidOperationException"), DevCallKind.Operation));
+        _collector.Traces.Add(Trace(new("127.0.0.1:5432/other", 9, 3), null, Bug("System.FormatException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 4), null, Bug("System.NotSupportedException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 4), null, Bug("System.KeyNotFoundException")));
 
         var (code, output, _) = await Cli("9");
 
         Assert.Equal(0, code);
         Assert.Contains($"threw System.ArgumentOutOfRangeException: internal (trace {first})", output, StringComparison.Ordinal);
         Assert.Contains($"threw JobRetryException: internal (trace {shared})", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("System.Secret", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("System.TimeoutException", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("System.InvalidOperationException", output, StringComparison.Ordinal);
+        foreach (var never in new[] { "System.Secret", "System.TimeoutException", "System.InvalidOperationException", "System.FormatException", "System.NotSupportedException", "System.KeyNotFoundException" })
+        {
+            Assert.DoesNotContain(never, output, StringComparison.Ordinal);
+        }
     }
 
     private static DevOutcome Bug(string? thrown) => new(DevStatus.Failed, LeveeErrors.Internal, null, null, null, thrown);
@@ -765,11 +772,13 @@ public sealed class DevJobsTests : IAsyncLifetime
 
     private sealed class FakeQueue : IDevQueue
     {
+        public const string Queue = "127.0.0.1:5432/app";
+
         public FakeClient Client { get; } = new();
 
         public int Forgotten { get; private set; }
 
-        public Task<IOxbowClient> OpenAsync(CancellationToken ct) => Task.FromResult<IOxbowClient>(Client);
+        public Task<DevOpenQueue> OpenAsync(CancellationToken ct) => Task.FromResult(new DevOpenQueue(Client, Queue));
 
         public void Forget() => Forgotten++;
     }

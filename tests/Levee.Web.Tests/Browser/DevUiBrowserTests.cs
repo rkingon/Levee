@@ -148,11 +148,28 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         Assert.Equal(0, await page.Locator("iframe").CountAsync());
     }
 
+    /// <summary>A Host dev runs in Development the page can call, listed at a port nothing answers on.</summary>
+    private void Callable() => _collector.Run.Add(new DevLaunch("one", DevProcess.Current,
+        [new DevRunnable("Api", "/app/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: "http://127.0.0.1:9")]));
+
+    [Fact]
+    public async Task The_playground_untouched_lists_the_catalog_as_anyone()
+    {
+        Callable();
+        var (page, _, _) = await OpenAsync();
+
+        await page.GotoAsync($"{_collector.BrowserOrigin}/#/playground");
+        await page.GetByRole(AriaRole.Button, new() { Name = "List what this caller may run" }).ClickAsync();
+
+        // The collector took the call as anyone and went to the Host, which isn't there: no claim was refused.
+        await Assertions.Expect(page.GetByText("nothing was sent", new() { Exact = false })).ToBeVisibleAsync();
+        Assert.DoesNotContain("Each claim has a name and a value", await page.ContentAsync(), StringComparison.Ordinal);
+    }
+
     /// <summary>The playground run once with <paramref name="input"/>, the Host's answer <paramref name="answered"/>: the page, and what it sent.</summary>
     private async Task<(IPage Page, string Sent)> PlayAsync(string input, string answered)
     {
-        _collector.Run.Add(new DevLaunch("one", DevProcess.Current,
-            [new DevRunnable("Api", "/app/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: "http://127.0.0.1:9")]));
+        Callable();
         var (page, _, _) = await OpenAsync();
         var sent = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         await page.RouteAsync("**/playground", async route =>
@@ -167,6 +184,7 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
         });
 
         await page.GotoAsync($"{_collector.BrowserOrigin}/#/playground?operation=notes.get");
+        await page.GetByPlaceholder("sub").FillAsync("sub");
         await page.GetByPlaceholder("value").FillAsync("ada");
         await page.GetByPlaceholder("{ }").FillAsync(input);
         await page.GetByRole(AriaRole.Button, new() { Name = "Run", Exact = true }).ClickAsync();
