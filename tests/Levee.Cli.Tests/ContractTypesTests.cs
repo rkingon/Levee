@@ -7,12 +7,56 @@ public sealed class ContractTypesTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private ContractTypes Read(string source)
+    private ContractTypes Read(string source, string? another = null)
     {
         var project = Path.Combine(_dir, "App.Contracts.csproj");
         File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
         File.WriteAllText(Path.Combine(_dir, "Contracts.cs"), source);
+        if (another is not null)
+        {
+            File.WriteAllText(Path.Combine(_dir, "More.cs"), another);
+        }
         return ContractTypes.Read(project);
+    }
+
+    [Fact]
+    public void A_declaration_a_symbol_may_keep_out_is_never_read_for_the_one_that_builds()
+    {
+        // The retired one comes after another type inside its #if: nothing before it alone shows it's conditional.
+        var types = Read("""
+            namespace App;
+
+            #if RETIRED
+            public sealed record Gone(string Text);
+            [Operation("notes.retired", "member")]
+            public sealed record ListNotes(string Text) : IOperation<Unit>;
+            #else
+            [Operation("notes.list", "member")]
+            public sealed record ListNotes(string Text) : IOperation<Unit>;
+            #endif
+            """);
+
+        Assert.All(types.Types.Where(t => t.Name == "ListNotes"), t => Assert.Null(t.Operation));
+        Assert.Contains("its file has a conditional block (#if)", Assert.Throws<CliException>(() => types.Find("ListNotes")!.Served).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_type_declared_twice_has_no_one_operation_read()
+    {
+        var types = Read("""
+            namespace App;
+
+            [Operation("notes.list", "member")]
+            public sealed partial record ListNotes(string Text) : IOperation<Unit>;
+            """, """
+            namespace App;
+
+            [Operation("notes.other", "member")]
+            public sealed partial record ListNotes;
+            """);
+
+        Assert.All(types.Types, t => Assert.Null(t.Operation));
+        Assert.Contains("it's declared more than once", Assert.Throws<CliException>(() => types.Find("ListNotes")!.Served).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -61,8 +105,8 @@ public sealed class ContractTypesTests : IDisposable
         { "[Operation(\"notes.create\", \"member\", Summary = \"\"\"Writes a note.\"\"\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
         { "[Operation(\"notes.create\", \"member\", Summary = $\"Writes {Kind} notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
         { "[Operation(\"notes.create\", \"member\", Summary = @\"Writes C:\\notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
-        { "#if OLD\n[Operation(\"notes.old\", \"staff\")]\n#else\n[Operation(\"notes.create\", \"member\")]\n#endif", "more than one [Operation] is written before it" },
-        { "#if NEW\n[Operation(\"notes.create\", \"member\")]\n#endif", "a conditional block (#if) is before it" },
+        { "#if OLD\n[Operation(\"notes.old\", \"staff\")]\n#else\n[Operation(\"notes.create\", \"member\")]\n#endif", "its file has a conditional block (#if), so which declarations build isn't knowable here" },
+        { "#if NEW\n[Operation(\"notes.create\", \"member\")]\n#endif", "its file has a conditional block (#if), so which declarations build isn't knowable here" },
         { "[Operation(\"notes.old\", \"staff\")]\ninternal sealed record Old(string Text);", "something other than attributes is between it and the declaration" },
     };
 

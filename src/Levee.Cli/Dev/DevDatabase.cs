@@ -291,21 +291,28 @@ internal static partial class DevDatabase
         await Task.WhenAll(found.Select(async r => r.Web ? r : r with { SignsIn = await ReferencesIdentityAsync(r, ct) }));
 
     /// <summary>
-    /// Each Host with the user secrets its build names (<see cref="Dev.Runnable.UserSecretsId"/>), as MSBuild evaluates it
-    /// (its project, the app's Directory.Build.props, an import): the id the SDK compiles into its <c>UserSecretsIdAttribute</c>.
+    /// Each Host with what its build names, as MSBuild evaluates it (its project, the app's Directory.Build.props, an import):
+    /// its user secrets (<see cref="Dev.Runnable.UserSecretsId"/>), the id the SDK compiles into its <c>UserSecretsIdAttribute</c>,
+    /// and its assembly's name (<see cref="Dev.Runnable.AssemblyName"/>), which a model is asked for by.
     /// </summary>
-    internal static async Task<IReadOnlyList<Dev.Runnable>> SecretsAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
-        await Task.WhenAll(found.Select(async r => r.Web ? r : r with { UserSecretsId = await UserSecretsIdAsync(r, ct) }));
+    internal static async Task<IReadOnlyList<Dev.Runnable>> EvaluatedAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
+        await Task.WhenAll(found.Select(async r => r.Web ? r : await EvaluatedAsync(r, ct)));
 
-    private static async Task<string?> UserSecretsIdAsync(Dev.Runnable host, CancellationToken ct)
+    private static async Task<Dev.Runnable> EvaluatedAsync(Dev.Runnable host, CancellationToken ct)
     {
-        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", host.Project, .. Child.NoNodeReuse, "-getProperty:UserSecretsId", "-nologo"]), Child.Evaluate, ct);
+        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", host.Project, .. Child.NoNodeReuse, "-getProperty:UserSecretsId", "-getProperty:AssemblyName", "-nologo"]),
+            Child.Evaluate, ct);
         if (ran.Code != 0)
         {
-            throw new CliException($"Reading {host.Name}'s user secrets id (dotnet msbuild -getProperty) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
+            throw new CliException($"Reading {host.Name}'s user secrets id and assembly name (dotnet msbuild -getProperty) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
                 + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(host.Project)} or what it imports, then run it again.");
         }
-        return ran.Output.Trim() is { Length: > 0 } id ? id : null;
+        // Two properties asked for are answered as JSON: { "Properties": { ... } }.
+        using var json = JsonDocument.Parse(ran.Output[Math.Max(0, ran.Output.IndexOf('{', StringComparison.Ordinal))..]);
+        string? Of(string name) =>
+            json.RootElement.TryGetProperty("Properties", out var properties) && properties.TryGetProperty(name, out var value) && value.GetString() is { Length: > 0 } text
+                ? text : null;
+        return host with { UserSecretsId = Of("UserSecretsId"), AssemblyName = Of("AssemblyName") };
     }
 
     private static async Task<bool> ReferencesIdentityAsync(Dev.Runnable host, CancellationToken ct)
@@ -1059,7 +1066,7 @@ internal static partial class DevDatabase
     {
         public async Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
         {
-            var start = new ProcessStartInfo("docker");
+            var start = Child.Unhanded(new ProcessStartInfo("docker"));
             foreach (var arg in args)
             {
                 start.ArgumentList.Add(arg);
@@ -1084,7 +1091,7 @@ internal static partial class DevDatabase
             }
             try
             {
-                using var docker = Process.Start(new ProcessStartInfo("docker", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                using var docker = Process.Start(Child.Unhanded(new ProcessStartInfo("docker", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false }))!;
                 docker.WaitForExit(TimeSpan.FromSeconds(30));
                 return (_available = true).Value;
             }

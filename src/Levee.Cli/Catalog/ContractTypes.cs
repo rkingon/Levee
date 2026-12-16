@@ -21,7 +21,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     /// A declared type: its positional members (null when it has none in parentheses), every member (positional, then public
     /// properties), its bases, the [Operation] before it, an enum's members, its modifiers and the attributes before it.
     /// </summary>
-    /// <param name="Unread">Why its [Operation] isn't read from its source (<see cref="Unreadable"/>): what it names isn't guessed.</param>
+    /// <param name="Unread">Why its [Operation] isn't read from its source (several, conditional, or declared twice): what it names isn't guessed.</param>
     internal sealed record Type(string Name, string Namespace, string Kind, IReadOnlyList<Member>? Positional, IReadOnlyList<Member> Members, string Bases,
         string Attribute, IReadOnlyList<string> Values, string Body, string Modifiers = "", string Attributes = "", string? Unread = null)
     {
@@ -122,8 +122,14 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                 projects.Enqueue(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, reference.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar))));
             }
         }
-        return new(found);
+        // A type declared twice (its parts, or one a symbol keeps out) has no one [Operation] its text alone settles.
+        var twice = found.GroupBy(t => (t.Namespace, t.Name)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return new([.. found.Select(t => twice.Contains((t.Namespace, t.Name)) ? t with { Unread = t.Unread ?? Duplicated } : t)]);
     }
+
+    private const string Conditioned = "its file has a conditional block (#if), so which declarations build isn't knowable here";
+
+    private const string Duplicated = "it's declared more than once, so which declaration's [Operation] holds isn't knowable here";
 
     private static List<Type> ReadProject(string project)
     {
@@ -138,6 +144,8 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             }
             var text = Code(File.ReadAllText(file));
             var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
+            // Which declarations a symbol keeps out isn't knowable from text: in a file with any, no [Operation] is read.
+            var conditional = Conditional().IsMatch(text);
             var from = 0;
             foreach (Match declared in Declaration().Matches(text))
             {
@@ -172,7 +180,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                 var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
                 IReadOnlyList<string> values = kind == "enum" ? [.. EnumMember().Matches(body).Select(e => e.Groups[1].Value)] : [];
                 found.Add(new(declared.Groups["name"].Value, ns, kind, positional, [.. positional ?? [], .. kind == "enum" ? [] : properties], bases, attribute, values, body,
-                    declared.Groups["mods"].Value, attributes, Unreadable(before)));
+                    declared.Groups["mods"].Value, attributes, conditional ? Conditioned : Unreadable(before)));
                 from = end + 1;
             }
         }
@@ -259,8 +267,8 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     /// <summary>
     /// Why the [Operation] in <paramref name="before"/> (a declaration's source back to the one before it, its comments blanked)
     /// can't be told for the declaration's own from text alone; null where it can, or there's none. It's read only as one
-    /// [Operation] of plain literals, followed by nothing but attribute lists: where it's one of several, conditional on a
-    /// symbol, or holds a string whose text a pattern can't bound, which attribute the compiler took isn't knowable here.
+    /// [Operation] of plain literals, followed by nothing but attribute lists: where it's one of several, or holds a string whose
+    /// text a pattern can't bound, which attribute the compiler took isn't knowable here. A file's conditional blocks are its reader's.
     /// </summary>
     internal static string? Unreadable(string before)
     {
@@ -272,10 +280,6 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         if (openings.Count > 1)
         {
             return "more than one [Operation] is written before it";
-        }
-        if (Conditional().IsMatch(before))
-        {
-            return "a conditional block (#if) is before it";
         }
         var opening = openings[0].Index;
         if (ListEnd(before, opening + 1) is not { } end)
