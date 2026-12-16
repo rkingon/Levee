@@ -53,7 +53,7 @@ public sealed partial class DriveConsentTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Services.AddAntiforgery().AddAuthorization()
-            .AddAuthentication().AddScheme<AuthenticationSchemeOptions, SignedIn>(LeveeIdentitySession.Scheme, null);
+            .AddAuthentication().AddScheme<AuthenticationSchemeOptions, BrowserSession>(LeveeIdentitySession.Scheme, null);
         builder.AddConsentRefusedPage();
         await using var host = builder.Build();
         host.UsePathBase(Mount);
@@ -129,7 +129,7 @@ public sealed partial class DriveConsentTests : IAsyncDisposable
     }
 
     /// <summary>A browser's session, signed in as Identity's would be.</summary>
-    private sealed class SignedIn(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    private sealed class BrowserSession(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
