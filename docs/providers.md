@@ -1525,7 +1525,11 @@ bearer key, whether it bills each call (`--billed`), and what each test holds.
 
 It writes nothing until `--write` and never overwrites: a rerun writes only what's missing, and a file that changed after
 it was read is left alone. A destination it can't choose (two Adapter projects, two PipelineTest projects, a port two namespaces
-name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name).
+name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name). A port
+that already has its one adapter, no setting choosing among them, is refused too: remove that adapter to replace it, or
+keep it serving by a setting that defaults to it, `[Port(SelectedBy = "Providers:Mailer", Default = "smtp")]` and
+`[Adapter("smtp")]` on it, and the vendor is scaffolded beside it, the setting left unset
+([its decision](decisions/a-vendor-scaffolded-beside-a-hand-written-adapter.md)).
 
 **Held:** what it writes is held as the hand-written shape is
 ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client),

@@ -35,7 +35,7 @@ builder.Services.AddLeveeOpenApi("public");
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
 // decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeNamedConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
