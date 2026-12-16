@@ -15,6 +15,28 @@ public sealed class CredentialAsText : JsonConverter<Credential>
     public override void Write(Utf8JsonWriter writer, Credential value, JsonSerializerOptions options) => writer.WriteStringValue(value.Token);
 }
 
+/// <summary>A vendor's profile its converter reads one field of, whatever else the vendor sends beside it.</summary>
+[JsonConverter(typeof(ProfileByName))]
+public sealed record Profile(string Name);
+
+public sealed class ProfileByName : JsonConverter<Profile>
+{
+    public override Profile Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var read = JsonDocument.ParseValue(ref reader);
+        return new(read.RootElement.GetProperty("name").GetString()!);
+    }
+
+    public override void Write(Utf8JsonWriter writer, Profile value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", value.Name);
+        writer.WriteEndObject();
+    }
+}
+
+public sealed record Customer(Profile Profile);
+
 [JsonDerivedType(typeof(CardMethod), "card")]
 [JsonDerivedType(typeof(BankMethod), "bank")]
 public abstract record Method;
@@ -69,6 +91,14 @@ public sealed class MaskTests
 
         Assert.False(masked.Marked);
         Assert.Contains("ada@example.com", masked.Node!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_object_a_converter_reads_as_it_will_is_unaccounted_whatever_else_it_holds()
+    {
+        var masked = LeveeJson.Mask(JsonNode.Parse("""{"profile":{"name":"ada","address":"1 Main St"}}"""), typeof(Customer), LeveeJson.Options, personal: true, pruned: true);
+
+        Assert.True(masked.Unaccounted);
     }
 
     [Fact]
