@@ -274,6 +274,23 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.Contains("?host=Api", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_Host_is_chosen_by_the_assembly_its_build_names()
+    {
+        _collector.Run.Add(new DevLaunch("two", DevProcess.Current, [
+            new DevRunnable("Api", Path.Combine(_root, "Api", "Api.csproj"), false, true, false, true, "http://localhost:5101", Assembly: "Billing.Service"),
+            new DevRunnable("Worker", Path.Combine(_root, "Worker", "Worker.csproj"), false, false, false, true, null, Assembly: "Worker")]));
+
+        var several = await Send(Request(HttpMethod.Get, "/model"));
+        // Chosen, then read from a build this test has none of: past the choosing, so not a Host it can't find.
+        var chosen = await Send(Request(HttpMethod.Get, "/model?host=Billing.Service"));
+
+        var message = await several.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("Api, built as Billing.Service", message, StringComparison.Ordinal);
+        Assert.Contains("?host=Billing.Service", message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Conflict, chosen.StatusCode);
+    }
+
     [Theory]
     [InlineData("/model?format=svg")]
     [InlineData("/model?view=roles")]

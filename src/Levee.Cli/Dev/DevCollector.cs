@@ -486,10 +486,11 @@ internal static class DevModel
                 return Refused(StatusCodes.Status404NotFound, "No Host runs under the checkout's dotnet levee dev, and the model is a running Host's. Fix: dotnet levee dev, "
                     + "or draw it from its build: dotnet levee diagram --json.");
             case []:
-                return Refused(StatusCodes.Status404NotFound, $"No Host {host} runs under the checkout's dotnet levee dev. Fix: ?host={string.Join(", ?host=", hosts.Select(h => h.Name))}.");
+                return Refused(StatusCodes.Status404NotFound, $"No Host {host} runs under the checkout's dotnet levee dev ({Listed(hosts)}). "
+                    + $"Fix: ?host={string.Join(", ?host=", hosts.Select(AssemblyOf))}.");
             default:
-                return Refused(StatusCodes.Status400BadRequest, $"The model is one Host's, and {named.Count} run ({string.Join(", ", named.Select(h => h.Name))}). "
-                    + $"Fix: name it, ?host={string.Join(", ?host=", named.Select(h => h.Name))}.");
+                return Refused(StatusCodes.Status400BadRequest, $"The model is one Host's, and {named.Count} run ({Listed(named)}). "
+                    + $"Fix: name it by its assembly, ?host={string.Join(", ?host=", named.Select(AssemblyOf))}.");
         }
         ArchModel model;
         try
@@ -509,10 +510,17 @@ internal static class DevModel
         };
     }
 
-    /// <summary>A Host by its name in the run, or its project's (as its assembly is named by default).</summary>
+    /// <summary>A Host by its name in the run, its project's, or its assembly's as its build names it (an <c>AssemblyName</c> of its own included).</summary>
     private static bool Names(DevRunnable runnable, string host) =>
         string.Equals(runnable.Name, host, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Path.GetFileNameWithoutExtension(runnable.Project), host, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(Path.GetFileNameWithoutExtension(runnable.Project), host, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(AssemblyOf(runnable), host, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Its assembly's name, as its build evaluated it; its project's file name where it wasn't read, as the SDK names one by default.</summary>
+    private static string AssemblyOf(DevRunnable runnable) => runnable.Assembly ?? Path.GetFileNameWithoutExtension(runnable.Project);
+
+    private static string Listed(IEnumerable<DevRunnable> hosts) =>
+        string.Join(", ", hosts.Select(h => AssemblyOf(h) == h.Name ? h.Name : $"{h.Name}, built as {AssemblyOf(h)}"));
 
     private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);
 }

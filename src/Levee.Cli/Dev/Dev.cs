@@ -24,14 +24,16 @@ internal static partial class Dev
     /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
     /// <param name="SignsIn">A Host that signs people in with Levee.Identity, as <see cref="DevDatabase.SigningAsync"/> reads it:
     /// its stores connect as a role of their own, and a web's authority is its URL.</param>
-    /// <param name="UserSecretsId">The user secrets its build names, as <see cref="DevDatabase.SecretsAsync"/> reads it; null where it names none.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, string? UserSecretsId = null);
+    /// <param name="UserSecretsId">The user secrets its build names, as <see cref="DevDatabase.EvaluatedAsync(IReadOnlyList{Runnable}, CancellationToken)"/> reads it; null where it names none.</param>
+    /// <param name="AssemblyName">Its assembly's name as its build names it (its project's file name unless it says otherwise): a Host's alone; null where unread.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, string? UserSecretsId = null,
+        string? AssemblyName = null);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         // Its real path, as check's: Razor names a component by its path from the project, and the two disagree through a link (macOS's /tmp and /var).
         var root = DevDatabase.Root(workingDirectory);
-        var all = await DevDatabase.SecretsAsync(await DevDatabase.SigningAsync(Find(root), ct), ct);
+        var all = await DevDatabase.EvaluatedAsync(await DevDatabase.SigningAsync(Find(root), ct), ct);
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
         NoProfileHandoff(chosen);
@@ -442,7 +444,7 @@ internal static partial class Dev
 
     internal static ProcessStartInfo Start(IReadOnlyList<string> command, string directory)
     {
-        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1));
+        var start = Child.Unhanded(OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1)));
         start.WorkingDirectory = directory;
         foreach (var (key, value) in PackageManager.Variables)
         {
@@ -475,7 +477,7 @@ internal static partial class Dev
     {
         try
         {
-            using var node = Process.Start(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+            using var node = Process.Start(Child.Unhanded(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false }))!;
             var answer = node.StandardOutput.ReadToEnd();
             return node.WaitForExit(TimeSpan.FromSeconds(30)) && node.ExitCode == 0 ? answer : null;
         }

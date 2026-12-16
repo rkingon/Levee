@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -65,6 +67,29 @@ public sealed class DevHandoffTests : IDisposable
         finally
         {
             Environment.SetEnvironmentVariable(DevShapes.TokenVariable, null);
+        }
+    }
+
+    [Fact]
+    public void The_build_an_install_and_every_other_process_dev_starts_inherit_none_of_what_the_shell_holds()
+    {
+        string[] handed = [DevShapes.CollectorVariable, DevShapes.TokenVariable, DevProviders.Variable, DevProviders.RecordingsVariable];
+        foreach (var variable in handed)
+        {
+            Environment.SetEnvironmentVariable(variable, "stale");
+        }
+        try
+        {
+            ProcessStartInfo[] starts = [Child.Dotnet(Dev.BuildArguments("App.slnx"), _dir), Dev.Start(["pnpm", "install"], _dir)];
+
+            Assert.All(starts, s => Assert.All(handed, v => Assert.False(s.Environment.ContainsKey(v), v)));
+        }
+        finally
+        {
+            foreach (var variable in handed)
+            {
+                Environment.SetEnvironmentVariable(variable, null);
+            }
         }
     }
 

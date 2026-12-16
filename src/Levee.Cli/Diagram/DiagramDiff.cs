@@ -127,7 +127,7 @@ internal static class DiagramDiff
     /// <summary>What git printed, or null where it failed.</summary>
     private static async Task<string?> GitAsync(string directory, CancellationToken ct, params string[] args)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = directory };
+        var start = Child.Unhanded(new ProcessStartInfo("git") { WorkingDirectory = directory });
         foreach (var arg in args)
         {
             start.ArgumentList.Add(arg);
