@@ -54,8 +54,9 @@ public sealed class DevInboundTests(PostgresFixture postgres) : IClassFixture<Po
             builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
                 .AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
             builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-            // As dev hands a Host it runs the collector's address and the run's token.
-            builder.Services.AddSingleton(new DevHandoff(collector.Url, collector.Token));
+            // As dev hands a Host it runs the collector's address and the Host's own credential.
+            var launch = Guid.CreateVersion7().ToString("N");
+            builder.Services.AddSingleton(new DevHandoff(collector.Url, DevCollector.HostCredential(collector.Token, launch, "src/Api/Api.csproj")));
             builder.Services.AddLeveeInbound<NoteSource, InboundNote>("notes", o => o.Connect = (_, connection, _) =>
                 ValueTask.FromResult<InboundConnection?>(new InboundConnection(new Member($"{connection}@{tenant}", tenant), InboundBinding.InScope(connection, tenant),
                     new InboundMaterial(key))));
@@ -63,8 +64,8 @@ public sealed class DevInboundTests(PostgresFixture postgres) : IClassFixture<Po
             app.MapLeveeWebhook<NoteSource>("/webhooks/notes/{connection}");
             await app.StartAsync(Ct);
             var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            run.Add(new DevLaunch(Guid.CreateVersion7().ToString("N"), DevProcess.Current,
-                [new DevRunnable("Api", "src/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: url)]));
+            run.Add(new DevLaunch(launch, DevProcess.Current,
+                [new DevRunnable("Api", "src/Api/Api.csproj", Web: false, Listens: true, SignsIn: false, Development: true, Url: url)], OwnCredentials: true));
             var note = Guid.CreateVersion7();
             var payload = Path.Combine(root.FullName, "note.json");
             await File.WriteAllTextAsync(payload, System.Text.Json.JsonSerializer.Serialize(new InboundNote(note.ToString(), tenant, "replayed"),

@@ -4,8 +4,9 @@ using System.Text;
 namespace Levee;
 
 // How the checkout's collector replays a vendor's webhook through a Host's own route, compiled into both (Levee, Levee.Cli)
-// from this one file. The run's token never travels: each replay carries a MAC made with it, over everything the Host acts
-// on, so a listener that isn't the Host (a port taken after it stopped) learns nothing it could use again.
+// from this one file. The credential dev handed the Host, its own and no other Host's, never travels: each replay carries
+// a MAC made with it, over everything the Host acts on, so a listener that isn't the Host (a port taken after it stopped,
+// another Host of the run) learns nothing it could use again.
 
 /// <summary>
 /// One replay's mark (<see cref="Header"/>): <c>v1.&lt;seconds&gt;.&lt;nonce&gt;.&lt;signed|fixture&gt;.&lt;mac&gt;</c>, the MAC
@@ -24,7 +25,7 @@ internal static class DevReplay
     public const string SignedAnswer = "Levee-Dev-Signed";
 
     /// <summary>
-    /// How the collector asks a Host to prove it holds the run's token before anything else goes to it: a method of its own,
+    /// How the collector asks a Host to prove it holds the credential dev handed it before anything else goes to it: a method of its own,
     /// so the hello takes no path of the app's and runs none of its routes. A webhook's is asked at the Host's root, naming
     /// no route or connection; the operations' at their own path, where the Host answers with <see cref="OperationsHello"/>.
     /// </summary>
@@ -74,7 +75,7 @@ internal static class DevReplay
     public static string OperationsHello(string token, string challenge, string authority, string path) =>
         Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"ops-hello\n{challenge}\n{authority.ToLowerInvariant()}\n{path}")));
 
-    /// <summary>Over the paths named, so a listener without the run's token can't send the collector elsewhere.</summary>
+    /// <summary>Over the paths named, so a listener without the Host's credential can't send the collector elsewhere.</summary>
     public static string OperationsPaths(string token, string challenge, string authority, IEnumerable<string> paths) =>
         Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token),
             Encoding.UTF8.GetBytes($"ops-paths\n{challenge}\n{authority.ToLowerInvariant()}\n{string.Join('\n', paths)}")));

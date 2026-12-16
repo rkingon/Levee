@@ -37,12 +37,13 @@ public sealed class DevCollectorTests : IAsyncLifetime
 
     private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Dev", name));
 
-    private HttpRequestMessage Request(HttpMethod method, string path, bool bearer = true, string? cookie = null, string? origin = null, string? host = null, string? body = null)
+    private HttpRequestMessage Request(HttpMethod method, string path, bool bearer = true, string? cookie = null, string? origin = null, string? host = null, string? body = null,
+        string? token = null)
     {
         var request = new HttpRequestMessage(method, path.TrimStart('/'));
         if (bearer)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token ?? _collector.Token);
         }
         if (cookie is not null)
         {
@@ -91,7 +92,8 @@ public sealed class DevCollectorTests : IAsyncLifetime
         { "GET", "/codes?to=ada@example.com" }, { "GET", "/model" }, { "GET", "/session" }, { "GET", "/" },
         { "POST", "/ingest/traces" }, { "POST", "/ingest/sends" }, { "POST", "/launch" }, { "POST", "/run/launches" }, { "DELETE", "/run/launches/x" },
         { "GET", "/signin/arm" }, { "POST", "/signin/arm" }, { "DELETE", "/signin/arm" }, { "POST", "/signin/take" },
-        { "GET", "/ui/app.js" }, { "GET", "/ui/mermaid.min.js" }, { "GET", "/sends/x/html" }, { "POST", "/playground" },
+        { "GET", "/ui/app.js" }, { "GET", "/ui/mermaid.min.js" }, { "GET", "/sends/x/html" }, { "POST", "/playground" }, { "POST", "/inbound/replay" },
+        { "GET", "/jobs" }, { "GET", "/jobs/1" }, { "POST", "/jobs/1/retry" },
     };
 
     [Theory]
@@ -102,6 +104,93 @@ public sealed class DevCollectorTests : IAsyncLifetime
         var wrong = Request(new HttpMethod(method), path, bearer: false, body: method == "GET" ? null : "[]");
         wrong.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "not-the-token");
         Assert.Equal(HttpStatusCode.Unauthorized, (await Send(wrong)).StatusCode);
+    }
+
+    /// <summary>A Host of a launch of the run, as dev hands it its credential.</summary>
+    private string HostCredential(string launch = "one", string project = "/app/Api/Api.csproj", bool web = false, bool development = true, DevProcess? process = null)
+    {
+        _collector.Run.Add(new DevLaunch(launch, process ?? DevProcess.Current,
+            [new DevRunnable(Path.GetFileNameWithoutExtension(project), project, web, true, SignsIn: true, development, "http://localhost:5100")], OwnCredentials: true));
+        return DevCollector.HostCredential(_collector.Token, launch, project);
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task A_Hosts_own_credential_reaches_only_what_a_Host_sends(string method, string path)
+    {
+        var credential = HostCredential();
+
+        var status = (await Send(Request(new HttpMethod(method), path, body: method == "GET" ? null : "[]", token: credential))).StatusCode;
+
+        if (path is DevShapes.TracesIngest or DevShapes.SendsIngest or DevShapes.SignInTake)
+        {
+            Assert.NotEqual(HttpStatusCode.Unauthorized, status);
+            Assert.NotEqual(HttpStatusCode.Forbidden, status);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, status);
+        }
+    }
+
+    [Fact]
+    public async Task A_Hosts_records_are_taken_from_its_own_credential_with_no_origin_and_none_from_another_site()
+    {
+        var credential = HostCredential();
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: $"[{Fixture("trace.v1.json")}]", token: credential))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: "[]", token: credential))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: "[]", token: credential, origin: "http://evil.localhost:1"))).StatusCode);
+        Assert.Single(_collector.Traces.Newest(10, _ => true));
+    }
+
+    [Theory]
+    [InlineData("a web")]
+    [InlineData("a Host outside Development")]
+    [InlineData("a launch whose dev ended")]
+    [InlineData("a launch that left")]
+    [InlineData("another run")]
+    public async Task A_credential_dev_hands_no_live_Host_of_this_run_is_refused(string whose)
+    {
+        var credential = whose switch
+        {
+            "a web" => HostCredential(web: true),
+            "a Host outside Development" => HostCredential(development: false),
+            "a launch whose dev ended" => HostCredential(process: new DevProcess(Environment.ProcessId, DevProcess.Current.StartedAt.AddHours(-1))),
+            "a launch that left" => HostCredential(),
+            _ => DevCollector.HostCredential(DevCollector.NewToken(), "one", "/app/Api/Api.csproj"),
+        };
+        if (whose == "a launch that left")
+        {
+            _collector.Run.Remove("one");
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: "[]", token: credential))).StatusCode);
+    }
+
+    [Fact]
+    public void Each_Host_of_each_launch_has_its_own_and_a_restarted_one_the_same()
+    {
+        var token = DevCollector.NewToken();
+
+        Assert.Equal(DevCollector.HostCredential(token, "one", "/app/Api/Api.csproj"), DevCollector.HostCredential(token, "one", "/app/Api/Api.csproj"));
+        Assert.Equal(4, new[]
+        {
+            DevCollector.HostCredential(token, "one", "/app/Api/Api.csproj"), DevCollector.HostCredential(token, "one", "/app/Worker/Worker.csproj"),
+            DevCollector.HostCredential(token, "two", "/app/Api/Api.csproj"), token,
+        }.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_launch_of_a_tool_that_hands_its_Hosts_the_runs_token_joins_nothing()
+    {
+        var earlier = new DevLaunch("earlier", DevProcess.Current, [new DevRunnable("Api", "/app/Api.csproj", false, true, false, true, "http://localhost:5101")]);
+
+        var refused = await Send(Request(HttpMethod.Post, "/run/launches", body: JsonSerializer.Serialize(earlier, DevJson.Wire)));
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("Fix: stop the running dotnet levee dev", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Empty(_collector.Run.Launches());
     }
 
     [Fact]
@@ -403,7 +492,7 @@ public sealed class DevCollectorTests : IAsyncLifetime
     [Fact]
     public async Task A_launch_joins_the_run_and_leaves_it_and_one_whose_process_ended_is_dropped()
     {
-        var launch = new DevLaunch("joined", DevProcess.Current, [new DevRunnable("Site", "/app/Site.csproj", true, true, false, true, "http://localhost:5101")]);
+        var launch = new DevLaunch("joined", DevProcess.Current, [new DevRunnable("Site", "/app/Site.csproj", true, true, false, true, "http://localhost:5101")], OwnCredentials: true);
         var dead = new DevLaunch("dead", new DevProcess(Environment.ProcessId, DevProcess.Current.StartedAt.AddHours(-1)), []);
         _collector.Run.Add(dead);
 
