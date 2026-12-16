@@ -291,6 +291,22 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, chosen.StatusCode);
     }
 
+    [Fact]
+    public async Task An_assembly_name_chooses_its_Host_over_another_Hosts_project_of_that_name()
+    {
+        // Api.csproj builds Worker; Worker.csproj builds Jobs.
+        _collector.Run.Add(new DevLaunch("two", DevProcess.Current, [
+            new DevRunnable("Api", Path.Combine(_root, "Api", "Api.csproj"), false, true, false, true, "http://localhost:5101", Assembly: "Worker"),
+            new DevRunnable("Worker", Path.Combine(_root, "Worker", "Worker.csproj"), false, false, false, true, null, Assembly: "Jobs")]));
+
+        var several = await (await Send(Request(HttpMethod.Get, "/model"))).Content.ReadAsStringAsync(Ct);
+        var chosen = await Send(Request(HttpMethod.Get, "/model?host=Worker"));
+
+        // Chosen alone, then read from a build this test has none of.
+        Assert.Equal(HttpStatusCode.Conflict, chosen.StatusCode);
+        Assert.Contains("Fix: ?host=Worker, ?host=Jobs.", several, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("/model?format=svg")]
     [InlineData("/model?view=roles")]

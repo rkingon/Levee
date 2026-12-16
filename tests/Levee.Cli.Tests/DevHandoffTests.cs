@@ -80,7 +80,8 @@ public sealed class DevHandoffTests : IDisposable
         }
         try
         {
-            ProcessStartInfo[] starts = [Child.Dotnet(Dev.BuildArguments("App.slnx"), _dir), Dev.Start(["pnpm", "install"], _dir)];
+            ProcessStartInfo[] starts = [Child.Dotnet(Dev.BuildArguments("App.slnx"), _dir), Dev.Start(["pnpm", "install"], _dir),
+                DevVerbs.Opener("http://x.collector.localhost:1/launch/one")];
 
             Assert.All(starts, s => Assert.All(handed, v => Assert.False(s.Environment.ContainsKey(v), v)));
         }

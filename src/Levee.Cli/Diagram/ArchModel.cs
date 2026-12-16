@@ -33,7 +33,8 @@ internal static class Evidence
 
 /// <summary>
 /// What a Host's build says the app is (C3, v1): its projects by role and what they reference, its modules, the operations
-/// and subscriptions it serves, its ports and their adapters, its tables and their isolation as its migrations install it,
+/// and subscriptions it serves, its ports and their adapters, its tables and their isolation as its migrations install it (and
+/// each context's count of them, unknown where its list isn't proved),
 /// the clients that reference its contracts, and its sign-in methods. Every list in a fixed order, so the same build reads
 /// the same bytes.
 /// </summary>
@@ -46,6 +47,7 @@ internal sealed record ArchModel(
     IReadOnlyList<SubscriptionNode> Subscriptions,
     IReadOnlyList<PortNode> Ports,
     IReadOnlyList<TableNode> Tables,
+    IReadOnlyList<TableInventory> Inventories,
     IReadOnlyList<ClientNode> Clients,
     Evidence<IReadOnlyList<string>> SignInMethods)
 {
@@ -161,6 +163,14 @@ internal sealed record PortNode(
     Evidence<string> Chosen);
 
 internal sealed record AdapterNode(string Assembly, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name, string Lifetime);
+
+/// <summary>
+/// A DbContext's tables as a whole: how many its migrations make, where every one of them was read; unknown where one keeps its
+/// builder where the reader doesn't follow, so no list of them is proved and none of them is in <see cref="ArchModel.Tables"/>.
+/// </summary>
+/// <param name="Context">The DbContext whose migrations they are.</param>
+/// <param name="Assembly">Where those migrations are compiled.</param>
+internal sealed record TableInventory(string Context, string Assembly, Evidence<int> Tables);
 
 /// <param name="Name">As its migrations name it: qualified only where they qualify it.</param>
 /// <param name="Context">The DbContext whose migrations make it.</param>
