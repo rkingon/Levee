@@ -248,7 +248,7 @@ public sealed class PlansTests
     }
 
     [Fact]
-    public async Task A_partition_on_a_plan_no_record_declares_fails_its_operations_rather_than_guess_its_limits()
+    public async Task A_partition_on_a_plan_no_record_declares_fails_what_reads_its_plan_rather_than_guess_its_limits()
     {
         await using var postgres = await StartAsync();
         using var host = await HostAsync(postgres);
@@ -257,6 +257,8 @@ public sealed class PlansTests
 
         Assert.Equal(LeveeErrors.Internal, (await Send(host, new Lookup(tenant), new Member("ada", tenant))).Error!.Code);
         Assert.Equal(LeveeErrors.Internal, (await Send(host, new MyPlan(tenant), new Member("ada", tenant))).Error!.Code);
+        // Settings are the partition's, not its plan's.
+        Assert.Equal(new Branding(), (await Send(host, new ReadBranding(tenant), new Member("ada", tenant))).Value);
     }
 
     [Fact]

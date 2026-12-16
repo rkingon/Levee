@@ -1534,6 +1534,13 @@ mapped; nothing is written until `--write` or overwritten; a `bykey` or `once` p
 refused. **You decide:** each action's request and answer, the mapping, where a key goes, the authentication if not a
 bearer key, whether it's `--billed`, and what each test holds.
 
+## Known limits
+
+- **A send reaching every holder keys as one holding none.** A vendor's key is told apart by its scope, its holder and
+  its send id, but a send whose operation reaches every holder (`Holders.Any`) is keyed as one that holds none. An
+  unheld send and an every-holder send in one scope under one send id are one action at the vendor. Give their send ids
+  distinct names.
+
 ## What holds it
 
 - **What it uses in development:** a provider declares a stand-in or `Dev = DevUses.<Way>`
