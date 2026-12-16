@@ -600,6 +600,45 @@ public sealed class GenerateAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task Beside_a_hand_written_adapter_the_fix_that_keeps_it_serving_scaffolds_the_vendor_and_leaves_the_choice_as_it_was()
+    {
+        const string Single = """
+
+            [Port]
+            public interface IMailer { Task<Result<int>> SendAsync(string to, CancellationToken ct); }
+            """;
+        App(Prices + Single);
+        const string Smtp = "public Task<Levee.Result<int>> SendAsync(string to, CancellationToken ct) => throw new NotImplementedException(); }";
+        Write("src/App.Adapters/SmtpMailer.cs", "internal sealed class SmtpMailer : App.Application.IMailer { " + Smtp);
+        Build();
+        var before = Files();
+
+        var (refused, _, error) = await Run([.. For("IMailer", "AcmeMail"), "--write"]);
+
+        Assert.Equal(1, refused);
+        Assert.Contains("IMailer has exactly one adapter, SmtpMailer, since it names no setting to choose among them; nothing was written. "
+            + "Fix: to replace SmtpMailer, remove it, then run this again. To keep it serving beside AcmeMailMailer, choose between them by a setting that "
+            + "defaults to it: declare [Port(SelectedBy = \"Providers:Mailer\", Default = \"smtp\")] and name it [Adapter(\"smtp\")], then run this again; "
+            + "AcmeMailMailer serves wherever Providers:Mailer is acme_mail.", error, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+        // An adapter named for the vendor being scaffolded is suggested a name the scaffold's won't take.
+        var (_, _, named) = await Run([.. For("IMailer", "Smtp"), "--write"]);
+        Assert.Contains("[Port(SelectedBy = \"Providers:Mailer\", Default = \"smtp_mailer\")] and name it [Adapter(\"smtp_mailer\")]", named, StringComparison.Ordinal);
+
+        App(Prices + Single.Replace("[Port]", "[Port(SelectedBy = \"Providers:Mailer\", Default = \"smtp\")]", StringComparison.Ordinal));
+        Write("src/App.Adapters/SmtpMailer.cs", "[Levee.Adapter(\"smtp\")]\ninternal sealed class SmtpMailer : App.Application.IMailer { " + Smtp);
+        Build();
+        var settings = Read("src/App.Host/appsettings.json");
+
+        var (code, output, _) = await Run([.. For("IMailer", "AcmeMail"), "--write"]);
+
+        Assert.Equal(0, code);
+        Assert.Contains("[Adapter(\"acme_mail\")]", Read("src/App.Adapters/AcmeMail.cs"), StringComparison.Ordinal);
+        Assert.Equal(settings, Read("src/App.Host/appsettings.json"));
+        Assert.Contains("  - Providers:Mailer is unset, so smtp serves: set it to acme_mail where acme_mail is to.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_port_with_a_default_is_left_to_it()
     {
         App(Prices.Replace("SelectedBy = \"Providers:ShippingRates\"", "SelectedBy = \"Providers:ShippingRates\", Default = \"none\"", StringComparison.Ordinal));

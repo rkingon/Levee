@@ -103,8 +103,9 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 
 1. **The tool and the packages, to one version.** `dotnet tool update levee.cli --version <version>` moves the app's tool
    manifest, and every `Levee*` `PackageVersion` in `Directory.Packages.props` moves to the same version. Just after a
-   release, a restore can answer `NU1102` (only the release before found) from NuGet's cached list of versions:
-   `dotnet nuget locals http-cache --clear`, then build again.
+   release, NuGet's cached list of versions can lag it: a restore answers `NU1102` (only the release before found), and
+   `dotnet tool update` or `dotnet tool exec levee.cli@<version>` (a `new` from it too) that the version isn't found.
+   `dotnet nuget locals http-cache --clear`, then run it again.
 2. **What the release asks of the app.** Each of its **Upgrading** notes
    ([the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md)) that names something the app declares (a
    long step's port, a sign-in setting, a polled source's roots) is done now, before anything rolls: some stop the build,
