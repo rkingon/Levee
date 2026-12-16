@@ -30,7 +30,7 @@ What the app is made of beyond a project per role is a flag each:
 | `--surface http\|mcp\|both` | The catalog at `/ops`, as MCP tools at `/mcp` for the platform's own agents (`Levee.Mcp`), or both. `http` by default. |
 | `--no-jobs` | No Oxbow: no queue worked, no `Levee.Oxbow`, the pipeline test's Postgres without Oxbow's tables. |
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
-| `--tool` | A Tool project: the process that migrates as the database's owner. |
+| `--tool` | A Tool project: the owner's work for a database, every deploy: its migrations, Oxbow's tables, the roles the Hosts connect as, the modules and the grants ([the Tool, whole](postgres.md#the-tool-whole)). |
 | `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build; where they're there, `new` installs its packages before it builds, so the build holds its scripts to the rules. |
 | `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` and `.gitattributes` gain the app's lines, its `nuget.config` the app's source and its tool manifest (`dotnet-tools.json` at the root, as `dotnet new tool-manifest` writes it, or in `.config`) the app's tools, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
@@ -54,10 +54,11 @@ its first from the Tool as the owner or by a person founding their own. Nothing 
 `Postgres:Host` gets the development database, one that has its own keeps it, and outside Development a Host
 with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
 
-The scaffold has no migration yet, so that first `dev` makes Levee's schema and Oxbow's tables itself. The app's first
-migration still starts with `migrationBuilder.AddLeveeSchema()`, as production needs, then its tables and their policies
+The scaffold ships its first migration, `migrationBuilder.AddLeveeSchema()` alone, so that first `dev` applies it as
+production's owner does, with `dotnet ef` pinned in the app's tool manifest and the design-time factory it makes the
+context from beside the context. Each table after is a migration `dotnet ef migrations add` writes, with its policy
 ([Migrations](postgres.md#migrations)); the next `dotnet levee dev` applies it over the database it made, keeping what's
-in it: `AddLeveeSchema` makes only what's missing.
+in it.
 
 ## The CLI
 
@@ -91,6 +92,10 @@ dotnet levee db share plans                       # a table every scope reads, o
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's grants, enqueuing alone; the jobs role's
 ```
+
+An app with a Tool (`--tool`) runs all of it as the owner instead, every deploy: `dotnet run --project
+src/Acme.Billing.Tool`, given the server and the owner's login (`Postgres:Host`, `Postgres:Logins:owner`) and the logins
+the Hosts connect as, makes the roles and grants them after the migrations ([the Tool, whole](postgres.md#the-tool-whole)).
 
 `app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
 security, owning nothing: the Host connects as the first (`Postgres:Logins:app`), and Oxbow works the queue as

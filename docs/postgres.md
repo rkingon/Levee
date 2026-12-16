@@ -778,8 +778,8 @@ database up one way:
   migrating, then, in Development alone (`builder.Environment.IsDevelopment()`), seeding what a developer starts from,
   each safe to run again. Dev has no seed step of its own ([its decision](decisions/a-seed-is-the-tools.md)); a
   production deploy runs the same Tool, which seeds nothing there.
-- **The first migration after dev.** A fresh scaffold has no migration, so its first `dev` makes Levee's schema and
-  Oxbow's tables itself. The app's first migration still calls `AddLeveeSchema()` (and, if it installs Oxbow's tables,
+- **The first migration after dev.** A scaffold from before 0.17.1 has no migration, so its first `dev` makes Levee's
+  schema and Oxbow's tables itself (one since ships its first, which makes Levee's schema). The app's first migration still calls `AddLeveeSchema()` (and, if it installs Oxbow's tables,
   `LeveeJobsSchema.Create()`), as it must for production: the next `dev` applies it over what's there, which it keeps
   ([made again](#setup-as-the-owner)), with no `--reset-database`. Oxbow's own migrations from version 0
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
@@ -934,15 +934,19 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
 
 ## Migrations
 
-A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. EF's
-design package is already there: the scaffold's Adapters project references `Microsoft.EntityFrameworkCore.Design`
+A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. The
+scaffold sets all of it up: its Adapters project references `Microsoft.EntityFrameworkCore.Design`
 (`PrivateAssets="all"`: the tool's, never the app's), its version pinned in `Directory.Packages.props` to the EF Core
-Levee is built on, since an unpinned one resolves a release `net10.0` can't run. Once per app, the tool, pinned beside
-`levee.cli` in the app's tool manifest:
+Levee is built on, since an unpinned one resolves a release `net10.0` can't run; `dotnet-ef` is pinned at the same
+version beside `levee.cli` in the app's tool manifest; and its first migration, `Migrations/00000000000000_Initial`, is
+`AddLeveeSchema()` alone, with the snapshot of the scaffold's model `dotnet ef` diffs the next one from. An app
+scaffolded before 0.17.1 has none of the three: it pins the tool once,
 
 ```sh
 dotnet tool install dotnet-ef --version "10.*"   # .config/dotnet-tools.json, restored with dotnet tool restore
 ```
+
+then adds the factory below, and its first migration calls `AddLeveeSchema()` too.
 
 `dotnet ef` makes the context without starting the Host (whose composition needs the runtime role's connection), from a
 design-time factory beside it:
@@ -966,8 +970,7 @@ calling it with no arguments. The image carries the extension: `<LeveeDevPostgre
 ([in development](#in-development)), and `LeveePostgresOptions.Image` for a test.
 
 Then each change to the model is a migration, with the policy of each table it adds written into it
-(`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`, though `dotnet levee dev` made Levee's
-schema before it, [in development](#in-development)):
+(`EnableScopeIsolation`, as [above](#you-write)):
 
 ```sh
 dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-project src/Acme.Billing.Adapters
@@ -975,7 +978,8 @@ dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-pro
 
 It's applied as the owner, never the runtime role, which can't create what it only uses: the app's Tool project
 (`dotnet levee new --tool`, `Postgres__Logins__owner__Username=... dotnet run --project src/Acme.Billing.Tool`, with the
-server's settings and the owner's password, which runs `MigrateAsync`; in development, `dotnet levee dev` or
+server's settings and the owner's password, which runs `MigrateAsync`, then makes the Hosts' roles and grants them as
+[the Tool, whole](#the-tool-whole) does; in development, `dotnet levee dev` or
 `dotnet levee dev tool`, [in development](#in-development)), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
@@ -1025,9 +1029,8 @@ admits that reference, and holds the app's code to naming nothing of them), and 
 above](#you-write)). So every model of the context has the module: the Host's, the Tool's owner context, `dotnet ef`'s as
 it writes a migration, and `HoldAggregates<AppDbContext>()`'s, built by the same design-time factory. Then a migration is
 written as any is, `dotnet ef migrations add Onboarding` (with `--context AppDbContext` where the project has a library's
-store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`. An app with no
-migration yet (the scaffold has none, nor `dotnet ef` or the design-time factory) sets them up first, as
-[Migrations](#migrations) says, its first migration calling `AddLeveeSchema()` too:
+store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up` (an app scaffolded
+before 0.17.1 sets `dotnet ef` up first, as [Migrations](#migrations) says):
 
 <!-- snippet: module-migration -->
 ```csharp

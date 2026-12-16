@@ -2679,11 +2679,14 @@ steps, in this order, each building and its tests passing:
    (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
    server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)), once it knows the web's URL
    (`Levee:Webs:<Web>`, which `dotnet levee dev` sets when it knows it). The
-   scaffold's Tool migrates the app and writes its [credential leads](#your-credentials-prefix), and leaves the rest to
-   `dotnet levee dev`; a production deploy's Tool also makes
-   the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
-   `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
-   as [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner).
+   scaffold's Tool already migrates the app, installs the queue's tables, makes the roles the Hosts connect as and grants
+   them, with its [credential leads](#your-credentials-prefix) and the drains' role where one is named; to it sign-in adds
+   its role (`identity`, among `LeveeSchema.Roles`), the store's setup and grants after Levee's, and the clients, as
+   [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner). A Tool
+   scaffolded before 0.17.1 migrates and writes the leads alone, leaving the rest to `dotnet levee dev`; a production
+   deploy's also makes the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`,
+   `LeveeJobsSchema.Create`, `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which
+   the Tool then references), as the Tool, whole, does.
 7. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
    `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
    client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
@@ -2698,8 +2701,9 @@ steps, in this order, each building and its tests passing:
 
 Sign-in's own store is migrated by the Tool and `dev`; what the app keeps for it (a tenant's provider and its sealed
 client secret, [Its client secret](#its-client-secret); a module's tables, [A module](modules.md#its-parts)) is a
-migration of the app's context, which the scaffold hasn't set up: no migration, no `dotnet ef` and no design-time
-factory. Set up all three first, its first migration calling `AddLeveeSchema()` ([Migrations](postgres.md#migrations)).
+migration of the app's context, written by the `dotnet ef` the scaffold pins ([Migrations](postgres.md#migrations)). An
+app scaffolded before 0.17.1 has no migration, no `dotnet ef` and no design-time factory: it sets up all three first, its
+first migration calling `AddLeveeSchema()`.
 
 ## An external provider
 

@@ -164,7 +164,8 @@ public sealed partial class CliTests
 
     /// <summary>
     /// A repository whose tool manifest is at its root (`dotnet new tool-manifest` on .NET 10): the app's tools go in it, never a
-    /// second at .config; one pinning the CLI at another version, or two manifests, are refused before anything is written.
+    /// second at .config, a dotnet ef it pins already kept; one pinning the CLI at another version, or two manifests, are
+    /// refused before anything is written.
     /// </summary>
     [Fact]
     public async Task New_adds_its_tools_to_the_repositorys_own_manifest_and_refuses_one_it_cant_share()
@@ -182,7 +183,7 @@ public sealed partial class CliTests
                   "rollForward": false
                 },
                 "dotnet-ef": {
-                  "version": "10.0.15",
+                  "version": "10.0.12",
                   "commands": ["dotnet-ef"],
                   "rollForward": false
                 }
@@ -195,7 +196,9 @@ public sealed partial class CliTests
 
         Assert.Equal((0, ""), (code, error));
         Assert.False(File.Exists(Path.Combine(repo, ".config", "dotnet-tools.json")));
-        Assert.Contains("\"dotnet-ef\"", Read("tooled", "dotnet-tools.json"), StringComparison.Ordinal);
+        // Its own dotnet ef kept at the version it pins: only the CLI moves with the app's packages.
+        Assert.Contains("\"version\": \"10.0.12\"", Read("tooled", "dotnet-tools.json"), StringComparison.Ordinal);
+        Assert.DoesNotContain(NewApp.EfVersion, Read("tooled", "dotnet-tools.json"), StringComparison.Ordinal);
         Assert.DoesNotContain("dotnet-tools.json", output, StringComparison.Ordinal);
         Assert.Contains("the tool manifest, `dotnet-tools.json`", Read("tooled", "AGENTS.md"), StringComparison.Ordinal);
 
