@@ -570,6 +570,33 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Contains("+        var answered = await AskAsync(port => port.CountAsync(Ct).AsTask());", set, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_address_placeholder_is_said_to_be_written_only_where_it_is()
+    {
+        App(Prices + """
+
+            [Port]
+            public interface ISingle { Task<Result<int>> CountAsync(CancellationToken ct); }
+            """);
+        var generate = For("ISingle");
+        // Two Hosts: neither is the one to write it in, so nothing is written and nothing is said to be.
+        Write("src/App.Admin/App.Admin.csproj", Project("Host", "../App.Adapters/App.Adapters.csproj"));
+        Write("src/App.Admin/appsettings.json", "{\n  \"Logging\": {}\n}\n");
+        var (twoCode, two, _) = await Run(generate);
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), File.ReadAllText(Path.Combine(_dir, "App.slnx")).Replace("<Project Path=\"src/App.Admin/App.Admin.csproj\" />", "", StringComparison.Ordinal));
+        var (written, _, _) = await Run([.. generate, "--write"]);
+        Build();
+        // Written by the run before, it's there still.
+        var (rerunCode, rerun, _) = await Run(generate);
+
+        Assert.Equal((0, 0, 0), (twoCode, written, rerunCode));
+        Assert.DoesNotContain("appsettings.json", two, StringComparison.Ordinal);
+        Assert.DoesNotContain("placeholder", two, StringComparison.Ordinal);
+        Assert.Contains("AcmeRates:Url and AcmeRates:Key, in each deployment: the address AcmeRates's documentation gives; the key", two, StringComparison.Ordinal);
+        Assert.Contains("\"Url\": \"https://acme-rates.example/\"", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
+        Assert.Contains("the placeholder written in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", rerun, StringComparison.Ordinal);
+    }
+
     [Theory]
     // Nothing of the setting there: it's added, under the section as the file names it.
     [InlineData("{\n  \"providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n", "{\n  \"providers\": {\n    \"Rates\": \"fixed\",\n    \"ShippingRates\": \"acme_rates\"\n  }\n}\n", null)]

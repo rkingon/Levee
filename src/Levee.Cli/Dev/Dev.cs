@@ -104,7 +104,7 @@ internal static partial class Dev
         if (!args.Flag("no-build"))
         {
             // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
-            var filter = BuildFilter(root, solution);
+            var filter = await BuildFilterAsync(root, solution, stop.Token);
             output.WriteLine($"dotnet build {Path.GetRelativePath(root, filter)} ({Path.GetFileName(solution)} without its tests, which dotnet test builds; "
                 + "a project at a time; the first build takes a few minutes)");
             var built = await Child.RunAsync(Child.Dotnet(BuildArguments(filter), root), Child.Build, stop.Token,
@@ -173,18 +173,22 @@ internal static partial class Dev
     /// What dev builds: the solution less its tests, each other entry as the solution spells it. The app's PipelineTest
     /// project is held to every outcome the catalog declares (LEVEE127): built here, it would keep a Host from starting, and
     /// saying what it refuses as it starts, until every test is written. <c>dotnet test</c> and a build of the solution hold
-    /// the tests as they always did. A test is known by its role as its project file writes it, unconditioned, and only
-    /// that: one whose role is imported, conditioned, or said along with another is built.
+    /// the tests as they always did. A test is one whose project file says so, unconditioned, and only that (one whose role
+    /// is imported, conditioned, or said along with another is built), and that MSBuild evaluates as one still, after
+    /// everything it imports, as the solution's build does: one a later import makes another role, or that can't be
+    /// evaluated, is built.
     /// </summary>
-    internal static string BuildFilter(string root, string solution)
+    internal static async Task<string> BuildFilterAsync(string root, string solution, CancellationToken ct)
     {
         var filter = BuildFilterFile(root);
         var directory = Path.GetDirectoryName(filter)!;
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
-        var projects = Files.SolutionEntries(solution)
-            .Where(e => !Test(e.Path))
-            .Select(e => e.Listed).Distinct(StringComparer.Ordinal);
+        var entries = Files.SolutionEntries(solution);
+        var tests = (await Task.WhenAll(entries.Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(Test)
+                .Select(async p => (Project: p, Test: await EvaluatedTestAsync(p, solution, ct)))))
+            .Where(p => p.Test).Select(p => p.Project).ToHashSet(StringComparer.Ordinal);
+        var projects = entries.Where(e => !tests.Contains(e.Path)).Select(e => e.Listed).Distinct(StringComparer.Ordinal);
         // Written whole, then moved over the last: a second dev of the checkout may be building from it.
         var temporary = Path.Combine(directory, $"dev-build.{Environment.ProcessId}.tmp");
         File.WriteAllText(temporary, JsonSerializer.Serialize(new { solution = new { path = Path.GetRelativePath(directory, solution), projects } }, FilterJson) + "\n");
@@ -202,6 +206,30 @@ internal static partial class Dev
                 && group.Attribute("Condition") is null && group.Parent?.Parent is null && TestRoles.Includes(r.Value.Trim()));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the project's <c>LeveeRole</c>, as MSBuild evaluates it under the properties the solution's build gives each
+    /// project, is a test's: a Directory.Build.targets, an import or a targets path it names may set it after its own file.
+    /// </summary>
+    private static async Task<bool> EvaluatedTestAsync(string project, string solution, CancellationToken ct)
+    {
+        var dir = Path.GetDirectoryName(solution)!;
+        string[] properties =
+        [
+            "BuildingSolutionFile=true", $"SolutionDir={dir}{Path.DirectorySeparatorChar}", $"SolutionPath={solution}",
+            $"SolutionName={Path.GetFileNameWithoutExtension(solution)}", $"SolutionFileName={Path.GetFileName(solution)}", $"SolutionExt={Path.GetExtension(solution)}",
+        ];
+        try
+        {
+            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", project, .. Child.NoNodeReuse, "-getProperty:LeveeRole", "-nologo", .. properties.Select(p => $"-p:{p}")]),
+                Child.Evaluate, ct);
+            return ran.Code == 0 && TestRoles.Includes(ran.Output.Trim());
+        }
+        catch (CliException)
         {
             return false;
         }
@@ -233,15 +261,22 @@ internal static partial class Dev
     /// wins isn't dev's to decide. One that listens reads either variable; where neither is set, dev sets
     /// <c>ASPNETCORE_ENVIRONMENT=Development</c>. A Host that doesn't listen is a generic host, which reads
     /// <c>DOTNET_ENVIRONMENT</c> alone; where that's unset, dev sets it, to the <c>ASPNETCORE_ENVIRONMENT</c> given, else
-    /// Development.
+    /// Development. Each variable is read in any spelling of its name, as the host's configuration reads it
+    /// (<c>DOTNET_environment</c>), each spelling's value one more it may run in.
     /// </summary>
-    internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
+    /// <param name="names">The names of the variables it inherits, which <paramref name="inherited"/> reads: the process's, unless named.</param>
+    internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited, IEnumerable<string>? names = null)
     {
+        var known = (names ?? InheritedNames()).ToList();
+        // Its own spelling first: where values differ only in case, the first is the one its settings file is read by.
+        static IEnumerable<string> Spellings(IEnumerable<string> keys, string variable) =>
+            keys.Where(k => string.Equals(k, variable, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k != variable);
+        string[] Inherited(string variable) => [.. Spellings(known.Append(variable), variable).Distinct(StringComparer.Ordinal).Select(inherited).OfType<string>()];
         var written = DevDatabase.LaunchVariables(runnable.Project);
         // What dev sets, from the profile as written: the launch profile's first, as dotnet watch sets it over what the Host
         // inherits; of two that differ only in case, its spelling is the one the Host reads its environment's settings file by.
         string[] Given(string variable) =>
-            [.. new[] { written.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            [.. Spellings(written.Keys, variable).Select(k => written[k]).Concat(Inherited(variable)).Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
         var dotnet = Given(DotnetEnvironment);
         var aspNetCore = Given(AspNetCoreEnvironment);
         var (variable, value) = runnable.Listens
@@ -253,28 +288,35 @@ internal static partial class Dev
         // What the process is handed: the profile's value as dotnet watch expands it, empty too (an environment named nothing),
         // over what dev sets, over what it inherits. A value inherited under the profile's is one too, neither taken over the other.
         var profile = DevDatabase.LaunchVariables(runnable.Project, inherited);
-        string? Handed(string named) => profile.TryGetValue(named, out var set) ? set : variable == named ? value : inherited(named);
-        string? Beneath(string named) => variable != named && inherited(named) is { Length: > 0 } below ? below : null;
+        string[] Handed(string named) => Spellings(profile.Keys, named).ToArray() is { Length: > 0 } keys ? [.. keys.Select(k => profile[k])]
+            : variable == named ? [value!] : Inherited(named);
+        string[] Beneath(string named) => variable != named ? [.. Inherited(named).Where(v => v.Length > 0)] : [];
         if (runnable.Listens)
         {
-            var (d, a) = (Handed(DotnetEnvironment), Handed(AspNetCoreEnvironment));
+            string[] handed = [.. Handed(DotnetEnvironment), .. Handed(AspNetCoreEnvironment)];
             // An empty one is an environment too, whatever the other names: which of the two wins is the host builder's, so a
             // process handed one is never taken as running in Development.
-            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>()
-                .Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
+            return new([.. handed.Concat(Beneath(DotnetEnvironment)).Concat(Beneath(AspNetCoreEnvironment)).Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
             {
-                Effective = d is null || a is null || d == a ? d ?? a : null,
+                Effective = handed.Distinct(StringComparer.Ordinal).ToList() is [var one] ? one : null,
             };
         }
-        var runs = Handed(DotnetEnvironment) ?? "Production";
-        return new([.. new[] { runs, Beneath(DotnetEnvironment) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)], variable, value) { Effective = runs };
+        var runs = Handed(DotnetEnvironment) is { Length: > 0 } given ? given : ["Production"];
+        return new([.. runs.Concat(Beneath(DotnetEnvironment)).Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
+        {
+            Effective = runs.Distinct(StringComparer.Ordinal).ToList() is [var only] ? only : null,
+        };
     }
+
+    /// <summary>The names of the variables this process has, which each it starts inherits.</summary>
+    internal static IEnumerable<string> InheritedNames() => Environment.GetEnvironmentVariables().Keys.Cast<string>();
 
     /// <summary>
     /// What dev sets for a process beside what it inherits. Each is a property of every build its watch runs too, so none is
     /// named as one MSBuild or the SDK reads.
     /// </summary>
-    internal static Dictionary<string, string> Variables(Runnable runnable, Func<string, string?> inherited)
+    /// <param name="names">The names of the variables it inherits, which <paramref name="inherited"/> reads: the process's, unless named.</param>
+    internal static Dictionary<string, string> Variables(Runnable runnable, Func<string, string?> inherited, IEnumerable<string>? names = null)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -284,7 +326,7 @@ internal static partial class Dev
             // name, for its dots.
             [LifetimeVariable] = "Information",
         };
-        if (EnvironmentOf(runnable, inherited) is { Variable: { } variable, Value: { } value })
+        if (EnvironmentOf(runnable, inherited, names) is { Variable: { } variable, Value: { } value })
         {
             variables[variable] = value;
         }

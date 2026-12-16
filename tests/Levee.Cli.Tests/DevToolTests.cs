@@ -71,6 +71,17 @@ public sealed class DevToolTests : IDisposable
     }
 
     [Fact]
+    public void The_Tool_runs_in_Development_whatever_spelling_of_its_environment_it_would_inherit()
+    {
+        var start = DevDatabase.ToolStart("/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", DevDatabase.Connection(Names, 5433), new DevDatabase.Roles("app", null), [],
+            build: false, inherits: new Dictionary<string, string> { ["DOTNET_environment"] = "Production", ["dotnet_environment"] = "Staging", ["HOME"] = "/home/dev" });
+
+        Assert.Equal([(Dev.DotnetEnvironment, (string?)Dev.Development)],
+            start.Environment.Where(v => string.Equals(v.Key, Dev.DotnetEnvironment, StringComparison.OrdinalIgnoreCase)).Select(v => (v.Key, v.Value)));
+        Assert.Equal("/home/dev", start.Environment["HOME"]);
+    }
+
+    [Fact]
     public async Task By_hand_the_Tool_is_given_each_webs_and_Hosts_url_where_dev_last_ran_it_over_its_launch_settings()
     {
         Assert.Equal(0, await Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], new StringWriter(), new StringWriter(), _dir, ct: Ct));
