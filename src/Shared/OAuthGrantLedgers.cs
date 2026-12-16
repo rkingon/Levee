@@ -143,7 +143,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
     }
 
-    public async Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
         CancellationToken ct)
     {
         lock (_lock)
@@ -151,11 +151,11 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             if (!_attempts.TryGetValue((key.Provider, key.Connection), out var waiting) || waiting.Attempt.Id != attempt.Id || waiting.Attempt.Until != attempt.Until
                 || Waiting(key.Provider, waiting.Attempt.StateDigest, subject, call) != waiting || (Find(key, call)?.Consent ?? 0) != waiting.Consent)
             {
-                return null;
+                return new OAuthAttemptFinished.Gone();
             }
             _attempts.Remove((key.Provider, key.Connection));
         }
-        return await BeginConsentAsync(key, codeDigest, call, ct);
+        return new OAuthAttemptFinished.Taken(await BeginConsentAsync(key, codeDigest, call, ct));
     }
 
     /// <summary>The attempt <paramref name="stateDigest"/> names, as <paramref name="subject"/> may finish it in the call's scope and holder, and not ended.</summary>
@@ -478,7 +478,7 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
     public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct) =>
         ledger.ReadAttemptAsync(provider, stateDigest, subject, call, ct);
 
-    public Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
         CancellationToken ct) => ledger.FinishAttemptAsync(key, attempt, subject, codeDigest, call, ct);
 
     /// <summary>A decision's name as <c>levee_oauth_verdict</c> has it.</summary>

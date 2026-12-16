@@ -116,7 +116,7 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
                     read.GetFieldValue<DateTimeOffset>(10)), ct);
     }
 
-    public async Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
         CancellationToken ct)
     {
         var row = AttemptRows.Of((call.Unit as PostgresUnitOfWork)?.Context, key.Row);
@@ -130,27 +130,29 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             throw refused;
         }
 
-        Task<OAuthConsentBegun?> Finished(Beside beside) => beside.TransactAsync<OAuthConsentBegun?>(async (connection, tx) =>
+        Task<OAuthAttemptFinished> Finished(Beside beside) => beside.TransactAsync<OAuthAttemptFinished>(async (connection, tx) =>
         {
-            OAuthConsentBegun? begun;
+            OAuthAttemptFinished finished;
             await using (var command = new NpgsqlCommand(
-                $"select t.turn, t.home, t.taken from {beside.Schema}.levee_oauth_attempt_finish($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) t", connection, tx))
+                $"select t.turn, t.home, t.taken, t.busy from {beside.Schema}.levee_oauth_attempt_finish($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) t", connection, tx))
             {
                 command.Parameters.AddRange(Key(beside.Scope, key));
                 command.Parameters.AddRange(new NpgsqlParameter[] { new() { Value = attempt.Id }, new() { Value = attempt.Until }, new() { Value = subject }, new() { Value = codeDigest } });
                 await using var read = await command.ExecuteReaderAsync(ct);
-                begun = !await read.ReadAsync(ct) || !read.GetBoolean(2) ? null
-                    : !read.IsDBNull(0) ? new OAuthConsentBegun.Taken(new OAuthConsentTurn(read.GetInt64(0), read.GetString(1)))
-                    : read.IsDBNull(1) ? new OAuthConsentBegun.Retired()
-                    : new OAuthConsentBegun.Delivered();
+                finished = !await read.ReadAsync(ct) ? new OAuthAttemptFinished.Gone()
+                    : read.GetBoolean(3) ? new OAuthAttemptFinished.Busy()
+                    : !read.GetBoolean(2) ? new OAuthAttemptFinished.Gone()
+                    : new OAuthAttemptFinished.Taken(!read.IsDBNull(0) ? new OAuthConsentBegun.Taken(new OAuthConsentTurn(read.GetInt64(0), read.GetString(1)))
+                        : read.IsDBNull(1) ? new OAuthConsentBegun.Retired()
+                        : new OAuthConsentBegun.Delivered());
             }
             // Then the row, as the caller reaches it: still there, naming this grant, held as when the attempt was begun; one that
             // doesn't stand takes nothing. A removal or another grant committing after this read retires the grant, fencing the turn.
-            if (begun is not null && (row is null || !await row.StandsAsync(connection, tx, key.Row, attempt.RowHolder, ct)))
+            if (finished is OAuthAttemptFinished.Taken && (row is null || !await row.StandsAsync(connection, tx, key.Row, attempt.RowHolder, ct)))
             {
-                return (null, false);
+                return (new OAuthAttemptFinished.Gone(), false);
             }
-            return (begun, true);
+            return (finished, true);
         }, ct);
     }
 

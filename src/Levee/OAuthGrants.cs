@@ -77,6 +77,25 @@ internal abstract record OAuthConsentBegun
     public OAuthConsentTurn? Turn => (this as Taken)?.Consent;
 }
 
+/// <summary>What a callback's finish of its attempt answered: taken and its code recorded, or why not.</summary>
+internal abstract record OAuthAttemptFinished
+{
+    private OAuthAttemptFinished()
+    {
+    }
+
+    public sealed record Taken(OAuthConsentBegun Begun) : OAuthAttemptFinished;
+
+    /// <summary>No longer waiting for the callback: ended, begun again, disconnected, changed hands, or finished by another.</summary>
+    public sealed record Gone : OAuthAttemptFinished;
+
+    /// <summary>
+    /// Held by another transaction still open (a later begin replacing it, or another callback finishing it), never waited for:
+    /// nothing is spent, and the same callback finishes it yet where that one rolls back.
+    /// </summary>
+    public sealed record Busy : OAuthAttemptFinished;
+}
+
 /// <summary>
 /// A consent begun, as the ledger keeps it: its own id, its state's digest, who began it, the client and redirect URI its
 /// authorization request named, when it ends, and its PKCE verifier sealed under all of them.
@@ -233,9 +252,9 @@ internal interface IOAuthGrantLedger
 
     /// <summary>
     /// Attempt <paramref name="attempt"/> taken, still waiting and the caller's, and its code recorded with a consent's turn, in
-    /// one commit beside the operation's; null where it wasn't there to take.
+    /// one commit beside the operation's; or why it wasn't taken.
     /// </summary>
-    Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call, CancellationToken ct);
+    Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call, CancellationToken ct);
 }
 
 /// <summary>Seals and opens a grant's tokens under purposes: the app's Data Protection key ring, in the package that references it.</summary>
@@ -399,8 +418,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
     }
 
-    /// <summary>The caller's attempt taken and its code recorded spent with a consent's turn, in one commit: null where it wasn't there to take.</summary>
-    public Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string code, OperationContext call, CancellationToken ct)
+    /// <summary>The caller's attempt taken and its code recorded spent with a consent's turn, in one commit; or why it wasn't taken.</summary>
+    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string code, OperationContext call, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(code);
         if (DisconnectedHere(call, Scope(key, call), key))

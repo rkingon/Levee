@@ -492,7 +492,7 @@ internal sealed class HeldLedger(IOAuthGrantLedger ledger) : IOAuthGrantLedger
         return found;
     }
 
-    public async Task<OAuthConsentBegun?> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
         CancellationToken ct)
     {
         Interlocked.Increment(ref _spends);
