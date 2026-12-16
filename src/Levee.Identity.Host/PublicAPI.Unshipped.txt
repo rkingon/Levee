@@ -249,8 +249,6 @@ static Levee.Identity.SignInAttempt.operator !=(Levee.Identity.SignInAttempt? le
 static Levee.Identity.SignInAttempt.operator ==(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool
 static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
 static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
-Levee.Identity.LeveeIdentityPaths.DevSignIn.get -> string!
-Levee.Identity.LeveeIdentityPaths.DevSignIn.set -> void
 Levee.Identity.AccessDeniedState
 Levee.Identity.AccountName
 Levee.Identity.AccountName.Email = 0 -> Levee.Identity.AccountName

@@ -121,7 +121,7 @@ internal static partial class DevVerbs
         using var client = DevClient.Open(directory, ReplayWait);
         var json = await client.PostAsync("/inbound/replay",
             new DevInbound.Replay(args.Option("host"), route, Convert.ToBase64String(await File.ReadAllBytesAsync(path, ct)), headers.Count > 0 ? headers : null), ct,
-            lost: $"The collector took the replay and its answer didn't come within {ReplayWait.TotalSeconds:0} seconds: the Host may have taken the delivery. "
+            lost: "No reply was received. The Host may have taken the delivery. "
                 + "Fix: look for its call, dotnet levee dev trace, before replaying it again.");
         if (args.Flag("json"))
         {
@@ -193,7 +193,7 @@ internal static partial class DevVerbs
         {
             throw new CliException($"--path {path} isn't a path of the web's. Fix: --path /<your-sign-in-path>, as the web's o.Paths.SignIn names it.");
         }
-        var bound = Bound(args.Option("client"), web.Name, web.Project, who);
+        var bound = Bound(args.Option("client"), web.Client, web.Name, who);
         var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,
             new DevSignInArm(who, args.Option("scheme"), args.Option("tenant"), bound), ct)).RootElement;
         var until = armed.GetProperty("expires").GetDateTimeOffset().ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
@@ -212,12 +212,12 @@ internal static partial class DevVerbs
     }
 
     /// <summary>The web named, as the run lists it (the only one, when none is named).</summary>
-    internal static (string Name, string Url, string Project) Web(JsonElement run, string? named)
+    internal static (string Name, string Url, string Project, string? Client) Web(JsonElement run, string? named)
     {
         var webs = run.GetProperty("launches").EnumerateArray().SelectMany(l => l.GetProperty("runnables").EnumerateArray())
             .Where(r => r.GetProperty("web").GetBoolean())
             .Select(r => (Name: r.GetProperty("name").GetString()!, Url: r.TryGetProperty("url", out var u) ? u.GetString() : null,
-                Project: r.GetProperty("project").GetString()!))
+                Project: r.GetProperty("project").GetString()!, Client: r.TryGetProperty("client", out var c) ? c.GetString() : null))
             .DistinctBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var listed = webs.Count == 0 ? "none" : string.Join(", ", webs.Select(w => w.Name));
@@ -225,59 +225,34 @@ internal static partial class DevVerbs
             ? webs.Count == 1 ? webs[0] : throw new CliException($"dotnet levee dev signin takes the web to sign in to, and dev runs {listed}. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.")
             : webs.FirstOrDefault(w => string.Equals(w.Name, named, StringComparison.OrdinalIgnoreCase)) is { Name: not null } match ? match
             : throw new CliException($"dotnet levee dev runs no web {named}: it runs {listed}. Fix: name one of those, or run dotnet levee dev with {named} in it.");
-        return found.Url is { } url ? (found.Name, url, found.Project)
+        return found.Url is { } url ? (found.Name, url, found.Project, found.Client)
             : throw new CliException($"{found.Name} isn't listening yet, so there's no sign-in to open. Fix: wait for dotnet levee dev to list where it is, then this again.");
     }
 
     /// <summary>
-    /// The client an arm is held to, before anything is armed: <c>--client</c>, else the one the web's settings name. An arm
-    /// held to no client would be taken by whichever web signs in first, so where neither names one nothing is armed.
+    /// The client an arm is held to, before anything is armed: <c>--client</c>, else the one the web runs as, as dev composed
+    /// its configuration when it started it (<see cref="DevRunnable.Client"/>). An arm held to no client, or to one a file
+    /// names that the web doesn't run as, would be taken by another web: where neither is known, nothing is armed.
     /// </summary>
-    internal static string Bound(string? given, string web, string project, string who) =>
-        given ?? ClientOf(project)
-        ?? throw new CliException($"An arm is held to {web}'s client, and its appsettings name no Identity:ClientId (one in user secrets or the environment isn't "
-            + $"read here), so nothing was armed. Fix: dotnet levee dev signin {web} --as {who} --client <your-web-client-id>.");
+    internal static string Bound(string? given, string? running, string web, string who) =>
+        given ?? running
+        ?? throw new CliException($"An arm is held to {web}'s client, and dev read none from how it started {web} (its Identity:ClientId comes from somewhere "
+            + $"dev doesn't compose, or it names none), so nothing was armed. Fix: dotnet levee dev signin {web} --as {who} --client <your-web-client-id>.");
 
     /// <summary>
-    /// The client a web signs in as, as its own settings name it (<c>Identity:ClientId</c>, its Development file's first):
-    /// null where neither does, or names it somewhere a file can't show (a secret, a variable).
+    /// The platform's own opener for <paramref name="url"/>, started as any process dev starts, without the shell's handoff: a
+    /// shell-executed start can't have its environment changed, so it would hand the browser what the shell holds.
     /// </summary>
-    private static readonly string[] Settings = ["appsettings.Development.json", "appsettings.json"];
-
-    internal static string? ClientOf(string project)
-    {
-        var directory = Path.GetDirectoryName(project);
-        if (directory is null)
-        {
-            return null;
-        }
-        foreach (var file in Settings.Select(f => Path.Combine(directory, f)).Where(File.Exists))
-        {
-            try
-            {
-                using var json = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                if (Member(json.RootElement, "Identity") is { ValueKind: JsonValueKind.Object } identity
-                    && Member(identity, "ClientId") is { ValueKind: JsonValueKind.String } client && client.GetString() is { Length: > 0 } id)
-                {
-                    return id;
-                }
-            }
-            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-        return null;
-    }
-
-    // As configuration reads a key: whatever its case.
-    private static JsonElement? Member(JsonElement element, string name) => element.ValueKind != JsonValueKind.Object ? null
-        : element.EnumerateObject().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Select(p => (JsonElement?)p.Value).LastOrDefault();
+    internal static ProcessStartInfo Opener(string url) => Child.Unhanded(
+        OperatingSystem.IsWindows() ? new ProcessStartInfo("rundll32", ["url.dll,FileProtocolHandler", url])
+        : OperatingSystem.IsMacOS() ? new ProcessStartInfo("open", [url])
+        : new ProcessStartInfo("xdg-open", [url]));
 
     private static void Open(string url, TextWriter output)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+            Process.Start(Opener(url))?.Dispose();
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
         {

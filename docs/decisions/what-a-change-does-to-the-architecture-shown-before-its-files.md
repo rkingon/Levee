@@ -1,12 +1,12 @@
 ---
-status: open
-release: next
+status: built
+release: 0.16.0
 from: the maintainer
 ---
 
 # What a change does to the architecture, shown before its files
 
-Open, slotted into [0.16.0](../roadmap.md#0160): `dotnet levee diagram diff <BASE.json> <HEAD.json>` compares two
+Built: `dotnet levee diagram diff <BASE.json> <HEAD.json>` compares two
 [architecture models](a-diagram-of-the-app-read-from-its-build.md) and writes what changed as markdown for a pull
 request's comment: operations and subscriptions, tables and their isolation, ports and adapters, vendors and what each uses
 in development, projects and their references, modules, clients, sign-in methods; only the facts that changed. `dotnet

@@ -475,7 +475,7 @@ internal static class DevModel
         }
         var hosts = collector.Run.Launches().SelectMany(l => l.Runnables).Where(r => !r.Web)
             .DistinctBy(r => Path.GetFullPath(r.Project, collector.Root)).OrderBy(r => r.Name, StringComparer.Ordinal).ToList();
-        var named = host is null ? hosts : [.. hosts.Where(h => Names(h, host))];
+        var named = host is null ? hosts : Chosen(hosts, host);
         DevRunnable chosen;
         switch (named)
         {
@@ -486,11 +486,9 @@ internal static class DevModel
                 return Refused(StatusCodes.Status404NotFound, "No Host runs under the checkout's dotnet levee dev, and the model is a running Host's. Fix: dotnet levee dev, "
                     + "or draw it from its build: dotnet levee diagram --json.");
             case []:
-                return Refused(StatusCodes.Status404NotFound, $"No Host {host} runs under the checkout's dotnet levee dev ({Listed(hosts)}). "
-                    + $"Fix: ?host={string.Join(", ?host=", hosts.Select(AssemblyOf))}.");
+                return Refused(StatusCodes.Status404NotFound, $"No Host {host} runs under the checkout's dotnet levee dev ({Listed(hosts)}). {Fix(hosts, hosts)}");
             default:
-                return Refused(StatusCodes.Status400BadRequest, $"The model is one Host's, and {named.Count} run ({Listed(named)}). "
-                    + $"Fix: name it by its assembly, ?host={string.Join(", ?host=", named.Select(AssemblyOf))}.");
+                return Refused(StatusCodes.Status400BadRequest, $"The model is one Host's, and {named.Count} run ({Listed(named)}). {Fix(hosts, named)}");
         }
         ArchModel model;
         try
@@ -510,11 +508,26 @@ internal static class DevModel
         };
     }
 
-    /// <summary>A Host by its name in the run, its project's, or its assembly's as its build names it (an <c>AssemblyName</c> of its own included).</summary>
-    private static bool Names(DevRunnable runnable, string host) =>
-        string.Equals(runnable.Name, host, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Path.GetFileNameWithoutExtension(runnable.Project), host, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(AssemblyOf(runnable), host, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// The Hosts <paramref name="host"/> names: those whose assembly it is, as their builds name them, else (none being) those
+    /// whose name in the run or whose project it is. An assembly's name is the one the model goes by, so another Host's
+    /// project or name being the same never makes it ambiguous.
+    /// </summary>
+    private static List<DevRunnable> Chosen(IReadOnlyList<DevRunnable> hosts, string host) =>
+        hosts.Where(h => string.Equals(AssemblyOf(h), host, StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } built ? built
+        : [.. hosts.Where(h => string.Equals(h.Name, host, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Path.GetFileNameWithoutExtension(h.Project), host, StringComparison.OrdinalIgnoreCase))];
+
+    /// <summary>For each of <paramref name="named"/>, a <c>?host=</c> that chooses it alone among <paramref name="hosts"/>; said where none does.</summary>
+    private static string Fix(IReadOnlyList<DevRunnable> hosts, IEnumerable<DevRunnable> named)
+    {
+        var chosen = named.Select(h => (h, By: new[] { AssemblyOf(h), h.Name, Path.GetFileNameWithoutExtension(h.Project) }
+            .FirstOrDefault(key => Chosen(hosts, key) is [var only] && only == h))).ToList();
+        var by = chosen.Where(c => c.By is not null).Select(c => $"?host={c.By}").ToList();
+        var none = chosen.Where(c => c.By is null).Select(c => c.h.Name).ToList();
+        return (by.Count > 0 ? $"Fix: {string.Join(", ", by)}." : "Fix: give each Host an assembly name of its own (AssemblyName).")
+            + (none.Count > 0 && by.Count > 0 ? $" No ?host= chooses {string.Join(", ", none)} alone: give it an assembly name of its own." : "");
+    }
 
     /// <summary>Its assembly's name, as its build evaluated it; its project's file name where it wasn't read, as the SDK names one by default.</summary>
     private static string AssemblyOf(DevRunnable runnable) => runnable.Assembly ?? Path.GetFileNameWithoutExtension(runnable.Project);

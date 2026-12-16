@@ -90,7 +90,7 @@ internal static class Sustained
                 ["jobs completed", Markdown.Number(samples[^1].Snapshot.Completed)],
                 ["jobs waiting or running after the drain (2 minutes at most)", Markdown.Number(samples[^1].Snapshot.Waiting + samples[^1].Snapshot.Running)],
                 // A job's state at the drain: one that failed an attempt and then completed is counted completed.
-                ["jobs discarded or still failing at the drain", Markdown.Number(samples[^1].Snapshot.Failing)],
+                ["jobs discarded or waiting to be retried at the drain", Markdown.Number(samples[^1].Snapshot.Failing)],
             ]);
         }
         finally
@@ -156,7 +156,7 @@ internal static class Sustained
                   count(*) filter (where state in ('available', 'scheduled', 'retryable')),
                   count(*) filter (where state = 'running'),
                   count(*) filter (where state = 'completed'),
-                  count(*) filter (where state = 'discarded' or (state = 'retryable' and attempt > 1))
+                  count(*) filter (where state in ('discarded', 'retryable'))
                 from oxbow_job where kind like 'levee_operation%'
                 """, connection);
             long audit, bytes, waiting, running, completed, failing;

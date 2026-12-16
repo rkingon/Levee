@@ -68,6 +68,28 @@ public sealed class ArchDiffTests
     }
 
     [Fact]
+    public void A_contexts_tables_no_longer_proved_are_said_so_not_read_as_dropped()
+    {
+        // App.AppDb's list is no longer proved: its tables leave the model as an unknown count, never as removed tables alone.
+        var head = Base with
+        {
+            Tables = [],
+            Inventories = [Base.Inventories[0] with { Tables = Evidence.Unknown<int>("004_Copy keeps its MigrationBuilder in a local") }, Base.Inventories[1]],
+        };
+
+        var diff = Diff(head);
+        var reversed = ArchDiff.Markdown(head, Base, "a", "b");
+
+        Assert.Contains("- changed context `App.AppDb` (migrations in `App.Adapters`): tables 2 → unknown[^1]\n", diff, StringComparison.Ordinal);
+        Assert.Contains("- changed context `App.AppDb` (migrations in `App.Adapters`): tables unknown[^1] → 2\n", reversed, StringComparison.Ordinal);
+        // Neither way is a table it left out read as removed or added, nor counted.
+        Assert.DoesNotContain("removed `notes`", diff, StringComparison.Ordinal);
+        Assert.DoesNotContain("added `notes`", reversed, StringComparison.Ordinal);
+        Assert.Contains(": 0 added, 0 removed, 1 changed.", diff, StringComparison.Ordinal);
+        Assert.Contains(": 0 added, 0 removed, 1 changed.", reversed, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_fact_proved_after_being_unknown_is_a_change_both_ways()
     {
         var proved = Base with { Operations = [Operation with { Policy = Evidence.Of<IReadOnlyList<string>>(["member"], Evidence.Runtime) }] };

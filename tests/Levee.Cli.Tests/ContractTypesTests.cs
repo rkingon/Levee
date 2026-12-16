@@ -37,7 +37,20 @@ public sealed class ContractTypesTests : IDisposable
             """);
 
         Assert.All(types.Types.Where(t => t.Name == "ListNotes"), t => Assert.Null(t.Operation));
-        Assert.Contains("its file has a conditional block (#if)", Assert.Throws<CliException>(() => types.Find("ListNotes")!.Served).Message, StringComparison.Ordinal);
+        Assert.Contains("its file has a preprocessor directive (a line beginning #)", Assert.Throws<CliException>(() => types.Find("ListNotes")!.Served).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_directive_after_a_comment_a_bare_carriage_return_ends_is_one()
+    {
+        // To C#, the comment ends at the \r and #if RETIRED is a directive: ListNotes isn't built.
+        var types = Read("namespace App;\n// retired below\r#if RETIRED\n[Operation(\"notes.retired\", \"member\")]\npublic sealed record ListNotes(string Text) : IOperation<Unit>;\n#endif\n");
+
+        var list = Assert.Single(types.Types);
+        Assert.Null(list.Operation);
+        Assert.Contains("its file has a preprocessor directive", Assert.Throws<CliException>(() => list.Served).Message, StringComparison.Ordinal);
+        // And the comment's blanked to its \r alone, the directive after it kept.
+        Assert.Equal("    \r#if X\n", ContractTypes.Code("// a\r#if X\n"));
     }
 
     [Fact]
@@ -96,6 +109,8 @@ public sealed class ContractTypesTests : IDisposable
         Assert.Contains("names it otherwise than by a literal", Assert.Throws<CliException>(() => create.Served).Message, StringComparison.Ordinal);
     }
 
+    private const string Directive = "its file has a preprocessor directive (a line beginning #), so which declarations build isn't knowable here";
+
     public static TheoryData<string, string> Unreadable => new()
     {
         {
@@ -105,8 +120,13 @@ public sealed class ContractTypesTests : IDisposable
         { "[Operation(\"notes.create\", \"member\", Summary = \"\"\"Writes a note.\"\"\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
         { "[Operation(\"notes.create\", \"member\", Summary = $\"Writes {Kind} notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
         { "[Operation(\"notes.create\", \"member\", Summary = @\"Writes C:\\notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
-        { "#if OLD\n[Operation(\"notes.old\", \"staff\")]\n#else\n[Operation(\"notes.create\", \"member\")]\n#endif", "its file has a conditional block (#if), so which declarations build isn't knowable here" },
-        { "#if NEW\n[Operation(\"notes.create\", \"member\")]\n#endif", "its file has a conditional block (#if), so which declarations build isn't knowable here" },
+        { "#if OLD\n[Operation(\"notes.old\", \"staff\")]\n#else\n[Operation(\"notes.create\", \"member\")]\n#endif", Directive },
+        { "#if NEW\n[Operation(\"notes.create\", \"member\")]\n#endif", Directive },
+        // A form feed is whitespace to C#: the directive is one, whatever comes before it on its line.
+        { "\f#if RETIRED\n[Operation(\"notes.retired\", \"member\")]\n\f#else\n[Operation(\"notes.create\", \"member\")]\n#endif", Directive },
+        // Any directive at all, never told one from another.
+        { "#nullable enable\n[Operation(\"notes.create\", \"member\")]", Directive },
+        { "\u2028#region notes\n[Operation(\"notes.create\", \"member\")]", Directive },
         { "[Operation(\"notes.old\", \"staff\")]\ninternal sealed record Old(string Text);", "something other than attributes is between it and the declaration" },
     };
 
@@ -134,7 +154,6 @@ public sealed class ContractTypesTests : IDisposable
     public void One_attribute_of_plain_literals_is_read(string before)
     {
         var types = Read($$"""
-            #nullable enable
             namespace App;
 
             {{before}}
