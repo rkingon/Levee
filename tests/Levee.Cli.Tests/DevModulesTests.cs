@@ -1,3 +1,7 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.InteropServices;
+
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -70,6 +74,24 @@ public sealed class DevModulesTests : IDisposable
 
         var modules = await DevModules.ReadAsync([host], TestContext.Current.CancellationToken);
 
-        Assert.Equal([new DevDatabase.ComposedModule("tally", 2)], modules);
+        Assert.Equal([("tally", 2, "")], modules.Select(m => (m.Name, m.Schema, string.Join(",", m.Provides))));
+    }
+
+    [Fact]
+    public void Dev_reads_the_ports_a_composed_module_provides_from_its_builds_metadata()
+    {
+        // As a build publishes a module of another name providing API access: dev reads the port, never the name.
+        var built = new PersistedAssemblyBuilder(new AssemblyName("Acme.Keys"), typeof(object).Assembly);
+        built.SetCustomAttribute(new CustomAttributeBuilder(typeof(LeveeComposedModuleAttribute).GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single(),
+            ["keys_elsewhere", 1, new[] { typeof(IApiKeys), typeof(IRegisteredClients) }]));
+        built.DefineDynamicModule("Acme.Keys").DefineType("Acme.Keys.Nothing", TypeAttributes.Public).CreateType();
+        var path = Path.Combine(_dir, "Acme.Keys.dll");
+        built.Save(path);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([path, typeof(IApiKeys).Assembly.Location, .. Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")]));
+
+        var modules = DevModules.Published(context.LoadFromAssemblyPath(path));
+
+        Assert.Equal([("keys_elsewhere", 1, $"{typeof(IApiKeys).FullName},{typeof(IRegisteredClients).FullName}")],
+            modules.Select(m => (m.Name, m.Schema, string.Join(",", m.Provides))));
     }
 }

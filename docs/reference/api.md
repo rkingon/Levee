@@ -906,9 +906,9 @@ there to write it with.
 - `const SessionId = "sid" -> string!`: The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's `sid`): the same across its refreshes, another for each sign-in; a device's approval is a session of its own.
 - `const Subject = "sub" -> string!`: Who the token was issued to, an opaque id: a user's or a client's.
 
-**`Levee.LeveeComposedModuleAttribute`**: Generated: a Levee module the composition root composes, by name and schema version, which the CLI reads from its build.
+**`Levee.LeveeComposedModuleAttribute`**: Generated: a Levee module the composition root composes, by name and schema version, and the ports it provides, which the CLI reads from its build.
 
-- `LeveeComposedModuleAttribute(string! name, int schema) -> void`
+- `LeveeComposedModuleAttribute(string! name, int schema, params System.Type![]! provides) -> void`
 
 **`Levee.LeveeContractAttribute`**: Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type, nullability and default, at every depth, and whether a key's retry is answered what was kept), for `dotnet levee catalog` to read from the build without running it. The generator alone knows what the source declares; metadata loses a reference's nullability.
 

@@ -1,6 +1,6 @@
 #nullable enable
 Levee.LeveeComposedModuleAttribute
-Levee.LeveeComposedModuleAttribute.LeveeComposedModuleAttribute(string! name, int schema) -> void
+Levee.LeveeComposedModuleAttribute.LeveeComposedModuleAttribute(string! name, int schema, params System.Type![]! provides) -> void
 Levee.LeveeModule
 Levee.LeveeModuleAttribute
 Levee.LeveeModuleAttribute.LeveeModuleAttribute(System.Type! module, string! name, int schema = 0) -> void

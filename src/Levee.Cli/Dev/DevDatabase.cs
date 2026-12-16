@@ -128,17 +128,20 @@ internal static partial class DevDatabase
         bool LeadsConditional = false, IReadOnlyList<ComposedModule>? Modules = null, bool LeadsDeclared = false)
     {
         /// <summary>
-        /// Whether the Hosts compose API access, whose database keeps the leads: unknown (null) until the modules are read from the
-        /// build.
+        /// Whether the Hosts compose API access, whose database keeps the leads: a module providing <see cref="IApiKeys"/>, as the
+        /// Host's start asks; unknown (null) until the modules are read from the build.
         /// </summary>
-        public bool? ComposesApiAccess => Modules?.Any(m => m.Name == Levee.EntityFrameworkCore.ApiAccessSchema.Name);
+        public bool? ComposesApiAccess => Modules?.Any(m => m.Provides.Contains(typeof(IApiKeys).FullName!, StringComparer.Ordinal));
 
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
     }
 
-    /// <summary>A module of Levee's own the app's Hosts compose, by name, at its schema's version (0 for one with no tables).</summary>
-    internal sealed record ComposedModule(string Name, int Schema);
+    /// <summary>
+    /// A module of Levee's own the app's Hosts compose, by name, at its schema's version (0 for one with no tables), and the ports
+    /// of Levee's core it provides, by their full names.
+    /// </summary>
+    internal sealed record ComposedModule(string Name, int Schema, IReadOnlyList<string> Provides);
 
     internal const string LeadsUncomposed = "The app's Hosts declare credential leads (o.CredentialLeads) and compose no API access, whose database keeps them, "
         + "so they wouldn't start. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, "

@@ -88,14 +88,19 @@ internal sealed class ModuleOptionsAttribute(string method, string package) : At
     public string Package { get; } = package;
 }
 
-/// <summary>Generated: a Levee module the composition root composes, by name and schema version, which the CLI reads from its build.</summary>
+/// <summary>
+/// Generated: a Levee module the composition root composes, by name and schema version, and the ports it provides, which the
+/// CLI reads from its build.
+/// </summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class LeveeComposedModuleAttribute(string name, int schema) : Attribute
+public sealed class LeveeComposedModuleAttribute(string name, int schema, params Type[] provides) : Attribute
 {
     internal string Name { get; } = name;
 
     internal int Schema { get; } = schema;
+
+    internal Type[] Provides { get; } = provides;
 }
 
 /// <summary>

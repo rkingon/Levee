@@ -89,7 +89,8 @@ public sealed partial class OperationGenerator
             .AppendLine(Serves(operations));
         foreach (var module in modules)
         {
-            source.AppendLine($"[assembly: global::Levee.LeveeComposedModule({Literal(module.Name)}, {module.Schema})]");
+            source.AppendLine($"[assembly: global::Levee.LeveeComposedModule({Literal(module.Name)}, {module.Schema}"
+                + string.Concat(module.Provides.Select(p => $", typeof({p.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)})")) + ")]");
         }
         source
             .AppendLine($"namespace {ownNamespace}")

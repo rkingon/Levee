@@ -581,6 +581,23 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Dev_finds_API_access_by_the_port_a_module_provides_never_by_its_name()
+    {
+        var leads = new Levee.CredentialLeads { ApiKeys = new("acmek_") };
+        var declared = App(tool: null) with { Jobs = false, Leads = leads, LeadsDeclared = true };
+        var provider = declared with { Modules = [new("keys_elsewhere", 0, [typeof(IApiKeys).FullName!])] };
+        var named = declared with { Modules = [new("api_access", 2, [])] };
+
+        var owner = new Owner(OwnerState.Empty);
+        await DevDatabase.ProvisionAsync(provider, Defaults, owner, Connection, "/app", (_, _, _) => Task.FromResult((0, "")), Ct);
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(named, Defaults, new Owner(OwnerState.Empty), Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, "public"), owner.Ran);
+        Assert.Equal(DevDatabase.LeadsUncomposed, refused.Message);
+    }
+
+    [Fact]
     public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);
@@ -921,7 +938,7 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
     }
 
-    private static readonly IReadOnlyList<DevDatabase.ComposedModule> Tally = [new("tally", 2)];
+    private static readonly IReadOnlyList<DevDatabase.ComposedModule> Tally = [new("tally", 2, [])];
 
     private static Task<(int, string)> Installs(Owner owner, int version)
     {
@@ -996,7 +1013,7 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var owner = new Owner(OwnerState.Empty);
 
-        var provisioned = await DevDatabase.ProvisionAsync(App() with { Modules = [new("greeter", 0)] }, Defaults, owner, Connection, "/app",
+        var provisioned = await DevDatabase.ProvisionAsync(App() with { Modules = [new("greeter", 0, [])] }, Defaults, owner, Connection, "/app",
             (_, _, _) => Task.FromResult((0, "Migrated.")), Ct);
 
         Assert.DoesNotContain(provisioned.Did, d => d.Contains("Levee's module", StringComparison.Ordinal));
