@@ -179,7 +179,7 @@ internal static partial class Dev
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
         var projects = Files.SolutionEntries(solution)
-            .Where(e => Path.GetExtension(e.Listed).EndsWith("proj", StringComparison.OrdinalIgnoreCase) && !Test(e.Path))
+            .Where(e => !Test(e.Path))
             .Select(e => e.Listed).Distinct(StringComparer.Ordinal);
         // Written whole, then moved over the last: a second dev of the checkout may be building from it.
         var temporary = Path.Combine(directory, $"dev-build.{Environment.ProcessId}.tmp");
@@ -254,11 +254,9 @@ internal static partial class Dev
         if (runnable.Listens)
         {
             var (d, a) = (Handed(DotnetEnvironment), Handed(AspNetCoreEnvironment));
-            // Handed an empty one beside another, which wins is the host builder's: one read as Development from the profile as
-            // written stays so, since it runs in Development where the other wins, and one that wasn't isn't made so.
-            var kept = (d is { Length: > 0 } || a is { Length: > 0 })
-                && (value is not null ? [value] : dotnet.Concat(aspNetCore)).All(n => string.Equals(n, Development, StringComparison.OrdinalIgnoreCase));
-            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>().Where(n => n.Length > 0 || !kept)
+            // An empty one is an environment too, whatever the other names: which of the two wins is the host builder's, so a
+            // process handed one is never taken as running in Development.
+            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>()
                 .Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
             {
                 Effective = d is null || a is null || d == a ? d ?? a : null,

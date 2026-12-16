@@ -107,6 +107,9 @@ internal static class DevStatements
         }
     }
 
-    /// <summary>The login a data source of this name signs in as; null for one Levee didn't build, or whose name says two.</summary>
+    /// <summary>
+    /// The login a data source of this name signs in as; null for a name no data source Levee built has, or one that says two.
+    /// Npgsql tags a span with the name alone, so one the app built under a name Levee's has is said as that one's login.
+    /// </summary>
     internal static string? RoleOf(string? source) => source is not null && Logins.TryGetValue(source, out var login) ? login : null;
 }

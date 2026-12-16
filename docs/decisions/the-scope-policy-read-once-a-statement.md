@@ -30,9 +30,10 @@ Not changed with the load tests: the policy's text is a contract. What it holds 
   to its own rows.
 
 Staged across two releases, so no Host reads a policy it can't prove. 0.17.1 ships the readers: `TableIsolation`
-(`InboundRoots`, a sealed row's handover, a plan's tables, the start's exact keys and holders), `levee_oauth_grant_kind`,
-`levee_scope_parents_unheld` and the start's comparison of an aggregate's child with its root each accept a policy in
-today's form or the read-once form, each policy whole in one or the other; no installer writes it and no upgrade moves to
+(`InboundRoots`, a sealed row's handover, a plan's tables, the start's exact keys and holders), `levee_oauth_grant_kind`
+and the start's comparison of an aggregate's child with its root each accept a policy in today's form or the read-once
+form, each policy whole in one or the other; `levee_scope_parents_unheld` each expression of a write policy in either,
+since each alone admits the platform alone; no installer writes it and no upgrade moves to
 it. 0.17.2's Tool switches, once 0.17.1 Hosts are what's deployed: its gate is a published 0.17.1 Host against a switched
 database, through its start and a runtime proof (a sealed row's handover, an OAuth grant). Its installers write one form,
 and `UpgradeLeveeSchema` moves every policy of Levee's in an installation in one transaction: a child and its root are

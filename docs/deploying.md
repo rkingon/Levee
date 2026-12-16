@@ -237,8 +237,13 @@ routed pages inside it:
 The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
 keys and once markers by a holder's key in place of the holder whole, so a holder of any length fits
 ([the decision](decisions/a-holder-of-any-length-in-the-ledgers.md)). It adds a column to each, fills it by an update and
-rebuilds each key, holding both tables until the migration commits, for as long as their rows take. 0.17.0 Hosts keep
-serving through it and after it, so the Hosts roll as any release's do.
+rebuilds each key, holding both tables until the migration commits, for as long as their rows take: meanwhile a call
+that reaches either (one sent with an idempotency key, or marking an effect once) waits for the commit, failing past
+its command timeout. After it, 0.17.0 Hosts work against the upgraded schema as before, so the Hosts roll as any
+release's do. One key 0.17.0 kept can refuse it, as one transaction, changing nothing: a key at Postgres's 2,704-byte
+index entry whose holder, 32 bytes or more, compressed below 32 in it (Postgres's `54000`, the entry's size named).
+It refuses until that row is gone: swept once its lifetime ends, or deleted by the owner, which lets that key's call, or
+that marker's effect, run again. Run the migration again then.
 
 ### From 0.16 to 0.17
 
