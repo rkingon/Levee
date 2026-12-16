@@ -566,9 +566,9 @@ keeps it out of every client's projection; it commits in a unit of work of its o
 
 ## Known limits
 
-- **A holder's length.** A holder is kept whole in the idempotency and once-send ledgers' keys, which Postgres indexes up
-  to about 2,700 bytes. A holder of a few hundred bytes is fine; one of kilobytes fails the write that claims a key. Make a
-  holder an id, never a document.
+- **A holder's length.** A holder is kept whole in the idempotency and once-send ledgers' keys, and Postgres refuses an
+  index entry over 2,704 bytes after compression. A holder of a few hundred bytes always fits; a long one can exceed it,
+  depending on how well it compresses, and then the write that claims a key fails. Make a holder an id, never a document.
 
 ## What holds it
 

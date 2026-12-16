@@ -80,7 +80,8 @@ internal sealed class TenantPlanHandler(IPlans plans) : IOperationHandler<Tenant
 Set a partition's plan after its founding write: a founding takes a partition none of the platform's rows name, and a
 plan set first is one ([A person founds a tenant](decisions/a-person-founds-a-tenant.md)). A partition kept on a plan no
 `[Plan]` declares any longer fails whatever reads its plan, naming it, until the platform puts it on one: `IPlans`' plan
-and flag reads, an operation behind a flag, a quota counted by scope, and a listing of its operations. What it allows is unknown, so nothing guesses.
+and flag reads, an operation behind a flag, a quota counted by scope, and a listing that holds an operation behind a
+flag. What it allows is unknown, so nothing guesses.
 An operation that reads none of these runs, and its settings, which are the partition's and not its plan's, still read.
 
 **Held:** `levee_tenant_plan` is read by its partition alone and written by a platform operation alone, by Postgres's

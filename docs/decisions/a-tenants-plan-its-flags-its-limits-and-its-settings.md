@@ -27,7 +27,7 @@ Each is a public sealed record beside the operations it's for, named by its type
 operator's input names a plan or a flag as text, and one no record declares is `input.invalid`. A gate or a plan's limit
 in a Host that doesn't compose `Levee.Plans` refuses the start, and `IPlans` there throws with the reference to add, so
 nothing is open by omission. A partition kept on a plan no longer declared fails what reads its plan (its plan and flags,
-a gate, a quota by scope, a listing), naming it, rather than have its limits guessed; its settings are its own and still read.
+a gate, a quota by scope, a listing holding a gated operation), naming it, rather than have its limits guessed; its settings are its own and still read.
 
 A quota's limit per client stays the app's policy, as [a quota's limit changed at run time](a-quotas-limit-changed-at-run-time.md)
 held it: no second app has asked for one, where every app with paying tenants has plans.
