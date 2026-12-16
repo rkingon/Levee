@@ -250,6 +250,11 @@ Run the Tool first, as for any release: a 0.17.1 Host starts on a schema not yet
 a holder past the old limit still fails its write there until the migration has run. Nothing at start refuses the old
 schema: a patch's Host runs on its minor's.
 
+An app scaffolded before 0.17.1 keeps what it has: nothing of the scaffold is rewritten. To take what a new one ships, pin
+`dotnet-ef` beside `levee.cli`, add the design-time factory and a first migration calling `AddLeveeSchema()`
+([Migrations](postgres.md#migrations)), and give its Tool the roles and grants of
+[the Tool, whole](postgres.md#the-tool-whole).
+
 ### From 0.16 to 0.17
 
 0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses

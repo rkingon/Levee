@@ -1,5 +1,130 @@
 # Changelog
 
+## 0.17.1 (2026-12-16)
+
+A patch to 0.17: a holder of any length fits the idempotency keys and once markers, keyed by its hash from 32 bytes on; a Host reads the scope's policy in the form read once a statement beside today's, ready for a later Tool to switch to it; `dotnet levee dev` gives each Host a credential of its own and its trace names the login each statement ran as; `dotnet levee new` ships its first migration, `dotnet-ef` pinned and, with `--tool`, the owner's work whole; flaky tests are fixed at their cause, and CI runs faster.
+
+**Upgrading:**
+
+- **A new migration of the app's runs `migrationBuilder.UpgradeLeveeSchema()`:** it keys the idempotency keys and once
+  markers by a holder's key, holding both tables until it commits: a call reaching either waits for it. 0.17.0 Hosts
+  keep working after it, but for a key at Postgres's index limit whose long holder compressed small, which it refuses
+  ([From 0.17.0 to 0.17.1](docs/deploying.md#from-0170-to-0171)).
+- **An app scaffolded before 0.17.1** keeps what it has: nothing of the scaffold is rewritten. To take what a new one
+  ships, pin `dotnet-ef` beside `levee.cli`, add the design-time factory and a first migration calling `AddLeveeSchema()`
+  ([Migrations](docs/postgres.md#migrations)), and give its Tool the roles and grants of
+  [the Tool, whole](docs/postgres.md#the-tool-whole) ([From 0.17.0 to 0.17.1](docs/deploying.md#from-0170-to-0171)).
+
+### Levee
+- **A dev trace names the login each statement ran as:** `dotnet levee dev trace` and the UI show `as <login>` beside each
+  statement (`role` in JSON), the login its connection signed in as, for a data source `LeveeDataSource.Create` built in Development,
+  whatever name the app gives it; one built otherwise names none, unless the app gives it the name of one Levee
+  built, whose login it's then said as ([trace](docs/dev.md#trace)).
+
+### Levee.Cli
+- **`dotnet levee dev`'s build keeps every project its solution builds, of any kind:** a `.sln`'s entry that isn't a
+  `.*proj` (a `.build` or `.targets` project) is built with the rest, where it was left out; a solution folder is none
+  ([developing locally](docs/dev.md#you-write)).
+- **A web beside several listening Hosts:** `dotnet levee dev` gives it no `Levee:Platform`, since which Host's catalog it
+  calls isn't dev's to choose, and now says so for each web whose own settings set none, with the Fix: set
+  `Levee:Platform` in its settings for the environment it runs in, the Host's port pinned, or run the web with one Host. A
+  generated web's refusal no longer says to run `dotnet levee dev` (it may already be under it): set `Levee:Platform`
+  ([webs](docs/web.md#the-dev-loop)).
+- **The scaffold Host's authentication comment** says what holds outside Development: no scheme, so every caller is
+  anonymous until the app's own authentication is wired, not that the Host refuses to start.
+- **The dev UI's playground** says a Development token is read by a Host that registers `AddLeveeDevelopment()`, true of
+  a Host on API keys alone.
+- **`dotnet levee dev` builds the solution less its tests:** its first build leaves out each project whose own file sets
+  a test's `LeveeRole`, unconditioned, through a filter of the solution it writes to `.levee/dev-build.slnf`. A
+  PipelineTest project so marked that LEVEE127 still holds to an outcome no test asserts no longer keeps a Host from
+  starting and saying what it refuses; one whose role is imported or conditioned is built, and still does. `dotnet
+  test` and a build of the solution fail on it as before ([developing locally](docs/dev.md#you-write)).
+- **The dev UI's view stays the one chosen:** a view left before its answer came (the calls list a launch opens on, say)
+  no longer replaces the next one when that answer lands late; its reads are cancelled as the next view starts.
+- **Each Host `dotnet levee dev` runs holds a credential of its own:** `LEVEE_DEV_TOKEN` is now that Host's, made from the
+  run's token for its launch and project, never the run's token itself. The collector takes it only for what a Host
+  sends (its records, and a sign-in's take from a Host that signs people in). Every proof before a replay or a playground
+  call is made with it, so what a Host is handed no longer reads another Host's records, drives the CLI's routes, or
+  answers as another Host (the run's token stays in the checkout's `.levee`, readable by the developer's user, which a
+  Host's code runs as). A second `dotnet levee dev` of the checkout joins only a collector of the same tool: stop a
+  0.17.0 `dotnet levee dev` of the checkout before starting one of this release, since neither joins the other's. Nothing
+  changes on the Host's side ([the collector](docs/dev.md#the-collector)).
+- **`dotnet levee dev` reads a launch profile's environment as the process is handed it:** each `%NAME%` expanded from
+  what it's started with, and an empty `DOTNET_ENVIRONMENT` or `ASPNETCORE_ENVIRONMENT`, alone or beside another, an
+  environment named nothing, never Development: a Host handed one is given neither the database nor the collector, and
+  `dev signin` arms for the client the web runs with, or asks for `--client` where it can't say. What dev sets for a
+  process is unchanged ([Known limits](docs/dev.md#known-limits)).
+- **`diagram` reads a table raw SQL may have dropped soundly:** a call under a branch no longer lists it again, nor
+  first lists a table only it names, and EF's `CreateTable` after the SQL lists it afresh; a `create table if not
+  exists` after SQL it can't read leaves what's on the table unknown.
+- **`diagram` reads `Sql(LeveeSchema.CredentialLeads(...))` as Levee's own:** a context whose migration writes its
+  credential leads, as [the guide](docs/sign-in.md) has it, has its tables counted; the Examples app's architecture
+  page lists its tables.
+- **`new` ships what a first deploy needs:** `dotnet-ef` pinned in the tool manifest at the EF Core Levee is built on (a
+  repository's own pin kept), the design-time factory beside the context, and the first migration,
+  `00000000000000_Initial`, making Levee's schema with `dotnet ef`'s own snapshot of the scaffold's model; the pipeline
+  fixture builds its database from that migration. `--tool` writes the owner's work whole: the migrations, Oxbow's
+  tables, the roles the Hosts connect as (a password, where the Tool is given one, set only as it makes the role), then
+  the modules, the credential leads and every role's grants in one transaction; a drain's role and grants are the
+  app's to add with the drain it composes. With a Tool, `new`'s next steps name it rather than `db schema` and `db grants`
+  ([Quickstart](docs/quickstart.md), [the decision](docs/decisions/the-scaffold-ships-its-first-migration-and-the-tools-grants.md)).
+- **`generate adapter` beside a hand-written adapter:** a port with one adapter and no setting is still refused, and the
+  Fix now says both ways out: remove the adapter to replace it, or keep it serving by a setting that defaults to it
+  (`[Port(SelectedBy = "Providers:<Name>", Default = "<its-name>")]`, `[Adapter("<its-name>")]`), after which the vendor is
+  scaffolded and the setting left unset, so no Host moves to the vendor unasked
+  ([its decision](docs/decisions/a-vendor-scaffolded-beside-a-hand-written-adapter.md)).
+
+### Levee.EntityFrameworkCore
+- **A holder of any length claims an idempotency key and a once marker:** each ledger keys the holder by `holder_key`, its
+  bytes under 32 of them and its SHA-256 from 32 on, kept by a trigger, where 0.17.0 kept it whole and a long one
+  failed the claim past Postgres's 2,704-byte index entry. Every writer still compares the holder whole, and refuses a row
+  of another holder under the same key rather than reading it. The writers' signatures and answers are 0.17.0's. See
+  [the decision](docs/decisions/a-holder-of-any-length-in-the-ledgers.md).
+- **A transaction pool's route is read without Npgsql's internals:** a host's own port is split off as Npgsql 10 does,
+  in Levee's own code; a single socket path with a colon in it (`/run/pg:x`, `@pool:6432`) is now one route as Npgsql
+  reads it, where it was refused or mistaken, and a port Npgsql refuses (`db:0`, `db:port`) is no route.
+- **A Host proves a policy whose calls are read once a statement**, beside the form Levee's installers write today: a
+  delivery's root, a sealed row's handover, a plan's tables, the start's exact keys, holders and aggregate children and
+  an OAuth grant's table (`levee_oauth_grant_kind`) accept either, each policy whole in one form; the table naming each
+  partition's parent, each expression of a write policy in either, since each alone admits the platform alone. No
+  installer writes it and no upgrade moves to it yet; a later Tool switches once this release's Hosts are deployed
+  ([the scope's policy read once a statement](docs/decisions/the-scope-policy-read-once-a-statement.md)).
+- **The start reads the table naming each partition's parent as Levee wrote it in a session that quotes every
+  identifier**, where it named a policy of Levee's own as admitting a partition's write; and maps an aggregate child's key
+  column named as one of Levee's functions to its root's without renaming the call.
+
+### Levee.Http
+- **A recorded provider's replayed answer reads `replayed`, not `captured`:** an answer from `.levee/recordings` (a
+  second `--record` send, a stand-in's `Vendor.Recorded()`) is a trace step of its own kind; in JSON its disposition stays
+  `captured` with `replayed: true` beside it, so a collector before 0.17.1 still reads it ([providers](docs/dev.md#providers)).
+
+### Levee.Identity.Host
+- **Dev sign-in's start check asks an `AudienceValidator` of the app's of a token:** one the dev provider issues the
+  client, as its handler would hand it (`JsonWebToken`, or `JwtSecurityToken` with `UseSecurityTokenValidator`); one
+  that refuses it is still asked without one, as before.
+
+### Levee.Web
+- **A page's refusal names its placeholder first:** the Fix for a page the web doesn't name (`ConsentRefused` and every
+  other) and for a route constraint says what goes in place of `<YourConsentRefusedPage>` before showing
+  `o.Pages.ConsentRefused<<YourConsentRefusedPage>>()`, so the doubled brackets read as a placeholder.
+
+### Docs
+- **A Host's consent form is the app's component:** its token rendered by `<AntiforgeryToken />`, and no separate
+  `AddAntiforgery()` where the Host names its refusal's page, which composes components and antiforgery with them; a Host
+  rendering no components still writes its form from `IAntiforgery` ([a user's consent](docs/connections.md#a-users-consent)).
+- **Third-party clients open with what they take:** the issuer and `o.ThirdPartyClients()`, the resource's mark, the
+  delegate record and each word's line, then what's optional and its default. A partition's name has a section of its
+  own: left out, the consent page and Connected apps show the key ([third-party clients](docs/sign-in.md#third-party-clients)).
+- **The roadmap names 0.17.2 and 0.18.0:** the scope policy's switch, and, as open decisions, a consent mapped by one
+  call, third-party clients with fewer pieces, and a module's Host side activated by composing it.
+- **[Operations' known limits](docs/operations.md#known-limits):** a holder's length is no longer one.
+- **From 0.17.0 to 0.17.1:** a 0.17.1 Host starts on the schema before the release's migration and serves as 0.17.0
+  does there, a long holder still failing; run the Tool first ([deploying](docs/deploying.md#from-0170-to-0171)).
+- **NuGet's lag after a release** covers `dotnet tool update` and `dotnet tool exec levee.cli@<version>` (a `new` too), not
+  only a restore's `NU1102` ([upgrading](docs/deploying.md#upgrading)).
+- **A captured provider's key in Development:** what to set today, and why it's still asked for
+  ([dev](docs/dev.md#inbox); [its decision](docs/decisions/a-captured-providers-key-in-development.md)).
+
 ## 0.17.0 (2026-12-16)
 
 The age of the module: what an app opts into comes as a module, a package composed by one reference from the project that declares its context, its schema installed by the owner after the app's migrations, its options its own, its Host side a package a Host references, and its hooks and jobs registered beside Levee's own; a module left out fails the build. Levee's core keeps the guarantees (the pipeline, scope and row-level security, audit, jobs, provider sends, health), and sign-in, API access, invitations, product events' drains and a vendor's deliveries move out of it into modules of Levee's own, with outbound webhooks and a tenant's plan, flags and settings new beside them, every table, row and queued job kept from 0.16. A holder below the scope holds a row to an agent's or a source's key inside its scope, by Postgres as the scope is, closed by default. A user's consent is begun by Levee, its authorization request, PKCE and callback checked, the verifier never in the browser. A credential is issued as a resource, its caller what it was issued for, so a write takes the resource from its caller, never its input. An app owns every page and path: Levee.Identity's pages are the app's own components, and every route 0.17 maps is a plain default the app moves, nothing under `/_levee/`.
@@ -685,472 +810,3 @@ The age of the module: what an app opts into comes as a module, a package compos
 - **CI names each test as it finishes, and stops a suite in which no test starts or finishes for ten minutes**, naming the
   tests still running, where a hang sat silent until the job timed out.
 - **An installation of 0.16.0 is upgraded from in the tests:** its schema and grants as its own CLI prints them.
-
-## 0.16.0 (2026-12-16)
-
-Developer experience: what an agent built, seen and run on a developer's machine. Under `dotnet levee dev`, everything outside the app's own processes and its database is a stand-in by default, Postgres always real, with a collector beside the app's processes that the CLI and one page read. Each call is traced: who called, each step, its SQL with every literal stripped, what it queued and how it ended, a refusal with its code and `Fix:`, never its input. Every provider declares what its sends reach in development (a stand-in, the vendor's sandbox, a local emulator, the real vendor with its reason, off or dropped), with record and replay, or the build stops (LEVEE205). A dev inbox captures every delivery, sign-in codes read on request; Levee's own dev provider stands in for every external scheme, a tenant's single sign-on included, signing in as anyone through the app's real callback, provisioning and admission. The queue in dev shows what's stuck and what failed, each attempt linked to the call that queued it, with a retry or a rescue. `dotnet levee diagram` draws the architecture from the build, what it can't prove shown as unknown, and `diagram diff` shows what a change does to it in its pull request. `dotnet levee dev ui` reads what the CLI reads (traces, inbox, jobs, catalog, diagrams) with a playground that runs an operation as anyone. Load is measured under a pool and PgBouncer, row-level security over tenants, sustained writes, a hot tenant and sign-in bursts; and a login behind a transaction pooler is declared, its sessions reaching Postgres itself.
-
-**Upgrading:**
-
-- **Under `dotnet levee dev`, a start scheme Levee's dev provider can't stand in for refuses the start:** one that's
-  neither OAuth 2.0 nor OpenID Connect is named in `Identity:Dev:Real` in the Host's `appsettings.Development.json`, its
-  own settings then used. Outside dev, a scheme's handler still needs what it asks for (`Google:ClientId` and
-  `Google:ClientSecret` in a Host that registers `.AddGoogle(...)`, else every request is 500), a pipeline fixture's
-  placeholders among them ([deploying](docs/deploying.md#from-015-to-016)).
-- **Every provider says what it uses in development, or the build stops:** LEVEE205 names each `[Provider]` of a project
-  that ships with neither a stand-in nor a `Dev =`, which is every provider written for 0.15: a
-  `[StandIn(typeof(<YourApi>))]` class beside it, a `Dev =` of the other five, or, for one whose every action delivers, each
-  marked `[Delivers]` with its capture. A pipeline test's Host, run as Development, then answers a provider whose wire it
-  doesn't fake as the provider declares ([deploying](docs/deploying.md#from-015-to-016)).
-- **Oxbow 1.2.0:** `Levee.Oxbow` and `Levee.Testing` take it; an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or
-  `Oxbow.DataProtection` pins 1.2.0. No schema change ([deploying](docs/deploying.md#from-015-to-016)).
-- **From 0.15:** [From 0.15 to 0.16](docs/deploying.md#from-015-to-016) has what an app changes, in order: the tool and
-  the packages, Oxbow's pin, what each provider uses in development (LEVEE205), its pipeline tests, then
-  `dotnet levee dev`. No table changes; sessions and data carry over.
-
-### Levee
-- **A Host under `dotnet levee dev` records each call it makes** for the checkout's collector: who called, each step
-  (scope, authorize, admission, handler, audit, enqueue, commit, rollback), its SQL with every literal stripped, what it
-  enqueued and how it ended, a refusal's code and who refused it, and a bug that was one of Levee's checks with its
-  `Fix:` ([trace](docs/dev.md#trace)). Never its input, a failure's own message or a literal; nothing in a Host without
-  the collector.
-- **A job's attempt ends in its trace as its worker told the queue:** a failure after the call it dispatched (its discard
-  not kept or delivered) is the attempt's outcome, not the call's earlier one; where the call's refusal or failure is why
-  the attempt ended, its code, rule and fix stay.
-- **A job's attempt says who it ran as and its span on every path,** a discard's included: the call it dispatches tells
-  the attempt's record, its id and start kept.
-- **A job's attempt ends in its trace as the queue was told: done, ended for good, put back, failed or stopped:** one
-  refused and put back as its discard waited is no refusal yet; one whose discard was delivered is the refusal.
-- **An attempt that resumes a pending discard runs as its caller in its trace,** as every attempt is once its caller is
-  restored; the discard is still a call of its own.
-- **A job's attempt is one record from its worker's first look to what Oxbow is told:** the call it dispatches is recorded
-  into it, so what the worker ran before dispatching and how long the whole attempt took are the attempt's, not dropped.
-  An inbound delivery's attempt is recorded from the worker's first look too, so one whose delivery couldn't be read is
-  still a call.
-- **A delivery sent by an operation that a code-bearing one sent is code-bearing:** a sign-in code handed to an operation
-  of the app's own to deliver is listed without its subject or bodies, as one the sending operation delivers itself is.
-- **A trace quotes no internal failure's words but those of a bug the call threw:** an internal failure a handler returns
-  (a remote's, or one it forwarded in words of its own) is recorded by its code alone.
-- **A Host's SQL is still listened for when a dev sink is made as the last one is disposed.**
-- **The escape character of a quoted identifier's `UESCAPE` is a `?` in a trace's SQL,** as every other literal is.
-- **A trace's kind is one a call is recorded as:** `event` is gone; an event a drain delivers isn't dispatched, and what it
-  leads to is traced as its own call.
-
-### Levee.EntityFrameworkCore
-- **A Host handed dotnet levee dev's collector sends it what each call did**, with nothing to register; one handed it
-  outside Development, or handed half of it, refuses to start.
-- **A login behind a pooler in transaction mode:** `Postgres:Logins:<login>:Host` and `:Port` say where a login is
-  reached when it isn't `Postgres:Host` (the pooler), and `Postgres:Logins:<login>:PoolMode=Transaction` declares the
-  pooler; its pools then leave the reset on close to it.
-- **`AddLeveePostgres<TContext>(listen: ...)`:** change signals are listened for on a data source of the app's own,
-  reaching Postgres itself, while the operations go through the pooler; unset, on the context's connection as before.
-  The listener is held to its login's ceiling (a second data source of the login's refused at start naming each holder,
-  the listener among them), judged for TLS and probed for readiness on its own. A Host that declares
-  a subscription and would listen on a declared transaction pool is refused at start
-  ([behind a pooler](docs/deploying.md#behind-a-pooler)).
-- **A host list is held to every route it may take:** a connection whose `Host` lists several (`pool1,pool2`) is refused
-  where any of them, with its own port or the string's, takes a declared transaction pool's route.
-- **A subscription's start check reads the context's own connection by its route:** a context whose connection no data
-  source Levee made made (a connection string) is refused where its route (host, port, database and user) is one a
-  declared transaction pool the Host holds takes, as a listener handed to `AddLeveePostgres` already was.
-- **A route is read as Npgsql reads it:** a connection taking a declared transaction pool's route is told by Npgsql's own
-  reading of both connection strings: every alias of a key (`Server`, `User ID`), a host's own port (`db:6432`) split from
-  it, its default port, the database named for the user where none is, and a socket's directory in its own case. Levee's
-  core compares them and reads no provider's settings.
-- **A pipeline fixture from before 0.15.0 is told to write the credential leads:** the Host's refusal where its leads
-  aren't the database's names the fixture's write, `LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads, "<schema>")`,
-  beside the Tool's and a migration's; [From 0.14 to 0.15](docs/deploying.md) says it too.
-
-### Levee.Oxbow
-- **Each attempt of a job, a process or an inbound delivery is a call of its own** in the dev trace, a retry a new one;
-  a job's row names the call that enqueued it (`levee:call` in its metadata, only under `dotnet levee dev`), and each
-  attempt is linked to it.
-- **Refused at start on a declared transaction pool:** Oxbow working a queue on it without `o.PollOnly`, and a drain on
-  it where the process works the drain's queue.
-
-### Levee.AspNetCore
-- **A webhook's route takes `dotnet levee dev inbound`'s replay** in a Host run under `dotnet levee dev`: signed for its
-  connection inside the Host by the first scheme its source's verifier accepts (Standard Webhooks, Stripe, GitHub, Slack,
-  Shopify), or a fixture's headers as the vendor signed them; a Host outside dev has nothing that reads it.
-- **`MapLeveeOperations` proves the Host to dev's playground:** under `dotnet levee dev` alone, its group answers
-  the `LEVEE-DEV-HELLO` method at the operations' own path with the run's token, so the collector sends a call only to the
-  Host it started; it takes no path of the app's.
-- **A Host dev handed its collector says where it maps its operations:** `MapLeveeOperations` on the app answers
-  `LEVEE-DEV-OPERATIONS` at the root with the paths of its operations, proved with the run's token over them, so the
-  playground needs no path typed for a Host that moved them ([the UI](docs/dev.md#ui)).
-
-### Levee.Identity
-- **Under `dotnet levee dev`, Levee's dev provider stands in for every external scheme**: those added at start
-  (Google, Microsoft, any OAuth 2.0 or OpenID Connect handler) and those the app supplies. Its page, `/dev/sign-in` unless
-  `o.Paths.DevSignIn` moves it, names who signs in, and the scheme's own handler and callback bring them back, so provisioning, vouched addresses,
-  routing, a guest's merge and `Decides` run as they would; nothing is registered with the real provider: a scheme
-  added at start needs no client id or secret, and one the app supplies names its client id as before
-  ([sign in](docs/dev.md#sign-in)). `Identity:Dev:Real` names a scheme that stays the real provider. Composed only where
-  dev handed the Host its collector, in Development; a start scheme that's neither OAuth 2.0 nor OpenID Connect, and not
-  named real, refuses the start.
-- **A sign-in code's delivery captured in Development is code-bearing**, read only by `dotnet levee dev inbox --code --to`;
-  an invitation's too.
-- **Refused at start on a declared transaction pool:** sign-in's login, whose sweep and consents hold session locks.
-- **The dev provider holds a challenge to the options its handler is handed:** the client and callback the picker checks a
-  stood-in scheme's challenge against are read from its options as the start checks them, so a callback the app moves
-  after `AddLeveeIdentity` is the one expected; an OpenID Connect scheme whose flow is no longer a code by query refuses
-  the start.
-- **A dev sign-in's log names its scheme alone:** who signed in is no longer written to the Host's log.
-- **The dev provider refuses at start an OpenID Connect scheme it couldn't answer:** one whose tokens for the client its
-  challenge names fail its audience check, whose authorization request is sent by a form post rather than a redirect, or
-  that requires pushed authorization. The refusal says which.
-- **The dev provider's start check takes an OpenID Connect audience as the handler does:** by the token validation's own
-  audience check, so a trailing slash and an audience validator of the app's own are honoured.
-- **The dev provider stands a scheme in by post-configuring its options:** under `dotnet levee dev`, a stood-in scheme's
-  options are pointed at the dev provider by a post-configuration, so whatever options factory or monitor the app
-  registers builds them as it would, and nothing of the app's is replaced. The app's own authentication service is
-  decorated in place, its lifetime and the container's ownership kept, and every other registration of it kept. The
-  start reads each stood-in scheme's options as its handler is handed them and refuses where they don't reach the dev
-  provider alone (its endpoints, and the backchannel and discovery it gave them): a factory or monitor that skips the
-  post-configuration, or a post-configuration of the app's after `AddLeveeIdentity` that points them back.
-- **The dev provider's start check holds each options instance to what it was given:** a scheme's options built again
-  (a request's snapshot beside the monitor's) are each checked against what the dev provider put in that instance, so
-  neither is refused for the other.
-- **The authentication service is decorated where it answers:** the last registration of it, by its place, even where
-  one registration is in the collection twice.
-- **The dev provider's page signs people in from a browser:** it sends no referrer, so a browser posts its form as `Origin: null`,
-  which the page refused, every choice a 403. The form now carries a token of the page's own, derived from its challenge's
-  binding, and a post is refused without it or from another origin; `Origin: null` is taken with the token
-  ([sign in](docs/dev.md#sign-in)).
-
-### Levee.Web
-- **A web's host forwards no cookie to its Vite in Development:** the site's cookies grown large no longer have Vite
-  answer `431` for every module.
-
-### Levee.Http
-- **Every provider says what it uses in development:** a stand-in by default, `[StandIn(typeof(<YourApi>))]` on a class
-  implementing the generated `I<YourApi>StandIn`, one member per action that isn't a delivery (an action without an
-  answer doesn't build), answering a value or a vendor's failure (`Vendor.NotFound()`, `RateLimited`, `Timeout`,
-  `Down`, `BadAnswer`, `Refuses`, `Recorded`); or `[Provider(..., Dev = DevUses.Sandbox)]`, `Local`, `Off` (every
-  action fails as the vendor down), `Drop` (every action answered as sent, nothing sent, logged with its secrets left out) or `Real` with a `Because`
-  ([in development](docs/providers.md#in-development)). Answered at the transport's edge, so timeouts, retries, once
-  markers, billed records and logs run as they do for the vendor; named scenarios per run. In a Host whose environment
-  is Development alone: a Host handed a run's choices anywhere else refuses to start.
-- **A pipeline test's Host run as Development answers each provider as it declares**, its stand-in by default;
-  `AddLeveeVendorWire` still fakes a provider's wire, and nothing of Development's meets a faked one.
-- **`[Delivers(DeliveryChannel.Email)]` on a provider action, and its capture,
-  `services.AddLeveeDelivery<TClient, TBody>(nameof(TClient.Action), body => new DevDelivery([...]) { Subject = ..., Text = ... })`**
-  (a third argument, the vendor's record, for an action that reads one): in Development each send is answered at the
-  transport's edge, never sent, and offered to `dotnet levee dev`'s inbox; its retries, once marker, billed record and logs
-  run as against the vendor. A declared delivery with no capture, or one sent through the vendor's SDK, is refused before
-  anything leaves ([the inbox](docs/dev.md#inbox)).
-- **Each provider call is a step of its call's dev trace:** captured, passed through or refused, with the vendor's status.
-- **A provider's way in Development is held alike by the build and the Host's start:** a test project's provider (any
-  of `UnitTest`, `PipelineTest`, `BrowserTest`, `TestSupport`) is sent to its vendor where it declares nothing and has
-  no stand-in, as the build holds it to nothing; a provider declaring `DevUses.StandIn` whose every action is a
-  `[Delivers]` starts, as it builds; a `Dev` none of the six name stops the registration. A provider's actions are its own
-  methods and the instance methods it inherits, as a send finds them by its method's name: never a base's static, nor an
-  explicit interface implementation.
-- **`--record` keys a request by the request as it was sent, never its record read again:** its method, its request
-  target as resolved (the provider's base included, a tenant's endpoint as it resolves, no fragment, a credential left
-  out only where it was placed), the headers its action sets (`Accept-Language`), its connection, its key and its body
-  as written (a time's offset as sent) with each value its record marks `[Secret]` blanked, hashed so none of it is
-  kept. Two requests differing in a member merely named like a
-  credential (`productKey`), or in a query that a header's credential shares a name with, are two recordings; one whose
-  only change is a `[Secret]` that rotates finds the old.
-- **A recorded answer is kept from the bytes the vendor sent, held to the record its action reads:** never written again
-  from the record, so no getter of its runs, and only where the action's own read takes it before and after its secrets
-  are replaced. Anything else (an empty body for a record, a secret its record's constructor refuses the marker of, a
-  number named like a token, a keeping that fails anyhow) is passed through for the action to read as sent, the log
-  saying why. One past the provider's cap fails as it would unrecorded; a replay is traced as captured, not passed
-  through. A value its record marks is its marker wherever the vendor wrote it, the whole of one a converter writes
-  included (a list's element, a dictionary's value, the body itself); a value whose marks its record can't tell (a
-  declared type a marked derived one stands in for, an object or a list a converter of the app's reads as it will) is
-  neither kept nor shown. A dropped send's log is written from its bytes the same way, and shows "a body, not shown"
-  where the record handed isn't its declared type, or holds a value its declared type can't be sure of (one whose type
-  isn't sealed, a converter's included, or a member its own converter writes), so an override's mark is never missed.
-- **A recorded send that fails before it leaves takes its credential off the request,** as any other send does.
-- **A delivery's capture says its shape whole:** `AddLeveeDelivery<TClient, TBody, TAnswer>` for an action that reads the
-  vendor's answer, every type argument written, and no member for a delivery on the provider's stand-in.
-
-### Levee.Cli
-- **`dotnet levee dev signin [WEB] --as EMAIL|SUBJECT [--scheme] [--tenant] [--client] [--path]`:** arms the next
-  sign-in through the dev provider, good once for two minutes, and opens the web's sign-in (`/sign-in` unless `--path`
-  names where the web moved it).
-- **`dotnet levee dev --real|--off|--record <provider>` and `--scenario <provider>=<name>`** choose per run, without
-  code; `--record` sends through once with a development credential and keeps the answers in the checkout (gitignored,
-  no credential kept) for the stand-in to replay ([providers in dev](docs/dev.md#providers)).
-- **`dotnet levee generate adapter`** scaffolds the provider's stand-in.
-- **`dotnet levee diagram diff <BASE.json> <HEAD.json>` and `dotnet levee diagram --diff <ref>`:** what a change does to
-  the app's architecture, as markdown for its pull request: operations and subscriptions, tables and their isolation,
-  ports, vendors and what each uses in development, references, modules, clients; only what changed, an unknown said as
-  unknown with its reason. `--diff` builds the Host at the ref in a temporary git worktree and compares it with the
-  working tree ([what a change does to the architecture, shown before its files](docs/decisions/what-a-change-does-to-the-architecture-shown-before-its-files.md)).
-- **`diagram` builds and evaluates in the directory it's run from** (`--diff`: each side's Host directory), so the SDK
-  that checkout's `global.json` names builds it.
-- **A model `diagram diff` reads is refused unless it's a whole v 1 model**, naming what's wrong and how to write it again.
-- **`dotnet levee diagram [HOST] [--json | --mermaid | --c4] [--view modules|roles|operations|data]`:** a Host's
-  architecture read from its build, as `catalog` reads it: its projects by role and their references, its modules, the
-  operations and subscriptions it serves, its ports, adapters and vendors (each with what it uses in development), the tables its migrations make and the
-  isolation each installs (read from each migration's `Up` as compiled), and the clients and Tool its solution lists
-  beside it. `--json` is the model (v 1), in a fixed order; what the build doesn't prove is unknown, saying why
-  ([a diagram of the app, read from its build](docs/decisions/a-diagram-of-the-app-read-from-its-build.md)).
-- **`catalog`'s read of a build directory takes its assemblies in name order**, so which of two copies wins is the same
-  on every machine.
-- **`dotnet levee dev` runs the checkout's collector** on 127.0.0.1, with a token new each run, and hands each Host it
-  runs in Development its URL and token (`LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`), removing both from every other
-  process it starts; a second `dotnet levee dev` of the checkout joins it ([the collector](docs/dev.md#the-collector)).
-- **`dotnet levee dev trace` and `dotnet levee dev inbox`** read what the Hosts did and the deliveries they captured;
-  **`dotnet levee dev ui`** opens the collector in a browser at its checkout's own origin, through a URL good once.
-- **`dotnet levee dev --named-origins`:** each web at its own name under localhost (`http://site.localhost:<port>`),
-  so its cookies are its own ([origins and cookies](docs/dev.md#origins-and-cookies)).
-- **`dotnet levee dev inbox [--to] [--channel] [--last N] [--json]`** lists the captured deliveries, and
-  **`--code --to <address>`** the newest code sent to that recipient.
-- **`dotnet levee dev inbound <route> --file <payload> [--header "Name: value"]... [--host]`** replays a vendor's webhook
-  through the Host's own route ([replayed](docs/dev.md#a-vendors-webhook-replayed)).
-- **`dotnet levee dev jobs retry <id>` rescues a stuck job:** a running one quiet for two minutes is asked of Oxbow's
-  rescuer for the attempt read (`POST /jobs/{id}/retry?attemptedAt=`, answered 202), and the app's leader applies it on
-  its next pass; one heard from lately, or on a newer attempt, is still refused. A job shows `rescueRequestedAt` while
-  the request stands ([jobs](docs/dev.md#jobs)).
-- **`dotnet levee dev jobs [--failed] [--stuck]`** lists the checkout's queue newest first, read by the collector from
-  dev's database as the jobs role through Oxbow's own client; **`dotnet levee dev jobs <id>`** shows one job's attempts
-  (how each ended, what it threw by type, Levee's own code) and the call that enqueued it; **`dotnet levee dev jobs retry
-  <id>`** runs one that isn't running again ([jobs](docs/dev.md#jobs)).
-- **`dotnet levee dev trace [--last N] [--operation NAME] [--refused] [--json] [CALL]`:** a line a call, newest first,
-  a refusal's rule and fix beneath it; one call whole by its id, with the attempts of the jobs it enqueued. The
-  collector's `/traces` takes `operation=`, `status=` and `linked=`.
-- **`dotnet levee dev ui`** opens the collector's page: traces, the inbox (a delivery's HTML in a sandboxed frame, a code
-  only when asked for), jobs and a retry (a stuck one rescued, for the attempt shown), the running Host's catalog and its Mermaid diagrams (drawn offline from the
-  tool's own copy), a web's sign-in, and a playground that runs an operation on a Host through its own operations'
-  route (`/ops`, or the path named beside the Host and kept), as the claims given or a token the Host issued ([the UI](docs/dev.md#ui)).
-- **`dotnet levee dev signin` always holds its arm to the web's client:** `--client`, else the `Identity:ClientId` the web's
-  appsettings name; a client kept in user secrets or the environment takes `--client`, and with neither nothing is armed
-  (the collector refuses an arm without a client too), so another web's sign-in can't take it.
-- **No process dev starts but a Host it runs in Development inherits the shell's handoff:** the solution's build, a
-  package install, git and docker are started without `LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`, `LEVEE_DEV_PROVIDERS` or
-  `LEVEE_DEV_RECORDINGS`, whatever the shell that ran it holds.
-- **`dotnet levee dev inbound` waits out the collector's own wait on the Host,** so a Host that answers in 12 seconds is
-  answered as it answered; where the collector took the replay and its answer is lost, it says the delivery may have been
-  taken, not that no collector runs.
-- **`generate` reads no `[Operation]` from a file with a conditional block, or of a type declared twice,** and says so,
-  rather than guess which declaration builds.
-- **`dotnet levee diagram` proves nothing of a migration that keeps its `MigrationBuilder` in a local or a field:** what
-  calls through that copy make, drop or change isn't read, so its context's tables are unknown from there, not listed as
-  they were.
-- **The collector's `/model?host=` takes a Host's assembly name as its build names it** (an `AssemblyName` of its own
-  included), and its answer to several Hosts lists each by it.
-- **`dotnet levee dev` reads a Host's environment file as the Host spells it:** `DOTNET_ENVIRONMENT=development` reads
-  `appsettings.development.json`, as the Host does on a file system whose names have a case, in every read that decides
-  the Host's database and its logins.
-- **`dotnet levee dev signin` holds its arm to the client the web runs as:** dev reads each web's `Identity:ClientId` as it
-  starts it (its environment, launch profile, user secrets and settings files, as the web's configuration composes them)
-  and `signin` takes that, never a settings file's value the web's environment overrides; where dev read none, `--client` is
-  required and nothing is armed without it.
-- **`dev ui` and `dev signin` open the browser without the shell's handoff:** through the platform's own opener, started
-  as every other process dev starts.
-- **`generate` reads no `[Operation]` from a file with any line beginning `#`** (whatever whitespace C# allows before it),
-  never telling one directive from another.
-- **`dotnet levee diagram` gives no list of a context's tables it can't prove:** where a migration keeps its
-  `MigrationBuilder` in a local or a field, or writes over it, that context's tables are left out and its count is unknown
-  (the model's new `inventories`, one per context, a known count where every migration was read); decided before any table
-  is read, so a drop on a builder of its own removes nothing. `diagram diff` and the Mermaid views say so.
-- **The collector's `/model?host=` takes an assembly's name first,** a Host's name in the run or its project only where no
-  assembly is named so, and offers a `?host=` only where it chooses that Host alone.
-- **A replay whose reply never came says so plainly:** "No reply was received. The Host may have taken the delivery."
-- **`dotnet levee dev` takes a launch profile's spelling of the environment over the one inherited:** where the two
-  differ only in case, the settings file is read by the profile's, as the Host it starts reads it.
-- **`dotnet levee diagram` lists no table, and gives no count, that raw SQL, a helper, a branch or a name at run time
-  leaves unproved:** a context where one ran has an unknown count of tables, and a table made before it is listed only
-  where a call read acts on it after.
-- **`diagram diff` reads no table as added or removed where its context's list isn't proved on either side:** it says
-  the count changed to or from unknown, and counts nothing else of it.
-- **`generate` sees a directive after a comment a bare carriage return ends:** a file's directives are found in its
-  source as written, and a `//` comment ends on every line terminator C# has.
-- **`dotnet levee dev` names a web's client as the web reads it in the one environment it runs in:** its launch
-  profile's environment over the one it inherits, its user secrets only in Development; where the web is given both
-  environment variables and they differ, no client is named, so `dev signin` asks for `--client`.
-- **A rescue never runs a finished job again:** `POST /jobs/{id}/retry?attemptedAt=` (the UI's retry of a running job, and
-  `dotnet levee dev jobs retry` of one) asks Oxbow's rescuer for that attempt and nothing else, so a job that completed
-  between its read and the retry is answered 409, not made available again. The UI names the attempt only for a running
-  job ([jobs](docs/dev.md#jobs)).
-- **A webhook's replay rides the connection its Host proved itself on:** as the playground's call does, so a process that
-  takes the Host's port after the `LEVEE-DEV-HELLO` never receives the delivery; a replay whose answer never comes is
-  said to have maybe been taken, and isn't sent again.
-- **`dotnet levee dev signin <web> --as <email>` arms the collector:** the CLI wrote the arm without the members it left
-  null, which the collector refused; it now writes every member, as a Host does.
-- **The playground sends an operation's input as it's written:** a number past what JavaScript holds exactly (an id past
-  2^53) went as another.
-- **`dotnet levee diagram <assembly>` refuses an assembly that isn't a Host's,** as a project or a build's directory
-  already did.
-- **`dotnet levee diagram diff` refuses a model v1 never writes:** a dev choice it doesn't know, a reason on a choice
-  other than `real`, or a fact that says neither what proves it nor why nothing does.
-- **The collector keeps no connection pool for a queue it couldn't verify,** however often the UI polls it.
-- **`dotnet levee dev` reads where a login is reached as the Host does:** a Host whose login has a `Host` or `Port` of its
-  own under `Postgres:Logins` (a pooler in front of the database) keeps its database, as one naming `Postgres:Host` does.
-  Dev gave it the database it provisions, whose settings that login's own then overrode, so the Host connected to its
-  own server with the provisioned database's name and roles.
-- **The playground shows an answer as the Host sent it:** indented from its own text, so an id past 2^53 shows as
-  itself, not another.
-- **A webhook's replay reads its Host's answers only to a cap:** the hello's proof and a refusal's message are read as
-  they come, as the playground's are, so an answer that's large or never ends is answered by its status, not waited out.
-- **A diagram's fact can't lose its source however it's made:** a `with` is held to the same rule as the constructor,
-  so the model `dotnet levee diagram --json` prints is always one `diagram diff` reads back.
-- **What a job's attempt threw is found by its job and attempt:** a job attempt's trace names both (`job`), and
-  `dotnet levee dev jobs <id>` joins its row's errors by them. A trace id joined them before, which is absent where nothing
-  listens and can be shared by attempts, so the type went missing or another attempt's was shown.
-- **An operation's name is read from its `[Operation]`, never a comment:** the tool reads a Contracts project's source
-  with its comments blanked, so an old name in a comment beside the attribute, or a declaration commented out, isn't
-  read. A name written other than as a plain literal is still refused.
-- **A replay keeps the status its Host sent:** a refusal whose body stalls is answered by its status after a few seconds,
-  its message left unread, not by a 504 at the replay's deadline.
-- **The playground's answer pane stays linear:** indentation is built in one pass, and an answer nested so deep its
-  indentation would pass 2 MiB is shown as it was sent.
-- **`dotnet levee dev` reads a Host's settings from its configuration, composed as its default builder composes it:**
-  `appsettings.json`, `appsettings.<environment>.json`, its user secrets in Development, the variables it inherits and its
-  launch profile's, each read by the configuration's own provider. A key in any case, a number (`"Port": 6432`), a blank
-  that wins over the value beneath it, and a login of any name are read as the Host reads them, and a login's `Host` and
-  `Port` by `LeveeDataSource`'s own rule. A Host whose server is its own keeps its database.
-- **An operation's name is read from its source only where the text settles it:** one `[Operation]` of plain literals,
-  with nothing but attributes between it and its record. Where there's more than one, a conditional block (`#if`), a
-  raw or interpolated string (or a verbatim one with an escape) in it, or anything else between it and the record,
-  `generate` refuses and says which, rather than guess the name a generated test stubs.
-- **What a job's attempt threw is taken only from its own queue:** a job attempt's trace names the queue (server and
-  database) with the job and the attempt, and `dotnet levee dev jobs <id>` joins only records of the queue it reads, so
-  another run's database can't lend its job 9's exception. Where two records match, neither is taken.
-- **The playground starts with an empty claim, `sub` suggested:** a form left as it starts calls as anyone, rather than
-  being refused for a claim with no value.
-- **A playground call whose Host never answers its proof says nothing was sent,** within its deadline.
-- **`dotnet levee dev` reads a Host's host configuration and the user secrets its build names:** the variables prefixed
-  `DOTNET_` (and `ASPNETCORE_`, for a Host on the Web SDK) are read beneath its settings files, as its default builder
-  reads them, so `DOTNET_Postgres__Logins__reports__Host` names a server of its own. Its user secrets are those of the id
-  MSBuild evaluates for it (`UserSecretsId`, set in its project, the app's Directory.Build.props or an import), the one
-  the SDK compiles into the Host, read where the Host reads them.
-- **Development's known limits are written down:** [Known limits](docs/dev.md#known-limits) names each place dev refuses
-  or says unknown rather than guess, and the few where it can still read wrongly:
-  - a job attempt's cause after a second, code-less failure;
-  - `generate` reading an operation's name from plain source alone;
-  - `diagram`'s table inventory where a migration's builder escapes or raw SQL changes tables, and a table raw SQL
-    dropped read wrongly afterwards;
-  - what `--record` keeps and a dropped send's log shows;
-  - the schemes dev sign-in refuses to stand in for, an app's token-reading `AudienceValidator` among them;
-  - `dev signin`'s `--client` where dev can't read the web's client id, or reads a launch profile's empty or expanded
-    environment as written;
-  - a model saved by a 0.16 prerelease, to be regenerated.
-- **`dotnet levee dev inbox --code --to` shows the newest code sent,** whichever Host's push reached the collector first:
-  `/codes` answers newest sent first.
-- **`dotnet levee dev` never chooses again a port Docker refused:** where Docker refused the port a checkout's database was
-  made on (another container bound it between dev's look and Docker's bind), dev tried the next with that refused port
-  still preferred, so a host probe that called it free sent dev back to it until its tries ran out. Every port Docker
-  refused in a start is now passed over.
-- **`dotnet levee dev --off|--real|--record|--scenario` is held to the providers the Hosts' builds compiled,** read
-  once the run has built (or from the build there is under `--no-build`): never a declaration's source text.
-- **`dotnet levee diagram` lists a provider's inherited actions,** as its sends find them, and says `captured` for a
-  provider declaring a stand-in whose every action is a delivery, as Development answers it.
-- **`dotnet levee dev ui --no-browser` and `dotnet levee dev signin --no-browser`** print the URL and open nothing, for a
-  browser of your own: an agent driving one no longer loses the one-time URL to the system's browser.
-- **The playground calls as anyone:** without claims or a token, the call carries no credential, so an operation anyone may
-  call runs on any Host, a Host on Levee.Identity too, which refused every call without a token.
-- **The playground calls where the Host says its operations are,** unless the call names a path, `/ops` for a Host that
-  can't say; the answer names the path it went to.
-- **A `dotnet levee dev` started in the background stops on SIGINT:** a shell without job control starts it with SIGINT
-  ignored, which the runtime then left ignored, so SIGTERM alone stopped it. `$!` is the SDK's process that runs the
-  tool, which passes on SIGTERM alone: `kill $!` ([the collector](docs/dev.md#the-collector)).
-- **`dotnet levee dev --help` reads in sections:** its processes, ports, settings, environment, failures, database,
-  collector, origins, providers and stopping, each a paragraph.
-- **A web's generated tests start it with its identity provider's settings:** `generate form`, `generate action`,
-  `generate live` and `generate web` give every web test factory `Identity:Authority`, `ClientId` and `ClientSecret`,
-  which a web that signs in through the Host (Levee.Identity) reads as it starts, one moved to it after its tests were
-  written included; their tests answered 500 without them.
-- **`--operation` takes the operation as the catalog spells it,** `notes.create`, or its type, `CreateNote`; one that
-  isn't declared is told the `generate operation` that writes it, with the name where it goes. An operation whose
-  `[Operation]` names it by a constant is refused, writing nothing, rather than its test stubbed under another name.
-- **The generated `StubPlatform` reads the operation off the path's end,** so it serves a web whose platform moved
-  `o.Paths.Operations` (and its client's `Prefix`). One written before keeps reading `/ops/`: replace its
-  `Replace("/ops/", ...)` line with the one `generate web` writes now.
-- **A job's attempt that failed as a bug names the type its operation threw,** as the attempt's own trace in the
-  collector records it, never read from the attempt's error text; `dotnet levee dev trace` shows it (`threw`).
-- **A provider whose every action delivers is `captured` in development,** not `standin`, in `diagram`, the dev page's
-  catalog and `diagram diff`; a saved model with it is read only by this CLI or later.
-
-### Levee.Analyzers
-- **LEVEE205, LEVEE206, LEVEE207:** a provider declares what it uses in dev; `Drop` only where every action answers
-  nothing; `Real` says why.
-- **LEVEE020 refuses a stand-in registered by hand** (`StandInRegistry.Add`): the generated registration adds each
-  `[StandIn]` class.
-- **[LEVEE208](docs/rules.md#levee208-a-deliverys-capture-names-a-delivery):** a delivery's capture names an action marked
-  `[Delivers]`.
-- **[LEVEE209](docs/rules.md#levee209-a-delivery-is-a-provider-action):** `[Delivers]` is on a provider action.
-- **LEVEE205 refuses a `Dev` none of the six name** (`(DevUses)42`), stand-in or not, and counts a provider's actions as
-  the Host does: inherited instance methods, never a base's static or an explicit interface implementation.
-- **LEVEE020 refuses the generated `I<YourApi>StandIn.AddStandIn` called by hand,** as it does `StandInRegistry.Add`.
-- **A provider's stand-in interface names only what it can:** internal where a record it names is, an answer read as a
-  record it can't name (a private nested one, a file-local one, or one nested in a type constructed of either) taken in
-  the wire's form, and none for a provider it can't name, so the provider builds. An inherited action has its member too.
-- **Generated code is stamped with the release that generated it,** `GeneratedCode("Levee", "<version>")`, not `0.0.1`.
-- **LEVEE127 says how a test sends a webhook's operation:** as the connection the delivery came for,
-  `InboundCallers.InScope(...)` (or `UnderParent`); a test posting the delivery to its route still credits none
-  ([why](docs/decisions/a-route-test-credits-a-hooks-operations.md)), and [Testing it](docs/inbound.md#testing-it)
-  shows both.
-
-### Docs
-- **[Developing locally](docs/dev.md#sign-in):** signing in under dev, and which schemes stay real
-  ([the decision](docs/decisions/a-dev-provider-stands-in-for-every-external-scheme.md)).
-- **[In a pull request](docs/shape.md#in-a-pull-request):** `--diff`, and a GitHub Actions job that posts it as a comment.
-- **[The examples' architecture](docs/reference/architecture.md):** the docs' examples, drawn by `dotnet levee diagram`
-  from their build. [The shape of an app](docs/shape.md#seen-whole) says how to draw your own.
-- **[Developing locally](docs/dev.md):** the collector, and what stands in under `dotnet levee dev` for what the app
-  doesn't own ([the decision](docs/decisions/local-development-stands-in-for-what-the-app-doesnt-own.md)).
-- **[Developing locally](docs/dev.md):** the inbox, and a vendor's webhook replayed
-  ([the decision](docs/decisions/a-providers-delivery-lands-in-the-dev-inbox.md)).
-- **[Developing locally](docs/dev.md#jobs):** the queue under `dotnet levee dev`
-  ([the decision](docs/decisions/dev-reads-the-queue-and-retries-a-job.md)).
-- **[Developing locally](docs/dev.md#trace):** the trace, and what it never holds
-  ([the decision](docs/decisions/a-trace-of-each-call-in-development.md)).
-- **[Developing locally](docs/dev.md#ui):** the UI, what each part reads, and the playground's caller
-  ([the decision](docs/decisions/dev-ui-reads-what-the-cli-reads.md)).
-- **Load results:** [Benchmarks](docs/benchmarks.md#load-results) has the load tests' first full run, on the machine it
-  names, and what each number means for an app: the pool's size, PgBouncer in transaction mode, the tenants and rows
-  row-level security reads, a hot tenant, sustained writes and bursts of sign-ins. Transaction-pool isolation held.
-- **[The scope's policy read once a statement](docs/decisions/the-scope-policy-read-once-a-statement.md):** open; the
-  policy reads the scope's settings for every row, which a statement over many of one tenant's rows pays for.
-- **Load tests:** [Benchmarks](docs/benchmarks.md#load) has how to run `benchmarks/Levee.LoadTests` against Postgres and
-  PgBouncer in transaction mode (its compose file beside it), what each scenario measures (the pool's size, row-level
-  security against tenants and rows, sustained writes, a hot tenant, sign-in bursts) and an empty results table until
-  the first run. Through PgBouncer only the operations are pooled: the app login is declared `PoolMode=Transaction`, and
-  Oxbow's queue, the drains' locks and `LISTEN` (`listen:`) stay on direct connections
-  ([load measured under a pool](docs/decisions/load-measured-under-a-pool-and-a-hot-tenant.md)).
-- **[Benchmarks](docs/benchmarks.md#load)' hot tenant is told by its workers:** `--hot-share` splits the workers, each
-  keeping to its tenant, not the calls; the run reported is 58 workers on the hot tenant and 6 on six of the others, its
-  table the successful calls a second of the operations shown. The sustained run's jobs are said to have none remaining
-  failed at the drain, which is what its count reads.
-- **The sub-folder nginx config forwards the port:** `X-Forwarded-Host $http_host`, since `$host` drops a non-default one.
-- **[From 0.15 to 0.16](docs/deploying.md#from-015-to-016):** the upgrade, step by step.
-- **[Sign-in in development](docs/sign-in.md#in-development) is 0.16's:** a code is read in `dotnet levee dev`'s inbox,
-  the vendor's adapter captured; an outbox of the app's own is for a Host run without dev; external schemes are the dev
-  provider's under dev, and anywhere else need what their handler asks for.
-- **[What a pipeline fixture sets](docs/testing.md#you-write):** in a Host that registers Google, its client id and
-  secret, without which every request is 500.
-- **[Load](docs/benchmarks.md#load):** `--duration` is each cell's, how many cells each scenario runs, that nothing prints
-  until it's done, and a four-and-a-half-minute first look at the pool.
-
-### Repository
-- **`benchmarks/Levee.LoadTests`:** every scenario runs. The runner's database is marked by a comment Postgres takes, and
-  PgBouncer's version read as its console reports it. `rls` checks what each read returned and has the owner set the
-  scope as the app does, so the difference is the policy's. `sustained` runs Oxbow's default 100 workers (4 capped the
-  queue at about 40 jobs a second, below what it measures) and drains until nothing waits or runs. `signin` fails unless
-  an unreported first burst of each step succeeds, and holds its keys in memory (a certificate's key on macOS signed about
-  a hundred times a second for the whole process).
-- **`benchmarks/Levee.LoadTests`:** `dotnet run --project benchmarks/Levee.LoadTests -- <scenario>` for `isolation`,
-  `pool`, `rls`, `sustained`, `hot`, `signin` or `all`; it proves transaction-pool isolation before reporting any pooled
-  number, and exits 1 if it doesn't hold.
-- **The hot-tenant load scenario fails where its lock sampler fails:** a sampler's query or connection failure was
-  written as no session waiting.
-- **A replay through a webhook's own route is tested as the app's role:** signed with its connection's key and verified
-  by its source's own verifier, and refused where no scheme dev signs with verifies or no connection has the keys.
-- **Five tests that failed at random hold what they claim:** the dev trace's secret is one no timestamp or id is written
-  with; the two-checkout Docker test accepts a stopped database made again on another port when something took its own,
-  its data kept; the web's shared-refresh test holds the session's reads until five have read it, rather than waiting 100 ms,
-  and asks that each refresh token be presented once (a request reading the session after the refresh rightly refreshes
-  the next generation when it rechecks on every request); the Examples' Tool deploy, its web's client registered, runs once in the fixture before the Host
-  starts, not in the funnel's test on the database the other tests write in; and the snippet tests read the references of the configuration
-  they were built in, not the newest manifest.
-- **`hot` reports each group's workers, the tenants they kept to and every call they completed,** a call that threw
-  included (each step keeps the worker that sent it), and refuses a `--hot-share` that leaves the hot tenant or the others
-  without a worker.
-- **`sustained` counts every job discarded or waiting to be retried at the drain,** a first attempt's retry included.
-- **An installation of 0.15.0 is upgraded from in the tests:** its schema and grants as its own CLI prints them.
