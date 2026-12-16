@@ -430,6 +430,57 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_returning_persons_sign_in_from_the_page_leads_only_where_its_form_may_reach_on_to_the_webs_callback()
+    {
+        const string callback = "http://localhost:5001/signin-oidc";
+        var db = await DatabaseAsync();
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.WebClientAsync(source, "local-web", "local-web-secret", new Uri(callback), new Uri("http://localhost:5001/signout-callback-oidc"), Ct);
+        }
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        // The person's first sign-in, which ends on the Host's own page that makes the account.
+        using (var first = Client(app))
+        {
+            using var challenged = await PostAsync(first, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            var picker = Picker(challenged);
+            using var picked = await PickAsync(first, picker, await ShownAsync(first, picker), fields: [("email", "ada@example.com")]);
+            using var asked = await CalledBackFromPickerAsync(first, picked, "https://localhost/signin-google");
+            using var made = await PostAsync(first, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+            Assert.NotNull(await LoginHolderAsync(app, "Google", "ada@example.com"));
+        }
+        using var http = Client(app);
+        var verifier = Base64UrlEncoder.Encode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var authorize = $"/connect/authorize?client_id=local-web&response_type=code&scope=openid&redirect_uri={Uri.EscapeDataString(callback)}&state=s"
+            + $"&code_challenge={Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier)))}&code_challenge_method=S256";
+
+        // Returning: the same person, from the web's authorization, goes on through it to the web's callback with no page between.
+        using var challengedAgain = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", authorize));
+        var again = Picker(challengedAgain);
+        using var page = await http.GetAsync(again.TrimStart('/'), Ct);
+        var formAction = Regex.Match(page.Headers.GetValues("Content-Security-Policy").Single(), "form-action ([^;]+)").Groups[1].Value.Split(' ');
+        using var sent = await PickAsync(http, again, await page.Content.ReadAsStringAsync(Ct), fields: [("email", "ada@example.com")]);
+        var hops = new List<Uri>();
+        for (var at = sent; at.StatusCode == HttpStatusCode.Redirect && hops.Count < 8;)
+        {
+            var next = new Uri(new Uri("https://localhost/"), at.Headers.Location!);
+            hops.Add(next);
+            if (next.Authority != "localhost")
+            {
+                break;
+            }
+            at = await http.GetAsync(next.PathAndQuery.TrimStart('/'), Ct);
+        }
+
+        // Each hop the form's post led to is one its policy allows, the Host's own and then the web's callback, as a browser holds them.
+        Assert.Equal(callback, hops[^1].GetLeftPart(UriPartial.Path));
+        Assert.NotNull(System.Web.HttpUtility.ParseQueryString(hops[^1].Query)["code"]);
+        Assert.All(hops, hop => Assert.True(hop.GetLeftPart(UriPartial.Authority) == "https://localhost" || formAction.Contains(hop.GetLeftPart(UriPartial.Authority)),
+            $"{hop} is outside form-action {string.Join(' ', formAction)}"));
+        Assert.Equal(["'self'", "http://localhost:5001"], formAction);
+    }
+
+    [Fact]
     public async Task A_scheme_mounted_under_a_base_is_picked_under_it()
     {
         var db = await DatabaseAsync();
