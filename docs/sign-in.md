@@ -1150,7 +1150,8 @@ second.
 its sign-in merges it the same way.
 
 **The move is the app's claim.** `Guests(...)`'s operation is sent once under a claim of the move's own, committed in its own
-transaction and kept for good: that claim is the receipt. A refusal burns the claim, committing it for nothing, so the operation
+transaction and kept for good: that claim is the receipt. It runs in the partition holding none, as a provisioning does: one
+that would hold a holder, or every holder, is refused, since its claim is read back holding none. A refusal burns the claim, committing it for nothing, so the operation
 and its refusal are decided where it commits, whichever comes first, and every finisher (the merge, its retry, the sweep) reads
 the same answer, however long ago the move began: moved, refused, or not yet, sent again. Nothing is ever undone or left for an
 operator. Moved, the guest is marked merged with the move, then its tokens and its account go; refused, the guest is as it was.
