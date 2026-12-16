@@ -400,6 +400,35 @@ public sealed partial class IdentityHostTests
         Assert.Equal("real-client", HttpUtility.ParseQueryString(challenged.Headers.Location.Query)["client_id"]);
     }
 
+    [Theory]
+    [InlineData("local-web", "http://localhost:5001/signin-oidc", "form-action 'self' http://localhost:5001;")]
+    [InlineData("local-web", "http://localhost:5002/signin-oidc", "form-action 'self';")]
+    [InlineData("web", "http://localhost:5001/signin-oidc", "form-action 'self';")]
+    [InlineData("web", Web, "form-action 'self';")]
+    [InlineData("", "http://localhost:5001/signin-oidc", "form-action 'self';")]
+    public async Task The_page_whose_sign_in_returns_to_a_web_lets_its_form_reach_that_webs_registered_callback_on_this_machine(string client, string callback, string formAction)
+    {
+        var db = await DatabaseAsync();
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.WebClientAsync(source, "local-web", "local-web-secret", new Uri("http://localhost:5001/signin-oidc"),
+                new Uri("http://localhost:5001/signout-callback-oidc"), Ct);
+        }
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        using var http = Client(app);
+        var authorize = $"/connect/authorize?client_id={client}&response_type=code&redirect_uri={Uri.EscapeDataString(callback)}";
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", authorize));
+        var picker = Picker(challenged);
+        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
+        // A form the page answers with a problem is the same page, its form sent the same way again.
+        using var again = await PickAsync(http, picker, await page.Content.ReadAsStringAsync(Ct), fields: [("email", "not-an-email")]);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.BadRequest), (page.StatusCode, again.StatusCode));
+        Assert.Contains(formAction, page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Contains(formAction, again.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_scheme_mounted_under_a_base_is_picked_under_it()
     {
@@ -487,6 +516,25 @@ public sealed class DevSignInJudgments
     [InlineData(null, null)]
     public void A_challenges_web_is_the_client_of_the_authorize_request_it_returns_to(string? redirect, string? client) =>
         Assert.Equal(client, DevChallenges.WebClient(redirect, new LeveeIdentityPaths().Authorize));
+
+    [Theory]
+    [InlineData("http://localhost:5001/signin-oidc", "http://localhost:5001")]
+    [InlineData("https://admin.localhost/signin-oidc", "https://admin.localhost")]
+    [InlineData("http://[::1]:5001/signin-oidc", "http://[::1]:5001")]
+    [InlineData("http://ada:secret@localhost:5001/signin-oidc", "http://localhost:5001")]
+    [InlineData("https://acme.example/signin-oidc", null)]
+    [InlineData("/signin-oidc", null)]
+    [InlineData("javascript:alert(1)", null)]
+    public void A_challenges_web_origin_is_its_authorize_requests_callback_on_this_machine(string callback, string? origin) =>
+        Assert.Equal(origin, DevChallenges.WebOrigin(
+            "/Identity/Account/ExternalLogin?handler=Callback&returnUrl=" + Uri.EscapeDataString("/connect/authorize?client_id=web&redirect_uri=" + Uri.EscapeDataString(callback)),
+            new PathString(new LeveeIdentityPaths().Authorize)));
+
+    [Fact]
+    public void A_challenges_web_origin_is_read_from_the_authorize_request_where_its_mounted_never_a_page_whose_path_ends_alike() =>
+        Assert.Equal("http://localhost:5001", DevChallenges.WebOrigin(
+            "/auth/external/authorize?handler=Callback&returnUrl=" + Uri.EscapeDataString("/auth/authorize?client_id=web&redirect_uri=" + Uri.EscapeDataString("http://localhost:5001/signin-oidc")),
+            new PathString("/auth/authorize")));
 
     [Fact]
     public void A_form_names_an_email_or_a_subject_its_own_claims_never_the_providers()

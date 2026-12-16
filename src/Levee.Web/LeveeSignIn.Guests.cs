@@ -446,7 +446,7 @@ internal static partial class GuestMerge
         var (nonce, hops) = (items.Remove(BounceNonce, out var carriedNonce) ? carriedNonce : null,
             items.Remove(BounceHops, out var carriedHops) && int.TryParse(carriedHops, CultureInfo.InvariantCulture, out var counted) ? counted : 0);
         var environment = http.RequestServices.GetRequiredService<IHostEnvironment>();
-        var cookie = LeveeCookies.Name(LeveeCookies.Bounce, environment.ApplicationName);
+        var cookie = LeveeCookies.Name(LeveeCookies.Bounce, environment);
         var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
         var presents = WebSessions.BrowserOf(http).Length > 0 || (await WebSessions.Of(http).LoadAsync(http)).Selected is not null;
         if (nonce is not null)

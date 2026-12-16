@@ -245,7 +245,9 @@ its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothin
 provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
 scheme's options before the dev provider's word, keeps them set), one the app supplies still names its client id in its
 own record, no redirect URI is registered anywhere, and the port is whatever dev chose: the provider is the Host's own
-process, and its handlers reach it through no network.
+process, and its handlers reach it through no network. The page's form may lead only to the Host itself and, where the
+sign-in is a web's, to that web's callback on this machine, as its client is registered with it: a browser holds every
+redirect after a form's post to the page's `form-action`, and the web runs on another port.
 
 ```sh
 dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme

@@ -3,6 +3,8 @@ using System.Security.Claims;
 using Levee.Web;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -302,6 +304,42 @@ public sealed partial class SignInTests
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
         Assert.StartsWith("/sign-in?returnUrl=", fragment.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);
         Assert.All(new[] { left, page, needs, fragment }, r => Assert.False(DeletesCredential(r)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_apps_own_refusal_ends_the_session_the_store_keeps_by_signing_out_of_the_cookie_scheme(bool validating)
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync(services: s => s.PostConfigure<CookieAuthenticationOptions>(
+            CookieAuthenticationDefaults.AuthenticationScheme, o =>
+            {
+                var levee = o.Events.OnValidatePrincipal;
+                o.Events.OnValidatePrincipal = async context =>
+                {
+                    await levee(context);
+                    if (validating && context.HttpContext.Request.Path == "/anyone" && context.Principal is not null)
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                    }
+                };
+            }), map: web => web.MapPost("/refuse", async (HttpContext http) =>
+            {
+                await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                return Results.Text("refused");
+            }));
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var refused = validating ? await SendAsync("/anyone", cookie) : await SendAsync("/refuse", cookie, method: HttpMethod.Post);
+        using var needs = await SendAsync("/me", cookie);
+
+        Assert.Equal(validating ? "no one" : "refused", await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(WebSessions.SignedOut, (await StateAsync(cookie))!.Ended);
+        await UntilAsync(() => Task.FromResult(Asked.Any(a => Revoked(a, "first-refresh"))));
+        Assert.Equal(HttpStatusCode.Redirect, needs.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", needs.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

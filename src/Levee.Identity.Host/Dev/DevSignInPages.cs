@@ -181,7 +181,8 @@ internal static class DevSignInPages
         body.Append(CultureInfo.InvariantCulture,
             $"<label>Claims, one type=value a line <textarea name=claims rows=4 placeholder=\"hd=acme.com&#10;email_verified=false\">{Given("claims")}</textarea></label>");
         body.Append("<p><button type=submit>Sign in</button></p></form>");
-        return Page(http, problem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, $"Sign in with {shown}", body.ToString(), raw: true);
+        return Page(http, problem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, $"Sign in with {shown}", body.ToString(), raw: true,
+            sendsTo: pending.WebOrigin);
     }
 
     internal static string Said(DevSignIn.Refused why) => why switch
@@ -197,10 +198,17 @@ internal static class DevSignInPages
         _ => "This redirect to Levee's dev provider isn't a challenge Levee made, so it isn't answered. Start again from the app.",
     };
 
+    private static string Policy(string nonce, string? sendsTo) =>
+        $"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'{(sendsTo is null ? "" : " " + sendsTo)}; frame-ancestors 'none'; base-uri 'none'";
+
     private static string PickerOf(HttpContext http) => (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + IdentityEndpoints.Paths(http).DevSignIn;
 
     /// <summary>A page of the provider's: nothing cached, sent on, framed or run; styled only by its own sheet.</summary>
-    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false)
+    /// <param name="sendsTo">
+    /// The web's origin its form's redirects end at: a browser holds every redirect after a form's post to the page's
+    /// <c>form-action</c>, and the web runs on another port.
+    /// </param>
+    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false, string? sendsTo = null)
     {
         var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16));
         var headers = http.Response.Headers;
@@ -208,7 +216,7 @@ internal static class DevSignInPages
         headers["Referrer-Policy"] = "no-referrer";
         headers["X-Frame-Options"] = "DENY";
         headers["X-Content-Type-Options"] = "nosniff";
-        headers.ContentSecurityPolicy = $"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        headers.ContentSecurityPolicy = Policy(nonce, sendsTo);
         var e = HtmlEncoder.Default;
         var html = $$"""
             <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">

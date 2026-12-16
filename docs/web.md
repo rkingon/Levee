@@ -1410,8 +1410,9 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
   (a name, a label, what the form holds before you type), the subject alone, since where a person belongs is their
   memberships, never a claim. A field left empty is
   left out; none at all is the page again, 422. A post to the web's sign-out signs out, back to its root. The cookie is named for the web
-  (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in development, where a browser
-  sends each the cookies the others set, so signing into one never signs you out of another.
+  and its checkout (`.Levee.DevelopmentSignIn.<ApplicationName>.<checkout>`): an app's webs all run on localhost in development, where a browser
+  sends each the cookies the others set, so signing into one never signs you out of another
+  ([Antiforgery](#antiforgery)).
 - **The Host:** `AddAuthentication().AddLeveeDevelopment()` and `app.UseAuthentication()` before `MapLeveeOperations`:
   a Development token is the caller, each field a claim of its name. The delegate `MapLeveeOperations` takes makes the
   principal from the claims, the same delegate production's token goes through, so an app with another shape changes
@@ -1500,7 +1501,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   [an app's start](decisions/a-sign-in-tried-again-from-where-the-app-began-it.md)). An app's own replaces
   `OnRemoteFailure` after `AddLeveeSignIn`.
 - **The session is kept behind a credential.** Its ticket, access token and refresh token live in the web's session
-  store, which every replica shares; the browser holds a credential cookie per session (`.Levee.Session.<app>.<label>`),
+  store, which every replica shares; the browser holds a credential cookie per session (`.Levee.Session.<app>.<label>`, in Development `.Levee.Session.<app>.<checkout>.<label>`),
   written once as the session begins and never again. Every update to the session (a renewal, a sign-out, the end of a
   session whose refresh was refused, a sign-in over it) is a write conditional on the session the request read, so a
   response the browser receives late, whatever it was for, neither puts back an older session nor takes a later one away:
@@ -1664,6 +1665,15 @@ app.MapGet("/welcome", async (HttpContext http, LeveeClient platform, Cancellati
 });
 ```
 <!-- end-snippet -->
+
+- **Code that answers the request itself and ends the session** (a cookie event's own check, an endpoint whose answer
+  isn't a redirect) signs out of the session's scheme, `HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)`:
+  the session the store keeps is ended as a sign-out's is (over Levee.Identity's store, the provider's sign-in of it with
+  it), its refresh token revoked beside it, and the next request is no one; a store that can't be asked leaves it as it
+  was. It sends the browser through no provider's sign-out, so over another provider the next
+  sign-in may come straight back as the same person: `LeveeSignIn.SignOut(returnUrl)` is the way where it can be the
+  answer. Deleting the credential cookie ends nothing: the session it named stays in the store. A refusal before the
+  sign-in's callback writes a session (the sign-in decision, `OnTokenValidated`) has none to end.
 
 - **Who the session is, a person, staff or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()`
   is `Caller.Person`, `Caller.Staff`, `Caller.Guest`, or null for no one (and for a session signed in before its provider
@@ -1844,7 +1854,12 @@ plain form's post, the status alone, its body the app's status page's.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself
-  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name.
+  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name. In Development every cookie Levee.Web names (antiforgery, the
+  session's credentials, the Development sign-in's) is named for its checkout too, `.<checkout>` after the web's name, eight
+  characters of its content root's hash: two checkouts of one app run on localhost at once, each with keys the other can't
+  open, and neither reads, overwrites or clears the other's. Nothing outside Development changes. The Identity Host's own
+  cookies are ASP.NET Identity's: two checkouts' Hosts signed into in one browser sign each other's person out of the Host
+  (the webs' sessions hold); a browser profile per checkout keeps them apart.
 - **The key ring** that protects the tokens and the sign-in's cookie is the web's own state, kept where it composes,
   so every instance reads the same keys and a restart doesn't sign anyone out:
 

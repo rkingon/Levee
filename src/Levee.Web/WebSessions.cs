@@ -218,7 +218,7 @@ internal sealed class BrowserSession
 
 /// <summary>
 /// The browser's session kept in the store, behind a credential cookie of its own per session
-/// (<c>.Levee.Session.&lt;app&gt;.&lt;label&gt;</c>). Only a sign-in writes a credential cookie, a new one each time, so no
+/// (<c>.Levee.Session.&lt;app&gt;.&lt;label&gt;</c>, a checkout after the app in Development). Only a sign-in writes a credential cookie, a new one each time, so no
 /// response can write over another's; the browser's session is the latest-begun of those it sends. Everything else (a
 /// renewal, a sign-out, the guard's end, the guest-merge reference) changes the store's record only, conditional on what the
 /// request read, and never writes a cookie.
@@ -286,7 +286,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     private CookieAuthenticationOptions Options => cookies.Get(CookieAuthenticationDefaults.AuthenticationScheme);
 
-    private string Prefix => LeveeCookies.Name(LeveeCookies.Session, environment.ApplicationName) + ".";
+    private string Prefix => field ??= LeveeCookies.Name(LeveeCookies.Session, environment) + ".";
 
     /// <summary>Whether the request sent any session cookie, a credential or a test's whole one.</summary>
     public bool Presents(HttpRequest request) =>
