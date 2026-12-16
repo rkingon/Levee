@@ -228,7 +228,7 @@ async function traces(params) {
         h('td', { class: 'mono' }, link(`#/traces/${t.callId}`, short(t.callId)))))));
 }
 
-const who = (p) => [p.kind, p.subject, p.scope ? `in ${p.scope}` : null].filter(Boolean).join(' ');
+const who = (p) => [p.kind, p.subject, p.scope ? `in ${p.scope}` : null, p.holder ? `holding ${p.holder}` : null].filter(Boolean).join(' ');
 
 async function trace(callId) {
   const [t, linked] = await Promise.all([get(`/traces/${encodeURIComponent(callId)}`), get(`/traces${query({ last: 1000, linked: callId })}`)]);

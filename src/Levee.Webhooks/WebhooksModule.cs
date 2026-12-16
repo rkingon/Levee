@@ -35,8 +35,12 @@ public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<WebhookEvents>();
         services.TryAddSingleton<WebhookOutcomes>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, WebhooksCheck>());
+        services.TryAddSingleton(new WebhookTakers(services));
         // The webhook-id a tenant dedupes on is the event's id itself, never one made of it and the scope.
         services.AddLeveeEndpointProvider<WebhookEndpoints>(o => o.UnscopedKeys = true);
+        // The inbox adds the endpoint's origin as who it's to; the body names no one.
+        services.AddLeveeDelivery<WebhookEndpoints, WebhookBody>(nameof(WebhookEndpoints.DeliverAsync),
+            body => new DevDelivery([]) { Subject = body.Type, Text = body.Data.GetRawText() });
     }
 
     void IJobsModule.Jobs(IOxbowBuilder oxbow)

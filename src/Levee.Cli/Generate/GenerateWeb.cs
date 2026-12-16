@@ -555,6 +555,12 @@ internal static partial class GenerateWeb
                         [Parameter] public RenderFragment? ChildContent { get; set; }
 
                         [CascadingParameter] private HttpContext? Http { get; set; }
+
+                        /// <summary>
+                        /// A page of links alone (a sign-in that didn't finish, a consent refused): the browser's antiforgery cookie isn't
+                        /// its to replace, so a form this layout grows (a sign-out button, a search) renders only where Plain is false.
+                        /// </summary>
+                        [Parameter] public bool Plain { get; set; }
                     }
 
                     """,
@@ -727,7 +733,7 @@ internal static partial class GenerateWeb
             const string Link = "underline";
             yield return ("SignOut", $$"""
                 @inherits LeveePage<SignOutState>
-                <Shell>
+                <Shell Plain="@(State.Continue is not null)">
                     <main class="{{Main}}">
                         <h1 class="text-2xl font-semibold">Sign out</h1>
                         @if (State.SignOut is { } signOut)
@@ -745,7 +751,7 @@ internal static partial class GenerateWeb
                 """);
             yield return ("SignInFailed", $$"""
                 @inherits LeveePage<SignInFailedState>
-                <Shell>
+                <Shell Plain="true">
                     <main class="{{Main}}">
                         <h1 class="text-2xl font-semibold">Sign-in didn't finish</h1>
                         @if (State.FinishSignIn is { } finish)
@@ -766,7 +772,7 @@ internal static partial class GenerateWeb
                 """);
             yield return ("SessionUnavailable", $$"""
                 @inherits LeveePage<SessionUnavailableState>
-                <Shell>
+                <Shell Plain="true">
                     <main class="{{Main}}">
                         <h1 class="text-2xl font-semibold">Not available just now</h1>
                         @if (State.FinishSignIn is { } finish)
