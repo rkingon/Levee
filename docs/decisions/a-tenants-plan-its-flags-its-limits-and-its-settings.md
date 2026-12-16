@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.17.0
 from: the maintainer
 supersedes: a-quotas-limit-changed-at-run-time
 ---

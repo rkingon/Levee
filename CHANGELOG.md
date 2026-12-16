@@ -1,5 +1,691 @@
 # Changelog
 
+## 0.17.0 (2026-12-16)
+
+The age of the module: what an app opts into comes as a module, a package composed by one reference from the project that declares its context, its schema installed by the owner after the app's migrations, its options its own, its Host side a package a Host references, and its hooks and jobs registered beside Levee's own; a module left out fails the build. Levee's core keeps the guarantees (the pipeline, scope and row-level security, audit, jobs, provider sends, health), and sign-in, API access, invitations, product events' drains and a vendor's deliveries move out of it into modules of Levee's own, with outbound webhooks and a tenant's plan, flags and settings new beside them, every table, row and queued job kept from 0.16. A holder below the scope holds a row to an agent's or a source's key inside its scope, by Postgres as the scope is, closed by default. A user's consent is begun by Levee, its authorization request, PKCE and callback checked, the verifier never in the browser. A credential is issued as a resource, its caller what it was issued for, so a write takes the resource from its caller, never its input. An app owns every page and path: Levee.Identity's pages are the app's own components, and every route 0.17 maps is a plain default the app moves, nothing under `/_levee/`.
+
+**Upgrading:**
+
+- **Run `migrationBuilder.UpgradeLeveeSchema()` as the owner, then Levee's grants again** (`dotnet levee db grants`), as
+  [from 0.16 to 0.17](docs/deploying.md#from-016-to-017) orders them: it adds `levee_holder()` and `levee_holders_any()`,
+  which `EnableScopeHolderIsolation` refuses a schema without, and gives the idempotency key, the once markers, the audit,
+  billed sends and job ends their holder (keys widened in place, every row kept, each from before holding none); the
+  grants hold a job's holder in the queue's guard (`levee_oxbow_holds`) and in a job's cancel. A schema not yet upgraded
+  refuses a held call's idempotency key rather than answer it across holders. An app that holds no table changes nothing
+  else.
+- **`IHeldPrincipal` is an `IScopedPrincipal`:** a principal declaring `IHeldPrincipal` alone implements `ScopeKey` (its
+  scope from its credentials); one declaring both, as every held caller does, is unchanged ([deploying](docs/deploying.md#from-016-to-017)).
+- **Upgrade every process that works a queue before a producer enqueues a held job.** A worker from before reads no holder ([deploying](docs/deploying.md#from-016-to-017)).
+- **An app with agents restores them holding `job.Holder`** in its `IJobPrincipals` (or returns the job): a job restored
+  holding another holder, or one where the job holds none, is cancelled ([deploying](docs/deploying.md#from-016-to-017)).
+- **A held table that keeps a `Sealed<T>`, an endpoint or an OAuth grant declares its holder** on its mapping
+  (`e.HasScopeHolderIsolation(c => c.Holder)`), or the Host doesn't start. Give an existing credential row its holder in an
+  operation (`Holders = Holders.Any`), not in SQL: the save seals it again under the holder; one moved in SQL no longer
+  opens. Disconnect a row's OAuth grant before giving the row a holder, and consent again as the holder ([deploying](docs/deploying.md#from-016-to-017)).
+- **API keys, registered clients and credential leads are a module of Levee's own, `Levee.ApiAccess`:** an app that issues
+  or reads them references it from the Adapter project that declares its context, `<PackageReference Include="Levee.ApiAccess" />`
+  (LEVEE210 names the project), and a Host calling `AddLeveeApiKeys()` references `Levee.ApiAccess.Host` too (LEVEE198 holds
+  the module composed). Tables, rows, keys under `lvk_` and clients under `lvs_` are kept
+  ([API keys, registered clients and credential leads as a module](docs/decisions/api-access-as-a-module.md); [deploying](docs/deploying.md#from-016-to-017)).
+- **The owner installs it, every deploy, after a migration calling `migrationBuilder.UpgradeLeveeSchema()` of this release:**
+  `LeveeSchema.Modules(LeveeComposition.Modules)`, then the leads (`LeveeSchema.CredentialLeads`), then the grants ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A Host
+  composing it doesn't start until it's installed and granted.
+- **A Host on Postgres that declares credential leads without composing API access doesn't start.** Without keys or
+  clients, take `o.CredentialLeads(...)` out of `AddLeveeOperations` ([deploying](docs/deploying.md#from-016-to-017)).
+- **`dotnet levee new` composes no API access unless asked, `--api-access`** (it implies `--tool`; [deploying](docs/deploying.md#from-016-to-017)).
+- **An authorization request, a PKCE verifier or a callback of the app's own fails the build** ([LEVEE250](docs/rules.md#levee250-a-users-authorization-request-is-begun-by-levee), [LEVEE251](docs/rules.md#levee251-a-users-pkce-verifier-is-made-and-kept-by-levee), [LEVEE252](docs/rules.md#levee252-a-consents-callback-is-mapped-by-levee)). Grants consented to before keep working. The move ([A user's consent](docs/connections.md#a-users-consent)): the settings gain the vendor's authorization endpoint, `new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl)`, and the options its scope and parameters; the port's consent becomes `BeginConsentAsync(grant)` and `FinishConsentAsync(callback)`; the connect operation answers `OAuthConsentRequest` (`Idempotency.None`), the consent operation takes `OAuthConsentCallback`; the row's attempt and its `Restart`/`Finish`, and the web's own routes, go for `LeveeConsent.Begin` and `MapLeveeConsent` ([deploying](docs/deploying.md#from-016-to-017)).
+- **Levee's schema keeps consents' attempts** (`levee_oauth_attempt` and its writers): run `migrationBuilder.UpgradeLeveeSchema()` and the runtime role's grants (`dotnet levee db grants`); a Host keeping grants doesn't start until both have ([deploying](docs/deploying.md#from-016-to-017)).
+- **A web that maps a consent's callback names the page a refusal answers with:** `MapLeveeConsent` doesn't start until
+  `AddLeveeWeb(o => o.Pages.ConsentRefused<YourPage>())` names one (`@inherits LeveePage<ConsentRefusedState>`). Mark the
+  begin's route `.DisableAntiforgery()`: the begin checks the form's token itself, and the web's own check would answer an
+  expired form before it, never on that page
+  ([decision](docs/decisions/a-consents-refusal-is-the-apps-page.md); [deploying](docs/deploying.md#from-016-to-017)).
+- **Product events' drains are Levee's events module:** reference `Levee.Events` from the project that declares the app's
+  context, and move each drain into `AddLeveeOperations`: `o.Events(e => e.Drain(name, from, create, d => ...))`, where
+  `oxbow.AddLeveeEvents(name, from, create, o => ...)` was; `LeveeEventOptions` is `DrainOptions`, its members the same. A
+  method that reads the configuration to declare them may take the module's options (`EventsOptions`), as one taking a
+  builder does (LEVEE039). Nothing else changes: the drain's job (`levee-events:{name}`), its cursor and its rejections are
+  0.16.0's ([deploying](docs/deploying.md#from-016-to-017)).
+- **The owner's deploy installs the module before the grants:** `LeveeSchema.Modules(LeveeComposition.Modules)` after the
+  migrations, then `LeveeSchema.Grants` and `LeveeSchema.DrainGrants`, as `dotnet levee new`'s Tool runs them. It takes over
+  the drains' tables with every row; a drain in the middle of a pass carries on where it was. An app's migrations alone
+  (`UpgradeLeveeSchema()`) don't install it: until the owner's step does, a Host composing the module doesn't start, naming
+  the fix, and `DrainGrants` refuses a role that reaches those tables and changes nothing, so a drain still working keeps
+  its grants and its cursor. An app's own Tool from before 0.17.0 adds the call: nothing reads the Tool for it, and
+  `dotnet levee dev` refuses, once the Tool ran, a module not installed at its version ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions` ([deploying](docs/deploying.md#from-016-to-017)).
+- **Sign-in is a module of Levee's own, `Levee.Identity`, and its Host side is a package of its own, `Levee.Identity.Host`.**
+  Three references change, and the app doesn't compile, or its Host doesn't start, until each has ([deploying](docs/deploying.md#from-016-to-017)):
+  - the Adapter project that declares the app's context references the module, `<PackageReference Include="Levee.Identity" />`
+    (where a Host kept referencing it alone, LEVEE210 names the project);
+  - the Host that signs people in references `Levee.Identity.Host` in its place (`AddLeveeIdentity`, `MapLeveeIdentity` and
+    the namespace `Levee.Identity` are unchanged; LEVEE196 holds both called, LEVEE198 the module composed);
+  - the Tool references `Levee.Identity.Host` too, for `LeveeIdentitySetup` (unchanged).
+  ([Sign-in as a module of Levee's own](docs/decisions/levee-identity-as-a-module.md))
+- **The owner installs it, every deploy:** after a migration calling `migrationBuilder.UpgradeLeveeSchema()` of this release,
+  the Tool's `LeveeSchema.Modules(LeveeComposition.Modules)` before the grants, then `LeveeIdentitySetup.MigrateAsync` and
+  `LeveeIdentitySetup.Grants` as before ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A Host composing the module doesn't start until it's installed and its functions
+  granted. Every user, passkey, external login, consent, OpenIddict application, authorization and token, and web session
+  is kept: the store, its schema, its role and its migrations are the same. The platform's staff grants are kept too: the
+  module's install takes over `levee_staff` and `levee_staff_link` as core's upgrade made them.
+- **`o.Staff()` is the module's:** it compiles where the app composes `Levee.Identity`, from the project that declares its
+  context; `IStaff` stays in `Levee`, refused at its call where the module isn't composed ([deploying](docs/deploying.md#from-016-to-017)).
+- **Sign-in's options are the Host's:** a helper of a Composition or a Host part taking `SignInMethods` or
+  `LeveeIdentityOptions` moves to the Host, since only a Host (or its Tool) references `Levee.Identity.Host` (LEVEE002).
+  `AddLeveeSchemeSecrets` stays the Composition's, now in `Levee.Identity` ([deploying](docs/deploying.md#from-016-to-017)).
+- **`LeveeOwner.AdoptClientAsync` refuses where the identity provider's store is from before 0.17.0:** run
+  `LeveeIdentitySetup.MigrateAsync` first, as the Tool does every deploy ([deploying](docs/deploying.md#from-016-to-017)).
+- **A Razor Page of the app's at a sign-in page's area path is no longer the way to replace one:** it still answers, its
+  handlers its own, but `o.Pages.Login<SignIn>()` (each page's, `T : LeveePage<LoginState>`) renders the app's component
+  with Levee's handlers behind it; remove the Razor Page when its page moves to `o.Pages`
+  ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md); [deploying](docs/deploying.md#from-016-to-017)).
+- **`LeveePage<TState>`, `PostTarget` and `<PostForm>` ship in Levee.Pages:** same namespace (`Levee.Web`), and a web gets
+  them through Levee.Web, so its pages compile as they were ([deploying](docs/deploying.md#from-016-to-017)).
+- **Every sign-in page is sent with `Referrer-Policy: no-referrer`,** Levee's or the app's, and so is the provider's error
+  page; a page's links never carry its address, a return address or a code's flow in it, to another site ([deploying](docs/deploying.md#from-016-to-017)).
+- **A vendor's deliveries are a module of Levee's own, `Levee.Inbound`:** an app with a source (`AddLeveeInbound`) references
+  it from the Adapter project that declares its context, `<PackageReference Include="Levee.Inbound" />` (LEVEE210 names the
+  project), and each Host that maps a webhook references `Levee.Inbound.Host` too, where `MapLeveeWebhook<TSource>` is now,
+  namespace `Levee.AspNetCore` kept (LEVEE198 holds the module composed). Nothing else in the app changes: its sources, hooks,
+  polls, sockets and routes are written as they were
+  ([A vendor's deliveries as a module](docs/decisions/a-vendors-deliveries-as-a-module.md); [deploying](docs/deploying.md#from-016-to-017)).
+- **The owner installs it, every deploy, in this order:** core's upgrade (a migration calling
+  `migrationBuilder.UpgradeLeveeSchema()` of this release), then `LeveeSchema.Modules(LeveeComposition.Modules)`, then the
+  grants, as `dotnet levee new`'s Tool runs them ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). Its install takes over the inbox, its decisions, the polls' cursors and the
+  sockets' claims with every row, and the jobs keep their kinds: a delivery in the middle of its processing is finished by
+  its next attempt, a poll resumes at its cursor, a socket's next holder takes over its claim and its cursor.
+- **Until the module is installed and granted, a Host with a source doesn't start**, naming the fix; one that composes no
+  module doesn't start either, naming the reference. `LeveeSchema.Upgrade` no longer makes the inbox, and
+  `LeveeSchema.Grants` grants its functions only where the module is installed, so an installation from before 0.17.0 that
+  doesn't compose the module keeps its rows and its app role no longer runs them. A module installed and later dropped is
+  left as it was, its functions still granted, as Levee drops nothing ([deploying](docs/deploying.md#from-016-to-017)).
+- **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`; a faked wire or socket
+  driving a poll or a hold in a test root that doesn't compose the module is refused with the reference ([deploying](docs/deploying.md#from-016-to-017)).
+- **Invitations are a module of Levee's own, `Levee.Invitations`:** an app using `IInvitations` or an accepting write
+  (`Joins = Join.Invited`) references the package from the Adapter project that declares its context
+  (`<PackageReference Include="Levee.Invitations" />`), and its Tool installs it with `LeveeSchema.Modules(LeveeComposition.Modules)`
+  before the grants, as `dotnet levee new`'s already does ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A composition root with an accepting write and without the module
+  fails the build (LEVEE235). An installation's invitations, pending, accepted, declined and revoked, a partition's and a
+  parent's, are kept: the module's install takes over its tables as they are.
+- **An invitation's delivery is configured on the module's options:** `o.Membership(m => m....Invitations(send))` is
+  `o.Invitations(i => i.Deliver(send))`, and `ParentInvitations(send)` is `i.DeliverToParents(send)` ([deploying](docs/deploying.md#from-016-to-017)).
+- **An app that upgrades without composing invitations keeps an earlier release's invitation tables and functions** (Levee
+  drops nothing), and its runtime role is granted none of their functions ([deploying](docs/deploying.md#from-016-to-017)).
+- **Levee's dev provider's page is `/dev/sign-in`, not `/_levee/dev/sign-in`:** `AddLeveeIdentity(..., o => o.Paths.DevSignIn
+  = "/<your-path>")` moves it; a test or bookmark that named the old path names the new one. A Host whose provider page
+  answers one segment beneath it under `dotnet levee dev` is refused as it maps, the message naming the override ([deploying](docs/deploying.md#from-016-to-017)).
+- **A consent's `returnUrl` is the browser's path, mount and all:** under `/app`, `LeveeConsent.Begin(..., "/app/things")`;
+  one outside the mount, or a fallback, goes to `/app/`, as a web's sign-in's does. At the site's root, nothing changes ([deploying](docs/deploying.md#from-016-to-017)).
+- **`dotnet levee dev` and the Host it runs are upgraded together:** the collector's proofs are asked by the
+  `LEVEE-DEV-HELLO` method, which a Host from before answers with nothing ([deploying](docs/deploying.md#from-016-to-017)).
+- **Run `LeveeSchema.Modules` as the owner (the Tool's step), then Levee's grants again:** API access's schema is at
+  version 2, its keys gaining the holder they're issued for (every key from before holding none). A Host doesn't start on
+  version 1 ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). An instance of 0.16 still running against it issues, resolves, lists and revokes keys of a scope's own as before.
+- **A test double implementing `IApiKeys` implements `IssueForAsync`** ([deploying](docs/deploying.md#from-016-to-017)).
+- **A module of Levee's own left out fails the build:** a handler, process, helper, check, grant or adapter taking a port a
+  module provides (`IWebhooks`, `IApiKeys`, `IRegisteredClients`, `IInboundDeliveries`, `IPlans`, `IInvitations`, `IStaff`)
+  in a root that composes no module providing it is LEVEE235, naming the package to reference. An app that built with such
+  a part and never called it references the package, or drops the part ([deploying](docs/deploying.md#from-016-to-017)).
+- **Levee.ApiAccess replaces `IApiKeys` and `IRegisteredClients`,** as every module replaces its ports: a fake of either
+  registered before `AddLeveeOperations` is the module's now; register it after ([deploying](docs/deploying.md#from-016-to-017)).
+- **`LeveeTakesAttribute` is new:** written by the generator on every app assembly, never by hand (LEVEE020; [deploying](docs/deploying.md#from-016-to-017)).
+- **A Host composing a drain checks its role as it starts:** a drain whose role lacks what `LeveeSchema.DrainGrants` gives
+  it, whose login (`Postgres:Logins:drain`) is unset, or that can't connect, refuses the start, naming the Tool's step. A
+  Tool that already makes the role and grants it after Levee's grants changes nothing; a 0.16 drain's role holds the same
+  grants ([deploying](docs/deploying.md#from-016-to-017)).
+- **A pipeline test's database makes the drains' role with the events module:** `LeveePostgresOptions.DrainRole` unset is
+  `drain` wherever `Modules` hold Levee.Events, its login in `LeveePostgres.Settings`. A fixture that set
+  `DrainRole = "drain"` may drop it; one whose Host drains only where the login is set (the docs' composition) now drains in
+  its tests ([deploying](docs/deploying.md#from-016-to-017)).
+- **`Oxbow.DataProtection` comes with `Levee.Inbound`:** an app's own `PackageVersion` and `PackageReference` for it may go ([deploying](docs/deploying.md#from-016-to-017)).
+- **The inbound module's schema is 2:** the owner's deploy step installs it as it does every release
+  (`LeveeSchema.Modules(LeveeComposition.Modules)`, then the grants), adding `bound_holder` to the inbox with every row kept;
+  a delivery from before is bound to no holder and processed as it was. The accepts a Host from before calls stay, binding
+  none, through a rolling deploy ([deploying](docs/deploying.md#from-016-to-017)).
+- **Holding an existing root's table by holder is a step of its own:** once every Host runs this release, run the migration
+  (`EnableScopeHolderIsolation`), then restart every Host, which proves each root's table as it starts
+  ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md);
+  [from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **Levee's schema is upgraded, as the owner, before a Host of this release composes a module of Levee's own:** it adds
+  `levee_module` and `levee_module_function`, owner-only, and `levee_module_version(text)`, executed by the runtime role
+  (granted by Levee's grants). An app that composes no module needs nothing more ([deploying](docs/deploying.md#from-016-to-017)).
+- **The owner's Tool installs the modules the app composes, every deploy, after the migrations and before the grants:**
+  `LeveeSchema.Modules(LeveeComposition.Modules)`, empty where the app composes none; `dotnet levee new`'s Tool runs it, and
+  an app's own Tool adds the call before it composes its first module, as `docs/Examples` does in its grants' transaction
+  ([a module of Levee's own](docs/modules.md#a-module-of-levees-own); [from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **Outbound webhooks take subscriptions only once every process that writes runs this release:** an earlier writer says
+  no event name to the audit, so the operations its writes ran record nothing for any subscription ([deploying](docs/deploying.md#from-016-to-017)).
+- **An operation declaring `Effects.External` alone no longer changes the app's data through Levee's ports:** an
+  endpoint's subscription, a plan, a flag or settings, an API key, a registered client, staff, an invitation, a
+  membership, a partition claim, a consent, a signal, an inbound replay, or a job it enqueues, starts or inserts through
+  Oxbow's client, each refused with its fix where it was allowed. Move the change to an operation that declares the write
+  (`Effects.Write`, or `Effects.Write | Effects.External` where it also acts outside the platform). The webhook delivery
+  operation stays `Effects.External` alone: what it changes goes to a write of its own ([deploying](docs/deploying.md#from-016-to-017)).
+- **From 0.16:** [From 0.16 to 0.17](docs/deploying.md#from-016-to-017) has what an app changes, in order: the packages
+  where it uses a module's feature, what the build refuses and what it can't see, the release's migration, the Tool's
+  steps as the owner every deploy, then the Hosts, the queue's workers first, and an existing inbound root held by holder
+  in a deploy of its own. Every table, row and queued job is kept.
+- **Invitations' schema is at version 2:** as the owner, run `LeveeSchema.Modules(LeveeComposition.Modules)`, then the
+  runtime role's grants (`LeveeSchema.Grants`, `dotnet levee db grants`), before the new Hosts start; it adds one function,
+  keeping every invitation ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **`LeveeModuleAttribute.Provides` is new:** written by Levee's own packages; an app still never declares a module (LEVEE020; [deploying](docs/deploying.md#from-016-to-017)).
+- **A web scaffolded before 0.17.0 adds `Plain` to its layout before pasting the docs' consent refusal page:**
+  `[Parameter] public bool Plain { get; set; }` in `Components/Shell.razor`, a form the layout has rendering only where it's
+  false; without it the page builds and every refusal is a 500 ([deploying](docs/deploying.md#from-016-to-017)).
+- **What a module's Host side declares, called where it isn't referenced, names it (LEVEE235):** a Host or Tool left on
+  `Levee.Identity` calling `AddLeveeIdentity`, `MapLeveeIdentity` or `LeveeIdentitySetup` is told to reference
+  `Levee.Identity.Host`, beside the compiler's CS1061 or CS0103; the same for `AddLeveeApiKeys` (`Levee.ApiAccess.Host`)
+  and `MapLeveeWebhook<TSource>` (`Levee.Inbound.Host`). LEVEE210's Fix for such a module says its Host side takes its
+  place there ([deploying](docs/deploying.md#from-016-to-017)).
+- **A Tool without `LeveeSchema.Modules(LeveeComposition.Modules)` isn't read for the call:** the Host's start and
+  `dotnet levee dev` check the database, so it's refused where the modules aren't installed yet and passes where an
+  earlier run installed them ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **Webhooks' schema is at version 2:** run `LeveeSchema.Modules(LeveeComposition.Modules)` as the owner (the Tool's
+  owner work does every deploy) before the new Hosts start; it adds a column to the deliveries table, keeping every row ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+- **`WebhookDeliveryState.Unknown` is new:** a `switch` over a delivery's state needs an arm for it ([deploying](docs/deploying.md#from-016-to-017)).
+- **A subscription to a write no tenant is ever sent is refused (`webhooks.event_unknown`):** a platform, unscoped,
+  parent-level or `Holders = Holders.Any` write's own event. Such a subscription recorded nothing before ([deploying](docs/deploying.md#from-016-to-017)).
+- **A webhook delivery operation declaring `Holders = Holders.Any`, or made held to a holder, refuses the start;** it could
+  never open its delivery ([deploying](docs/deploying.md#from-016-to-017)).
+- **An invitation delivery declared `Idempotency.None` refuses the start,** for `Deliver` and `DeliverToParents`: every
+  invitation it would send was refused as it was enqueued ([deploying](docs/deploying.md#from-016-to-017)).
+
+### Levee
+- **A holder inside a scope:** `WorkScope.Holder`, an opaque key inside the scope (an app's agent, `agent:{id}`), never part
+  of its key. From the caller, `IHeldPrincipal.Holder` (an `IScopedPrincipal`, held to its own scope's key); from the
+  input, `IHeldOperation.HolderKey`, for the platform's own work alone (a `SystemPrincipal` or a job it enqueued). A held
+  caller outside its own scope's key, at a parent's level, across every scope, or reaching every holder, and an input's
+  holder from anyone else, is refused `scope.holder` (`LeveeErrors.HolderElsewhere`)
+  ([a holder below the scope](docs/decisions/a-holder-below-the-scope.md),
+  [carried wherever the scope goes](docs/decisions/a-holder-carried-wherever-the-scope-goes.md)).
+- **`[Operation(..., Holders = Holders.Any)]`:** an operation reaching every holder's rows in its scope, declared, holding
+  none of its own; `OperationDescriptor.Holders`.
+- **What's kept beside a call is its holder's:** a `[Cached]` read is kept under its holder beside its scope, a shared
+  read's too; an idempotency key from two holders is two writes, never one's answer replayed to the other. A held call's
+  change signals carry no key, by decision: a sibling watching the scope hears only that something changed.
+- **`JobPrincipal` is an `IHeldPrincipal`** (`JobPrincipal.Holder`): an agent's job and process run holding their holder,
+  compared by holder as by scope wherever they run, are discarded and cancelled. A job queued before 0.17 runs holding
+  none, whatever its operation declares now: one whose operation has since come to reach every holder, or whose input now
+  names a holder, is refused `scope.violation` instead of running across holders; one from before targets were kept is held to the
+  partition its end names.
+- **Manage ≠ use:** a sealed credential, an endpoint's path and an OAuth grant on a held row are sealed under its holder and
+  opened only by a call holding it; an operation reaching every holder lists, rotates and disconnects them and opens none,
+  refused `Opened by another holder` before anything is sent.
+- **`ProductEvent.Holder`:** a held call's events carry its holder, committed from the audit's `holder`, observed from
+  what the call held; null holding none and on every record from before 0.17.0
+  ([product events](docs/events.md#two-sources)).
+- **`OAuthConsentRequest` and `OAuthConsentCallback`:** what a consent's begin answers and its callback's operation carries, in the contract language; `provider.consent_unknown` for a callback no attempt of the caller's waits for.
+- **`LeveeOptions.Staff()` moved to `Levee.Identity`.**
+- **`IStaff`, `IConsents` and `IAddressHolders` refuse their call with the fix** in a process that doesn't compose the module or
+  serve its Host side, where they had no registration.
+- **A Host with an inbound source and no inbound module doesn't start;** `IInboundDeliveries` resolves without it, refused
+  as it's called, with the reference.
+- **A root held by holder (`EnableScopeHolderIsolation`) binds its delivery to the holder of the row it names**
+  ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md)); one held on a
+  partition's table is refused at start.
+- **`MembershipRoles.Invitations` and `MembershipRoles.ParentInvitations` are removed**, moved to `InvitationOptions`.
+- **A write at a parent's level enqueues a module's declared platform job alone, as its declared sender:** invitations' parent
+  delivery is the first; any other job from there is refused as before.
+- **A key issued for a resource:** `IApiKeys.IssueForAsync(id, holder, access, expiresAt)` issues a key for one of the
+  scope's holders (a source, an agent), its caller then that holder: Postgres keeps it to the holder's rows, and its kept
+  reads, idempotency keys, records, jobs and sealed credentials are the holder's. Issued by an operation reaching every
+  holder (`Holders = Holders.Any`) or by the holder for itself, any other refused `scope.holder`
+  ([a key issued for a resource](docs/decisions/a-key-issued-for-a-resource.md)).
+- **`ApiKey.Holder`** on a listed key; **`LeveeClaims.Holder`** (`levee_holder`), the claim a held key authenticates with.
+- **`IApiKeys` and `IRegisteredClients` without Levee.ApiAccess refuse each call with the reference that composes them,**
+  as every module's port does, instead of a container's "Unable to resolve service".
+- **`ConnectionInScope` is an `IHeldPrincipal`:** its `Holder` is its root's row's (blank for none), so a delivery to an agent's
+  own connection runs as that agent: its writes, kept reads, keys, audit and jobs are the agent's.
+- **A `Connect` from settings whose caller holds a holder** is refused before anything's kept: only a root's row names one.
+- **The Host side of a module of Levee's own:** a package declaring `[assembly: LeveeModuleHost("<module>")]`, which a
+  Host references beside the module, activates with its `Add…` and maps with its `Map…`, each where it declares one; a worker sharing the
+  Composition serves none of it ([a module's Host side, its hooks and its jobs](docs/decisions/a-modules-host-side-its-hooks-and-its-jobs.md)).
+- **A module's registration takes part in every process that composes it:** its `IAdmission`s, `IOperationOutcome`s and
+  hosted services, as any package's.
+- **A module of Levee's own, composed by one reference to its package:** the package declares it,
+  `[assembly: LeveeModule(...)]`; each composition root's generated `LeveeComposition.Modules` lists those it composes, and
+  `AddLeveeOperations` registers each once, after the app's options (`AddLeveeComposition`, the generator's). A module's
+  options are its own extension on `LeveeOptions`, delegates included; options for a module the app doesn't compose, a
+  second composition on one Host's services, a module two packages declare, or one whose requirement isn't composed
+  refuse the start ([a module from a package](docs/decisions/a-module-from-a-package.md)).
+- **`[Plan]`, `[PlanLimit]`, `[Flag]`, `[Gated]`, `[TenantSettings]` and `IPlans`:** what an app declares and reads
+  where it composes `Levee.Plans`; without it, a gate or a plan's limit refuses the start, and `IPlans` throws with the
+  reference to add.
+- **`flag.off`:** a new code, `Forbidden`, for an operation behind a flag that's off for its partition.
+- **`IWebhooks`, `WebhookSender` and the records they answer:** the port an app's handlers call; refused, naming the package,
+  where the app doesn't compose Levee.Webhooks.
+- **`LeveeErrors.WebhookEventUnknown` (`webhooks.event_unknown`):** a subscription to a name the catalog doesn't publish to a
+  tenant.
+- **`LeveeComposedModuleAttribute`, the generator's, names the ports each composed module provides**, which the CLI reads
+  from the build.
+- **A consent's attempt seals its verifier under the holder its caller held as well as its row's:** an attempt whose
+  kept caller holder is changed in place opens no verifier (`provider.credential_unreadable`), as one whose row, scope or
+  member changed already didn't.
+- **`IConsents.RevokeAsync` needs the person's operation to declare `Effects.Write`.**
+- **A source asks for a module that provides `IInboundDeliveries`, not one named `inbound`.**
+- **A module is found by the port it provides, not its name:** an invited join, an operation behind a flag or a plan's
+  limit, and credential leads each ask for a provider of `IInvitations`, `IPlans` and `IApiKeys`.
+- **A dev trace names the holder a call ran as and a client as a client:** `principal.holder` (the app's key, `agent:42`)
+  and `kind` `client` or `delegate` ([the decision](docs/decisions/a-trace-names-the-holder-and-the-callers-kind.md)).
+
+### Levee.ApiAccess
+- **New:** API keys (`IApiKeys`), registered clients (`IRegisteredClients`) and the app's credential leads, their tables,
+  functions and start checks, composed by one reference from the project that declares the app's context.
+- **A held call manages its own holder's keys alone,** a call holding none the scope's own keys alone, and one reaching every
+  holder all of them; a held call issues no key of the scope's own and registers no client, `scope.holder`, and lists,
+  revokes and hands over none.
+- **Keys and registered clients are issued, handed over and revoked only by a declared write.**
+
+### Levee.ApiAccess.Host
+- **New:** `LeveeApiKeys` and `AddLeveeApiKeys()`, moved from Levee.AspNetCore, namespace `Levee.AspNetCore` kept.
+- **A key issued for a holder authenticates with `levee_holder`** beside the claims it had; a key of the scope's own exactly as
+  before.
+
+### Levee.AspNetCore
+- **`LeveeApiKeys` moved to `Levee.ApiAccess.Host`.**
+- **`LeveeConsent.Begin(operation, returnUrl, caller)` and `MapLeveeConsent(callback, finish, caller)`:** the same, in a Host with no web, sent as the browser session's caller.
+- **`AddLeveeHostPages(o => o.ConsentRefused<TPage>())`:** a Host part's consent refusal is its own page, as a web's is;
+  one that names none keeps Levee's plain text. Levee.AspNetCore references Levee.Pages.
+- **`MapLeveeWebhook<TSource>` moved to `Levee.Inbound.Host`.**
+- **No `/_levee/dev/hello`:** a webhook's replay and the playground ask the Host to prove it's the run's by a method of
+  their own, the webhook's at the Host's root naming no route or connection, the operations' at their own path.
+- **A consent's return address is held to the Host's mount**, as in a web.
+- **A Host's consent reads the browser's sign-in by a scheme:** `LeveeConsent.Begin(op, returnUrl, scheme, caller)` and
+  `MapLeveeConsent(callback, finish, scheme, caller)` read the session `scheme` authenticates and make the caller with
+  `caller` (`LeveeIdentitySession.Scheme`, `LeveeSignIn.Principal`). The begin checks its form's antiforgery token for that
+  session, so a token rendered after sign-in holds in a Host whose default scheme is the bearer's
+  ([decision](docs/decisions/a-hosts-consent-reads-the-sign-in-session.md)).
+- **A consent's begin whose form token doesn't hold says so:** logged (`Levee.Consent`, `ConsentFormRefused`, with the
+  reason and the Fix) and answered 400 "This form expired. Go back to the page it was on, reload it, and connect again.",
+  never a bare 400.
+- **The same, in a Host with no web.**
+
+### Levee.Cli
+- **`dotnet levee catalog` shows `holders: any`** for an operation reaching every holder (`every holder` in its table),
+  and **`dotnet levee diff`** reports a change to it as breaking.
+- **`dotnet levee new --api-access`:** the module composed, its leads declared, the Tool and the pipeline fixture writing
+  them after the modules.
+- **`dotnet levee dev`** writes the declared leads only where the Hosts compose API access, and refuses leads declared
+  without it; `db leads` says an app declaring none composes no API access.
+- **`dotnet levee dev` makes the drains' role for an app whose Hosts compose the events module**, as MSBuild evaluates their
+  references and those of what they reference, where it read `AddLeveeEvents` in the app's sources.
+- **`dotnet levee dev`, `generate web` and `diagram` find sign-in by the Host's reference to `Levee.Identity.Host`**: a worker
+  composing the module alone signs no one in.
+- **The playground calls the operations where the Host put them:** `/ops`, or the path named beside the Host and kept.
+- **`dotnet levee dev signin` opens the web's `/sign-in`** unless `--path` names another, as the page's sign-in does.
+- **`dotnet levee dev` reads the modules each Host composes from its build:** an app composing one with tables and no
+  Tool to install it is refused before a Tool or Host starts, and one whose Tool ran and left a module uninstalled or older than
+  its package after, naming each module and its version.
+- **`dotnet levee new`'s Tool installs the modules of Levee's own the app composes**, after its migrations, and its
+  pipeline fixture passes `LeveeComposition.Modules` to `LeveePostgres`.
+- **`dotnet levee dev` finds API access by the port a composed module provides (`IApiKeys`), as the Host's start does,
+  never by the module's name:** it writes the declared credential leads, or refuses them, on that.
+- **`dotnet levee dev`'s help names `Levee.Identity.Host`** as the reference that gives a web its `Identity:Authority`.
+- **`dotnet levee dev trace` and the UI write the caller's holder** (`client agent-1 in acme holding agent:42`).
+- **`new --web` and `generate web` write a layout taking `Plain`,** and pass it from the sign-in pages of links alone, as
+  the docs' pages do ([the decision](docs/decisions/a-scaffolds-layout-takes-plain.md)).
+- **`dotnet levee dev` runs a present Tool however its source installs Levee's modules,** and refuses after it where a
+  module is missing or older.
+
+### Levee.EntityFrameworkCore
+- **`migrationBuilder.EnableScopeHolderIsolation(table, column)`** (`LeveeSchema.HolderIsolation`), after the table's
+  scope's or partition's isolation, and **`e.HasScopeHolderIsolation(c => c.Holder)`** on a mapping, installed by
+  `EnableDeclaredIsolation`: a restrictive policy, so a held row is reached only by its holder, compared exactly, or by an
+  operation reaching every holder; a row with none by every operation in the scope; an operation with no holder, the
+  platform's included, sees no held row. The unit of work sets `levee.holder` and `levee.holders` beside the scope.
+- **The Host's start holds each held table** to exactly that policy over exactly one scope's or partition's isolation, a
+  table its mapping declares held to having it, and a held aggregate root with parts to a holder that's never null.
+- **Sharing a held table** (`ShareAcrossScopes`), or making it the platform's, a partition's read-only rows or a parent's,
+  fails its migration; isolating its scope again keeps the holder.
+- **The audit, billed sends and once markers carry `holder` and `every_holder`;** the app's role reads a held call's record
+  as its holder, a drain's role reads them all. A once marker and a vendor's idempotency key are a holder's own.
+- **A long step's handover reads a held table** as its process's holder, and **an OAuth grant's table may be held by holder.**
+- **`LeveeOwner.AcrossScopesAsync` reaches every holder's rows,** and a founding refuses a partition whose only rows are held.
+- **Every owner's step takes the credential leads' lock first, then the modules', then its DDL:** `LeveeSchema.Upgrade`,
+  `LeveeSchema.Modules`, `LeveeSchema.CredentialLeads` and `LeveeOwner.AdoptClientAsync`, so none waits on another in turn.
+- **`LeveeSchema.Modules` is one statement**, holding its locks to its end wherever it runs.
+- **`LeveeSchema.CredentialLeads` installs API access where it isn't at this release**, so a migration from before the
+  module keeps working; refused where a newer release installed it. On a schema from before 0.17.0 (a 0.16 migration
+  rotating the leads, still pending when the packages move, which EF runs before the release's upgrade) it writes the
+  leads as 0.16 did, and the deploy's modules step installs API access over them.
+- **`levee_oauth_attempt`:** a consent's attempt kept with its grant, reached through Levee's writers alone; a disconnect or the row's retirement ends it.
+- **A module of Levee's own declares the tables a drain's role reaches**, with what it may do on each, recorded at its install
+  (`levee_module_table`): `LeveeSchema.DrainGrants` grants them after its reset and refuses a role that holds more of them
+  through any grant, an update of a drain's rejection reached through PUBLIC included.
+- **`LeveeSchema.Upgrade` no longer makes the drains' tables:** the events module does.
+- **`LeveeSchema.ReplayRejected`** keeps a request where the installation keeps rejections from before the module, and asks
+  nothing where it keeps none, so an app's migration calling it replays on an empty database.
+- **Staff are no longer core's:** `LeveeSchema.Upgrade` makes no staff tables, `LeveeSchema.Grants` grants their functions as
+  the module's, and the Host's start asks of them what it asks of every composed module.
+- **`LeveeOwner.AdoptClientAsync` asks the identity provider's store** whether the id, or its tokens' subject, is already its own.
+- **`LeveeSchema.Upgrade` no longer makes the inbox, and `LeveeSchema.Grants` no longer grants its functions:** the inbound
+  module does both.
+- **`LeveeSchema.Create` and `Upgrade` no longer install invitations:** founding and a parent's membership stay core's;
+  `LeveeSchema.Grants` grants a composed module's invitation functions from its install's record.
+- **API access's schema, version 2:** `levee_api_key.holder`, and the key functions held to the transaction's holder;
+  `LeveeSchema.CredentialLeads` installs it over version 1. 0.16's `levee_api_key_issue` and `levee_api_key_resolve` are kept,
+  for keys of a scope's own alone.
+- **`LeveeSchema.Modules(modules, schema)`:** the composed modules' part of the database, after Levee's own, in the order
+  they follow one another, one batch under one lock; refused before it changes anything where an installed module is
+  newer than its package, or Levee's schema records no modules. `LeveeSchema.Grants` and `LeveeSchema.DrainGrants` grant
+  each role the functions its modules declare, after its reset.
+- **A Host composing a module of Levee's own starts only where the database holds it:** installed, at its package's
+  version or later, its functions granted to the app's role, and what the module checks of its own part.
+- **The audit's writer says, for its transaction alone, the name the write's own event is published under**
+  (`levee.audit_event`), never kept on the record.
+- **`levee_oauth_attempt_finish` answers whether another transaction held the attempt.** `LeveeSchema.Upgrade`
+  recreates the function; no schema version changes.
+- **Memberships, a parent named by the platform, partition claims and signals hold the declared write:** an External-only
+  operation's grant, revoke, founding, claim or signal is refused, as a read's was.
+
+### Levee.Events
+- **A drain reads the audit's `holder`,** and a schema not yet upgraded drains as before, every holder null.
+- **The events module:** each drain declared where the app composes (`EventsOptions.Drain`), its committed side an Oxbow
+  periodic job scheduled where the process adds Levee's jobs and works a queue, its observed side in every process composing
+  it; its tables installed by `LeveeSchema.Modules` ([product events](docs/events.md)).
+- **A drain's role checked as the Host starts:** asked as itself for the drains' grants (the schema, the audit's reads and
+  its own policy on each, none restrictive narrowing it, the events module's tables, privilege by privilege, and its replay's functions); refused with
+  the Tool's step (`LeveeSchema.Roles(..., drain)`, `LeveeSchema.DrainGrants(drain)` after Levee's grants) and the
+  fixture's option ([decision](docs/decisions/a-drains-role-composed-by-the-fixture-and-checked-at-start.md)).
+
+### Levee.Http
+- **`AuthorizationCode<TClient>.BeginAsync(grant)` and `FinishAsync(callback)`:** Levee makes the authorization request (state, PKCE `S256`), keeps the attempt with the grant, its verifier sealed under the holder's purpose, and finishes it once, as the member who began it.
+- **`AuthorizationCodeClient(authorizeEndpoint, tokenEndpoint, clientId, clientSecret, redirectUri)`, `AuthorizationCodeOptions.Scope`, `.Parameters`, `.AttemptLifetime`:** the vendor's authorization endpoint, scope as it spells it and its own parameters (Google's `access_type=offline`, Linear's `actor=app`); two providers' callbacks sharing a path are refused at start.
+- **A send reaching every holder (`Holders.Any`) has a vendor key of its own:** apart from one holding none and from
+  each holder's, as its once marker is, so an unheld send and an every-holder send in one scope under one send id are two
+  acts at the vendor. A send holding none keeps the key it always had.
+- **A callback that comes while a later begin of its connection is still in flight is `store.unavailable`, not
+  `provider.consent_unknown`:** nothing is spent, and the browser's consent cookie is kept. If that begin rolls back,
+  the same callback still finishes. If it commits, the callback is then `provider.consent_unknown`, as before.
+- **A consent's finish reads its attempt as its caller's:** under the caller's cancellation and its job's deadline,
+  rechecked before the code is spent, so a caller that leaves or runs out first spends nothing; a lookup the store didn't
+  answer in time is `store.unavailable` with nothing spent, not an exception. Once the code is being spent, the spend and
+  the exchange still run whatever the caller does, and a spend the store didn't answer is `provider.unavailable`.
+- **A captured delivery to a tenant's endpoint is one per endpoint:** keyed by the vendor key and the endpoint's row, so two
+  endpoints sent one event are two in the inbox.
+
+### Levee.Identity
+- **Key routing and the token endpoint read API access through Levee's core:** where the app doesn't compose it, a
+  registered client's copy is no one's and its token isn't live.
+- **New, the module `identity`:** the platform's staff (`o.Staff()`, `IStaff`'s store and its tables) and where a supplied
+  scheme's secret is sealed (`AddLeveeSchemeSecrets`, now `LeveeSchemeSecrets`), composed by one reference from the project
+  that declares the app's context.
+- **Everything else moved to `Levee.Identity.Host`**, namespace kept.
+- **A guest's move and a first sign-in's provisioning run holding none:** an operation for either that would hold a holder
+  (`IHeldOperation`) or reach every holder (`Holders.Any`) is refused (`scope.violation`) before its handler, since the
+  claim that records it is read back holding none. Before, one that committed under a holder could read as never sent
+  after a restart.
+- **Staff are granted and revoked only by the platform's declared write.**
+
+### Levee.Identity.Host
+- **New: sign-in's Host side** (`[assembly: LeveeModuleHost("identity")]`): `AddLeveeIdentity`, `MapLeveeIdentity`, the pages,
+  OpenIddict's server and validation, the stores and `LeveeIdentitySetup`, moved from `Levee.Identity`.
+- **A Host activating it without composing the module doesn't start**, with the reference to add.
+- **The identity store answers the owner's adoption** (`identity.levee_client_held`, made by `LeveeIdentitySetup.MigrateAsync`),
+  so Levee's core reads none of its tables.
+- **A bearer token is routed to a scheme the Host activates beside it as that scheme declares** (`AddLeveeApiKeys`), never by
+  its name.
+- **`LeveeIdentityOptions.Pages` (`LeveeIdentityPageComponents`):** each sign-in page the app renders itself, its own
+  component given what the page says (`LoginState`, `CodeState`, `RegisterState`, `PasskeysState`, `PasswordState`,
+  `ExternalLoginState`, `LoginsState`, `LogoutState`, `LockoutState`, `AccessDeniedState`, `SignedOutState`,
+  `ConsentState`, `ConsentsState`, `DeviceState`, `ProviderErrorState`) and each form as a `PostTarget`; `<PasskeyScript />`
+  runs a passkey's ceremony from anywhere on the page. A page not named is Levee's plain one.
+- **A consent's answer leaves out the antiforgery token under the name the Host configured,** not only the default's, when
+  it's compared with the request it answers and when an expired sign-in sends it back to sign in.
+- **`LeveeIdentityPaths.DevSignIn`:** where Levee's dev provider asks who signs in under `dotnet levee dev`, `/dev/sign-in`
+  unless moved ([decision](docs/decisions/every-route-0-17-maps-at-the-apps-path.md)).
+- **`LeveeIdentitySession.Scheme`:** Identity's cookie, held as a sign-in is (its stamp now, not locked out, not a guest's
+  account), in a person's token's claims (`sub`, `levee_caller`, the sign-in's `sid`), for a route of the Host's own: a
+  consent's begin and callback, and the page with its form (`RequireAuthorization` naming the scheme).
+- **A passkey's account registered by a code on the app's own Register page is offered its passkey and goes on:** the
+  code's form asks for the offer as Levee's page does, and the app's Passkeys page posts the offer's proof back, so adding
+  the passkey goes on to where the person was going.
+- **An expired form on the app's own Register page is that page again,** marked expired, its return kept, as Levee's is.
+- **`PasskeysState.SignInAgain`:** a registration's offer opened after another account signed in on the browser says so
+  (`Error`) and offers only signing in again; `Add` is null and no passkey is listed then.
+- **A passkey's options asked by `<PasskeyScript />` with an expired token are answered "This page expired. Reload it and
+  try again.",** never a page shown again where the script reads JSON.
+
+### Levee.Inbound
+- **New:** the inbox, its polls and held sockets, each delivery's processing and replay, their tables, functions, jobs and
+  start checks, composed by one reference from the project that declares the app's context.
+- **Brings `Oxbow.DataProtection`** at the version of Oxbow it takes; the sealing check names `AddArgsEncryption(...)` alone
+  ([decision](docs/decisions/inbound-brings-its-args-protectors-package.md)).
+- **A root held by holder** (`EnableScopeHolderIsolation` over `EnableScopeIsolation`) is a connection like any other: each
+  delivery, poll cursor and socket claim is its row's holder's, the same event id for two agents two deliveries, its keys
+  opened only as that holder, and a row given to another agent another connection. `IInboundDeliveries` lists and replays a
+  held delivery to its holder, or an operation reaching every holder, alone. A row given back to an agent it had before is that
+  agent's connection again; a different account is a new row. A held root over a partition's isolation doesn't start.
+- **A delivery is replayed only by a declared write.**
+- **A held root's page, socket envelope and credential are kept only under the holder its table is held by as they're
+  kept:** a holder moved to another column since the root was proven keeps nothing.
+- **A held connection's namespace names its holder by digest:** its SHA-256 in hex, so a holder of any length keeps its
+  deliveries, cursor and claim under the inbox's unique indexes, where a long one made its delivery unkeepable. The receipt keeps
+  the holder itself.
+- **A poll's page is kept under the child table's policies as they are:** the table is held against a change to them before
+  it's proven, so holding it by holder while a page is kept never reads a sibling's child as agent 7's.
+- **A sibling's or another owner's child, held by another transaction, holds back no poll:** a page's lock takes only the rows
+  that can fit its connection's binding.
+- **An inbox whose `bound_holder` was changed by hand doesn't start:** the start check names the column's shape (not `text`, or
+  `not null`), where every unheld webhook was answered 503; reinstalling the module puts it back.
+
+### Levee.Inbound.Host
+- **New:** `MapLeveeWebhook<TSource>(pattern)` and `(pattern, root)`, moved from Levee.AspNetCore, namespace `Levee.AspNetCore` kept.
+- **A webhook's route is left to routing, never compared as the Host starts**
+  ([decision](docs/decisions/one-check-for-every-route-levee-maps.md)): it names `{connection}`, so it's never the literal
+  path the startup check compares. One mapped where the operations' `POST {name}` takes the same requests
+  (`/ops/{connection}` beside the operations at `/ops`) is answered ambiguous at its first delivery: map it apart, as
+  `/webhooks/<vendor>/{connection}`.
+
+### Levee.Invitations
+- **The package:** `IInvitations` on its tables, an invitation's acceptance by the invitee's joining write, what's pending to
+  a person read in the statement that reads their memberships, and each invitation's delivery through the app's operation,
+  `o.Invitations(i => i.Deliver(...).DeliverToParents(...))`
+  ([invitations, a module of Levee's own](docs/decisions/invitations-a-module-of-levees-own.md)).
+- **An invitation is made, revoked and declined only by a declared write,** at a partition, at a named parent, or by the
+  person.
+- **What's pending to a person is read through one function of a fixed shape,** in the statement that reads their
+  memberships, a parent's invitations only where the caller may read parent memberships.
+- **A delivery no job may run refuses the start.**
+
+### Levee.Oxbow
+- **A job carries its holder;** the queue's guard holds it to the transaction's caller (`levee.caller_holder`). A job queued
+  before 0.17 is cancelled by a caller holding none, or one reaching every holder: an agent's key is answered `None` for it.
+- **`AddLeveeEvents` and `LeveeEventOptions` are gone:** they're the events module's (`Levee.Events`).
+- **`AddLeveeJobs` registers no inbound worker or schedule of its own:** the inbound module's, wherever it's composed.
+- **A module's work on the queue is registered at Oxbow's builder with Levee's own**, wherever `AddLeveeJobs` runs and
+  whichever of it and the composition comes first: its workers, its queued jobs, and periodic ones scheduled only where
+  the process works a queue.
+- **`IJobs.EnqueueAsync` and `IJobs.StartAsync` need the enqueuing operation to declare `Effects.Write`:** an External-only
+  handler's enqueue is thrown with its fix after the caller's own refusals, as a cancel already was, and so is a job it
+  inserts straight through Oxbow's client; a read's enqueue is answered `effects.undeclared` as before.
+- **Levee's upkeep, the inbox's settling and the webhooks' sending go on the first worked queue no held socket's holders
+  occupy;** a process working only holders' queues takes the first of their sources' delivery queues.
+
+### Levee.Pages
+- **`ConsentRefusedState` and `ConsentRefusal`:** a consent's refusal as the app's page says it: why (`SignInRequired`,
+  `FormExpired`, `NotBegun`, `NotThisBrowsers`, `NotFinished`), the way back (`Back`), whether the same address may finish
+  yet (`Retryable`) and the trace; never the callback's code or state.
+- **New:** `LeveePage<TState>`, `PostTarget` and `<PostForm>`, the page a person reads as the app's own component, shared by
+  Levee.Web's sign-in and Levee.Identity.Host's pages without either's build.
+
+### Levee.Plans
+- **New: what the platform decides for each tenant, as a module of Levee's own:** referenced from the Adapter project that
+  declares the app's context, it keeps a partition's plan, its flags and its settings in three tables each partition
+  reads and only a platform operation writes, read in the operation's own transaction through `IPlans`
+  ([Plans, flags and settings per tenant](docs/plans.md),
+  [the decision](docs/decisions/a-tenants-plan-its-flags-its-limits-and-its-settings.md)).
+- **`[Gated(typeof(<YourFlag>))]` on an operation:** refused `flag.off` before its handler, and left out of the
+  partition's listings, where its flag is off.
+- **`[PlanLimit("<your.quota>", <YourLimit>)]` on a plan:** a quota counted by scope holds each partition on it to that
+  limit in place of its own.
+- **The guide says what a partition on a plan no `[Plan]` declares fails:** what reads its plan (`IPlans`' plan and flag
+  reads, a gate, a quota by scope, a listing holding a gated operation). Its settings, and an operation reading none of these, still run.
+- **`IPlans`' writes need a platform operation declaring `Effects.Write`.**
+
+### Levee.Testing
+- **`LeveePostgresOptions.CredentialLeads`:** the app's leads, written after `Modules` and before the grants.
+- **The drains' role composed with the modules:** `LeveePostgres.StartAsync` makes and grants it where `Modules` hold one a
+  drain reads, `drain` unless `DrainRole` names another, refused where it's the fixture's app or jobs role.
+- **A signed send read in a test:** `VendorSend.Header` reads a signed send's `webhook-id`, `webhook-timestamp` and
+  `webhook-signature`, and `VendorSend.Bytes` is the body exactly as sent, so a test verifies a Standard Webhooks
+  signature as the tenant's receiver does ([decision](docs/decisions/a-signed-sends-headers-read-in-a-test.md)).
+- **`InboundCallers.InScope(source, table, connection, scope, holder)`:** a held connection's caller, for a test of the
+  operations its deliveries send.
+- **`LeveePostgresOptions.Modules`:** the modules the app composes, installed after `Sql` and before the grants, as the
+  owner's deploy step installs them.
+
+### Levee.Web
+- **`LeveeConsent.Begin(operation, returnUrl)` and `MapLeveeConsent(callback, finish)`:** the browser bound to the attempt by a cookie, its `state` compared in constant time at the callback, and sent back to a local address alone.
+- **`LeveeWebPages.ConsentRefused<TPage>()`:** each refusal of a consent's begin or callback a browser reads is the web's
+  page, at the refusal's status, `no-store` and `Referrer-Policy: no-referrer`; a request that doesn't ask for HTML gets
+  the plain text it had.
+- **A consent's return address is held to the web's mount**, as its sign-in's is.
+- **A consent's begin whose form token doesn't hold says so,** as a Host's does: logged (`ConsentFormRefused`) and answered
+  400 with the same text, never a bare 400.
+- **Two consents begun in one browser each come back:** the consent cookie is the attempt's own, named by a digest of
+  its `state`, so a second begin (another connection, another tab) no longer replaces the first's and refuses its
+  callback; a finish forgets only its own attempt's cookie. A store that didn't answer (`store.unavailable`) keeps the
+  cookie for the same link, as a key ring that didn't already did.
+
+### Levee.Webhooks
+- **The package:** a tenant's endpoints subscribed to the catalog's events through `IWebhooks`, each delivery recorded by a
+  trigger on the audit in the write's own transaction and sent after it commits by a periodic job through the app's delivery
+  operation, `o.Webhooks(w => w.Deliver(due => new <YourDeliverWebhook>(due.Delivery, due.Scope)))`: signed as Standard
+  Webhooks by the endpoint's own rotating secret, retried, logged, replayed, a failing endpoint turned off, and a private
+  address refused; a tenant's endpoints are its whole scope's, so a holder inside it manages none and its writes record
+  nothing ([outbound webhooks, a module of Levee's own](docs/decisions/outbound-webhooks-a-module-of-levees-own.md)).
+- **A delivery the app's `Deliver(due => ...)` throws on is an attempt never sent:** recorded as `webhooks.unsent`,
+  counted toward `Attempts` (never toward turning its endpoint off), its exception logged, and the run goes on to the next
+  delivery due. It used to end the run and be claimed again after its lease, forever, with no attempt counted.
+- **An endpoint is changed and a delivery replayed only by a declared write;** the delivery operation still sends
+  External-only.
+- **A delivery under `dotnet levee dev` lands in the inbox** (`dotnet levee dev inbox --channel webhook`), to the endpoint's
+  origin alone, never sent; each endpoint's its own ([the decision](docs/decisions/a-tenants-webhook-lands-in-the-dev-inbox.md)).
+- **An app that takes `IWebhooks` and declares no delivery operation refuses to start,** naming what takes it, instead of
+  answering its first subscription a 500 ([the decision](docs/decisions/webhooks-taken-with-no-delivery-refuse-the-start.md)).
+- **A replay asked for while an attempt is on the wire waits for it:** that attempt is recorded, then the delivery is sent
+  again with its whole budget; so is one whose sender was lost, once its lease lapses.
+- **The audit's trigger is held as the module makes it:** a replica-only, conditional, deferred or otherwise different
+  trigger by the same name refuses the start.
+- **A delivery in a state this release doesn't know is listed `Unknown`,** not pending.
+
+### Levee.Analyzers
+- **[LEVEE215](docs/rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations):** an input naming its
+  holder (`IHeldOperation`) on an operation a client can call fails the build; it's `Internal = true`, or the holder is
+  the caller's.
+- **LEVEE004 refuses setting `levee.holder`, `levee.holders` or `levee.caller_holder` by hand,** and the app's SQL calling
+  `levee_billed_send_*` or `levee_oauth_*`.
+- **LEVEE196** takes an activation on `AuthenticationBuilder`, holds a Host side with no endpoint to its activation alone,
+  and takes a generic mapping (`MapLeveeWebhook<TSource>`), its Fix naming the type as a placeholder.
+- **LEVEE250, LEVEE251, LEVEE252:** an authorization request, a PKCE verifier or a consent's callback of the app's own.
+- **[LEVEE039](docs/rules.md#levee039-a-setting-is-read-from-its-record-never-by-name)** takes Levee's options, a module's among
+  them, as what the app composes with.
+- **A web may reference Levee.Pages** (LEVEE008), which Levee.Web brings.
+- **LEVEE235:** an accepting write (`Joins = Join.Invited`) composed without Levee.Invitations.
+- **LEVEE044: a client's record may take `string Holder`,** as an `IHeldPrincipal`, its `ScopeKey` and `Holder` the positional
+  parameters' own; the generated mapping makes it from a key's holder, `""` for none, and makes no caller of a held key for a
+  record that doesn't take one, or for any other kind. An `IHeldPrincipal` record that doesn't take it is refused.
+- **LEVEE004 refuses the app's SQL calling `levee_api_key_*` and `levee_registered_client_*`,** and a call to any of Levee's
+  guarded functions from an `insert`, `update`, `delete` or `merge` as from a query.
+- **LEVEE235 covers what a module of Levee's own provides:** an invited join, a port taken where no module composed
+  provides it, and a module's options (`o.Webhooks(...)`, `o.Events(...)`, `o.Invitations(...)`, `o.Staff()`) configured
+  without its package, beside the compiler's CS1061.
+- **LEVEE216:** a handler of a `Holders = Holders.Any` operation handing a credential it read from a row to a `[Port]`, to
+  `ProviderCredential` or to `ICredentialHandover` fails the build; Levee refused that send as it ran.
+- **LEVEE023 no longer says a key is put on a request it doesn't send** where the send didn't bind (CS0411).
+- **LEVEE002** refuses the Host side of a module of Levee's own referenced by anything but a Host or its Tool.
+- **LEVEE196** holds a Host referencing a module's Host side to calling its mapping and its activation, each where it
+  declares one; **LEVEE198** to composing its module.
+- **[LEVEE210](docs/rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is):** a composition
+  root composing a module of Levee's own with tables that the project declaring the app's context doesn't reference
+  fails the build: the Tool, which composes through that project, wouldn't install it.
+- **LEVEE020 holds a module of Levee's own to the generator:** making one, calling `AddLeveeComposition`, or writing
+  `[assembly: LeveeModule]`, `LeveeComposedModule` or `LeveeComposesModule` in the app's code is refused.
+- **LEVEE240:** a plan, a flag and a tenant's settings are public sealed records declared beside the operations, named
+  by their type wherever a gate, a plan or `IPlans` names one.
+- **LEVEE004 refuses the app's SQL calling webhooks' functions** (`levee_webhook_*`).
+- **LEVEE250 reads a query builder's values as the app's:** a value handed to `AddQueryString`, `QueryString.Create`,
+  `QueryBuilder` or a `KeyValuePair` is encoded, so `AddQueryString("/docs", "q", "code_challenge=example")` builds, as a
+  search for the term; the term as a query's name, or in the URL a builder starts from, is still refused.
+- **LEVEE235 asks for a module providing `IInvitations`,** so a module of another name providing it composes an invited join.
+- **LEVEE004 names a tenant's webhooks (`levee_webhook_*`) and its fix, `IWebhooks`.**
+
+### Docs
+- **[A holder inside a scope](docs/postgres.md#a-holder-inside-a-scope)** and **[jobs](docs/jobs.md#an-operation-as-a-job)**:
+  what follows the holder.
+- [A user's consent](docs/connections.md#a-users-consent): the refusal's page, in a web and a Host; the begin's route
+  marked `.DisableAntiforgery()`. The every-route decision's last "Not yet" is built for a consent, the dev picker kept
+  Levee's.
+- **[Product events' drains as a module of Levee's own](docs/decisions/product-events-drains-as-a-module.md).**
+- [A page of the app's own](docs/sign-in.md#a-page-of-the-apps-own) in Sign-in.
+- **[A vendor's deliveries as a module of Levee's own](docs/decisions/a-vendors-deliveries-as-a-module.md)**, with what binding
+  a delivery to a held root takes next.
+- **[A key issued for a resource](docs/sign-in.md#a-key-issued-for-a-resource).**
+- **Consent in a Host:** the `consent-host` snippet maps the form's page, the begin and the callback by the session's
+  scheme; both consent snippets write the return from `PathBase`, so under a mount the browser comes back to its page
+  ([connections](docs/connections.md#a-users-consent)).
+- **What composing drains asks** ([Product events](docs/events.md#product-analytics)), the docs' Tool making and granting
+  the drains' role ([the Tool, whole](docs/postgres.md#the-tool-whole)), and the fixture's `Modules` and `DrainRole`
+  ([Testing](docs/testing.md#what-the-database-holds)).
+- **A signature verified by hand in a test** ([Webhooks](docs/webhooks.md#testing-it)).
+- **What a vendor's source takes, and why each is the app's** ([A vendor's deliveries](docs/inbound.md#you-write)).
+- **[An agent's own connection](docs/inbound.md#an-agents-own-connection)** in the inbound guide.
+- **[A module of Levee's own](docs/modules.md#a-module-of-levees-own)**, its decision, and `docs/module-capabilities.md`:
+  each feature 0.17 may move into a module, mapped to the module system's capabilities, and the gaps each wave closes.
+- **[Plans, flags and settings per tenant](docs/plans.md):** a new guide.
+- **[Outbound webhooks](docs/webhooks.md):** the guide.
+- **Known limits:** a holder's length in the ledgers' keys ([Operations](docs/operations.md#known-limits)).
+- **[From 0.16 to 0.17](docs/deploying.md#from-016-to-017):** the packages each feature takes, what the build and a
+  Host's start refuse, the release's migration, the Tool's order (migrations, modules, leads, grants, sign-in's store),
+  the queue's workers rolled first, and an existing inbound root held in a deploy of its own.
+- **[A module of Levee's own](docs/modules.md#a-module-of-levees-own) lists every module,** its schema's version, its Host
+  side and what a Host calls of it, generated from the packages; a Host side is activated and mapped where it declares
+  each, and the Tool may reference one for the module's owner verbs.
+- **Sign-in's Host side is named where it's meant:** the Tool's store setup, a Host's health checks, and a web given the
+  provider's authority.
+- **The package tables and the API page list the packages in one order**: core, the modules, their Host sides, the other
+  libraries, then the tool, by name in each.
+- **[An agent's own connection](docs/inbound.md#an-agents-own-connection):** a row given back to an agent it had before is that
+  agent's connection again; a different account is a new row. A source switched from settings named by Guids ends its pending
+  deliveries `inbound.attempts_spent`. A held root is read in three snapshots as it's accepted.
+- **A module's work on the queue, as it runs:** Oxbow works a module's jobs as the jobs login, and its worker's database
+  work runs as the app's role in a unit of Levee's own; the app's role enqueues only Levee's kinds
+  ([a module's Host side, its hooks and its jobs](docs/decisions/a-modules-host-side-its-hooks-and-its-jobs.md)).
+- **[Roadmap](docs/roadmap.md):** 0.17.0 adds what's inside a project held as the project is: a holder below the scope,
+  a user's consent begun by Levee, and a credential issued as a resource. Its section is the release's scope: which of
+  Levee's features leave core for modules (product events' drains, API access, invitations, a vendor's deliveries,
+  Levee.Identity), which stay and why, and the new modules (outbound webhooks; settings, flags and plans).
+- **[Developing locally](docs/dev.md#trace), [Outbound webhooks](docs/webhooks.md):** the caller's kind and holder in a
+  trace; a webhook in the inbox; the start refused without a delivery.
+
+### Repository
+- **The capability graph (`docs/module-capabilities.md`) is 0.17.0's:** its modules' facts generated from their packages'
+  metadata, each module's shipped mechanism apart from the baseline that kept the rest in core, and each gap built,
+  decided or linked to where it is.
+- **The lists a new project was added to by hand are generated:** `Levee.slnx`, the package tables, the API page's
+  packages and CI's test steps are rewritten by `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` from what each
+  project declares (a test project's job is its `<LeveeTestLane>`), and the CLI's brief and the Docs tests' references
+  find every package themselves; a conflict between two branches adding a project is resolved by regenerating.
+- **CI runs every suite on each Postgres version it tests with that version named**, where the integration and Sample
+  suites weren't told it.
+- **The SQL-state inventory sees every module Levee ships**, loaded by name, and reads a raised state however its SQL
+  spells `ERRCODE`.
+- **Levee.Identity.Host's sources have a folder per concern:** `Setup/` (the Tool's owner work), `Store/` (its contexts,
+  the identity login's connections, readiness and the sweep), `SignIn/`, `Provider/` (the OpenIddict server's own, whatever
+  the client), `Guests/`, `Sessions/`, `ThirdParty/` (consent-based clients), `Schemes/` and `Dev/`, with registration at
+  the root. Moved only: namespaces and migration ids are unchanged, `Areas/Identity/Pages` and `Migrations/` stay where they
+  were, and the built assembly's types, attributes and IL are the same.
+- **A module's queued and periodic jobs are proven run end to end** under the real roles, beside a process that only
+  enqueues; **`dev`'s module discovery is proven against a built Host**.
+- **What each module and Host side binds of Levee's internals is listed beside it** (`src/<Package>/InternalsReached.txt`):
+  generated from its source as its build compiled it, constants the compiler inlines and generated pages included, held by
+  a test and rewritten by `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests`, so a change to a module's reach is a
+  diff. Packable libraries record their compile under `obj/` for it.
+- **CI names each test as it finishes, and stops a suite in which no test starts or finishes for ten minutes**, naming the
+  tests still running, where a hang sat silent until the job timed out.
+- **An installation of 0.16.0 is upgraded from in the tests:** its schema and grants as its own CLI prints them.
+
 ## 0.16.0 (2026-12-16)
 
 Developer experience: what an agent built, seen and run on a developer's machine. Under `dotnet levee dev`, everything outside the app's own processes and its database is a stand-in by default, Postgres always real, with a collector beside the app's processes that the CLI and one page read. Each call is traced: who called, each step, its SQL with every literal stripped, what it queued and how it ended, a refusal with its code and `Fix:`, never its input. Every provider declares what its sends reach in development (a stand-in, the vendor's sandbox, a local emulator, the real vendor with its reason, off or dropped), with record and replay, or the build stops (LEVEE205). A dev inbox captures every delivery, sign-in codes read on request; Levee's own dev provider stands in for every external scheme, a tenant's single sign-on included, signing in as anyone through the app's real callback, provisioning and admission. The queue in dev shows what's stuck and what failed, each attempt linked to the call that queued it, with a retry or a rescue. `dotnet levee diagram` draws the architecture from the build, what it can't prove shown as unknown, and `diagram diff` shows what a change does to it in its pull request. `dotnet levee dev ui` reads what the CLI reads (traces, inbox, jobs, catalog, diagrams) with a playground that runs an operation as anyone. Load is measured under a pool and PgBouncer, row-level security over tenants, sustained writes, a hot tenant and sign-in bursts; and a login behind a transaction pooler is declared, its sessions reaching Postgres itself.
@@ -468,686 +1154,3 @@ Developer experience: what an agent built, seen and run on a developer's machine
   without a worker.
 - **`sustained` counts every job discarded or waiting to be retried at the drain,** a first attempt's retry included.
 - **An installation of 0.15.0 is upgraded from in the tests:** its schema and grants as its own CLI prints them.
-
-## 0.15.0 (2026-12-15)
-
-Hardening before a release candidate, and the docs written for who reads them. Every isolation compares its scope, partition and parent keys exactly, with an upgrade that moves installed policies and refuses what it can't. A guest's work moves exactly once, by its web's own sign-in, and stays the guest's on any refusal, lost or reordered answer or second tab, to a written guarantee a model-based test checks; a web's session is kept behind one credential with every update conditional on the session it read. An app owns every URL and every page its users see: each path Levee maps is a plain default the app moves, the sign-in pages are its own components, and everything works under a path base behind a proxy. An app's credentials carry its own prefix; tests split into unit, pipeline and browser projects; a queue's readiness comes from Oxbow's own status; the brief is a short index with each need fetched by `--need`; every need has a guide section saying what's held and what the app decides; and the front page says Levee is built for agents and governed by architecture, each guarantee linked to what holds it.
-
-**Upgrading:**
-
-- **A web that signs in names every page its sign-in answers with, or it doesn't start:** in `AddLeveeWeb(o => {
-  o.Pages.SignOut<SignOut>(); o.Pages.SignInFailed<SignInFailed>(); o.Pages.SessionUnavailable<SessionUnavailable>(); })`,
-  and `o.Pages.DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each page is a component of the web's,
-  `@inherits LeveePage<SignOutState>` (`SignInFailedState`, `SessionUnavailableState`, `DevelopmentSignInState`), in its
-  own layout, its forms `<PostForm To="@State.SignOut">`; `dotnet levee generate web` writes all four for a new web, and the
-  start's refusal shows the shape. A 0.14 web's document is its `App.razor`, so it has no layout for them (`<Shell>`
-  answers RZ10012): the document moves into `Components/Shell.razor`, `@ChildContent` where `<Routes />` was under a
-  `[Parameter] public RenderFragment? ChildContent`, and `App.razor` becomes `<Shell><Routes /></Shell>`
-  ([deploying](docs/deploying.md#from-014-to-015)). `/_levee/...` answers nothing: the web answers at `/sign-in`, `/sign-out`, `/sign-in/continue`,
-  `/guest` and `/live/recheck` unless `o.Paths` moves one, so a link or test that named `/_levee/...` names the web's own
-  path ([decision](docs/decisions/an-apps-routes-are-its-own.md)).
-- **`LeveeSignIn.SignInPath`, `SignOutPath`, `GuestPath`, `LeveeDevelopmentSignIn.Path` and `LeveeSignInOptions.SignInPath`
-  are removed:** `o.Paths.SignIn` and its siblings, plain defaults the app moves, take their place.
-- **A return address outside the web's path base is its root:** under `/app`, `returnUrl=/other` (or a dot segment that
-  leaves `/app`) goes to `/app/`, as does every fallback that went to `/`; a `Referer` or `HX-Current-URL` outside it is
-  never a page to go back to.
-- **An app declares the prefixes of the credentials it hands out; Levee has none of its own:** once, in a property it
-  composes with, `o.CredentialLeads(<App>Credentials.Leads)`, `public static CredentialLeads Leads { get; } = new
-  CredentialLeads { RegisteredClients = new("<app>_"), ThirdPartyClients = new("<app>c_"), ApiKeys = new("<app>k_") }`, and
-  the owner writes the same after `UpgradeLeveeSchema()` and before Levee's grants run again: its Tool, from that
-  declaration, `LeveeSchema.CredentialLeads(<App>Credentials.Leads)`, or, where the app's migrations write them instead, a
-  migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`. A Host whose leads differ from the database's doesn't
-  start, nor one that reads API keys (`AddLeveeApiKeys`) or registers clients at `connect/register` with no lead for
-  them; `IApiKeys.IssueAsync` and `IRegisteredClients.IssueAsync` with none are refused at the call
-  ([an app's credentials carry its own prefix](docs/decisions/an-apps-credentials-carry-its-own-prefix.md)).
-- **Levee's schema is upgraded, as the owner, before a Host starts:** it adds `levee_credential_lead`, read by the
-  runtime role through `levee_credential_leads()` and `levee_credential_leads_unlisted()` (granted by Levee's grants),
-  `levee_registered_client.adopted`, which a row from before takes from 0.14.0's spelling of a client Levee made, and
-  `levee_api_key.lead`, the lead a key was issued under, `lvk_` for a row from before. `levee_api_key_issue` and
-  `levee_api_key_resolve` take the lead (0.14.0's signatures are dropped: a 0.14 process doesn't run beside 0.15).
-- **The leads the upgrade's rows were made under are kept by the owner:** 0.14 issued registered clients under `lvs_`
-  and API keys under `lvk_`, which the upgrade lists nowhere; the owner's leads keep them retired behind the app's own,
-  `RegisteredClients = new("acme_", "lvs_")`, `ApiKeys = new("acmek_", "lvk_")`, and the Host declares the same. A Host
-  doesn't start on a database holding a client, or a live key, under a lead it doesn't list, naming each and the write
-  that keeps it ([deploying](docs/deploying.md#from-014-to-015)).
-- **A registered client's secret carries its lead too**, so a secret scanner matches the secret, not only the public id.
-- **An adopted client's id may start with `lv` and a letter again**; it may not start with a lead of the app's, of any kind.
-- **`MapLeveeOperations` and `MapLeveeHealth` take no path:** a Host that passed one sets it where it composes its
-  operations, `AddLeveeOperations(configuration, o => o.Paths.Operations = "/<your-path>")`; `MapLeveeHealth("/x")`, which
-  mapped `/x/live` and `/x/ready`, is `o.Paths.Live = "/x/live"; o.Paths.Ready = "/x/ready"`. A Host that passed none
-  answers where it did.
-- **A web finds Levee.Identity's guest and session endpoints in its discovery**, so a web and its provider are upgraded
-  together; a provider that names none keeps no sessions for the web, as one from before 0.15.
-- **`LeveeClient` sends beneath its `BaseAddress`, path and all:** a client whose base address has a path
-  (`https://example.com/api`) reached `/ops` at the site's root before and reaches `/api/ops` now.
-- **`LeveeDeviceSignIn` takes the provider's address, not an `HttpClient`:** `new LeveeDeviceSignIn(new Uri("https://<your-host>/"),
-  "<your-device-client>")`, disposed once done; its transport is its own, never a handler of the caller's, and a device
-  behind a proxy names it, the third argument (`IWebProxy`). It asks the provider's discovery for its endpoints there, sends nothing to a document naming another
-  issuer or to an endpoint outside the provider's mount, and follows no redirect: a refresh token goes to the provider alone.
-- **A third-party resource's metadata is named at the site's root** (RFC 9728), `/.well-known/oauth-protected-resource`
-  then the resource's whole path; for a provider at its site's root, as before.
-- **A web over a session store of its own declares that its provider ends what a revoked refresh token rotated into:**
-  `AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true)`, once its revocation endpoint is
-  confirmed to end a token's family (RFC 9700 §4.14.2), or it never rotates one; without it the web refuses to start. A web
-  over Levee.Identity changes nothing.
-- **The provider's own cookie is no longer renewed:** a person's sign-in at the provider lasts its cookie's lifetime (14 days
-  unless the app sets Identity's application cookie otherwise), however often its pages are used.
-- **0.14 and 0.15 don't run side by side:** a 0.14 process proves a table's isolation again as it works (a sealed row's
-  handover, an inbound root, an OAuth grant) and refuses the policy the upgrade writes. Drain and stop every 0.14 Host and
-  worker on the database, run the Tool (the migration with `UpgradeLeveeSchema()`, then the grants), then start 0.15
-  ([From 0.14 to 0.15](docs/deploying.md#from-014-to-015)).
-- **Levee's schema is upgraded, as the owner, before a Host starts:** `migrationBuilder.UpgradeLeveeSchema()` in a
-  migration (`LeveeSchema.Upgrade`), then Levee's grants again. It moves each isolation policy an earlier installer
-  wrote on the app's tables to the key compared exactly, maps each partition's parent again where the mapping kept another
-  spelling, and moves every kept read on; an integer's policy keyed through another integer type (`columnType: "bigint"`
-  on an `integer` column) moves too. Until it runs, a Host doesn't start; a policy under Levee's name it leaves (written by
-  hand, or changed since) is named at start, and the installer again in a migration takes its place. One keyed by a column
-  of no key's type (a `numeric`, a `citext`) is left as it was, and named at start with the migration that moves it: its
-  policy dropped, the column altered to a key's type that keeps each owner one value (`bigint` where every value is a
-  whole number, `text` in one spelling per owner otherwise; a parent's with the parent mapping's column, then
-  `EnableScopeParents` again), then the installer.
-- **Every key is compared exactly, as its column's own text:** an app that keyed a uuid table by a Guid spelled upper
-  case or in braces, an integer's by `01`, or text under a case-insensitive collation by another case, now reads and
-  writes none of those rows. A key is the column's spelling: `Guid.ToString()`, an integer's digits, text as stored.
-- **`EnableScopeIsolation`, `EnableScopePartitionIsolation`, `EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`
-  and their `LeveeSchema` methods take no column type:** drop the third argument (`"uuid"`); a schema of Levee's own is
-  named, `schema: "billing"` ([LEVEE189](docs/rules.md#levee189-an-isolations-schema-is-named)). `dotnet levee db isolate`
-  refuses `--type`. A key column of another type than text, varchar, uuid, smallint, integer or bigint is refused.
-- **A child's and its root's scope column under a nondeterministic collation is refused**, by `HoldChildToRoot` and at
-  start: alter it to a deterministic one (`collate "default"`). A child's key that compares the scope by an operator class
-  of the app's is refused at start: rebuild the index it rests on with the column's own, then each key resting on it as it was.
-- **Founding judges a partition by its key as spelled:** a partition `01` is no longer taken by rows or a parent of `1`'s.
-- **`levee_partition_key` is gone:** a Tool that looked a partition's parent up through it (a first member's seed)
-  compares the mapping with the partition as spelled, `where partition = $1`.
-- **The one `Test` role is split, and refused (LEVEE001):** set the app's test project to `<LeveeRole>PipelineTest</LeveeRole>`
-  (its operations sent through the `Dispatcher` on Postgres), move tests of pure code into a project of their own,
-  `<LeveeRole>UnitTest</LeveeRole>`, which may reference nothing that reaches a container, a database, the Host or a browser
-  (LEVEE193), and a web's tests into `<LeveeRole>BrowserTest</LeveeRole>`, which `dotnet levee generate web`, `form`, `action`
-  and `live` make when an app has none. A PipelineTest project is held to what the catalog declares (LEVEE127) whether it
-  references `Levee.Testing` or not. A pipeline fixture that's a collection's stays one; making it the run's
-  (`[assembly: AssemblyFixture(typeof(PipelineFixture))]`, no `[Collection]` on the classes) runs the classes in parallel
-  ([three test projects](docs/testing.md#three-test-projects)).
-- **An endpoint of the app's own mapped at the very path one of Levee's answers refuses the start:** its route a literal
-  path (no parameter, no constraint), the same as Levee's ignoring case, as routing compares literals, on a method both
-  take or on every method (a `GET /sign-in` or a `Map("/sign-in", ...)` beside `MapLeveeSignIn()`, a `POST /ops/<an
-  operation's name>`, a probe's path, a provider page's); or at a path Levee answers on every method whatever the app maps
-  (OpenIddict's `/connect/*`, the discovery documents, an OpenID Connect callback), or beneath a prefix it answers whole (a
-  web's built assets, `/dist`; a tenant's schemes' callbacks), where it started and failed on its first request (or never
-  ran). The message names the setting that moves Levee's (`o.Paths.SignIn`, `o.Paths.Live`, `o.Paths.Assets`, ...), or
-  says to move the app's where the path is a specification's. A Levee call is held to the endpoints of the builder it maps
-  on: one mapped in a group, to that group's, each at its path beneath the group's prefix. Nothing else is checked: a route
-  of the app's with a parameter, a constraint, a catch-all or a complex segment, anything in a group whose prefix has one
-  or that holds its endpoints to a host, an endpoint held to a host (the app's or Levee's), one on another method, or one
-  in another branch's `UseEndpoints` is left to routing and starts.
-- **A Levee call that maps in a host composing none of what it maps is refused as it maps:** `MapLeveeHealth()` or
-  `MapLeveeOperations()` with no `AddLeveeOperations`, `MapLeveeSignIn()` with no `AddLeveeSignIn`, the message naming the
-  registration, so every path Levee maps is held apart from the app's endpoints as the Host starts.
-- **`LeveeDeviceSignIn` takes no handler:** its third argument is the proxy a device reaches the provider through
-  (`IWebProxy`), its transport its own, since a handler of the caller's that follows redirects can't be told from one that
-  doesn't. A device that passed one for a proxy passes the proxy.
-- **A web's built assets are served at `o.Paths.Assets`** (`/dist` unless moved), and Vite at `o.Paths.DevelopmentAssets`
-  (`/_vite`) in Development: an app that serves `/dist` itself moves Levee's, `AddLeveeWeb(o => o.Paths.Assets = "/static/web")`.
-  The build is still written to `wwwroot/dist`.
-- **A guest's merge 0.14 decided and didn't finish refuses the upgrade:** `LeveeIdentitySetup.CheckUpgradeAsync`, first in
-  the Tool, and the Identity store's migration `GuestMoves` raise, naming each guest, while one is decided and unfinished
-  (`member` set, `promoted_at` and `deleted_at` not), since 0.15 finishes none and only 0.14's finisher knows what its send
-  did. Run 0.14 until its sweep has finished them, then deploy again; one 0.14 logged at Error as too old to send is an
-  operator's to settle under 0.14 first ([Deploying](docs/deploying.md#from-014-to-015)).
-- **Schema:** Identity gains `identity.levee_guest_moves` and `levee_guests.revision` (migration `GuestMoves`); the unique
-  index `levee_guests_pending_proof` goes.
-- **`Guests(...)`'s operation is one transaction:** declared with `Effects.External` it's refused at start (enqueue a job
-  from it instead, which commits with it), and a write its handler sends while it moves a guest is refused (make the
-  change through its own ports). Its outcome is the claim it commits, so a move is never left for an operator: one whose
-  send failed is sent again by the sweep however long ago it began.
-- **Nothing waits on a guest's move any more:** a sign-out or a revocation ends the guest's session at once, where they
-  answered `temporarily_unavailable` (or `guest_pending` at `connect/guest/end`) while a merge was decided;
-  `guest_stranded` and `guest_pending` are gone. A guest's tokens wait while its move is under way (its refresh answers
-  `temporarily_unavailable`, an access token is refused), so a write it starts after the move began is refused.
-- **A browser's first guest is claimed per browser, not per form:** two first forms at once make one guest, the second
-  answered `guest.unavailable` and its retry that guest, where each made its own; a form sent before the browser had its
-  guest's cookie is told to try again, never given a second. `SignInAsGuestAsync` takes only a form posted with the
-  antiforgery token its browser's cookie holds: a request the check exempts (`DisableAntiforgery()`), refused, or never
-  made (no validation, no token) starts no guest (`guest.key_missing`).
-- **`IWebSessionStore` gains `RevokingAsync`:** a store of the app's own lists the keys of its unexpired records last written
-  with `WebSessionRecord.Revoking`, which every replica asks again until the provider acknowledges each sign-out's
-  revocation, whether or not the browser comes back. A store keeps such a record until its expiry, as any other (the web
-  sets it far ahead while it holds a token).
-- **A guest is moved only by its web's sign-in** ([decision](docs/decisions/a-guest-moved-only-by-its-webs-sign-in.md)):
-  the web's merge (`connect/guest/merge`) after its authorization and code exchange. Every other sign-in (the provider's
-  own pages, a third party's consent, a device's approval, a native app's) signs the person in as themselves and leaves the
-  guest as it was. A device's page asks a guest's cookie to sign in first.
-- **Guest links and native handoff are gone:** `LeveeSignIn.GuestLinkPath` (`/_levee/guest/link`) is removed from the
-  public API, with the provider's `Identity/Account/Guest`, `GuestReturn` and `GuestHandoff` pages, `GuestReturn.js` and
-  `connect/guest/proof`; remove links to them. A native app's guest stays its own: its person signs in through the system
-  browser without it. `/_levee/guest?resume=1`, which a web's failure page once linked, is mapped by nothing: Levee has no
-  path of its own, so a link to it is answered as any unknown path of the app's. The provider writes no cookie for a guest it starts for a web (`SignInAsGuest`): the web's session holds it.
-- **Run `LeveeIdentitySetup.CheckUpgradeAsync(owner, ct)` first in the Tool,** before the app's own migrations: it refuses
-  an upgrade this release can't finish (a guest's merge 0.14 decided and didn't finish) while every schema is still the
-  running release's, so that release can go on running. A fresh install passes
-  ([Deploying](docs/deploying.md#from-014-to-015)).
-- **Schema:** migration `GuestMoves` drops `levee_guests.handoff_hash`, `.handoff_client`, `.handoff_authorization`,
-  `.handoff_until`, `.return_key`, `.return_hash`, `.return_client`, `.return_url` and `.keeps`: a guest's link and a
-  native app's handoff proof 0.14 issued end with the upgrade, and a provider cookie a handoff wrote signs no one in.
-- **A code is spent once:** its flow ends as it's redeemed, and the same code entered again (a lost answer's retry) is
-  answered as no live code; send a new one.
-- **A web's session is kept in a session store, the browser holding a credential for it:** a cookie per session,
-  `.Levee.Session.<app>.<label>`, written once as the session begins; the ticket and its refresh token's rotation are the
-  store's, and every update to them (a renewal, a sign-out, `LeveeSignIn.SignOut`, the end of a session whose refresh was
-  refused, a sign-in over it) is conditional on the session the request read. A response the browser receives late no
-  longer writes over or deletes a later session: a second tab's sign-out of a guest, delivered after the browser started
-  another guest, ends nothing of it, and a renewal delivered late writes nothing
-  ([a web's session kept behind a credential](docs/decisions/a-webs-session-kept-behind-a-credential.md)).
-- **A web over Levee.Identity keeps its sessions there, with nothing configured.** Identity's schema gains
-  `identity.levee_web_sessions` and `identity.levee_web_refreshes` (the Identity store's migration `WebSessions`, applied as
-  its other migrations are): upgrade and migrate the Host before its webs. Each signed-in request reads its session from the
-  Host's provider, the web's client authenticated, and is refused 503 `session.unavailable`, its credential kept, while the
-  provider can't be asked, even a page that calls the platform for nothing.
-- **A web over another provider registers its session store** before it signs anyone in:
-  `builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, over anything its replicas share with an atomic
-  compare-and-swap. Without one its sign-ins fail, logged at Error with the fix. There a refresh token goes to the provider
-  from one replica at a time, and one whose answer may have been lost is never sent again: the session holds while its
-  access token does, then ends.
-- **A browser's 0.14 session isn't carried: it signs in again,** through the provider (which asks nothing where its own
-  sign-in still holds). Its whole cookie (`.Levee.SignIn.<app>`) is
-  no one's, deleted at its first request; keep a proxy's raised header limit ([Deploying](docs/deploying.md#every-replica))
-  for at least a session's lifetime after the upgrade, so that request reaches the web (a browser left open longer, its
-  0.14 cookie still sent, recovers by clearing the site's cookies once the limit is lowered). Every replica
-  of a web runs this release.
-- **A refused refresh is asked once,** where it was asked again a moment later: Levee.Identity answers a web's refresh
-  token presented again for its session alike, so two replicas at once keep one session, and over another provider one
-  replica at a time sends it.
-- **A form that starts a guest carries a key:** render `<GuestKey />` inside a plain form that posts to the endpoint calling
-  `SignInAsGuestAsync`, beside `<AntiforgeryToken />` (an `HxForm` carries one already). A start without one is refused 400
-  `guest.key_missing`, logged at Error with the fix, and nothing is made; so is one with no antiforgery cookie (an endpoint
-  with `DisableAntiforgery()`), which the key is tied to. The form sent again from the same browser after its answer was
-  lost is the guest it made again, never a second guest; send the guest's first write under the same key
-  (`GuestKey.Field`) to make it once too.
-- **A browser holding a session that isn't live gets its guest on the second try:** once it signed out, or its session
-  ended, in this browser session, its next guest start answers `guest.unavailable` with a credential reserved for the
-  guest; the form sent again makes the guest in it. A sign-in's answer the browser receives late (or never) no longer
-  takes a guest's work, or signs a signed-out guest back in: the late session is retired.
-- **The provider's front-channel sign-out of a person signs the browser out** (no one from then) where it was answered as a
-  session that ended, sending the next page to sign in again.
-- **A sign-in's callback writes only over the session its challenge began from:** one that comes back to a browser
-  holding another session since (another tab's sign-in, a sign-out, another guest), a person's included, writes nothing,
-  its page offering to try again.
-- **Oxbow 1.1.0:** `Levee.Oxbow` and `Levee.Testing` take it; an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or
-  `Oxbow.DataProtection` (an inbound source's sealed args, [Inbound](docs/inbound.md)) pins 1.1.0.
-- **The queue's readiness answers Unhealthy until this process's producers are fetching, and from the moment the Host
-  starts stopping:** a rollout waits for a new replica's queue as it waits for its roles, and a stopping replica leaves
-  rotation as it stops.
-- **A web's guest is merged only once the app's decision (`Decides`) admits the person to that web:** the provider asks it
-  at the authorization and at the code exchange, before any merge, so a decision that admits only members refuses a
-  first-time person who carries a guest, the guest and its work kept. Admit a first-time person where the guest's work
-  should become theirs.
-- **A guest is merged into an account of its own, never promoted in place:** a person signing up while their web holds a
-  guest gets the account that sign-up makes, and `Guests(...)`'s operation is sent with a `Member` that isn't the guest's
-  `Partition`, where the guest's subject became the person's; a handler that moves the work to the member already takes both.
-- **A code 0.14 sent, or a password registration it began, starts over:** a code's flow 0.14 sealed opens as none (a code it
-  sent, a password registration it began on a guest) and a credential it attached to a guest signs no one in; a guest's
-  merge it decided and didn't finish refuses the upgrade until 0.14 finishes it. What it finished stays: a guest it promoted
-  in place is the person's ([a 0.14 session signs in again](docs/decisions/a-0-14-session-signs-in-again.md)). Every 0.14
-  process is stopped before the upgrade ([Deploying](docs/deploying.md#from-014-to-015)).
-- **A web's session whose access token expired while the provider couldn't refresh it is kept,** where it was ended and its
-  cookie cleared: the provider out of reach, failing, or asking to be asked again (a guest's move under way), the request
-  is refused 503 `session.unavailable` (a page of the web's own, htmx the problem, a live page's recheck an empty 503) and
-  the next request asks again, until the session's own end; the web's sign-in path still starts a sign-in. An app that
-  read a 401 there as "sign in again" reads 503 as "try again".
-- **An identity login held under 4 connections is refused at start with guests declared,** as it was with third-party
-  clients: sign-in's sweep holds a connection for its run while it takes another, as a consent holds one for its turn while
-  it takes another. Raise `Postgres:Logins:<identity>:MaxConnections` to 4 or more where a ceiling is set.
-- **An ended session's provider cookie is rejected without being deleted:** a request sent before a later sign-in wrote
-  over it can't clear that sign-in.
-- **A web's refresh answered only after the token it brings has expired keeps the session** (503 `session.unavailable`,
-  the answer's refresh token kept for the next request), where it ended it. The web's sign-in path answers the same there.
-- **A web's merge whose guest's session ended first answers `guest_ended`** (the web's refused page), and a web's sign-out
-  over a store of the app's own ends its guest's session at the provider (`connect/guest/end`, any confidential web) before
-  clearing its cookie: an unreachable provider leaves the browser as it is.
-- **A web's sign-in over the provider's guest it holds merges that guest,** as it does a guest it made: the challenge asks
-  a fresh login (`prompt=login`), where a person the provider already had signed in went on without asking, and the
-  callback asks `connect/guest/merge` with the guest's token. `connect/guest/merge` takes any confidential web for a
-  provider's guest it proves by its token; a guest a web started still needs the web registered for guests. A sign-in
-  begun with no one that comes back to a guest held since (another tab's), a guest's start included, writes nothing and
-  offers a try that merges it. **Upgrade every Identity replica before the webs:** an earlier Identity answers a provider's
-  guest's merge `guest_gone`, and the web signs the person in without it, as it did before.
-- **A web's refresh refused for its own credentials (`invalid_client`, a secret rolled on one replica first) keeps the
-  session,** as a provider out of reach does (503 `session.unavailable` past the access token's expiry), logged at Error,
-  where it ended the session and cleared its cookie, a guest's only credential; it goes on once the credentials hold.
-- **A 0.14 migration that isolated a `numeric` column moves its installer:** dropping its type argument (LEVEE189) left a
-  migration a new database can't replay, its installer refusing the column before the later migration the Host's start
-  names moves it. That call comes out of the earlier migration (and a parent mapping's `EnableScopeParents` with it), and
-  the later one makes it after the column moves (a mapping's column and every table that reads it before any installer,
-  `EnableScopeParents` once): Levee's policy dropped if it's there (`drop policy if exists`), the
-  column to `bigint` where every owner is a whole number in its range, else `text`, then the installer
-  ([deploying](docs/deploying.md#from-014-to-015)). The upgraded database is unchanged by the edit.
-- **A web's return address that isn't its own is its root, never a 400:** the web's sign-in (`/sign-in`, `o.Paths.SignIn`),
-  a guest's start (`/guest`, `o.Paths.Guest`), `LeveeSignIn.SignInAsGuest` and `LeveeSignIn.SignOut` send a `returnUrl` that
-  isn't a root-relative path of the web's own to the web's root (`/`, or its mount's, `/app/`), as the provider's pages do; an endpoint's sign-out given one now
-  signs out ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
-
-### Levee
-- **`CredentialLeads` and `CredentialLead(current, params retired)`, declared with `LeveeOptions.CredentialLeads(...)`:**
-  each kind's lead issued, and those it retired, still read; each 3 to 16 of `a-z`, `0-9` and `_`, a letter first and
-  `_` last, none another's or the start of another's, refused as the Host composes otherwise.
-- **`LeveeOptions.Paths`** (`LeveePaths`): where a Host answers its operations (`/ops`) and its probes (`/health/live`,
-  `/health/ready`), each the app's to move.
-- **The brief's shapes trimmed in 0.14.0 to fit are whole again:** a quota's, an inbound source's, a feed's, a write held
-  to a root it read, a module's.
-- **What a Host composes is checked again once it has started:** each call that maps adds its check, whatever builder it's
-  given (a group's, conventional `UseEndpoints`), run by the unit of work's package, a web's or sign-in's before the Host is
-  taken as started, so the start fails even where a pipeline's error would be a page (`CaptureStartupErrors`).
-- **`LeveeErrors.GuestKeyMissing` (`guest.key_missing`, 400):** a guest start whose request carries no form key.
-- **A guest's write admitted before its move is ordered against it:** a guest's write takes a shared transaction advisory lock
-  on the guest in the app's database and its standing is read again once it holds it; the move's operation takes it
-  exclusively. So a write commits before the move reads the guest's work, or it's refused (`unauthenticated`), even under a
-  `Guests(...)` operation that moves the records present when it runs. A write a guest's handler sends goes in its sender's turn, and the sender ends only once it has, so none outlives the lock it went under.
-- **`LeveeErrors.SessionUnavailable` (`session.unavailable`, 503):** a web's request refused while its session's expired
-  token couldn't be refreshed, the session kept.
-- **The Fix of a Host with no leads, or issuing a kind with none, names the one declaration and who writes it:** the Tool,
-  from that declaration, or a migration of its own where the app's migrations write them instead.
-
-### Levee.EntityFrameworkCore
-- **`LeveeSchema.CredentialLeads(leads)`:** the owner's write of the app's leads, refused where it drops a lead a client
-  was made under (revoked or not; keep it retired) or a live key was issued under, or takes one an adopted client's id
-  starts with. A client is registered, and a key issued, under the database's issued lead alone, and a client's tokens'
-  subject is read from its row, never its id's spelling.
-- **The owner's write of any schema's leads, `LeveeSchema.Create`/`Upgrade` and `LeveeOwner.AdoptClientAsync` take one
-  database-wide lock first**, so an adoption and a schema's first leads, each in flight, wait for each other rather than
-  both committing what either alone would refuse. `Create` and `Upgrade` take it in a DO block, so an app's migrations
-  still apply as EF's idempotent script (`dotnet ef migrations script --idempotent`), over a fresh database or an earlier
-  deploy's, and again.
-- **A Host checks the database's leads as it starts**, refusing with the migration that writes its own, and refusing a
-  database holding a client or a live key under a lead it doesn't list.
-- **A scope key compared exactly in every isolation:** one scope's, a partition's, a partition's read-only rows and a
-  parent's, installed or declared, compare the key with the owner column's own text under `"C"`, so two spellings of one
-  value never reach the same rows. Each installer takes the place of Levee's own policies on its table and moves kept reads
-  on. The start refuses a policy under Levee's name that compares less exactly, two installers' policies on one table, a write
-  policy whose read is gone, a key column of no key's type (with the migration that moves it), a child keyed to its root
-  over a scope column a nondeterministic collation or an equality of the app's own compares, and a schema from before this
-  release; the inbound roots' and OAuth
-  grants' proofs of a table's policy recognise the exact predicate alone.
-- **`[ModuleModel]` is briefed again:** a module's tables in the app's one context, applied by `modelBuilder.MapModules()`.
-  The owner's, a data source's and a parent's isolation shapes are whole again.
-- **The start's Fix for leads that differ from the database's names the Tool's write**, from the declaration the Host
-  composes with and never a copy of its own, which put the old leads back on every run and looped the Fix; so does the
-  Fix for leads it doesn't list.
-- **The start's Fix for a key column of no key's type** drops Levee's policy if it's there and moves the installer's call
-  out of the migration that made the column, so a new database replays every migration.
-
-### Levee.Oxbow
-- **The queue's readiness judged from Oxbow's own status** (`IOxbowProcessor`): a producer of this process stopped or
-  faulted is Unhealthy at once, even while another replica keeps the queue's row fresh, the fault carried on the
-  check's result; the queue's leader is Degraded while Oxbow finds none holding its lease past a handoff, and a healthy
-  follower reads it present ([Oxbow's status](https://github.com/rkingon/Oxbow/blob/main/docs/observability.md#status)). No timing of Oxbow's (its refresh, its lease) is pinned in Levee.
-
-### Levee.AspNetCore
-- **An API key is read under the lead it was issued under alone**, issued or retired, its row found by its public id and
-  that lead: presented under another lead the app lists, it's no key, and a stream's recheck reads it the same way.
-- **`MapLeveeOperations` and `MapLeveeHealth` read `o.Paths`,** each refused as it maps when it isn't a path of the Host's
-  own or would answer another's requests, the message naming the override.
-- **The development sign-in's and an external provider's shapes are whole again** in the brief.
-- **`MapLeveeOperations` and `MapLeveeHealth` refuse an endpoint of the app's mapped at their very path**, beneath a
-  group's prefix where they're mapped in one (a probe's, the catalog's, an operation's by its name), on a method both take.
-- **Two of the Host's paths that meet are refused with the Fix on the one the app moved** (`o.Paths.Ready = "/health/live"`
-  names `o.Paths.Ready`), where it named whichever it met first.
-
-### Levee.Identity
-- **A client a third party registers at `connect/register` is named under the app's lead.**
-- **`LeveeIdentityOptions.Paths`** (`LeveeIdentityPaths`): each endpoint (OpenIddict's `/connect/*` by default), the
-  sign-in pages (`Account`, `/Identity/Account`, and `Pages` one at a time), the signing keys and a tenant's schemes'
-  callbacks, each the app's to move, refused as the Host composes when it isn't one of its own or meets another's,
-  the Host's operations and probes among them.
-- **Mounted under a path by a proxy**, every URL the provider writes is beneath it: its discovery, its issuer, a
-  resource's metadata, its redirects and cookies; a return address outside the mount goes to the mount's root. An issuer
-  may name a path (`https://example.com/auth`) with third-party clients, and RFC 8414's and RFC 9728's documents are
-  answered at the site's root as a proxy forwards them.
-- **Discovery names Levee's own endpoints** (`levee_guest_merge_endpoint`, `levee_guest_end_endpoint`,
-  `levee_web_session_endpoint`, `levee_web_session_write_endpoint`).
-- **The check of a person's provider cookie against their security stamp writes no cookie:** a stale one signs no one in and is
-  left, where Identity's validator deleted it, and a good one isn't renewed. Either write, answered after another tab's
-  sign-in, deleted that sign-in's cookie or wrote the older one back over it.
-- **A tenant's provider's client secret is briefed again** (`AddLeveeSchemeSecrets`), and a first sign-in it provisions
-  and the Tool's setup whole again.
-- **Two of the provider's paths that meet, or one beside the Host's, are refused with the Fix on the one the app moved**
-  (`o.Paths.Token = "/connect/authorize"` names `o.Paths.Token`, `o.Paths.Keys = "/health/live"` names `o.Paths.Keys` on
-  `AddLeveeIdentity`).
-- **The provider's endpoints, pages and documents are held apart from the app's endpoints mapped at the same literal path
-  as the Host starts:** OpenIddict's, the specifications' documents (a protected resource's by its path), a tenant's
-  schemes' callbacks (every path beneath them), and each sign-in page (an app's own page at a page's area path is that page,
-  never a clash).
-- **A guest's work moves once, at the end of its web's sign-in**
-  ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)): the web's merge, after the provider's
-  authorization and the code exchange admitted the person; never decided before, never undone. Its outcome is the app's
-  claim, committed in the operation's transaction, and a refusal burns the claim, so the merge, its retry and the sweep all
-  read the same answer. A guest the web's sign-in moved is answered to its member alone (`guest_moved` to anyone else); one
-  removed before its move began is answered `guest_gone` to every retry alike.
-- **A web's sign-out over Levee.Identity's store ends the sign-in it clears with its own write:** every token of it refused
-  from then, a rotation the web never received included, and a refresh's answer kept for replay isn't given again.
-- **`LeveeIdentitySetup.CheckUpgradeAsync`:** the owner's check before anything is migrated.
-- **A move begins only while its web is registered to take it,** its client's row read as it begins and held until it has:
-  a web removed or changed meanwhile is answered `invalid_client`, the move consuming nothing, so a retry once it's
-  registered again goes on.
-- **A guest's provider cookie (one 0.14 wrote) is never renewed,** so no answer a guest's request got late writes the guest
-  back over a person's sign-in.
-- **The link-confirmation redirect, and the code's and pending login's cookies, carry the provider's path base,** so a
-  provider mounted under a path (`/auth`) keeps them.
-- **`connect/web/session` and `connect/web/session/write`:** a confidential client's sessions, each under a key of its
-  own, written only over the version read; its secret checked against the registration as it is on every call.
-- **A web's refresh naming its session (`levee_session`) is answered alike** however often its refresh token is presented,
-  the redemption and its answer committed together in the session's turn; one two refreshes behind is answered
-  `levee_session_moved`, revoking nothing.
-- **Removing a login or a passkey, or setting, resetting or changing the password, keeps the browser that made the
-  change signed in:** removing a login on the Logins page moved the account's stamp and the next page signed that very
-  browser out. Removing a passkey on the Passkeys page now moves the stamp too, so it ends the account's other sign-ins
-  as removing a login does. Each of these now writes the browser's sign-in again, the same one (its `sid`, when and how
-  it was proved, its lifetime, every claim it carried), the stamp alone new, while every other sign-in of the account
-  ends. The change is made only while the account's stamp is still the one the request's cookie carried: one another
-  browser outdated meanwhile changes nothing and shows its page again ("This page expired"); a sign-in found signed out
-  in another tab isn't written back. The Password page's cookie, written again before, now keeps how the sign-in was
-  proved (its authentication method claim) and is held to the same rules. Removing a login or passkey the account no
-  longer holds moves nothing ([decision](docs/decisions/a-change-to-how-an-account-signs-in-keeps-its-browser.md)).
-- **Webs' refreshes at once no longer exhaust the identity login's pool:** a web's refresh holds a connection in its
-  session's turn while its checks take another, as the sweep, a consent's turn and a way in removed under its lock do; each
-  is now admitted before it takes the first, one fewer at once than sign-in's pool, so at a ceiling's least
-  (`Postgres:Logins:identity:MaxConnections=3`) they take turns instead of all waiting until Npgsql's timeout.
-- **A web's session read is one statement:** the web's client registration and its session together, the session only
-  beside the stored secret the client's was last found to match; a secret rotated or a client removed is still refused at
-  once on every replica.
-- **A web's session read, and a refresh answered as before, dispose their reader once:** a replica that hadn't yet checked
-  a web's secret could, under concurrent reads, consume another request's reader on the pooled connection it had let go,
-  failing that request (a web answered `session.unavailable` or `guest.unavailable` until it asked again).
-- **A Host whose identity pool holds one connection is refused at start,** however its size was set (a data source
-  registered in the default's place, a builder's `MaxPoolSize`, no ceiling): a web's refresh holds one connection in its
-  session's turn while its checks take another, so every refresh waited out Npgsql's timeout and failed. Fix: a Maximum Pool
-  Size of 2 or more.
-- **A person's proof is bound to the authorization it was made for:** the provider's pages return to the authorization request
-  with a proof of the sign-in made there (`levee_proved`: who, which sign-in, and the request's parameters, protected), a request
-  that asked `prompt=login`, or whose way back brings a proof, goes on only for it, never for whichever cookie the browser
-  presents by then, and an external login's callback signs in only for the challenge that started it (two at once for the same
-  return included). A guest's merge takes only a person's token proved so.
-- **A merge whose answer was lost is recovered by the person it moved the work to:** the web's done move is read before the
-  guest's row, which the cleanup forgets, and again before any answer that the guest is gone; any other person is answered
-  `guest_moved`. A settled move is kept at least a day from when it settled, whatever `GuestLifetime` is.
-- **A sign-out under a guest's provider cookie an earlier release wrote ends its sign-in and leaves the cookie:** the
-  provider's Logout page and a matched `connect/endsession` delete the shared application cookie only for a person's, so
-  a guest's sign-out answered after a person signed in on that browser no longer signs them out.
-- **A guest kept when its sign-in is refused:** its work moves at the very end of its web's sign-in, once the provider and
-  the app's decision have admitted the person ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)); a
-  refused or failed sign-in leaves the guest's session, tokens and work as they were, nothing attached to it and nothing
-  decided.
-- **A web's merge takes the provider's guest the web holds** (`connect/guest/merge`, proved by the guest's token issued to
-  that web, any confidential web).
-- **A guest's promotion runs in the guest's partition as its operation is read back from its wire,** refused before its
-  handler where that names another.
-- **A passkey's sign-in Identity didn't keep (its count and state) signs no one in.**
-- **A return address held to what the browser reads as this site's:** a control character (a tab, a newline), `/\` or
-  `~/` goes home, `/`, where the external login's confirmation answered 500
-  ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
-- **A guest's session ends at once:** a sign-out, a revocation or a web's sign-out through `connect/guest/end` ends it, and
-  a move begins only over a session not ended. The password page refuses a guest.
-- **A sign-in page's form whose token no longer holds is its page again, never a blank 400:** posted after another tab
-  signed in or out (or with the browser's antiforgery cookie gone), it's answered 303 to the page it was on (Login,
-  Register, a code's own flow, each under the Host's path base and wherever `o.Paths.Pages` moved it), its return kept and
-  a fresh token, the layout saying "This page expired. Please try again."; sent again, it goes on. A passkey's options asked
-  with one are answered 400 "This page expired. Reload it and try again.", which the page's script shows
-  ([decision](docs/decisions/a-stale-sign-in-form-is-its-page-again.md)).
-- **A passkey offered after registering goes on to the client:** the account made by a code from the registration page
-  was offered no passkey (`add=1` never read as the page's flag), and the authorization it went on to wasn't bound to that
-  sign-in, so a web carrying a guest asked the person to sign in again and its guest's work didn't move. The offer and its
-  "Not now" now go on to that authorization, proved for that sign-in alone, and the offer itself is that sign-in's: once
-  another account signs in on the browser, the page says it was for an earlier sign-in and goes on to sign in again,
-  adding no passkey to either.
-
-### Levee.Client
-- **`LeveeClient` sends beneath its base address's path, and `LeveeDeviceSignIn` finds its endpoints by discovery,** so a
-  platform mounted under a path, its endpoints moved, is reached as it's addressed.
-- **A `LeveeClientOptions.Prefix` written without its leading `/` (`"ops"`, as 0.14 took it) is read beneath the base
-  address**, as `"/ops"` is; one that leaves it (`../ops`, another origin) is still refused.
-- **A send as no one takes no form key:** `SendAsync` asks whether the call goes as no one before it takes a post's form
-  key, so a write sent anonymously before the post starts its guest neither numbers that key nor is refused for a key that
-  isn't one; the guest's write after it goes under the key itself.
-
-### Levee.Web
-- **`LeveeWebOptions.Paths` (`LeveeWebPaths`) and `LeveeWebOptions.Pages` (`LeveeWebPages`):** the web's paths (plain
-  defaults, each overridable) and pages, in the one block that composes it; `MapLeveeSignIn`, `MapLeveeDevelopmentSignIn`
-  and `MapLeveeWeb` refuse to start without the pages they answer with, a path that isn't a literal one of the web's own,
-  or one already answered, and a sign-in registered and never mapped is refused too
-  ([startup checks](docs/reference/startup-checks.md#webs)).
-- **`LeveePage<TState>`, `SignOutState`, `SignInFailedState`, `SessionUnavailableState`, `DevelopmentSignInState`,
-  `PostTarget` and `<PostForm>`:** a page Levee's sign-in answers with is the app's component, given its links, trace id and
-  each form's action and antiforgery token. A page of links alone never replaces the browser's antiforgery cookie.
-- **The sign-in's and sign-out's same-site steps show nothing:** a refresh to the web's own path; a sign-out step that didn't
-  hold is the app's sign-out page offering it as a link.
-- **Under a mount, every URL a web writes is beneath it:** a region's, a form's and a button's fragment, a live page's
-  stream, a write's refresh, a picture's and a page's built assets; a build's stylesheets and chunks load beside it. A
-  mount left in the path for the app's own `UsePathBase` serves the build there too, before any page or middleware.
-- **The provider's guest and session endpoints are read from its discovery,** wherever it put them.
-- **`LeveeSignInOptions.ProviderRevokesRotatedTokens`:** required over a store of the web's own. A refresh's claim keeps its
-  record listed for every replica's revoker; a claim no one published (its replica stopped, its answer lost) has the token it
-  refreshed revoked, with or without the browser, and so does a session that ends while its refresh is claimed. A successor
-  answered after another replica took its claim as abandoned is never published, and is revoked too
-  ([decision](docs/decisions/a-webs-session-kept-behind-a-credential.md)).
-- **A token to revoke is forgotten only once the provider acknowledges it:** a provider whose discovery names no revocation
-  endpoint keeps it, logged at Error, where it was dropped unasked.
-- **A record a replica can't open yet is written over by no sign-out:** one whose key ring isn't refreshed refuses the
-  sign-out (`session.unavailable`), as it does a sign-in over a record holding tokens to revoke, where it wrote a fresh record
-  over it and dropped what it held; an unpresented successor it can't open is no longer read as ended.
-- **A guest's sign-out never goes to the provider's sign-out:** no guest holds a sign-in in the browser there, so a person
-  signed in at the provider since is left signed in and asked nothing; one the provider started went there too.
-- **A sign-in refused because the browser's work went to whoever signed in before (`guest_moved`) names both ways on:** finish
-  signing in as them, or sign out, from `GET /sign-out` (`o.Paths.SignOut`), a page of the web's whose form posts the sign-out (one same-site
-  step first where the browser's antiforgery cookie didn't come, so it's never replaced). The page a form or a guest's start
-  is answered while such a sign-in is outstanding offers the sign-out too. `POST /sign-out` is anonymous-allowed, so an
-  app's fallback authorization policy never sends a browser that's no one back into the refused sign-in.
-- **`LeveeSignIn`'s shape is whole again** in the brief.
-- **`LeveeWebPaths.Assets` and `LeveeWebPaths.DevelopmentAssets`:** where the build and Vite are served, each the app's to
-  move, validated as the web's other paths, only the one this environment serves claimed.
-- **A return address leaves the web's mount by no spelling:** the mount is compared as the proxy forwarded it, by case
-  (`/App/orders` under `/app` is the web's root), and the address goes on written from what it decodes to (`/%61pp/orders`
-  is `/app/orders`), for a `returnUrl`, a form's `Referer`, htmx's `HX-Current-URL` and a sign-in's "Try again".
-- **The web's sign-in refuses an endpoint of the app's mapped at its paths or OpenID Connect's callbacks, and the web one
-  beneath its assets' prefix**, as it starts, its route a literal path.
-- **A browser's guest is one claim per browser and what it presents:** every form it sends converges on one guest, a lost
-  answer is given back to a sign-in the browser begins presenting no session, presented since or not, and a reservation over a
-  session that isn't live is one per browser.
-- **An explicit sign-out ends what its session moved to and the browser hasn't presented,** racing that one's first
-  presentation on its own record: a sign-in's answer delivered after the sign-out signs no one in.
-- **A sign-out's revocation is asked again by every replica until acknowledged** (`IWebSessionStore.RevokingAsync`,
-  `WebSessionRecord.Revoking`), never left to the browser coming back.
-- **A person's sign-in begun with no session takes the browser's guest claim before it writes,** and a guest's merge marks
-  its session before asking the provider, so of two begun from the same view one goes on.
-- **A sign-in carries a guest a first form made and never got the answer of:** begun with no session, it's given that
-  guest back and merges it; a person's callback finds a guest claimed or made since its challenge and writes nothing, its
-  try carrying the guest.
-- **A sign-in begun from another site takes one step of the web's own first** (`/sign-in/continue`, `o.Paths.Continue`, its challenge
-  protected, the app's handler not run again), so the browser's Strict antiforgery cookie is read; a browser with none is
-  given its first.
-- **A sign-out ends what the session holds as it's written,** read again across a sign-in's mark or move, and a sign-out
-  with no session retries its claim's write; a sign-in's callback that loses writes and revokes nothing.
-- **A token a refresh rotated after the browser signed out is kept with the sign-out's own before it's revoked,** so every
-  replica's worker asks again until the provider acknowledges it; each record is asked alone.
-- **A refresh is held to its session's generation, never its epoch:** a merge's mark no longer drops its rotated token.
-- **`SignInAsGuestAsync` takes only a POST whose antiforgery token validates,** and a form key whose time no clock reads is
-  `guest.key_missing`.
-- **`IWebSessionStore` and `WebSessionRecord`:** where a web keeps its browsers' sessions, read and written only over the
-  version read, atomically; registered by the app for a provider other than Levee.Identity.
-- **`GuestKey`:** the key a plain form that starts a guest carries, fresh as its page renders, so the form sent again gets
-  the same guest; `GuestKey.Field` names the field an endpoint reads it from.
-- **A sign-out revokes the refresh token of the ticket it cleared,** a refresh its own request made first included, and a
-  refresh answered after the browser signed out revokes the token it was answered.
-- **A refresh its requests share claims, asks the provider and publishes on its own,** within its claim, so a request that
-  stops waiting loses nothing the provider answered.
-- **A web's session cookies are its by their exact name:** a web whose name extends another's on one path never opens or
-  deletes the other's.
-- **A post fragment that starts its visitor's guest writes under its form's key:** an `HxForm`'s post whose component
-  calls `SignInAsGuestAsync` and then `LeveeClient.SendAsync` sends that write under the form's key, so the form sent again
-  after its answer was lost is the same guest writing once, where each submission had gone under a fresh key. The posted key
-  is installed whoever is signed in as the component starts.
-- **A sign-out's refresh token is revoked however its request goes:** it's kept with the end that cleared it until the
-  provider acknowledges its revocation, asked under a bound of its own (10 seconds), never the request's, so a browser that
-  disconnects as its sign-out lands, or a store's answer lost after it kept the end, no longer leaves the token unrevoked;
-  one the provider couldn't take is asked again, beside the request, as the browser comes back, carried to whichever
-  credential it goes on with, for as long as the store keeps that credential's record (a day past its session's end). Only
-  the endpoint's own 200 forgets it: a revocation endpoint the discovery document names but the web may not send its
-  credentials to (http outside Development), or one answering from a page it redirected to, keeps it, and a first
-  discovery the provider is slow to answer holds the sign-out no longer than the revocation's bound.
-- **A guest a browser's claim holds is never written over by a person's sign-in:** a callback that finds the browser's guest
-  claim naming a live guest, presented since the callback left included, writes nothing, and its try (or any sign-in the
-  browser begins presenting no session) gives that guest back and carries it into the merge.
-- **Every challenge that can install a session takes the same-site step,** a guest's start (`/guest`, `o.Paths.Guest`) included; a guest's
-  start whose browser holds a guest already is that guest, nothing asked of the provider. A continuation is checked as its own
-  browser's before anything else: any other is the step taken again, what the app asked kept, and a browser that keeps no cookie
-  through two steps is the page to try again, never a session bound to no browser.
-- **One sign-in carries one transfer, recovered by its member alone:** two challenges at once share the guest's transfer; a
-  callback is held to it; the session a merged sign-in moved on from keeps it until the browser presents the person's, so a lost
-  last answer is recovered by that person's next sign-in, and another person's is refused (`guest_moved`), the browser as it was.
-  A form starts no new guest while it's outstanding (the browser's guest claim is marked before the transfer is kept anywhere):
-  `SignInAsGuestAsync` answers `unauthenticated`, and the browser signs in.
-  An app's refusal (`guest_refused`) keeps it too, since a try begun before may still move the guest: that person's next try
-  is answered the same while the sign-in is kept, another person's asks afresh. An explicit sign-out drops it and frees the
-  browser for anyone's sign-in.
-- **A refreshed token the session store doesn't take is kept until it does:** a web over a store of its own holds a
-  rotated refresh token whose publication (or, after a sign-out, whose queueing for revoking) the store didn't answer,
-  and its revoker writes it again on each pass, where it was given up after one read
-  ([decision](docs/decisions/a-webs-session-kept-behind-a-credential.md)).
-- **`SignInAsGuestAsync` checks the form's antiforgery proof before it reads the form:** a form the antiforgery middleware
-  refused is answered `guest.key_missing` (400), never the exception ASP.NET throws when such a form is read.
-- **A web never signs out a guest the provider hasn't ended:** over a store of the app's own, `SignOut` ends the guest's
-  session at the provider first and writes nothing where it can't be asked; a front-channel sign-out leaves a guest's
-  cookie as it is. A refresh answered late keeps its new refresh token, written as the cookie's handler writes a sign-in
-  (its ticket store too), and refuses that request (`session.unavailable`).
-- **A web's session outlives a refresh the provider can't answer:** past its access token's expiry the request is refused
-  (`session.unavailable`) and the cookie kept, never cleared, so a guest, whose cookie is its only credential, goes on
-  once its move is settled, and a person once the provider is back; the web's sign-in path (its GET) goes on as no
-  one, so a sign-in carrying a guest's merge still to be answered starts from it, and the refusing page offers it; one
-  that comes back to another guest's session kept so writes nothing over it.
-- **A sign-in over the provider's guest the web holds merges it,** its challenge bound to the guest as a web-made guest's
-  is; an unbound sign-in coming back to a guest held since writes nothing. A refresh refused `invalid_client` keeps the
-  session as a provider out of reach does.
-- **A web's guest whose merge the app refuses is kept:** the provider answers `guest_refused`, and the web writes no
-  cookie and answers its refused sign-in's page (400), the guest's session as it was.
-- **Development's sign-in (`MapLeveeDevelopmentSignIn`) holds its return address as every sign-in does:** one with a control
-  character goes home.
-- **A `returnUrl` that isn't the web's own goes to its root on every path that takes one:** the sign-in path, a guest's
-  start, `SignInAsGuest` and `SignOut`, where most of them answered 400 and the provider's pages went home.
-
-### Levee.Cli
-- **`levee new` and `generate web` write the web's sign-in pages:** `AddLeveeWeb(o => ...)` naming `SignOut.razor`,
-  `SignInFailed.razor`, `SessionUnavailable.razor` (and `DevelopmentSignIn.razor`) in the web's `Components`, each inside
-  `Shell.razor`, the document `App.razor` now renders.
-- **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), once, `<App>Credentials.Leads` in
-  its Contracts, which its composition passes and its Tool and pipeline fixture write; `dotnet levee dev` writes the leads an app declares where neither its migrations nor its
-  Tool do, and `dotnet levee db leads` prints the owner's SQL that writes them; both read the composition's own
-  declaration (in the lambda `AddLeveeOperations` is passed, or the property it names, declared in its project or one it
-  references, each lead a plain literal), never a migration's, and write nothing where they can't read it whole, nor
-  where it's declared on a condition (a branch, `#if`, a loop, `?`, a `try` with a `catch`, an earlier `return`), which
-  `db leads` says.
-- **`dotnet levee db isolate` takes no `--type`:** every key is compared as its column's text.
-- **`dotnet levee new` scaffolds `tests/<Name>.UnitTests` and `tests/<Name>.PipelineTests`**, the pipeline's fixture the
-  run's, so its classes run in parallel, each test on a tenant of its own; a web adds `tests/<Name>.BrowserTests`, its page
-  tests and a Playwright test of its home page. The brief's index names the three
-  (`dotnet levee brief --need a-test-in-the-project-for-what-it-needs`).
-- **`dotnet levee brief` prints an index, and `--need <name>` each entry:** every need on one line, its name and what to
-  write for it; `--need` prints its entry, every shape for the need (Levee's, and in an app its own and its modules'), each
-  with the section to read before writing it. Above the index, where what every need sits in is read; the inlined model,
-  the entries and the rule list are no longer printed whole, so the brief has no ceiling
-  ([the brief grows without a ceiling](docs/decisions/the-brief-grows-without-a-ceiling.md)). The command, said once
-  above the rows, keeps the Host and `--no-build` it was run with; a need's name is its anchor on
-  [the needs page](docs/reference/needs.md).
-- **`levee new`'s `AGENTS.md`:** reads the index first, then `dotnet levee brief --need <name>` before writing a need.
-  An app scaffolded before can say the same.
-- **`levee new` declares the app's credential leads once,** `<App>Credentials.Leads` in its Contracts: the composition, the
-  Tool and the pipeline fixture each read it, where each held a copy, so moving a lead as sign-in.md says no longer leaves
-  a Tool rewriting the old ones and a Host that doesn't start.
-- **`dotnet levee dev` and `db leads` read the property the composition names in a project it references.**
-
-### Levee.Testing
-- **`LeveeWebSession.CookieAsync`'s session is whole in its cookie,** read as it is with no provider and no store, as before.
-
-### Levee.Analyzers
-- **[LEVEE189](docs/rules.md#levee189-an-isolations-schema-is-named):** an isolation's schema passed by position, where
-  a column's type went before 0.15.0, is refused; it's named.
-- **Tests split by what they need** ([its decision](docs/decisions/tests-split-by-what-they-need.md)): `UnitTest`,
-  `PipelineTest` and `BrowserTest` roles. A unit test that reaches `Levee.Testing`, Testcontainers, Npgsql, EF Core (its
-  in-memory and SQLite providers too), another database client, `WebApplicationFactory` or Playwright, by its own references,
-  a project's it references or what its run loads, fails the build (LEVEE193); so does a pipeline test that references
-  Playwright (LEVEE194). A unit test references no Host, Composition or Tool, and composes nothing.
-- **The Adapter role's description** names a module's `[ModuleModel]` and `modelBuilder.MapModules()` again.
-- **LEVEE189's Fix says what a call that named a type no key is (`numeric`) does:** the column moves first, in a new
-  migration, and the call moves there, after it.
-
-### Docs
-- **An app owns every URL and every page its people see,** in the principles and AGENTS.md: a web's pages are its own
-  components (the web guide's [A page Levee's sign-in answers with](docs/web.md#a-page-levees-sign-in-answers-with));
-  Levee.Identity's are still the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0
-  makes them the app's components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md)).
-- **[Sign-in](docs/sign-in.md#your-credentials-prefix):** the app's credential prefixes, and registering them with a
-  secret scanner.
-- **Deploying: behind a proxy, in a sub-folder** — the forwarded headers, the paths, the documents a proxy forwards.
-- **[Postgres & RLS](docs/postgres.md#setup-as-the-owner):** a key compared exactly, the key column's types, and upgrading
-  to it; [Aggregates](docs/aggregates.md) on a child's key under a collation.
-- **[A scope key compared exactly in every isolation](docs/decisions/scope-keys-compared-exactly-in-every-isolation.md):** built.
-- **[Three test projects](docs/testing.md#three-test-projects):** what each holds, the pre-commit hook running the unit
-  tests alone, and CI running the pipeline and browser tests as jobs of their own.
-- **The needs page** says each need's name for `brief --need`, and the quickstart shows reading an entry.
-- **The principles and AGENTS.md say whose pages are whose in 0.15:** a web's are its own components; Levee.Identity's are
-  the provider Host's defaults, each replaced by a page of the Host's at its path, until 0.17.0 makes them the app's
-  components ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md), [roadmap](docs/roadmap.md)).
-- **The release's notes name the 0.15 paths** (`/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest`), and say that
-  0.14's `/_levee/guest?resume=1` is mapped by nothing.
-- **[Its client secret](docs/sign-in.md#its-client-secret):** the example's `sign_on.configure` answers its declared
-  `sign_on.provider_taken` where another tenant's provider holds the id, written through `IFlush` so the key judges it
-  as the row is written; two first configurings of one id in one tenant are taken in turn. Any other key taken stays
-  `conflict`.
-- **The front page's guarantees, and failures.md's, say what holds:** the build refuses a failure code a handler's class returns that none
-  of the operations it handles declares, and the dispatcher logs one its own operation doesn't declare and answers it
-  as returned, or as `internal` under `RefuseUndeclaredErrors`. An action the vendor holds to no key, or an effect off
-  HTTP, is never sent again blind while its marker is pending: the rerun acts again only where the action's read says
-  the earlier attempt never landed, and with no read, or one that can't tell, it stays unresolved until the job's
-  discard or an operator reconciles it.
-- **[A Host's health](docs/deploying.md#a-hosts-health):** the queue's check as Oxbow reports this process's producers
-  and its leader.
-- **The Examples' Tool registers its web for guests** (`WebClientAsync(..., guests: true, ct)`), so the funnel's own form
-  starts a guest against the registration the Tool installs; a test drives that form, sent again after its answer was lost,
-  to one note in the guest's partition.
-- **A guest's sign-in states its guarantee** (docs/sign-in.md § Guests and the decision): exactly once, to the person who proved
-  themselves at that authorization, or kept the guest's and usable, under any one lost, late or reordered response and two
-  tabs; what's out of scope; and a seeded model-based test that checks it every run against a real web and Host.
-- **Sign-in, the web's session and the trial's notes drop the guest's link and a native guest's proof** where they still
-  read as current; the 0.14 → 0.15 removal notices stay. Examples' Tool upgrade is proven on an installation its 0.14
-  made, refused, settled and upgraded in place.
-- **[Roadmap](docs/roadmap.md):** 0.15.0 records nine open decisions from 0.14.0's release review, its trials and the
-  maintainer: hardening before a release candidate, and the docs written for who reads them.
-- **[Roadmap](docs/roadmap.md):** 0.16.0, what an agent built seen and run on a developer's machine; 0.17.0, the age of
-  the module.
-- **[README](README.md) and [the site's front page](https://rkingon.github.io/Levee/):** lead with what Levee is for
-  (built for agents, governed by architecture) and how it differs from a framework, then each guarantee it holds with
-  the rules, checks and tests that hold it, then each reader's way in: an agent's brief and `llms.txt`, a person's
-  hooks. The front page renders the README's block, so the two can't drift; the package's README links each rule's
-  page, and its tests and `llms.txt` at the release it ships.
-- **Every need the brief indexes has a guide section of its own:** the shape an agent writes, compiled, and for whoever
-  reviews it, **Held:** what the build, the start or Postgres refuses, and **You decide:** what's the app's
-  ([the docs written for the agent that writes the app](docs/decisions/the-docs-written-for-the-agent-that-writes-the-app.md)).
-  A need whose entry named only a rule or a start page (a write sent again, a scope, a flush, a check that needs the
-  database, a product event, an adapter's setup, settings, ports and adapters) now names its guide section, a heading two
-  needs shared is one per need, and each entry says the shape its section shows.
-- **[Deploying](docs/deploying.md#from-014-to-015) has the upgrade from 0.14:** the installers' column type dropped,
-  then `UpgradeLeveeSchema()` as the owner before a Host starts.
-- **Every package's description, the site's and `llms.txt` lead with "Built for agents. Governed by architecture."**
-- **Sign-in says where the leads live and how a move is made**, for an app with a Tool and one without; a guest's sign-in
-  says where `prompt=login` is sent (the web's challenge) and where it isn't (the provider's return to the authorization).
-- **What a request under an over session sees:** neither a session's end nor a sign-out deletes its credential cookie;
-  past the moment a session ended on a request (thirty seconds), and from the next request after a sign-out in another tab,
-  the browser is no one, and what needs someone asks for a sign-in ([Webs](docs/web.md#in-production)).
-- **A 0.14 web moves its document into a layout component** (`Components/Shell.razor`, `App.razor` becoming
-  `<Shell><Routes /></Shell>`) before its sign-in pages compile ([deploying](docs/deploying.md#from-014-to-015)).
-
-### Repository
-- **Levee's own tests declare their roles:** `Sample.UnitTests` and `Examples.UnitTests` hold the fixtures' pure tests; the
-  docs' app's pipeline tests run in parallel, those sharing a faked wire or running over every tenant in one collection.
-- **The Examples' MCP test runs on the migrated schema:** `AgentToolsTests` starts from `PipelineFixture`'s migrations
-  rather than a copy of their tables.
-- **The Examples run on each Postgres CI names:** `PipelineFixture` starts the image `LEVEE_POSTGRES_IMAGE` names, as
-  `AgentToolsTests` does, so CI's Postgres 16 leg runs them on 16; the feed tests read again while a page is held back
-  by another test's transaction, then assert the note they wrote.
-- **An installation of 0.14.0 is upgraded from in the tests:** its schema, grants and drain as its own CLI prints them.
