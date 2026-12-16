@@ -142,10 +142,11 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             {
                 continue;
             }
-            var text = Code(File.ReadAllText(file));
+            var source = File.ReadAllText(file);
+            var text = Code(source);
             var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
             // Which declarations a directive keeps out isn't knowable from text, nor is telling one directive from another: in a file with any, no [Operation] is read.
-            var directed = Directed(text);
+            var directed = Directed(source);
             var from = 0;
             foreach (Match declared in Declaration().Matches(text))
             {
@@ -202,7 +203,8 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             switch (code[i])
             {
                 case '/' when next == '/':
-                    for (; i < code.Length && code[i] != '\n'; i++)
+                    // Ended by any of C#'s line terminators, a bare carriage return too, so the line after it is read.
+                    for (; i < code.Length && code[i] is not ('\r' or '\n' or '\u0085' or '\u2028' or '\u2029'); i++)
                     {
                         code[i] = ' ';
                     }

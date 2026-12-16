@@ -382,7 +382,7 @@ public sealed class DiagramTests
                 Evidence.Unknown<bool>("raw SQL"), Evidence.Unknown<IReadOnlyList<string>>("writers")),
         ],
         [
-            new("App.AppDb", "App.Adapters", Evidence.Of(2, "every migration of it read, its builder never copied")),
+            new("App.AppDb", "App.Adapters", Evidence.Of(2, "every migration of it read, every table it makes, drops or renames proved")),
             new("App.ArchiveDb", "App.Adapters", Evidence.Unknown<int>("003_Move keeps its MigrationBuilder in a local, a field or another slot, or writes over it")),
         ],
         [new("App.Site", "Web", true, ["App.Contracts"], Evidence.Unknown<IReadOnlyList<string>>("packages"), Evidence.Unknown<IReadOnlyList<string>>("calls"))],

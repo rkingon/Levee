@@ -669,8 +669,9 @@ public static class LeveeJson
         var info = options.GetTypeInfo(type);
         return info.Kind switch
         {
+            // A member its own converter writes is written as that converter will, whatever its type's contract says: unprovable.
             JsonTypeInfoKind.Object => (type.IsSealed || type.IsValueType) && info.PolymorphismOptions is null
-                && info.Properties.Where(p => !Ignored(p)).All(p => Closed(p.PropertyType, options, seen)),
+                && info.Properties.Where(p => !Ignored(p)).All(p => p.CustomConverter is null && Closed(p.PropertyType, options, seen)),
             JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary => info.ElementType is not { } element || Closed(element, options, seen),
             // Written whole by a converter, which may read a derived type's getter: closed only where no derived type can be.
             _ => type.IsSealed || type.IsValueType,

@@ -291,10 +291,16 @@ internal sealed partial class DevSignIn : IDisposable
                 {
                     return "they require pushed authorization, which it doesn't offer";
                 }
-                var validation = oidc.TokenValidationParameters;
-                var audiences = (validation.ValidAudiences ?? []).Append(validation.ValidAudience).OfType<string>().Where(a => a.Length > 0).ToList();
-                return !validation.ValidateAudience || audiences.Count == 0 || audiences.Contains(oidc.ClientId, StringComparer.Ordinal) ? null
-                    : $"the tokens it issues to their client ({oidc.ClientId}) fail their audience check ({string.Join(", ", audiences)})";
+                // The handler's own audience check, as it would run on a token naming the client: its validator, its trailing slash.
+                try
+                {
+                    Validators.ValidateAudience([oidc.ClientId!], null, oidc.TokenValidationParameters);
+                    return null;
+                }
+                catch (Exception e) when (e is SecurityTokenException or ArgumentException)
+                {
+                    return $"the tokens it issues to their client ({oidc.ClientId}) fail their audience check ({e.Message})";
+                }
             case OAuthOptions oauth:
                 return oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
                     && oauth.UserInformationEndpoint == Marker(name, "userinfo") ? null : "their endpoints aren't the ones it gave them";

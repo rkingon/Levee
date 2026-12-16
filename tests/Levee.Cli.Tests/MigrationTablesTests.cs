@@ -173,9 +173,8 @@ public sealed class MigrationTablesTests : IDisposable
             """migrationBuilder.Sql("alter table lines drop constraint lines_note;");""",
             """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""");
 
-        var lines = tables.Single(t => t.Name == "lines");
-        Assert.Equal(Evidence.Unknown<ChildView?>("raw SQL in 001_M1, which the reader doesn't read"), lines.Child);
-        Assert.False(lines.Isolation.Known);
+        // The SQL may have dropped lines: it isn't listed as if it were there. notes, acted on after it, is.
+        Assert.DoesNotContain(tables, t => t.Name == "lines");
         // Levee's installer adds its policy beside whatever the SQL left: installed, not proved alone.
         var notes = tables.Single(t => t.Name == "notes");
         Assert.Equal(Evidence.Unknown<IsolationView>("EnableScopeIsolation in 002_M2, after raw SQL in 001_M1, which the reader doesn't read"), notes.Isolation);
@@ -234,15 +233,26 @@ public sealed class MigrationTablesTests : IDisposable
     {
         var read = Whole(Notes, Create("drafts"));
 
-        Assert.Equal(Evidence.Of(2, "every migration of it read, its builder never copied"), Assert.Single(read.Inventories).Tables);
+        Assert.Equal(Evidence.Of(2, "every migration of it read, every table it makes, drops or renames proved"), Assert.Single(read.Inventories).Tables);
     }
 
     [Fact]
     public void An_apps_own_helper_given_the_builder_may_install_anything()
     {
-        var notes = Assert.Single(Read(Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""", "Helpers.Install(migrationBuilder);"));
+        var read = Whole(Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""", "Helpers.Install(migrationBuilder);");
 
-        Assert.Equal(Evidence.Unknown<IsolationView>("001_M1 hands its MigrationBuilder to App.Helpers.Install, which the reader doesn't read"), notes.Isolation);
+        // The helper may have dropped notes as well as installed on it: neither it nor a count is given as proved.
+        Assert.Empty(read.Nodes);
+        Assert.Equal(Evidence.Unknown<int>("001_M1 hands its MigrationBuilder to App.Helpers.Install, which the reader doesn't read"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void A_table_raw_sql_may_have_dropped_is_neither_listed_nor_counted()
+    {
+        var read = Whole(Notes, """migrationBuilder.Sql("drop table notes;");""");
+
+        Assert.Empty(read.Nodes);
+        Assert.Equal(Evidence.Unknown<int>("raw SQL in 001_M1, which the reader doesn't read"), Assert.Single(read.Inventories).Tables);
     }
 
     [Fact]
