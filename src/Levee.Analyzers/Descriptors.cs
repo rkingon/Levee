@@ -1110,6 +1110,13 @@ internal static class Descriptors
         + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
         + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}");
 
+    public static readonly DiagnosticDescriptor LeveeModuleUncomposedHostSide = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "{0} composes Levee's module {1} from {2}, which keeps tables in the app's database, and the project that declares the app's context doesn't reference {2}: "
+        + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}; "
+        + "where {0} calls what {3} declares ({4}), it references {3}, the module's Host side, in {2}'s place (<PackageReference Include=\"{3}\" />)");
+
     public static readonly DiagnosticDescriptor LeveeModuleUnregistered = Rule(
         "LEVEE210", "A module of Levee's own is referenced where the app's context is",
         "AddLeveePostgres<{0}> makes {0} the unit of work, and Levee's module {1}, which keeps tables in the app's database, is composed here and not referenced by {2}, the project that declares {0}: "
@@ -1147,6 +1154,12 @@ internal static class Descriptors
         "{0} configures LeveeOptions.{1}, the options of Levee's module in {2}, and doesn't reference {2}, which declares them. "
         + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), "
         + "which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor HostSideUnreferenced = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} calls {1}, which {2} declares, the Host side of Levee's module in {3}, and doesn't reference {2}: the call doesn't bind, and the compiler can't say which package declares it. "
+        + "Fix: reference {2} from {0} (<PackageReference Include=\"{2}\" />), and {3} from the Adapter project that declares the app's context, not from {0}");
+
     public static readonly DiagnosticDescriptor PlanUndeclared = Rule(
         "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
         "{0} names {1}, {3}: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. "

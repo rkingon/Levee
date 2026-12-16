@@ -9,7 +9,8 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE235 where a module of Levee's own is configured (<c>o.Webhooks(...)</c>) and its package isn't referenced: the call
 /// doesn't bind (CS1061), and the compiler can't say which package declares it. <c>LeveeOptions</c> names each module's
-/// options and its package, so the build says which reference composes it.
+/// options and its package, so the build says which reference composes it. The same where a Host or the Tool calls what a
+/// module's Host side declares (<c>AddLeveeIdentity</c>, <c>LeveeIdentitySetup</c>) without referencing it.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
@@ -18,7 +19,7 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
 
     private const string ModuleOptionsAttribute = "Levee.ModuleOptionsAttribute";
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.OptionsUncomposed);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.OptionsUncomposed, Descriptors.HostSideUnreferenced);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -26,7 +27,19 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(start =>
         {
-            if (Roles.Of(start.Options) == Role.None || start.Compilation.GetTypeByMetadataName(Options) is not { } options)
+            if (Roles.Of(start.Options) == Role.None)
+            {
+                return;
+            }
+            var referenced = new HashSet<string>(start.Compilation.ReferencedAssemblyNames.Select(a => a.Name), StringComparer.Ordinal);
+            var members = LeveeModules.HostSides.Where(h => !referenced.Contains(h.Host))
+                .SelectMany(h => h.Members.Select(m => (Side: h, Member: m)))
+                .ToDictionary(m => m.Member.Name, StringComparer.Ordinal);
+            if (members.Count > 0)
+            {
+                start.RegisterSyntaxNodeAction(c => OnHostSide(c, members), SyntaxKind.SimpleMemberAccessExpression);
+            }
+            if (start.Compilation.GetTypeByMetadataName(Options) is not { } options)
             {
                 return;
             }
@@ -34,7 +47,6 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
                 .Select(a => (Method: a.ConstructorArguments[0].Value as string, Package: a.ConstructorArguments[1].Value as string))
                 .Where(m => m.Method is not null && m.Package is not null)
                 .ToDictionary(m => m.Method!, m => m.Package!, StringComparer.Ordinal);
-            var referenced = new HashSet<string>(start.Compilation.ReferencedAssemblyNames.Select(a => a.Name), StringComparer.Ordinal);
             start.RegisterSyntaxNodeAction(c => OnCall(c, options, modules, referenced), SyntaxKind.InvocationExpression);
         });
     }
@@ -52,6 +64,68 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
             return;
         }
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.OptionsUncomposed, name.GetLocation(), context.Compilation.AssemblyName, name.Identifier.ValueText, package));
+    }
+
+    /// <summary>
+    /// A member access that didn't bind, naming what a Host side declares: an extension on the type it extends
+    /// (<c>services.AddLeveeIdentity(...)</c>), or the static class itself (<c>LeveeIdentitySetup.MigrateAsync(...)</c>).
+    /// </summary>
+    private static void OnHostSide(SyntaxNodeAnalysisContext context, Dictionary<string, (LeveeModules.HostSide Side, LeveeModules.HostMember Member)> members)
+    {
+        var member = (MemberAccessExpressionSyntax)context.Node;
+        var model = context.SemanticModel;
+        var ct = context.CancellationToken;
+        SimpleNameSyntax name;
+        if (member.Expression is IdentifierNameSyntax { Identifier.ValueText: var type } named && members.TryGetValue(type, out var found) && found.Member.Receiver is null)
+        {
+            name = named;
+            if (model.GetSymbolInfo(named, ct) is { Symbol: not null } or { CandidateSymbols.Length: > 0 })
+            {
+                return;
+            }
+        }
+        else if (members.TryGetValue(member.Name.Identifier.ValueText, out found) && found.Member.Receiver is { } receiver
+            && member.Parent is InvocationExpressionSyntax && Unbound(member, model, ct) && Receives(member.Expression, receiver, model, members, ct))
+        {
+            name = member.Name;
+        }
+        else
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostSideUnreferenced, name.GetLocation(), context.Compilation.AssemblyName, name.Identifier.ValueText,
+            found.Side.Host, found.Side.Module));
+    }
+
+    private static bool Unbound(MemberAccessExpressionSyntax member, SemanticModel model, CancellationToken ct) =>
+        model.GetSymbolInfo(member, ct) is { Symbol: null, CandidateSymbols.Length: 0 };
+
+    /// <summary>
+    /// Whether <paramref name="expression"/> is of <paramref name="receiver"/>, or a Host side's call that didn't bind answering
+    /// it (<c>AddLeveeIdentity(...).AddLeveeApiKeys()</c>), so each in the chain is told of.
+    /// </summary>
+    private static bool Receives(ExpressionSyntax expression, string receiver, SemanticModel model,
+        Dictionary<string, (LeveeModules.HostSide Side, LeveeModules.HostMember Member)> members, CancellationToken ct)
+    {
+        if (model.GetTypeInfo(expression, ct).Type is { TypeKind: not TypeKind.Error } type)
+        {
+            return Is(type, receiver);
+        }
+        return expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax inner }
+            && members.TryGetValue(inner.Name.Identifier.ValueText, out var called) && called.Member is { Receiver: { } its, Returns: { } returns }
+            && returns == receiver && Unbound(inner, model, ct) && Receives(inner.Expression, its, model, members, ct);
+    }
+
+    private static bool Is(ITypeSymbol type, string receiver)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == receiver)
+            {
+                return true;
+            }
+        }
+        return type.AllInterfaces.Any(i => i.ToDisplayString() == receiver);
     }
 
     /// <summary>

@@ -1335,6 +1335,15 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void What_a_modules_Host_side_declares_is_told_its_reference_and_the_modules_place()
+    {
+        Assert.StartsWith("Fix: reference {2} from {0} (<PackageReference Include=\"{2}\" />), and {3} from the Adapter project that declares the app's context, not from {0}",
+            Fix("LEVEE235", "the Host side of Levee's module"), StringComparison.Ordinal);
+        Assert.Contains("where {0} calls what {3} declares ({4}), it references {3}, the module's Host side, in {2}'s place (<PackageReference Include=\"{3}\" />)",
+            Fix("LEVEE210", "calls what {3} declares"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_credential_handed_on_by_what_reaches_every_holder_is_sent_by_its_holders_call()
     {
         var fix = Fix("LEVEE216");
