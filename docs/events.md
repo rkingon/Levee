@@ -65,8 +65,8 @@ internal static class EventDrains
 ```
 <!-- end-snippet -->
 
-`JsonLinesEventDrain`'s directory, relative, is beneath the process's working directory: under `dotnet levee dev`, the
-Host's project, where `dotnet watch` reloads the project for every batch it writes. Leave the directory out of the project's
+`JsonLinesEventDrain`'s directory, relative, is resolved against the process's working directory: under
+`dotnet levee dev`, the Host's project, where `dotnet watch` reloads the project for every batch it writes. Leave the directory out of the project's
 items (`<DefaultItemExcludes>$(DefaultItemExcludes);events/**</DefaultItemExcludes>` in its `.csproj`), or set
 `Events:Directory` to one outside it.
 
