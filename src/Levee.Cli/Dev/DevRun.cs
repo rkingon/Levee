@@ -38,7 +38,8 @@ internal sealed record DevRunnable(string Name, string Project, bool Web, bool L
 /// The jobs role this launch provisioned the checkout's database for, or null where it provisioned none with jobs: only the
 /// role's name, never where the database is, which the collector reads from the checkout itself.
 /// </param>
-internal sealed record DevLaunch(string Id, DevProcess Process, IReadOnlyList<DevRunnable> Runnables, string? JobsRole = null);
+/// <param name="OwnCredentials">Its dev hands each Host its own credential (<see cref="DevCollector.HostCredential"/>), never the run's token: absent from an earlier tool's.</param>
+internal sealed record DevLaunch(string Id, DevProcess Process, IReadOnlyList<DevRunnable> Runnables, string? JobsRole = null, bool OwnCredentials = false);
 
 /// <summary>Every launch under this checkout's collector, the first its owner's; one whose process has ended is dropped.</summary>
 internal sealed class DevRun(string root)

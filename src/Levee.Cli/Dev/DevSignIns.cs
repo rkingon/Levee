@@ -60,7 +60,7 @@ internal sealed class DevSignInArming(TimeProvider time)
 
 /// <summary>
 /// The collector's sign-in routes: an arm from the CLI (or the UI's session, held to its origin and antiforgery as every
-/// change), what's armed, and a Host's take, which only a Host's bearer makes.
+/// change), what's armed, and a Host's take, which only a bearer makes: the CLI's, or the credential of a Host that signs people in.
 /// </summary>
 internal static class DevSignInRoutes
 {
@@ -83,13 +83,18 @@ internal static class DevSignInRoutes
         routes.MapDelete(DevShapes.SignInArm, () => collector.SignIns.Disarm() ? Results.NoContent() : Results.NotFound());
         routes.MapPost(DevShapes.SignInTake, async (HttpContext http) =>
         {
+            // A Host's own credential takes an arm only for a Host that signs people in; any other leaves it for one that does.
+            if (http.Items[typeof(DevRunnable)] is DevRunnable { SignsIn: false } host)
+            {
+                return Results.Json(new { message = $"{host.Name} signs no one in, so it takes no sign-in's arm." }, DevJson.Served, statusCode: StatusCodes.Status403Forbidden);
+            }
             var take = await ReadAsync<DevSignInTake>(http);
             if (take is null || take.Scheme.Length is 0 or > DevSignInArm.Longest)
             {
                 return Refused("A take is { \"v\": 1, \"scheme\": \"<scheme>\" }, and the tenant's partition and the web's client where known.");
             }
             return collector.SignIns.Take(take) is { } arm ? Results.Json(arm, DevJson.Served) : Results.NoContent();
-        }).WithMetadata(DevCollector.BearerOnly.Instance);
+        }).WithMetadata(DevCollector.BearerOnly.Instance, DevCollector.HostRoute.Instance);
     }
 
     private static string? Unfit(DevSignInArm arm) =>

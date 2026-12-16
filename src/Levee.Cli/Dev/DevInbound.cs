@@ -11,7 +11,7 @@ namespace Levee.Cli;
 
 /// <summary>
 /// A vendor's webhook replayed through a Host's own route: <c>POST /inbound/replay</c>, sent once to the one Development Host
-/// it's for, at the URL dev gave it, on the connection the Host proved it holds the run's token on. Signed there for the
+/// it's for, at the URL dev gave it, on the connection the Host proved it holds its own credential on. Signed there for the
 /// route's connection, or sent with the headers a fixture carries; either way the route, its root and its connection run as
 /// a vendor's POST would.
 /// </summary>
@@ -82,20 +82,26 @@ internal static partial class DevInbound
         {
             return (StatusCodes.Status400BadRequest, header, null);
         }
-        var hosts = launches.SelectMany(l => l.Runnables).Where(r => !r.Web && r.Listens && r.Development && r.Url is not null)
-            .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
-        var named = replay.Host is { } wanted ? hosts.Where(h => string.Equals(h.Name, wanted, StringComparison.OrdinalIgnoreCase)).ToList() : hosts;
+        var hosts = launches.SelectMany(l => l.Runnables.Where(r => !r.Web && r.Listens && r.Development && r.Url is not null).Select(r => (Launch: l.Id, Host: r)))
+            .GroupBy(r => r.Host.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.ToList()).ToList();
+        var named = replay.Host is { } wanted ? hosts.Where(h => string.Equals(h[0].Host.Name, wanted, StringComparison.OrdinalIgnoreCase)).ToList() : hosts;
         if (named.Count == 0)
         {
             return (StatusCodes.Status404NotFound, replay.Host is null
                 ? "No Host dotnet levee dev runs in Development listens, so none has a webhook route to replay through. Fix: run the Host with dotnet levee dev."
-                : $"{replay.Host} isn't a Host dotnet levee dev runs in Development that listens{Listed(hosts)}. Fix: --host {(hosts.Count > 0 ? hosts[0].Name : "<your-host>")}.", null);
+                : $"{replay.Host} isn't a Host dotnet levee dev runs in Development that listens{Listed(hosts)}. Fix: --host {(hosts.Count > 0 ? hosts[0][0].Host.Name : "<your-host>")}.", null);
         }
         if (named.Count > 1)
         {
-            return (StatusCodes.Status409Conflict, $"Several Hosts dotnet levee dev runs listen{Listed(hosts)}: a replay goes to one. Fix: --host {named[0].Name}.", null);
+            return (StatusCodes.Status409Conflict, $"Several Hosts dotnet levee dev runs listen{Listed(hosts)}: a replay goes to one. Fix: --host {named[0][0].Host.Name}.", null);
         }
-        var host = named[0];
+        // Each launch hands its Host its own credential: one name in two launches is two Hosts, and a replay proves one.
+        if (named[0] is not [var (launch, host)])
+        {
+            return (StatusCodes.Status409Conflict, $"{named[0][0].Host.Name} runs under several dotnet levee devs of the checkout: a replay goes to one. Fix: stop the second dotnet levee dev.", null);
+        }
+        // The Host's own credential, never the run's: a listener holding another Host's can't prove itself this one.
+        var key = DevCollector.HostCredential(token, launch, host.Project);
         if (!Uri.TryCreate(host.Url, UriKind.Absolute, out var at) || at.Scheme is not ("http" or "https") || !DevHostConnection.Loopback(at))
         {
             return (StatusCodes.Status400BadRequest, $"{host.Name} is listed at {host.Url}, which isn't on this machine's loopback: nothing is sent there.", null);
@@ -107,7 +113,7 @@ internal static partial class DevInbound
         string? unproven;
         try
         {
-            unproven = await HelloAsync(http, at, token, host.Name, deadline.Token);
+            unproven = await HelloAsync(http, at, key, host.Name, deadline.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -138,7 +144,7 @@ internal static partial class DevInbound
             request.Headers.TryAddWithoutValidation(DevReplay.FixtureHeaders, string.Join(',', headers.Select(h => h.Name)));
         }
         request.Headers.TryAddWithoutValidation(DevReplay.Header,
-            DevReplay.Mark(token, time.GetUtcNow(), DevReplay.Nonce(), at.Authority, target.PathAndQuery, fixture, body, headers.Select(h => KeyValuePair.Create(h.Name, h.Value))));
+            DevReplay.Mark(key, time.GetUtcNow(), DevReplay.Nonce(), at.Authority, target.PathAndQuery, fixture, body, headers.Select(h => KeyValuePair.Create(h.Name, h.Value))));
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -190,7 +196,7 @@ internal static partial class DevInbound
             {
             }
             return DevReplay.Same(DevReplay.Hello(token, challenge, at.Authority), proof) ? null
-                : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the run's token): nothing was sent. Fix: restart dotnet levee dev.";
+                : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the credential this run handed it): nothing was sent. Fix: restart dotnet levee dev.";
         }
     }
 
@@ -221,7 +227,7 @@ internal static partial class DevInbound
         return null;
     }
 
-    private static string Listed(List<DevRunnable> hosts) => hosts.Count == 0 ? "" : $" ({string.Join(", ", hosts.Select(h => h.Name))})";
+    private static string Listed(List<List<(string Launch, DevRunnable Host)>> hosts) => hosts.Count == 0 ? "" : $" ({string.Join(", ", hosts.Select(h => h[0].Host.Name))})";
 
     private static string? Value(HttpResponseMessage response, string header) =>
         response.Headers.TryGetValues(header, out var values) ? string.Join(",", values) : null;
