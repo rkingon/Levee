@@ -106,10 +106,12 @@ internal static class Hot
             rows.AddRange(summaries.Select(s => (IReadOnlyList<string>)[name, s.Op, .. Markdown.Timed(s)]));
             foreach (var heat in new[] { "hot", "cold" })
             {
-                var workers = Enumerable.Range(0, concurrency).Where(w => (TenantOf(w) == hot) == (heat == "hot")).ToList();
-                var calls = summaries.Where(s => s.Op.EndsWith($", {heat}", StringComparison.Ordinal)).ToList();
+                bool InGroup(int worker) => (TenantOf(worker) == hot) == (heat == "hot");
+                var workers = Enumerable.Range(0, concurrency).Where(InGroup).ToList();
+                // By the worker that sent each call, never its operation's name: a call that threw is named for no tenant.
+                var calls = run.Samples.Where(s => InGroup(s.Worker)).ToList();
                 groups.Add([name, heat, Markdown.Number(workers.Count), Markdown.Number(workers.Select(TenantOf).Distinct().Count()),
-                    Markdown.Number(calls.Sum(s => (long)s.Count)), Markdown.Number(calls.Sum(s => (long)s.Ok))]);
+                    Markdown.Number(calls.Count), Markdown.Number(calls.Count(s => s.Error is null))]);
             }
             locks.Add([name, Markdown.Number(waiters), Markdown.Latency(longest)]);
 

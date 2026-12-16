@@ -8,8 +8,12 @@ internal readonly record struct Outcome(string Op, string? Error = null)
     public static Outcome Of(string op, Error? error) => new(op, error?.Code);
 }
 
-/// <summary>One measured step: when it started (a <see cref="Stopwatch"/> timestamp), what it was, how long it took.</summary>
-internal readonly record struct Sample(long At, string Op, long Elapsed, string? Error);
+/// <summary>
+/// One measured step: the worker (a burst's caller) that sent it, when it started (a <see cref="Stopwatch"/> timestamp), what
+/// it was, how long it took. Its worker is kept whatever the step did, a throw included, so a scenario's groups of workers
+/// count every step their workers sent.
+/// </summary>
+internal readonly record struct Sample(int Worker, long At, string Op, long Elapsed, string? Error);
 
 internal delegate ValueTask<Outcome> Step(int worker, long iteration, CancellationToken ct);
 
@@ -48,7 +52,7 @@ internal static class Driver
                 var elapsed = Stopwatch.GetTimestamp() - at;
                 if (at >= measuredFrom)
                 {
-                    mine.Add(new(at, outcome.Op, elapsed, outcome.Error));
+                    mine.Add(new(w, at, outcome.Op, elapsed, outcome.Error));
                 }
             }
         }, ct)));
@@ -76,7 +80,7 @@ internal static class Driver
             {
                 outcome = new("(threw)", e.GetType().Name);
             }
-            return new Sample(at, outcome.Op, Stopwatch.GetTimestamp() - at, outcome.Error);
+            return new Sample(i, at, outcome.Op, Stopwatch.GetTimestamp() - at, outcome.Error);
         }, ct)).ToList();
         var released = Stopwatch.GetTimestamp();
         go.SetResult();
