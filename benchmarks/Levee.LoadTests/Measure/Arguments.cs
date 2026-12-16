@@ -67,6 +67,21 @@ internal sealed record Arguments
 
     public TimeSpan LockTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// The workers the hot tenant keeps of <paramref name="concurrency"/> at <paramref name="share"/>, the rest on the cold
+    /// tenants: refused where either group would be empty, as there'd be nothing to read the other against.
+    /// </summary>
+    public static int HotWorkers(int concurrency, double share)
+    {
+        var hot = (int)Math.Round(concurrency * share);
+        if (hot < 1 || hot >= concurrency)
+        {
+            throw new ArgumentException($"--hot-share {share} of {concurrency} workers puts {hot} on the hot tenant and {concurrency - hot} on the others, "
+                + "and each needs one at least. Fix: --concurrency 2 or more, and a --hot-share that leaves a worker on each side (0.9 of 64 puts 58 and 6).");
+        }
+        return hot;
+    }
+
     public Route Route { get; init; } = Route.Both;
 
     public Endpoint Postgres { get; init; } = new("localhost", 55432);
