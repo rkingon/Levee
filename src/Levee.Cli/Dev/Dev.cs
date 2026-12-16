@@ -10,7 +10,7 @@ using Levee.Web.Vite;
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of what it runs and one
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution less its tests and one
 /// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
 /// before it has built, so no two start by building the projects they share together. Each that listens does on the port
 /// <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them
