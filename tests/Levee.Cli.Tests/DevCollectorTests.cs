@@ -143,6 +143,25 @@ public sealed class DevCollectorTests : IAsyncLifetime
         var one = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/traces/0192f0c4a1b27c3d8e9f0a1b2c3d4e5f"))).Content.ReadAsStringAsync(Ct))!;
         Assert.Equal("passedThrough", one["steps"]![1]!["call"]!["disposition"]!.GetValue<string>());
         Assert.Null(one["traceId"]);
+        // A Host before 0.17.1 names no role nor replay: served without either.
+        Assert.False(one["sql"]![0]!.AsObject().ContainsKey("role"));
+        Assert.False(one["steps"]![1]!["call"]!.AsObject().ContainsKey("replayed"));
+    }
+
+    [Fact]
+    public async Task A_statements_role_and_a_replayed_provider_call_are_kept_and_served()
+    {
+        var later = JsonNode.Parse(Fixture("trace.v1.json"))!.AsObject();
+        later["sql"]![0]!["role"] = "notes_app";
+        later["steps"]![1]!["call"]!["disposition"] = "captured";
+        later["steps"]![1]!["call"]!["replayed"] = true;
+
+        var ingested = JsonNode.Parse(await (await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: $"[{later.ToJsonString()}]"))).Content.ReadAsStringAsync(Ct))!;
+
+        Assert.Equal(1, ingested["kept"]!.GetValue<int>());
+        var one = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/traces/0192f0c4a1b27c3d8e9f0a1b2c3d4e5f"))).Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal("notes_app", one["sql"]![0]!["role"]!.GetValue<string>());
+        Assert.Equal(("captured", true), (one["steps"]![1]!["call"]!["disposition"]!.GetValue<string>(), one["steps"]![1]!["call"]!["replayed"]!.GetValue<bool>()));
     }
 
     [Fact]
@@ -155,6 +174,7 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.Null(trace.TraceId);
         Assert.Equal("0192f0c4a0007c3d8e9f0a1b2c3d4e5f", trace.LinkedCallId);
         Assert.Equal(new DevProviderCall("Zips", "lookup", DevDisposition.PassedThrough, 200), trace.Steps[1].Call);
+        Assert.Null(trace.Sql[0].Role);
         Assert.True(DevCollectorRoutes.Valid(trace));
         Assert.True(send.CodeBearing);
         Assert.Equal(["ada@example.com"], send.To);

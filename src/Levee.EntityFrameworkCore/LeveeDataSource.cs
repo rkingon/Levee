@@ -177,7 +177,8 @@ public static class LeveeDataSource
             : settings.Host?.Contains(',', StringComparison.Ordinal) == true ? $"its Host is a list ({settings.Host}), and each host gets a pool of its own"
             : !beside && settings.MaxPoolSize < 2 ? $"its builder sets Maximum Pool Size {settings.MaxPoolSize}, and work that holds one connection while it takes another (a signal listener beside an operation, a consent's turn) needs two"
             : null;
-        var source = Builder(beside: false).Build();
+        var made = Builder(beside: false);
+        var source = made.Build();
         if (Unheld(new NpgsqlConnectionStringBuilder(source.ConnectionString), beside: false) is { } unheld)
         {
             source.Dispose();
@@ -194,12 +195,17 @@ public static class LeveeDataSource
             source.Dispose();
             throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  the {login} login's data source: {weak}"));
         }
+        if (development)
+        {
+            Named(made, source);
+        }
         // The connection beside an operation's is a pool of its own built the same way: a clone of a connection keeps the
         // data source's client certificate and SSL options callbacks, but not a root certificate callback. Built later, by the
         // callback again, so it's held to what this one was.
         DatabaseTls.Made.AddOrUpdate(source, new MadeDataSource(options.VerifiedElsewhere, development, login, ceiling, new Lazy<NpgsqlDataSource>(() =>
         {
-            var beside = Builder(beside: true).Build();
+            var again = Builder(beside: true);
+            var beside = again.Build();
             if (Unheld(new NpgsqlConnectionStringBuilder(beside.ConnectionString), beside: true) is { } unheldBeside)
             {
                 beside.Dispose();
@@ -214,12 +220,48 @@ public static class LeveeDataSource
             {
                 TransactionPools.Add(beside, login, NpgsqlRoute.Of);
             }
+            if (development)
+            {
+                Named(again, beside);
+            }
             return beside;
         })));
         return source;
     }
 
     private static string Variable(string key) => key.Replace(":", "__", StringComparison.Ordinal);
+
+    // The name Npgsql tags each command's span with, and the login it signs in as after the app's callback: what a dev trace
+    // names each statement's role by, in Development alone, and only once the data source is held to its checks. Unnamed, it's
+    // the settings as built without the password; for a host list, each host's pool is named by its own, its host and port
+    // split off as Npgsql splits them.
+    private static void Named(NpgsqlDataSourceBuilder builder, NpgsqlDataSource built)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(built.ConnectionString) { Password = null };
+        var login = settings.Username;
+        if (builder.Name is { } name)
+        {
+            DevStatements.Named(name, login);
+            return;
+        }
+        DevStatements.Named(settings.ToString(), login);
+        if (settings.Host is { } hosts && hosts.Contains(',', StringComparison.Ordinal))
+        {
+            foreach (var each in hosts.Split(',', StringSplitOptions.TrimEntries))
+            {
+                var pool = new NpgsqlConnectionStringBuilder(settings.ConnectionString);
+                if (NpgsqlRoute.Split(each) is ({ } host, { } port))
+                {
+                    (pool.Host, pool.Port) = (host, port);
+                }
+                else
+                {
+                    pool.Host = each;
+                }
+                DevStatements.Named(pool.ToString(), login);
+            }
+        }
+    }
 }
 
 /// <summary>How <see cref="LeveeDataSource.Create"/> builds a data source beyond its settings.</summary>
