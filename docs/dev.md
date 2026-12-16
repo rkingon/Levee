@@ -318,6 +318,36 @@ two webs' cookies, or two apps', never pile onto one `localhost`; its https URL 
 development certificate names. A web's host forwards no cookie to its Vite, which reads none, so a large sign-in
 cookie never makes Vite refuse a module.
 
+## Known limits
+
+Where dev can't prove something it mostly refuses or says unknown rather than guess, and a few cases below it can still
+read wrongly; each is development's alone, and no Host deployed as it always is meets it.
+
+- **A job attempt's cause:** an attempt whose call failed and whose worker then failed again, with no code of its own,
+  ends with the worker's status and the call's cause.
+- **`generate` reads an operation's name from plain source alone:** a contracts file with any line beginning `#`, a type
+  declared more than once (partial parts too), or an `[Operation]` whose name isn't one plain literal is refused, naming
+  why, a `#` line inside a block comment included; the tool ships no compiler to settle it.
+- **`diagram` proves a context's tables from its migrations' builder calls:** one whose migration keeps or replaces its
+  `MigrationBuilder`, runs raw `Sql(...)`, hands the builder to a helper, or names or branches a table at run time shows
+  its table count as unknown, the tables it can't prove left out, and `diagram diff` reports only that change. The
+  Examples app's own context is one: a migration of its runs raw SQL. A table raw SQL dropped can still be read wrongly
+  afterwards: shown again after an installer called under a condition, or left out after a `CreateTable` of the same
+  name.
+- **`--record` keeps only what it can account for:** an object or a list an app's converter reads as it will isn't
+  kept, and a dropped send's body is logged only where every type in its record is sealed and none has a converter of
+  its own on a property; otherwise `a body, not shown`.
+- **Dev sign-in stands in only for options it can see whole:** a scheme whose effective options the dev provider can't
+  answer (built by a factory or monitor that skips post-configuration, an OpenID Connect authorization sent by form
+  post or requiring pushed authorization, an audience the client's own tokens would fail) refuses the start; name it in
+  `Identity:Dev:Real` to use the real provider. An `AudienceValidator` of the app's that reads the token itself, not
+  only its audience, is handed none by that check and may refuse the start the same way.
+- **`dotnet levee dev signin` arms for the client dev read:** where the web's client id comes from a source dev doesn't
+  compose, or its `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` differ, pass `--client`; pass it too where the web's
+  launch profile sets either to an empty value or to one it expands from another variable, which dev reads as written
+  and can take another environment's client for.
+- **A model saved by a 0.16 prerelease:** regenerate it; `v: 1` now carries `inventories`.
+
 ## What holds it
 
 A Host handed the collector outside Development refuses to start, and so does one handed only half of it, or a
