@@ -200,7 +200,7 @@ internal static partial class NewApp
             """ : "")}}
             var drain = builder.Configuration["Postgres:Logins:drain:Username"];
 
-            // The app's migrations, the first making Levee's schema.
+            // The app's migrations first: the first makes Levee's schema, which every step after it needs.
             using (LeveeOwner.Run())
             {
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
