@@ -275,6 +275,35 @@ public sealed partial class ChildRowTests
             Assert.Contains(refused, failure?.Message ?? "", StringComparison.Ordinal);
         }
     }
+
+    /// <summary>
+    /// Root and child read once a statement, the child's key column named as Levee's function and the alias Postgres prints for
+    /// its subquery: mapped to the root's column, the child's policies are the root's.
+    /// </summary>
+    [Fact]
+    public async Task A_child_read_once_a_statement_is_held_by_its_roots_policies_whatever_its_key_column_is_named()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'namesake_firms'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table namesake_firms (id uuid primary key, name text not null);
+                {LeveeSchema.Isolation("namesake_firms", "id")}
+                {ReadOnce.Alter("levee_scope", "namesake_firms", ReadOnce.Owns("id", ReadOnce.Scope))}
+                create table namesake_firm_staff (id uuid primary key, levee_platform uuid not null references namesake_firms (id) on delete cascade, email text not null);
+                {LeveeSchema.Isolation("namesake_firm_staff", "levee_platform")}
+                {ReadOnce.Alter("levee_scope", "namesake_firm_staff", ReadOnce.Owns("levee_platform", ReadOnce.Scope))}
+                """);
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<NamesakeFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<NamesakeFirmsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
 }
 
 public sealed class Crew : IAggregateRoot
@@ -432,7 +461,7 @@ internal sealed class FirmStaffHandler(IFirms firms) : IOperationHandler<FirmSta
             : Error.NotFound("probe.no_firm", "No such firm here.");
 }
 
-internal abstract class FirmsBase(DbContextOptions options, string firms, string staff) : DbContext(options)
+internal abstract class FirmsBase(DbContextOptions options, string firms, string staff, string firmColumn = "firm_id") : DbContext(options)
 {
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
@@ -450,7 +479,7 @@ internal abstract class FirmsBase(DbContextOptions options, string firms, string
         {
             e.ToTable(staff);
             e.Property(s => s.Id).HasColumnName("id");
-            e.Property(s => s.FirmId).HasColumnName("firm_id");
+            e.Property(s => s.FirmId).HasColumnName(firmColumn);
             e.Property(s => s.Email).HasColumnName("email");
         });
     }
@@ -461,6 +490,9 @@ internal sealed class FirmsDb(DbContextOptions<FirmsDb> options) : FirmsBase(opt
 
 /// <summary>Its staff keyed to the firm by an equality of the app's own on the firm's id, which is its scope.</summary>
 internal sealed class ComparedFirmsDb(DbContextOptions<ComparedFirmsDb> options) : FirmsBase(options, "compared_firms", "compared_firm_staff");
+
+/// <summary>Its staff keyed to the firm by a column named as Levee's function a policy calls, and the alias Postgres prints for it read once a statement.</summary>
+internal sealed class NamesakeFirmsDb(DbContextOptions<NamesakeFirmsDb> options) : FirmsBase(options, "namesake_firms", "namesake_firm_staff", "levee_platform");
 
 /// <summary>Its staff isolated on their own ids, which name no firm.</summary>
 internal sealed class OwnFirmsDb(DbContextOptions<OwnFirmsDb> options) : FirmsBase(options, "own_firms", "own_firm_staff");
