@@ -564,6 +564,12 @@ it, calling no port ([LEVEE015](rules.md#levee015-composition-wires-the-applicat
 keeps it out of every client's projection; it commits in a unit of work of its own, so the parent's rollback leaves it.
 **You decide:** what the record holds, the interface the handler takes, and what the handler does when the record fails.
 
+## Known limits
+
+- **A holder's length.** A holder is kept whole in the idempotency and once-send ledgers' keys, which Postgres indexes up
+  to about 2,700 bytes. A holder of a few hundred bytes is fine; one of kilobytes fails the write that claims a key. Make a
+  holder an id, never a document.
+
 ## What holds it
 
 - **The build:** an operation is a public record with `[Operation]` (LEVEE104), declares its idempotency when it writes

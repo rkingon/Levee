@@ -47,19 +47,24 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    /// <summary>What builds an outbound request, and whether it writes a query's keys as well as its text.</summary>
-    private static (IEnumerable<IOperation> Written, bool Keys)? Sink(IOperation operation) => operation switch
+    /// <summary>What builds an outbound request: the text it writes, and of that what it writes as a query's keys.</summary>
+    private static (IEnumerable<IOperation> Written, IEnumerable<IOperation> Keys)? Sink(IOperation operation) => operation switch
     {
-        IInvocationOperation call when call.TargetMethod.Name.StartsWith("Redirect", StringComparison.Ordinal) => (call.Arguments.Select(a => a.Value), false),
+        IInvocationOperation call when call.TargetMethod.Name.StartsWith("Redirect", StringComparison.Ordinal) => (call.Arguments.Select(a => a.Value), []),
         IInvocationOperation call when (call.TargetMethod.ContainingType.Name, call.TargetMethod.Name) is ("QueryHelpers", "AddQueryString")
-            or ("QueryString", "Create") or ("QueryBuilder", "Add") or ("KeyValuePair", "Create") => (call.Arguments.Select(a => a.Value), true),
+            or ("QueryString", "Create") or ("QueryBuilder", "Add") or ("KeyValuePair", "Create") => (call.Arguments.Select(a => a.Value), Keyed(call.Arguments)),
         IObjectCreationOperation made when made.Type?.ToDisplayString() is "System.Uri" or "System.UriBuilder" =>
-            (made.Arguments.Select(a => a.Value), false),
+            (made.Arguments.Select(a => a.Value), []),
         IObjectCreationOperation made when made.Type is INamedTypeSymbol { Name: "KeyValuePair" or "QueryBuilder" } =>
-            (made.Arguments.Select(a => a.Value).Concat(made.Initializer is { } init ? [init] : []), true),
-        ISimpleAssignmentOperation set when set.Target is IPropertyReferenceOperation { Property.Name: "Query" or "Location" } => ([set.Value], false),
+            (made.Arguments.Select(a => a.Value).Concat(made.Initializer is { } init ? [init] : []),
+                Keyed(made.Arguments).Concat(made.Initializer is { } keys ? [keys] : [])),
+        ISimpleAssignmentOperation set when set.Target is IPropertyReferenceOperation { Property.Name: "Query" or "Location" } => ([set.Value], []),
         _ => null,
     };
+
+    // A query's value is whatever the app searches for ("code_challenge" in a docs search); only its name is a parameter.
+    private static IEnumerable<IOperation> Keyed(IEnumerable<IArgumentOperation> arguments) =>
+        arguments.Where(a => a.Parameter?.Name != "value").Select(a => a.Value);
 
     private static void OnSink(OperationAnalysisContext context)
     {
@@ -67,15 +72,11 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        foreach (var text in written.SelectMany(Texts))
+        var found = written.SelectMany(Texts).SelectMany(text => QueryText.Where(q => text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)).FirstOrDefault()
+            ?? keys.SelectMany(Texts).FirstOrDefault(QueryKeys.Contains);
+        if (found is not null)
         {
-            var found = QueryText.FirstOrDefault(q => text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? (keys && QueryKeys.Contains(text) ? text : null);
-            if (found is not null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.AuthorizeByHand, context.Operation.Syntax.GetLocation(), Where(context.ContainingSymbol), found));
-                return;
-            }
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.AuthorizeByHand, context.Operation.Syntax.GetLocation(), Where(context.ContainingSymbol), found));
         }
     }
 
