@@ -18,10 +18,15 @@ checkout's collector what each call did. The rest is To be written.
 ## The collector
 
 `dotnet levee dev` runs one collector per checkout, on 127.0.0.1 at a port the system picks, with a token new each run.
-It hands each Host it runs in Development the collector's URL and the token (`LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`),
-and removes both from every other process it starts. A Host given them sends a record of each call and each captured
-delivery, without waiting: a record the queue has no room for, or the collector never takes, is dropped. The collector
-keeps the last 1000 of each, and every route it serves takes the run's token, reads included.
+It hands each Host it runs in Development the collector's URL and a credential of that Host's own, made from the token
+for its run and project (`LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`), and removes both from every other process it starts.
+A Host given them sends a record of each call and each captured delivery, without waiting: a record the queue has no room
+for, or the collector never takes, is dropped. The collector keeps the last 1000 of each, and every route it serves takes
+the run's token, reads included; a Host's credential reaches only what a Host sends (its records, a sign-in's take, which
+only a Host that signs people in makes), and proves that Host alone to the collector, never another
+([the decision](decisions/each-dev-host-holds-a-credential-of-its-own.md)). The run's token sits in a file of the
+checkout's `.levee` only its user reads, so it's kept from a Host by what the Host is handed, not by the machine: a Host's
+code runs as that user. A second `dotnet levee dev` of the checkout joins its collector only from the same Levee tool.
 
 ```sh
 dotnet levee dev              # the Hosts, the webs, the database and the collector
@@ -69,7 +74,12 @@ What a record never holds: the call's input or result, a failure's own message (
 words, or the JSON reader's about the input, can carry what the caller sent), or a literal of its SQL. Each statement is
 read from Npgsql's own spans, EF's and Levee's alike, and kept with every literal a `?` and every comment gone; a command
 Levee can't strip safely (a `SET`, DDL, a type modifier that isn't a number, a quote it can't be sure where Postgres ends)
-keeps its time and loses its text. A bug's message is Levee's own, with the trace to quote.
+keeps its time and loses its text. Each names the login it ran as (`as app`, `role` in JSON): the one its data source
+signs in as, for a data source `LeveeDataSource.Create` built in Development, read by the name Npgsql gives it,
+whatever name the app gives it. Levee sets no other role as it runs, so that's the role unless the app sets another (a `SET ROLE`, a
+connection's initializer). A data source built otherwise names none, unless the app gives it a name one Levee built
+has; two Levee built that the app names alike for different logins name neither. A bug's message is Levee's own, with
+the trace to quote.
 
 Nothing is captured in a Host without the collector: the dispatcher checks for a sink once, and nothing is timed,
 formatted or listened for without one. While a Host under dev runs a call, Npgsql's span for each command exists because
@@ -134,8 +144,14 @@ bodies, which only `--code --to` shows, newest first. One the app sends from els
 
 A send in Development with no collector (the Host run without `dotnet levee dev`) is still captured, and only logged. A
 delivery declared with no capture, one made through the vendor's SDK, or one whose capture can't read the body sent is
-refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call, captured or let
-through, is a step of its call's trace.
+refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call is a step of its
+call's trace: `captured` (answered in Development without the vendor: a stand-in's answer, a drop, a delivery, which
+lands in the inbox), `replayed` (answered from a recording, below), `passedThrough` to the vendor, or `refused`.
+
+A provider's settings are checked as the Host starts whatever answers its sends, so one whose every action is captured
+still needs its key: without the vendor's account, set a value of your own in user secrets
+(`dotnet user-secrets set AcmeMail:Key <your-dev-value> --project <YourHost>`), never in a committed file. Levee can't yet prove a key is
+used by that provider's sends alone ([its decision](decisions/a-captured-providers-key-in-development.md)).
 
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
 ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
@@ -157,7 +173,7 @@ scheme Levee knows (Standard Webhooks, Stripe, GitHub, Slack, Shopify) against t
 first it accepts; the connection's keys never leave the Host. A vendor that signs with a private key (Ed25519), or a scheme
 of its own, says so: replay a delivery the vendor signed, with `--header` for each header it signed. `--host` names the
 Host where dev runs more than one that listens. The collector reaches only a Host dev listed, on this machine, after it
-proves it holds the run's token, and the route takes a replay only from it; the webhook must be mapped on the app
+proves it holds the credential dev handed it, and the route takes a replay only from it; the webhook must be mapped on the app
 (`app.MapLeveeWebhook<...>`), not only in a route group.
 
 ## Diagram
@@ -199,8 +215,8 @@ The page reads what the CLI reads, from the same routes, and shows nothing an ag
 
 The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
 listens on this machine: first the Host says where it maps its operations (asked at its root by `LEVEE-DEV-OPERATIONS`,
-answered with the run's token over the paths it names, by a Host that maps them on the app; the path it routes, without a
-`UsePathBase` base), then proves, at that path, that it holds the run's token (asked there by `LEVEE-DEV-HELLO`), and the
+answered with its credential over the paths it names, by a Host that maps them on the app; the path it routes, without a
+`UsePathBase` base), then proves, at that path, that it holds the credential dev handed it (asked there by `LEVEE-DEV-HELLO`), and the
 call rides the connection those came on, or isn't sent. Neither takes a path of the app's: each is asked by a method of
 its own, answered only by a Host dev handed its collector. A webhook's replay asks `LEVEE-DEV-HELLO` at the Host's root,
 naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay whose
@@ -306,7 +322,8 @@ replacements leave unreadable (a number named like a token) is passed through fo
 kept, the log saying why, as is one whose keeping fails anyhow. An answer past the provider's cap fails as it would
 unrecorded. No request header is ever kept. A
 stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
-to record it.
+to record it. A replayed answer's trace step reads `replayed`: in JSON its disposition stays `captured`, with `replayed:
+true` beside it, so a collector before 0.17.1 still reads it, as `captured`.
 
 A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
 with credentials left out, and the record it carried with its secrets replaced, or `a body, not shown` where the record
@@ -368,7 +385,7 @@ handed a run's provider choices outside Development refuses to start.
 A capture names a delivery ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), and a delivery is a provider
 action ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)); a delivery left without a capture, or one sent through
 the vendor's SDK, is refused as it's sent in Development, before anything leaves. A webhook's replay is taken only with
-the run's mark, made with its token for that Host, path and body, once, and only by a webhook's route: a Host outside
+the run's mark, made with the credential dev handed that Host, for its path and body, once, and only by a webhook's route: a Host outside
 `dotnet levee dev` has nothing that reads it.
 
 The dev provider is composed only where `dotnet levee dev` handed the Host its collector and the Host runs in

@@ -279,8 +279,15 @@ internal static partial class GenerateAdapter
     {
         if (!port.Selected && !port.Many && others is [var existing, ..])
         {
-            throw new CliException($"{port.Name} has exactly one adapter, {Simple(existing.Type)}, since it names no setting to choose among them. "
-                + $"Fix: declare it [Port(SelectedBy = \"Providers:{Bare(port.Name)}\")] and name each adapter [Adapter(\"name\")], then run this again.");
+            // Defaulting the setting to the adapter there keeps it serving every Host that sets nothing, as it does now.
+            var (kept, bare) = (Simple(existing.Type), Bare(port.Name));
+            var name = new[] { kept.Length > bare.Length && kept.EndsWith(bare, StringComparison.Ordinal) ? Snake(kept[..^bare.Length]) : null, Snake(kept), $"{Snake(kept)}_kept" }
+                .First(n => n is not null && n != scaffold.AdapterName)!;
+            var setting = $"Providers:{bare}";
+            throw new CliException($"{port.Name} has exactly one adapter, {kept}, since it names no setting to choose among them; nothing was written. "
+                + $"Fix: to replace {kept}, remove it, then run this again. To keep it serving beside {scaffold.AdapterClass}, choose between them by a setting "
+                + $"that defaults to it: declare [Port(SelectedBy = \"{setting}\", Default = \"{name}\")] and name it [Adapter(\"{name}\")], then run this again; "
+                + $"{scaffold.AdapterClass} serves wherever {setting} is {scaffold.AdapterName}.");
         }
         if (port.Many && others.FirstOrDefault(o => o.Name is null) is { } unnamed)
         {

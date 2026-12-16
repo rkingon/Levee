@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -48,8 +49,11 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    /// <summary>The Host, its consent's refusal answered with the app's page where <paramref name="page"/>, else Levee's plain text.</summary>
-    private async Task<ConsentHost> ConsentHostAsync(bool page = false)
+    /// <summary>
+    /// The Host, its consent's refusal answered with the app's page where <paramref name="page"/>, else Levee's plain text; its
+    /// begin's form a component where <paramref name="component"/>, its antiforgery then only what naming the page composes.
+    /// </summary>
+    private async Task<ConsentHost> ConsentHostAsync(bool page = false, bool component = false)
     {
         var db = await DatabaseAsync();
         await OwnerScalarAsync(db, VendorLinksDb.Sql + PostgresFixture.Held<VendorLinksDb>());
@@ -81,8 +85,11 @@ public sealed partial class IdentityHostTests
                 s.RemoveAll<IAccessPolicy>();
                 s.AddSingleton<IAccessPolicy, ConsentOrIdentityAccess>();
                 s.AddSingleton<ILoggerProvider>(logs);
-                s.AddAntiforgery();
-                if (page)
+                if (!component)
+                {
+                    s.AddAntiforgery();
+                }
+                if (page || component)
                 {
                     s.AddLeveeHostPages(o => o.ConsentRefused<AppConsentRefused>());
                 }
@@ -95,12 +102,16 @@ public sealed partial class IdentityHostTests
             },
             map: app =>
             {
-                app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id, HttpContext http, IAntiforgery antiforgery) =>
-                {
-                    var token = antiforgery.GetAndStoreTokens(http);
-                    var action = HtmlEncoder.Default.Encode($"{http.Request.PathBase}/{tenant}/links/{id}/connect");
-                    return Results.Content($"""<form method="post" action="{action}"><input type="hidden" name="{token.FormFieldName}" value="{token.RequestToken}"></form>""", "text/html");
-                }).RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
+                var formPage = component
+                    ? app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id, HttpContext http) =>
+                        new RazorComponentResult<AppConsentForm>(new { Action = $"{http.Request.PathBase}/{tenant}/links/{id}/connect" }))
+                    : app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id, HttpContext http, IAntiforgery antiforgery) =>
+                    {
+                        var token = antiforgery.GetAndStoreTokens(http);
+                        var action = HtmlEncoder.Default.Encode($"{http.Request.PathBase}/{tenant}/links/{id}/connect");
+                        return Results.Content($"""<form method="post" action="{action}"><input type="hidden" name="{token.FormFieldName}" value="{token.RequestToken}"></form>""", "text/html");
+                    });
+                formPage.RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
                 app.MapPost("/{tenant}/links/{id:guid}/connect", (string tenant, Guid id, HttpContext http) =>
                     LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller));
                 app.MapLeveeConsent("/drive/callback", callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller);
@@ -150,7 +161,7 @@ public sealed partial class IdentityHostTests
     private static string Begun(HttpResponseMessage begun) =>
         System.Web.HttpUtility.ParseQueryString(begun.Headers.Location!.Query)["state"]!;
 
-    [GeneratedRegex("<form method=\"post\" action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\">")]
+    [GeneratedRegex("<form method=\"post\" action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
     private static partial Regex ConsentForm();
 
     [Fact]
@@ -177,6 +188,25 @@ public sealed partial class IdentityHostTests
         Assert.Equal(subject, person.Subject);
         Assert.False(string.IsNullOrEmpty(person.SessionId));
         Assert.All(host.Callers, c => Assert.Equal(person, c));
+    }
+
+    [Fact]
+    public async Task A_Hosts_consent_form_rendered_by_a_component_for_the_session_begins_and_finishes_beneath_the_mount()
+    {
+        await using var host = await ConsentHostAsync(component: true);
+        var (browser, subject) = await ConsentSignedInAsync(host);
+        var link = Guid.CreateVersion7();
+
+        var (action, token) = await ConsentFormAsync(browser, host, link);
+        using var begun = await PostConsentAsync(browser, action, token);
+        using var back = await browser.GetAsync($"{Mount.TrimStart('/')}/drive/callback?code=code-{Guid.CreateVersion7():N}&state={Uri.EscapeDataString(Begun(begun))}", Ct);
+
+        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}/connect", action);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}", back.Headers.Location!.OriginalString);
+        Assert.Equal(1, host.Exchanges);
+        Assert.Equal(subject, host.Callers.Last().Subject);
     }
 
     [Fact]

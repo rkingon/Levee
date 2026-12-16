@@ -141,7 +141,8 @@ public static partial class LeveeSchema
             -- How the row's table is isolated, proven from its policy as Levee's installers write it (TableIsolation's proof):
             -- forced row-level security, one policy alone (and Levee's restrictive holder policy), levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
-            -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column. Never as a caller says:
+            -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column, or that one with
+            -- each call read once a statement. Never as a caller says:
             -- true where every subscope of a partition shares the table's rows.
             create or replace function {{schema}}.levee_oauth_grant_kind(p_schema text, p_table text) returns boolean language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
@@ -179,10 +180,12 @@ public static partial class LeveeSchema
                           and d.refobjsubid > 0 having count(distinct d.refobjsubid) = 1);
                 end if;
                 if v_column is not null and (select a.atttypid from pg_catalog.pg_attribute a where a.attrelid = v_relation and pg_catalog.quote_ident(a.attname) = v_column) in ({{KeyTypeList}}) then
-                  -- The key compared with the owner's own text, byte for byte, as LeveeSchema.Keyed writes it.
+                  -- The key compared with the owner's own text, byte for byte, as LeveeSchema.Keyed writes it: each call as it is,
+                  -- or each read once a statement, as TableIsolation reads either.
                   v_owner := case when v_type = 'text' then v_column else '(' || v_column || ')::text' end;
                   foreach v_scope in array array['levee_scope()', $s$split_part(levee_scope(), ':'::text, 1)$s$] loop
-                    if v_using = '(levee_platform() OR (' || v_owner || $s$ = (NULLIF($s$ || v_scope || $s$, ''::text) COLLATE "C")))$s$ then
+                    if v_using in ('(levee_platform() OR (' || v_owner || $s$ = (NULLIF($s$ || v_scope || $s$, ''::text) COLLATE "C")))$s$,
+                        '(( SELECT levee_platform() AS levee_platform) OR (' || v_owner || $s$ = (( SELECT NULLIF($s$ || v_scope || $s$, ''::text) AS "nullif") COLLATE "C")))$s$) then
                       return v_scope like '%split\_part(%';
                     end if;
                   end loop;

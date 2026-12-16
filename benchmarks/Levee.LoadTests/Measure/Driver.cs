@@ -23,10 +23,15 @@ internal delegate ValueTask<Outcome> Step(int worker, long iteration, Cancellati
 /// </summary>
 internal static class Driver
 {
-    public static async Task<Run> RunAsync(int workers, TimeSpan warmup, TimeSpan duration, Step step, CancellationToken ct)
+    public static Task<Run> RunAsync(int workers, TimeSpan warmup, TimeSpan duration, Step step, CancellationToken ct) =>
+        RunAsync(workers, warmup, duration, step, Stopwatch.GetTimestamp, ct);
+
+    /// <param name="now">Where a step's time is read, at <see cref="Stopwatch.Frequency"/>: a test's own, so what it keeps isn't
+    /// decided by how loaded the machine is.</param>
+    public static async Task<Run> RunAsync(int workers, TimeSpan warmup, TimeSpan duration, Step step, Func<long> now, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(workers, 1);
-        var started = Stopwatch.GetTimestamp();
+        var started = now();
         var measuredFrom = started + (long)(warmup.TotalSeconds * Stopwatch.Frequency);
         var until = measuredFrom + (long)(duration.TotalSeconds * Stopwatch.Frequency);
         var kept = new List<Sample>[workers];
@@ -35,7 +40,7 @@ internal static class Driver
             var mine = kept[w] = [];
             for (var n = 0L; !ct.IsCancellationRequested; n++)
             {
-                var at = Stopwatch.GetTimestamp();
+                var at = now();
                 if (at >= until)
                 {
                     return;
@@ -49,7 +54,7 @@ internal static class Driver
                 {
                     outcome = new("(threw)", e.GetType().Name);
                 }
-                var elapsed = Stopwatch.GetTimestamp() - at;
+                var elapsed = now() - at;
                 if (at >= measuredFrom)
                 {
                     mine.Add(new(w, at, outcome.Op, elapsed, outcome.Error));

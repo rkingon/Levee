@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,8 +54,11 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         _ring.Delete(recursive: true);
     }
 
-    /// <summary>The Host, its refusal's page named where <paramref name="page"/>, else Levee's plain text.</summary>
-    private async Task<WebApplication> HostAsync(bool page = false)
+    /// <summary>
+    /// The Host, its refusal's page named where <paramref name="page"/>, else Levee's plain text; antiforgery registered on its
+    /// own where <paramref name="antiforgery"/>, else only as naming the page composes it.
+    /// </summary>
+    private async Task<WebApplication> HostAsync(bool page = false, bool antiforgery = true)
     {
         if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{VendorLinksDb.Table}'") == 0)
         {
@@ -73,7 +77,10 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, ConsentAccess>();
         builder.Services.AddDataProtection().SetApplicationName("levee-consent-tests").PersistKeysToFileSystem(_ring);
-        builder.Services.AddAntiforgery();
+        if (antiforgery)
+        {
+            builder.Services.AddAntiforgery();
+        }
         if (page)
         {
             builder.Services.AddLeveeHostPages(o => o.ConsentRefused<AppConsentRefused>());
@@ -94,6 +101,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
             return Results.Ok();
         });
         app.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
+        app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new RazorComponentResult<AppConsentForm>(new { Action = $"/{tenant}/links/{id}/connect" }));
         app.MapPost("/{tenant}/links/{id:guid}/connect", (string tenant, Guid id, string? returnUrl) =>
             LeveeConsent.Begin(new ConnectConsentLink(id, tenant), returnUrl, Session));
         app.MapPost("/{tenant}/install/{id:guid}/connect", (string tenant, Guid id) =>
@@ -161,6 +169,26 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal(request["code_challenge"], Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(exchange["code_verifier"])))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_'));
         Assert.Equal("https://app.test/drive/callback", exchange["redirect_uri"]);
+    }
+
+    [Fact]
+    public async Task A_Host_naming_its_refusal_page_alone_begins_from_its_components_form_and_finishes()
+    {
+        var app = await HostAsync(page: true, antiforgery: false);
+        var ada = await BrowserAsync(app, $"ada@{_tenant}");
+        var link = Guid.CreateVersion7();
+
+        var form = System.Text.RegularExpressions.Regex.Match(await ada.GetStringAsync($"{_tenant}/links/{link}", Ct),
+            "<form method=\"post\" action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
+        using var begun = await ada.PostAsync(form.Groups[1].Value.TrimStart('/'),
+            new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", form.Groups[2].Value)]), Ct);
+        using var finished = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
+
+        Assert.Equal($"/{_tenant}/links/{link}/connect", form.Groups[1].Value);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.StartsWith("https://auth.drive.test/oauth/authorize", begun.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, finished.StatusCode);
+        Assert.Equal(1, Exchanges);
     }
 
     [Theory]

@@ -1,6 +1,6 @@
 ---
 status: open
-release: 0.16.0
+release: next
 from: the maintainer
 ---
 
@@ -28,6 +28,36 @@ Not changed with the load tests: the policy's text is a contract. What it holds 
   policy that's exactly what an installer of Levee's wrote, the app's own left as it is, a second run changing nothing.
 - Fresh and upgraded installations both, proven as the least-privilege role: each tenant's reads and writes still kept
   to its own rows.
+
+Staged across two releases, so no Host reads a policy it can't prove. 0.17.1 ships the readers: `TableIsolation`
+(`InboundRoots`, a sealed row's handover, a plan's tables, the start's exact keys and holders), `levee_oauth_grant_kind`,
+`levee_scope_parents_unheld` and the start's comparison of an aggregate's child with its root each accept a policy in
+today's form or the read-once form, each policy whole in one or the other; no installer writes it and no upgrade moves to
+it. 0.17.2's Tool switches, once 0.17.1 Hosts are what's deployed: its gate is a published 0.17.1 Host against a switched
+database, through its start and a runtime proof (a sealed row's handover, an OAuth grant). Its installers write one form,
+and `UpgradeLeveeSchema` moves every policy of Levee's in an installation in one transaction: a child and its root are
+compared byte for byte, so a pair in two forms is refused at the start.
+
+The read-once form, schema `public` shown, each call of Levee's in its own scalar subquery:
+
+- A key's: `(select public.levee_platform()) or (<column>)::text operator(pg_catalog.=) (select nullif(<key>, '')) collate pg_catalog."C"`,
+  the key `public.levee_scope()`, `split_part(public.levee_scope(), ':', 1)` or `public.levee_parent()` (bare: the
+  subquery is the whole key).
+- A holder's: `(select public.levee_holders_any()) or <column> is null or` the key's comparison with `public.levee_holder()`.
+- A write the platform's alone (`levee_*_write`, `levee_platform_only`): `(select public.levee_platform())`. A policy for
+  every command is read by a select too, so a bare call there would still run once a row.
+
+PostgreSQL 16 and 17 print it alike, a text column's as
+`(( SELECT levee_platform() AS levee_platform) OR (tenant = (( SELECT NULLIF(levee_scope(), ''::text) AS "nullif") COLLATE "C")))`,
+and plan each subquery as an InitPlan evaluated once a statement, the filter reading its result:
+`Filter: ((InitPlan 1).col1 OR (tenant = ((InitPlan 2).col1)::text))`. Measured as the app's role with Levee's own
+`levee_scope()` and `levee_platform()` over a million rows of 10 tenants, the median of nine runs:
+
+| statement | 17, today's | 17, read once | 16, today's | 16, read once |
+| --- | --- | --- | --- | --- |
+| one tenant's count, `where tenant` | 35.4 ms | 15.1 ms | 28.8 ms | 14.6 ms |
+| a count, the policy alone narrowing it | 134.1 ms | 32.9 ms | 122.6 ms | 32.6 ms |
+| a point read by id | 0.07 ms | 0.09 ms | 0.04 ms | 0.04 ms |
 
 **Why:** the policy is on every scoped table of every app, and its cost grows with the rows of a tenant one statement
 reads, the one number an app can't hold down.

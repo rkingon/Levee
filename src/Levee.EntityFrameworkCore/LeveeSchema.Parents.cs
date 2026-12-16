@@ -19,6 +19,14 @@ public static partial class LeveeSchema
     internal const string PinnedParent = "=";
 
     /// <summary>
+    /// A predicate admitting the platform alone, as Postgres prints it with Levee's schema on the search path or off it: the
+    /// call as it is, or read once a statement.
+    /// </summary>
+    private static string PlatformPrinted(string schema) =>
+        string.Join(", ", new[] { $"{schema}.levee_platform()", "levee_platform()" }
+            .SelectMany(call => new[] { call, $"( SELECT {call} AS levee_platform)" }).Select(p => $"'{p}'"));
+
+    /// <summary>
     /// The parent above each partition (0.0.1-alpha.6.3): a mapping Levee keeps, the functions that read it, and the runtime
     /// role's way in, which is through the functions alone. A transaction's parent is pinned as its unit of work opens
     /// (<c>levee_scope_parent_pin</c>), so its admission and its handler see one parent even if a move commits between them;
@@ -163,7 +171,7 @@ public static partial class LeveeSchema
             -- What lets a partition write the table naming its parent: a permissive policy that admits a write to anyone but the
             -- platform (a policy is held by what it says, not its name), or no forced row-level security at all.
             create or replace function {{schema}}.levee_scope_parents_unheld(p_source regclass) returns setof text language sql stable security definer
-              set search_path = {{schema}}, pg_temp
+              set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
               as $$
                 select p_source::text || ': not held by forced row-level security, so a partition could write its own parent'
                 from pg_catalog.pg_class c
@@ -174,9 +182,9 @@ public static partial class LeveeSchema
                 from pg_catalog.pg_policy p
                 where p.polrelid = p_source and p.polpermissive and p.polcmd <> 'r'
                   and (coalesce(pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid), pg_catalog.pg_get_expr(p.polqual, p.polrelid), '')
-                         not in ('{{schema}}.levee_platform()', 'levee_platform()')
+                         not in ({{PlatformPrinted(schema)}})
                     or coalesce(pg_catalog.pg_get_expr(p.polqual, p.polrelid), '{{schema}}.levee_platform()')
-                         not in ('{{schema}}.levee_platform()', 'levee_platform()'))
+                         not in ({{PlatformPrinted(schema)}}))
               $$;
             -- Each parent's table whose column isn't the parent column's type: the two could spell one parent differently ('01'
             -- and 1), whichever was declared first.
