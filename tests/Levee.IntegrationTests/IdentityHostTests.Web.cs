@@ -241,6 +241,36 @@ public sealed partial class IdentityHostTests
         })));
 
     /// <summary>
+    /// Holds each of the first <paramref name="reads"/> reads of the web's session, once the Host has answered it, until all have
+    /// read: requests asking to refresh one generation at once. One that read only after the refresh published the next
+    /// generation would rightly refresh that in turn under a Recheck of zero.
+    /// </summary>
+    private sealed class ReadTogether(HttpMessageHandler inner, int reads) : DelegatingHandler(inner)
+    {
+        private readonly TaskCompletionSource _all = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private int _arrived;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var answer = await base.SendAsync(request, cancellationToken);
+            if (request.RequestUri!.AbsolutePath.EndsWith(new Levee.Identity.LeveeIdentityPaths().WebSession, StringComparison.Ordinal))
+            {
+                var at = Interlocked.Increment(ref _arrived);
+                if (at == reads)
+                {
+                    _all.SetResult();
+                }
+                if (at <= reads)
+                {
+                    await _all.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+                }
+            }
+            return answer;
+        }
+    }
+
+    /// <summary>
     /// Holds each of the first two refreshes as the Host has authenticated their client, before it reads their refresh token,
     /// until both are there: two replicas presenting one refresh token at the same instant. <paramref name="arrived"/> counts them,
     /// <paramref name="redeemed"/> the refreshes the Host redeems.
@@ -319,11 +349,11 @@ public sealed partial class IdentityHostTests
         var refreshes = new Counter();
         await using var host = await HostAsync(db, Guests, services: CountRefreshes(refreshes));
         var (cookie, keys) = await SessionAsync(host);
-        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys, backchannel: h => new ReadTogether(h, reads: 4));
         await using var _web = web;
         var before = refreshes.Count;
 
-        // A page's fragments, each with the cookie the page came with.
+        // A page's fragments, each with the cookie the page came with, reading one generation of the session at once.
         var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => WithCookieAsync(web, "/anyone", cookie, htmx: true)));
         var tokens = await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct)));
         // The same cookie after: the session as the refresh published it, refreshed from there.

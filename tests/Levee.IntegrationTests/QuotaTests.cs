@@ -33,6 +33,7 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         builder.Services.AddLeveePostgres<StampsDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, QuotaAccess>();
+        await postgres.InOneQuotaWindowAsync(TimeSpan.FromHours(1));
         return builder.Build();
     }
 
