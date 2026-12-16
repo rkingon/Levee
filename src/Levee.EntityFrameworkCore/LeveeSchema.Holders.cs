@@ -15,10 +15,11 @@ public static partial class LeveeSchema
               as $$ select coalesce(current_setting('levee.holder', true), '') $$;
             create or replace function {schema}.levee_holders_any() returns boolean language sql stable
               as $$ select coalesce(current_setting('levee.holders', true), '') = 'any' $$;
-            -- What the ledgers' keys hold of a holder (0.17.1): its UTF-8 bytes while under 32 of them, its SHA-256 from 32 on,
-            -- so no key 0.17.0 kept grows and a long holder fits; the two never meet, their lengths differing.
+            -- What the ledgers' keys hold of a holder (0.17.1): its bytes as the database keeps them while under 32 of them, its
+            -- SHA-256 from 32 on, so an unheld or short-held key 0.17.0 kept takes the room it took, and a long holder fits; the
+            -- two never meet, their lengths differing.
             create or replace function {schema}.levee_holder_key(p_holder text) returns bytea language sql stable
-              as $$ select case when octet_length(b) < 32 then b else sha256(b) end from (select convert_to(p_holder, 'UTF8')) h(b) $$;
+              as $$ select case when octet_length(b) < 32 then b else sha256(b) end from (select convert_to(p_holder, pg_catalog.getdatabaseencoding())) h(b) $$;
             create or replace function {schema}.levee_holder_key() returns trigger language plpgsql set search_path = {schema}, pg_temp
               as $$ begin new.holder_key := {schema}.levee_holder_key(new.holder); return new; end $$;
             revoke all on function {schema}.levee_holder_key(text), {schema}.levee_holder_key() from public;

@@ -10,8 +10,8 @@ from: the maintainer
 index entry passed Postgres's 2,704 bytes (after compression) failed the write that claimed its key, and
 [Operations](../operations.md#known-limits) said to make a holder an id, never a document.
 
-Built: each ledger keys the holder by `holder_key` (`levee_holder_key(holder)`): its UTF-8 bytes while under 32 of them,
-its SHA-256 from 32 on. A trigger keeps it from the holder, so no writer sets one that isn't its holder's, and every
+Built: each ledger keys the holder by `holder_key` (`levee_holder_key(holder)`): its bytes in the database's encoding
+while under 32 of them, its SHA-256 from 32 on. A trigger keeps it from the holder, so no writer sets one that isn't its holder's, and every
 writer still compares the holder whole: a row of another holder under the same key (two long holders of one SHA-256) is
 neither claimed nor read, refused as the statement's error. The writers' signatures and answers are 0.17.0's, so a 0.17.0
 Host keeps working through the upgrade and after it.

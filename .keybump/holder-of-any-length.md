@@ -9,7 +9,7 @@ bump: patch
 
 ## Levee.EntityFrameworkCore
 - **A holder of any length claims an idempotency key and a once marker:** each ledger keys the holder by `holder_key`, its
-  UTF-8 bytes under 32 of them and its SHA-256 from 32 on, kept by a trigger, where 0.17.0 kept it whole and a long one
+  bytes under 32 of them and its SHA-256 from 32 on, kept by a trigger, where 0.17.0 kept it whole and a long one
   failed the claim past Postgres's 2,704-byte index entry. Every writer still compares the holder whole, and refuses a row
   of another holder under the same key rather than reading it. The writers' signatures and answers are 0.17.0's. See
   [the decision](docs/decisions/a-holder-of-any-length-in-the-ledgers.md).

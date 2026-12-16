@@ -128,6 +128,29 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
         Assert.Equal(Expected("agent:2"), await KeyOfAsync("levee_idempotency", owned, "agent:2"));
     }
 
+    /// <summary>On a database not in UTF-8, a short holder's key is its bytes as that database keeps them: no more room than 0.17.0's.</summary>
+    [Fact]
+    public async Task A_short_holders_key_takes_the_room_its_text_takes_in_a_database_not_in_utf8()
+    {
+        var name = $"holder_keys_latin1_{Guid.CreateVersion7():N}";
+        await postgres.ExecuteAsync($"create database {name} template template0 encoding 'LATIN1' lc_collate 'C' lc_ctype 'C'");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using (var install = new NpgsqlCommand(LeveeSchema.Create(), connection))
+        {
+            await install.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand("""
+            insert into levee_idempotency (scope, holder, subject, operation, key, input_hash, expires_at)
+              values ('acme', @h, 'ada', 'notes.create', 'k', '\x01', 'infinity');
+            select octet_length(holder_key) || '|' || (holder_key = convert_to(holder, 'LATIN1'))::text from levee_idempotency;
+            """, connection);
+        command.Parameters.AddWithValue("h", new string('é', 15));
+
+        Assert.Equal("15|true", (string?)await command.ExecuteScalarAsync(Ct));
+    }
+
     [Fact]
     public async Task A_long_holders_key_is_kept_and_replayed_to_it_alone_and_every_holders_reach_apart_from_none()
     {
