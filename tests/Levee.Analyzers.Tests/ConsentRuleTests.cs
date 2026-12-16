@@ -15,6 +15,12 @@ public sealed class ConsentRuleTests
     private const string Outbound = """
         public static class Results { public static object Redirect(string url) => url; }
         public static class QueryHelpers { public static string AddQueryString(string uri, string name, string value) => uri; }
+        public sealed class QueryBuilder : IEnumerable<KeyValuePair<string, string>>
+        {
+            public void Add(string key, string value) { }
+            public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => throw new NotImplementedException();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
         public static class Log { public static void Write(string message) { } }
         """;
 
@@ -41,6 +47,7 @@ public sealed class ConsentRuleTests
     [InlineData("""public static Uri Go(string challenge) => new($"https://auth.example/authorize?code_challenge={challenge}&code_challenge_method=S256");""")]
     [InlineData("""public static string Go(string challenge) => QueryHelpers.AddQueryString("https://auth.example/authorize", "code_challenge", challenge);""")]
     [InlineData("""public static KeyValuePair<string, string> Go() => KeyValuePair.Create("response_type", "code");""")]
+    [InlineData("""public static QueryBuilder Go(string challenge) => new() { { "code_challenge", challenge } };""")]
     public async Task An_authorization_request_built_by_hand_is_refused(string body) =>
         Assert.Equal(["LEVEE250"], await CompileAsync("Web", body));
 
@@ -50,6 +57,8 @@ public sealed class ConsentRuleTests
     [InlineData("""public static string? Go(IReadOnlyDictionary<string, string> query) => query.TryGetValue("code_challenge", out var c) ? c : null;""")]
     [InlineData("""public static object Go(string code) => Results.Redirect($"/drive?code={code}");""")]
     [InlineData("""public static string Go() => QueryHelpers.AddQueryString("/docs", "field", "code_challenge");""")]
+    [InlineData("""public static string Go() => QueryHelpers.AddQueryString("/docs", "field", "code_challenge=example");""")]
+    [InlineData("""public static QueryBuilder Go() => new() { { "field", "code_challenge" } };""")]
     public async Task Text_that_builds_no_authorization_request_is_the_apps(string body) =>
         Assert.Empty(await CompileAsync("Web", body));
 

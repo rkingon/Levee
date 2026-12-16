@@ -52,19 +52,36 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     {
         IInvocationOperation call when call.TargetMethod.Name.StartsWith("Redirect", StringComparison.Ordinal) => (call.Arguments.Select(a => a.Value), []),
         IInvocationOperation call when (call.TargetMethod.ContainingType.Name, call.TargetMethod.Name) is ("QueryHelpers", "AddQueryString")
-            or ("QueryString", "Create") or ("QueryBuilder", "Add") or ("KeyValuePair", "Create") => (call.Arguments.Select(a => a.Value), Keyed(call.Arguments)),
+            or ("QueryString", "Create") or ("QueryBuilder", "Add") or ("KeyValuePair", "Create") => Query(Named(call.Arguments)),
         IObjectCreationOperation made when made.Type?.ToDisplayString() is "System.Uri" or "System.UriBuilder" =>
             (made.Arguments.Select(a => a.Value), []),
-        IObjectCreationOperation made when made.Type is INamedTypeSymbol { Name: "KeyValuePair" or "QueryBuilder" } =>
-            (made.Arguments.Select(a => a.Value).Concat(made.Initializer is { } init ? [init] : []),
-                Keyed(made.Arguments).Concat(made.Initializer is { } keys ? [keys] : [])),
+        // A builder's initializer is its Adds, each judged as its own call.
+        IObjectCreationOperation made when made.Type is INamedTypeSymbol { Name: "KeyValuePair" or "QueryBuilder" } => Query(Named(made.Arguments)),
         ISimpleAssignmentOperation set when set.Target is IPropertyReferenceOperation { Property.Name: "Query" or "Location" } => ([set.Value], []),
         _ => null,
     };
 
-    // A query's value is whatever the app searches for ("code_challenge" in a docs search); only its name is a parameter.
-    private static IEnumerable<IOperation> Keyed(IEnumerable<IArgumentOperation> arguments) =>
-        arguments.Where(a => a.Parameter?.Name != "value").Select(a => a.Value);
+    // A query builder encodes each value it's handed, so a value is whatever the app searches for ("code_challenge" in a docs
+    // search), never the request's syntax: only what it writes as a name, or as the URL it starts from, is read.
+    private static (IEnumerable<IOperation>, IEnumerable<IOperation>) Query(IEnumerable<IOperation> named) => (named, named);
+
+    private static IEnumerable<IOperation> Named(IEnumerable<IArgumentOperation> arguments) =>
+        arguments.Where(a => a.Parameter?.Name != "value").SelectMany(a => Names(a.Value));
+
+    // A collection handed whole (a dictionary, a builder's initializer): its entries' names alone.
+    private static IEnumerable<IOperation> Names(IOperation value) => value switch
+    {
+        IConversionOperation conversion => Names(conversion.Operand),
+        IObjectCreationOperation made => Named(made.Arguments).Concat(made.Initializer is { } init ? init.Initializers.SelectMany(Entry) : []),
+        _ => [value],
+    };
+
+    private static IEnumerable<IOperation> Entry(IOperation entry) => entry switch
+    {
+        IInvocationOperation add => Named(add.Arguments),
+        ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Arguments: var index } } when index.Length > 0 => index.Select(a => a.Value),
+        _ => [entry],
+    };
 
     private static void OnSink(OperationAnalysisContext context)
     {
