@@ -90,6 +90,15 @@ public sealed class DevUiTests : IAsyncLifetime
         Assert.Equal("nosniff", Assert.Single(served.Headers.GetValues("X-Content-Type-Options")));
     }
 
+    [Fact]
+    public async Task The_playground_says_a_Development_token_is_read_only_by_a_Host_that_registers_its_authentication()
+    {
+        // A Host on API keys alone registers none.
+        var script = await (await GetAsync("/ui/app.js")).Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("which a Host reads where it registers AddLeveeDevelopment()", script, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("index.html")]
     [InlineData("nope.js")]

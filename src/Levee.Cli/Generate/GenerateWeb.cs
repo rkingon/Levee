@@ -911,9 +911,9 @@ internal static partial class GenerateWeb
                 var builder = WebApplication.CreateBuilder(args);
                 {{web}}
                 var platform = new Uri(builder.Configuration["{{Dev.PlatformSetting}}"]
-                    ?? throw new InvalidOperationException("{{Dev.PlatformSetting}} isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: run the app with "
-                        + "dotnet levee dev, which starts its Host and gives each web its URL, or set {{Dev.PlatformSetting}} to the Host's URL "
-                        + "(\"Levee\": { \"Platform\": \"http://localhost:5100\" } in appsettings.Development.json, or the {{Dev.PlatformVariable}} environment variable)."));
+                    ?? throw new InvalidOperationException("{{Dev.PlatformSetting}} isn't set: the URL of the Host that serves the app's catalog at /ops. Fix: set it to the Host's URL "
+                        + "(\"Levee\": { \"Platform\": \"http://localhost:5100\" } in appsettings.Development.json, or the {{Dev.PlatformVariable}} environment variable); "
+                        + "dotnet levee dev sets it where it runs one Host that listens, and says why where it runs several."));
                 {{client}}
 
                 var app = builder.Build();{{signIn}}

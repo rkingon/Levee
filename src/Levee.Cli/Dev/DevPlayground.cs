@@ -13,8 +13,8 @@ namespace Levee.Cli;
 /// The UI's playground: <c>POST /playground</c> runs one operation on a Host dev runs in Development, through that Host's own
 /// operations (where the call names them, else where the Host says it maps them, else <c>/ops</c>), its authentication and
 /// its principal's delegate, as a client of it would; without an operation, it lists the catalog as that caller sees it.
-/// The credential is a Development token made from the claims given (the Host's <c>AddLeveeDevelopment()</c> reads it), a
-/// token pasted (a Host on Levee.Identity takes its own tokens alone), or none, to call as anyone.
+/// The credential is a Development token made from the claims given (read by a Host that registers <c>AddLeveeDevelopment()</c>),
+/// a token pasted (a Host on Levee.Identity takes its own tokens alone), or none, to call as anyone.
 /// It goes only to a Host that proved, on the one connection it then rides, that it holds the credential this run handed
 /// it and maps Levee's operations at that path.
 /// </summary>

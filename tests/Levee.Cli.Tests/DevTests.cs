@@ -251,6 +251,40 @@ public sealed class DevTests : IDisposable
         Assert.False(Dev.Commands([Host, other, Site], Assign([Host, other, Site]), "/app", _ => null)[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
     }
 
+    [Fact]
+    public void A_web_beside_several_listening_Hosts_is_told_why_it_has_no_platform_unless_its_settings_set_one()
+    {
+        var other = new Dev.Runnable("Admin", "/app/src/Acme.Admin/Acme.Admin.csproj", Web: false);
+        var ports = Assign([Host, other, Site]);
+
+        var said = Assert.Single(Dev.NoPlatform([Host, other, Site], ports, _ => false));
+
+        Assert.StartsWith($"Site is given no Levee:Platform: dev runs 2 Hosts that listen (Host at {ports[0].Url}, Admin at {ports[1].Url}), and which one's catalog "
+            + "a web calls isn't dev's to choose; a web generate web wrote refuses to start without it. Fix: set Levee:Platform in Site's settings", said, StringComparison.Ordinal);
+        Assert.EndsWith("or run the web with that Host alone: dotnet levee dev Site Host.", said, StringComparison.Ordinal);
+        Assert.Empty(Dev.NoPlatform([Host, other, Site], ports, r => r == Site));
+        Assert.Empty(Dev.NoPlatform([Host, Site], Assign([Host, Site]), _ => false));
+        Assert.Empty(Dev.NoPlatform([Host, Worker, Site], Assign([Host, Worker, Site]), _ => false));
+    }
+
+    [Fact]
+    public void A_webs_own_platform_is_read_in_the_environment_it_runs_in()
+    {
+        var project = Path.Combine(_dir, "Acme.Site", "Acme.Site.csproj");
+        Directory.CreateDirectory(Path.Combine(_dir, "Acme.Site", "Properties"));
+        var web = new Dev.Runnable("Site", project, Web: true);
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "appsettings.Development.json"), """{ "Levee": { "Platform": "http://localhost:5100" } }""");
+
+        Assert.True(Dev.PlatformSet(web, _ => null));
+        Assert.False(Dev.PlatformSet(web, n => n == "ASPNETCORE_ENVIRONMENT" ? "Staging" : null));
+
+        // Its launch profile's environment over the one inherited, as dotnet watch hands it.
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Site": { "commandName": "Project", "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Staging" } } } }""");
+        Assert.False(Dev.PlatformSet(web, n => n == "ASPNETCORE_ENVIRONMENT" ? "Development" : null));
+        Assert.True(Dev.PlatformSet(web, n => n == "Levee__Platform" ? "http://localhost:5100" : null));
+    }
+
     private static readonly Dev.Runnable Worker = new("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false);
 
     [Fact]

@@ -611,7 +611,7 @@ async function playground(params) {
     identity
       ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in), or none to call as anyone. `, token)
       : [claims, h('div', { class: 'bar' }, h('button', { type: 'button', onclick: () => claim() }, 'Add a claim'),
-        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token; or neither, to call as anyone: '), token)],
+        h('span', { class: 'muted' }, 'The claims make a Development token, the first naming who, which a Host reads where it registers AddLeveeDevelopment(). Or a token its own authentication takes (an API key); or neither, to call as anyone: '), token)],
     h('h2', null, 'Call'),
     h('div', { class: 'bar' }, operation, options, h('button', { type: 'button', onclick: () => call(false) }, 'List what this caller may run')),
     schema,

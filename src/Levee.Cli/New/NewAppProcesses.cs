@@ -299,12 +299,13 @@ internal static partial class NewApp
         string.Concat(namespaces.Distinct().OrderBy(n => n.StartsWith(name + ".", StringComparison.Ordinal)).ThenBy(n => n, StringComparer.Ordinal)
             .Select(n => $"using {n};\n"));
 
-    /// <summary>The Host's Development authentication, refused at start anywhere else.</summary>
+    /// <summary>The Host's Development authentication, registered in Development alone.</summary>
     private const string DevelopmentAuthentication = """
 
         // Who a request runs as: in Development, the token a web's Development sign-in made (the fields its form asks, each a
         // claim, no password), until the app's own takes its place (JwtBearer with MapInboundClaims = false, validating its
-        // identity provider's tokens, whose claims keep their names); it refuses to start outside Development. Either way,
+        // identity provider's tokens, whose claims keep their names). Registered anywhere else, the Host would refuse to start;
+        // so elsewhere, until then, it has no scheme: every caller is anonymous, and only what anyone may run answers. Either way,
         // Authentication.Principal makes the caller from the claims.
         var authentication = builder.Services.AddAuthentication();
         if (builder.Environment.IsDevelopment())

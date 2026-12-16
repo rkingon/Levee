@@ -246,6 +246,10 @@ release's do, but for one key: at Postgres's 2,704-byte index entry, its holder 
 changing nothing, until that row is gone: swept once its lifetime ends, or deleted by the owner, which lets that key's call, or
 that marker's effect, run again. Run the migration again then.
 
+Run the Tool first, as for any release: a 0.17.1 Host starts on a schema not yet upgraded and serves as 0.17.0 does, so
+a holder past the old limit still fails its write there until the migration has run. Nothing at start refuses the old
+schema: a patch's Host runs on its minor's.
+
 ### From 0.16 to 0.17
 
 0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses
