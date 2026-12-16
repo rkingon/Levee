@@ -13,7 +13,8 @@ internal static class DevShapes
 
     /// <summary>
     /// Environment variables <c>dotnet levee dev</c> hands each Host it runs in Development: where its collector listens
-    /// (loopback) and the Host's own credential. Not an MSBuild or SDK property name, since every variable a watch runs with is one.
+    /// (loopback) and the Host's own credential. Not an MSBuild or SDK property name, since every variable a watch runs with
+    /// is one.
     /// </summary>
     public const string CollectorVariable = "LEVEE_DEV_COLLECTOR";
 

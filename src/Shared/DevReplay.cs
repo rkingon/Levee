@@ -25,9 +25,10 @@ internal static class DevReplay
     public const string SignedAnswer = "Levee-Dev-Signed";
 
     /// <summary>
-    /// How the collector asks a Host to prove it holds the credential dev handed it before anything else goes to it: a method of its own,
-    /// so the hello takes no path of the app's and runs none of its routes. A webhook's is asked at the Host's root, naming
-    /// no route or connection; the operations' at their own path, where the Host answers with <see cref="OperationsHello"/>.
+    /// How the collector asks a Host to prove it holds the credential dev handed it before anything else goes to it: a method
+    /// of its own, so the hello takes no path of the app's and runs none of its routes. A webhook's is asked at the Host's
+    /// root, naming no route or connection; the operations' at their own path, where the Host answers with
+    /// <see cref="OperationsHello"/>.
     /// </summary>
     public const string HelloMethod = "LEVEE-DEV-HELLO";
 

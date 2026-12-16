@@ -19,9 +19,9 @@ namespace Levee.Cli;
 /// <summary>
 /// The checkout's dev collector, run by <c>dotnet levee dev</c> and never by a Host: what each Host it runs did (its calls,
 /// its captured sends), kept in rings for the CLI and the UI to read. It listens on 127.0.0.1 alone, at a port the system
-/// picks, and every request needs the run's token: as a bearer (the CLI), or as the session cookie a one-time launch URL
-/// sets in a browser; a Host holds only its own credential (<see cref="HostCredential"/>), which reaches only what a Host
-/// sends (<see cref="HostRoute"/>), on an origin of the checkout's own (<see cref="BrowserHost"/>) so no app's cookies
+/// picks, and every request needs the run's token (a Host holds only its own credential, <see cref="HostCredential"/>, which
+/// reaches only what a Host sends, <see cref="HostRoute"/>): as a bearer (the CLI), or as the session cookie a one-time
+/// launch URL sets in a browser, on an origin of the checkout's own (<see cref="BrowserHost"/>) so no app's cookies
 /// pile up beside it. A request that changes anything, from a browser, needs its own origin and the session's
 /// antiforgery header besides; from the CLI, no origin. A route mapped here later is held to all of it without asking.
 /// </summary>

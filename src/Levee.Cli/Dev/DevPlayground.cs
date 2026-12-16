@@ -15,8 +15,8 @@ namespace Levee.Cli;
 /// its principal's delegate, as a client of it would; without an operation, it lists the catalog as that caller sees it.
 /// The credential is a Development token made from the claims given (the Host's <c>AddLeveeDevelopment()</c> reads it), a
 /// token pasted (a Host on Levee.Identity takes its own tokens alone), or none, to call as anyone.
-/// It goes only to a Host that proved, on the one connection it then rides, that it holds the credential this run handed it and maps Levee's
-/// operations at that path.
+/// It goes only to a Host that proved, on the one connection it then rides, that it holds the credential this run handed
+/// it and maps Levee's operations at that path.
 /// </summary>
 internal static partial class DevPlayground
 {
