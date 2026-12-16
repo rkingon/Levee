@@ -335,6 +335,22 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
     }
 
     [Fact]
+    public async Task An_attempt_given_another_callers_holder_in_SQL_opens_no_verifier_for_that_holder()
+    {
+        await HostAsync();
+        var admin = new Member($"admin-ada@{_tenant}", _tenant);
+
+        var begun = await SendAsync(new InstallConsentLink(Guid.CreateVersion7(), _tenant), admin);
+        // Its row, scope and member the same, so the lookup finds it: only the seal tells who began it holding what.
+        await postgres.ExecuteAsync($"update levee_oauth_attempt set holder = 'agent:1' where scope = '{_tenant}'");
+        var asAgent = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, begun.Value.State, Code())), new TenantAgent(admin.Subject, _tenant, "agent:1"));
+
+        Assert.True(begun.IsSuccess, begun.Error?.Message);
+        Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, asAgent.Error?.Code);
+        Assert.Equal(0, Exchanges);
+    }
+
+    [Fact]
     public async Task A_disconnect_or_a_later_begin_ends_the_attempt_before_it()
     {
         await HostAsync();

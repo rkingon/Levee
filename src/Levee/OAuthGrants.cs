@@ -357,7 +357,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         var plain = Encoding.UTF8.GetBytes(verifier);
         try
         {
-            var sealedVerifier = seal.Seal(AttemptPurposes(key, scope, subject, clientId, redirectUri, id, stateDigest, until), plain);
+            var sealedVerifier = seal.Seal(AttemptPurposes(key, scope, subject, call.Scope.Holder, clientId, redirectUri, id, stateDigest, until), plain);
             return ledger.BeginAttemptAsync(key, new OAuthAttempt(id, stateDigest, subject, clientId, redirectUri, until, sealedVerifier), call, ct);
         }
         finally
@@ -383,7 +383,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         byte[]? plain = null;
         try
         {
-            plain = seal.Open(AttemptPurposes(key, call.Scope.Key ?? "", subject, found.ClientId, found.RedirectUri, found.Id, digest, found.Until), found.Verifier);
+            plain = seal.Open(AttemptPurposes(key, call.Scope.Key ?? "", subject, call.Scope.Holder, found.ClientId, found.RedirectUri, found.Id, digest, found.Until), found.Verifier);
             return (found, Encoding.UTF8.GetString(plain), SealedOutcome.Opened);
         }
         catch (CryptographicException e)
@@ -626,15 +626,16 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
 
     public const string AttemptPurpose = "Levee.OAuthAttempt.v1";
 
-    // An attempt's verifier opens only for the attempt as it was begun: its row, scope, who began it and with which client and
-    // redirect URI, and its holder's, so a row of the attempt edited in place opens nothing.
-    internal static string[] AttemptPurposes(OAuthGrantKey key, string scope, string subject, string clientId, string redirectUri, Guid attempt, byte[] stateDigest,
-        DateTimeOffset until) =>
+    // An attempt's verifier opens only for the attempt as it was begun: its row and the row's holder, its scope, who began it
+    // holding which holder, and with which client and redirect URI, so a row of the attempt edited in place opens nothing.
+    internal static string[] AttemptPurposes(OAuthGrantKey key, string scope, string subject, string? callerHolder, string clientId, string redirectUri, Guid attempt,
+        byte[] stateDigest, DateTimeOffset until) =>
     [
         AttemptPurpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), scope, key.Provider, subject,
         clientId, redirectUri, attempt.ToString("D"), Convert.ToHexString(stateDigest),
         (until.UtcTicks / 10).ToString(System.Globalization.CultureInfo.InvariantCulture),
         .. key.Holder is { } holder ? new[] { $"holder:{holder}" } : [],
+        .. callerHolder is { } held ? new[] { $"caller-holder:{held}" } : [],
     ];
 
     internal enum Part
