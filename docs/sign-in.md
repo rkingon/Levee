@@ -2499,23 +2499,34 @@ login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`
 dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
 as the Host's launch profile names) `dev` serves the Host on, which a
 web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `Identity:Authority`
-(`http://localhost:<port>`, the host name the provider issues its tokens as). Development's stand-in
+(`http://localhost:<port>`, the host name the provider issues its tokens as). The Host's external schemes (Google, a
+tenant's single sign-on) are Levee's dev provider's under `dotnet levee dev`, nothing registered with the real provider
+([sign in](dev.md#sign-in)). Anywhere else (a pipeline test's Host, one run without dev, production) a scheme's handler
+reads the settings it asks for itself, and checks them as each request reaches it: `.AddGoogle(...)` with no
+`Google:ClientId` or `Google:ClientSecret` answers every request of the Host 500, routes that never sign anyone in among
+them, so a test's fixture sets placeholders ([Testing](testing.md#you-write)). Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
-whose people sign in with an external provider. So does `dotnet levee token`, whose token only `AddLeveeDevelopment`
-reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
-registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
-A sign-in code is delivered by the app's own operation in development too: Levee sends no mail, so the app binds its mail
-port to an adapter of its own that shows the code (a console, a local mail catcher, a directory), chosen by its setting in
-`appsettings.Development.json` ([Providers](providers.md#you-write),
-[why Levee has no stand-in](decisions/a-development-mailer-for-sign-in-codes.md)). The port and its message, its adapter
-chosen by a setting:
+whose Host doesn't run Levee.Identity, its people signing in with a provider elsewhere ([below](#an-external-provider)).
+So does `dotnet levee token`, whose token only `AddLeveeDevelopment` reads: a command line signs a person in to a Host
+on Levee.Identity as a device does ([A device](#a-device), its client registered by the Tool), and the platform's own
+work calls as its client, by client credentials ([Clients](#clients)).
+
+A sign-in code is delivered by the app's own operation in development too, through its mail port: Levee sends no mail of
+its own ([why](decisions/a-development-mailer-for-sign-in-codes.md)). Under `dotnet levee dev` that port's adapter is the
+vendor's, as in production: its provider's send, marked `[Delivers(DeliveryChannel.Email)]` with its capture registered,
+is captured at the transport's edge and never sent where Development answers the provider itself (its stand-in, declared
+or by default, or `DevUses.Drop`), and the code is read with `dotnet levee dev inbox --code --to <address>` or in
+`dotnet levee dev ui` ([the inbox](dev.md#inbox)). Any other way captures nothing: `DevUses.Off` or `--off` refuses the
+send as the vendor down; `DevUses.Sandbox`, `Local` or `Real`, or `--real`, sends it, the code with it, to the vendor
+its settings name; and `--record` replays what it recorded for the request, or sends it where nothing is
+([what a provider uses in development](dev.md#providers)). The port and its message, its adapter chosen by a setting:
 
 <!-- snippet: mail-port -->
 ```csharp
 /// <summary>A message: to <paramref name="To"/> when it's a person's (a code, an invitation), else to the tenant's own account.</summary>
 public sealed record Mail(string Tenant, string Subject, string Body, string? To = null);
 
-// The vendor's in production, the developer's own outbox in development: Providers:Mail names which, in each environment.
+// The vendor's, its sends captured under dotnet levee dev; Providers:Mail names another where a run wants one (an outbox).
 [Port(SelectedBy = "Providers:Mail")]
 public interface IMailer
 {
@@ -2525,8 +2536,10 @@ public interface IMailer
 ```
 <!-- end-snippet -->
 
-The vendor's adapter is named (`[Adapter("acme")]`), and development's goes beside it, its directory a setting and its
-time the `TimeProvider`'s:
+The vendor's adapter is named (`[Adapter("acme")]`). A Host run in Development without `dotnet levee dev` only logs a
+captured delivery, so a code is read nowhere; where the app runs a Host that way, an adapter of its own goes beside the
+vendor's and shows the code (a console, a local mail catcher, a directory), its directory a setting and its time the
+`TimeProvider`'s:
 
 <!-- snippet: mail-outbox -->
 ```csharp
@@ -2582,15 +2595,12 @@ internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) :
 ```
 <!-- end-snippet -->
 
-Each environment's settings name one, the outbox's directory set only where it's chosen (`obj/` is ignored by git, and a
-code is a credential):
+That run chooses it, the outbox's directory set only where it's chosen (`obj/` is ignored by git, and a code is a
+credential), while every environment's settings keep the vendor's (`{ "Providers": { "Mail": "acme" } }` in
+`appsettings.json`):
 
-```json
-// appsettings.json
-{ "Providers": { "Mail": "acme" } }
-
-// appsettings.Development.json
-{ "Providers": { "Mail": "outbox" }, "Outbox": { "Directory": "obj/outbox" } }
+```sh
+Providers__Mail=outbox Outbox__Directory=obj/outbox dotnet run --project src/Acme.Host
 ```
 
 ## From the scaffold
@@ -2605,11 +2615,13 @@ steps, in this order, each building and its tests passing:
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
 3. **What sign-in sends, with its tests:** the operations the Host's methods will name (a code's delivery, a guest's
-   work kept) and their handlers ([You write](#you-write)); the mail port a code goes out through, bound to one of the
-   app's own in development ([In development](#in-development)) and to its vendor's in production
-   (`dotnet levee generate adapter <Vendor> --port IMailer --transport http --acts bykey --write`, its request mapped
-   from the `Mail` and its generated test finished, the vendor's settings set where it's chosen,
-   [Scaffolding an adapter](providers.md#scaffolding-an-adapter)); and the policy's grants: sign-in's access to the
+   work kept) and their handlers ([You write](#you-write)); the mail port a code goes out through, bound to its
+   vendor's (`dotnet levee generate adapter <Vendor> --port IMailer --transport http --acts bykey --write`, its request
+   mapped from the `Mail` and its generated test finished, the vendor's settings set where it's chosen,
+   [Scaffolding an adapter](providers.md#scaffolding-an-adapter)), its send marked `[Delivers(DeliveryChannel.Email)]`
+   with its capture (`AddLeveeDelivery<TClient, TBody, TAnswer>`, where the action reads the vendor's record) and the
+   stand-in it wrote removed, since a provider whose every action delivers needs none, so under `dotnet levee dev` a code
+   lands in the inbox ([In development](#in-development)); and the policy's grants: sign-in's access to the
    system that sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the
    records the app adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent
    through the dispatcher as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
@@ -2981,8 +2993,8 @@ leads are later; it's pending until its first token, as any client is, and read 
 - [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
 - [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
   decision's operation sent with `Staff` true and false.
-- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; a
-  development adapter of the app's own mail port.
+- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; the
+  app's own mail port, its vendor's send captured in `dotnet levee dev`'s inbox.
 - [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
   held; the device grant, as any command line signs a person in.
 - [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):

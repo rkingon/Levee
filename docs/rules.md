@@ -2899,6 +2899,13 @@ wire `AddLeveeVendorWire("<provider>")` returned, kept in a field, property or l
 test method runs counts (a `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]` not skipped, and the project's own methods it
 calls): a helper a deleted test left behind counts for nothing.
 
+An operation a webhook's delivery sends runs as the connection the delivery came for, which only Levee makes in
+production; a test sends it as that caller, `InboundCallers.InScope(source, table, connection, scope)` (`UnderParent` for
+one a parent owns; one bound to the platform runs as the system its policy grants), as [Testing it](inbound.md#testing-it)
+shows. A test posting the delivery through its route counts for
+none of them: processing runs whichever its payload chooses, so it would stand in for a branch it never ran
+([declined](decisions/a-route-test-credits-a-hooks-operations.md)).
+
 Wrong: the code a client branches on, asserted by no test.
 
 ```csharp

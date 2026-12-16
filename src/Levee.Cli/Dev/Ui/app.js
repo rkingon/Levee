@@ -77,17 +77,74 @@ async function get(path) {
   return read(await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json, text/plain' } }));
 }
 
-async function change(method, path, body) {
+function change(method, path, body) {
+  return changeText(method, path, body === undefined ? undefined : JSON.stringify(body));
+}
+
+// A body already JSON, sent as it's written.
+async function changeText(method, path, text) {
   if (!antiforgery) await session();
   const headers = { [antiforgeryHeader]: antiforgery };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return read(await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+  if (text !== undefined) headers['Content-Type'] = 'application/json';
+  return read(await fetch(path, { method, credentials: 'same-origin', headers, body: text }));
 }
 
 async function session() {
   const s = await get('/session');
   antiforgery = s.antiforgery;
   antiforgeryHeader = s.header;
+}
+
+// What an answer may grow to indented: indentation grows with depth, so an answer nested deep enough past it is shown as sent.
+const indentBudget = 2 * 1024 * 1024;
+
+// JSON indented from its own text, never through JS values: a number past 2^53 shows as it was sent, not another one.
+function indented(text) {
+  const parts = [];
+  let size = 0;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  // A bracket just opened: its line break waits on what follows, so an empty one stays [] or {}.
+  let opened = false;
+  const put = (s) => {
+    parts.push(s);
+    size += s.length;
+  };
+  const line = () => put(`\n${'  '.repeat(depth)}`);
+  for (const c of text) {
+    if (inString) {
+      put(c);
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      continue;
+    } else if (c === '}' || c === ']') {
+      depth--;
+      if (!opened) line();
+      opened = false;
+      put(c);
+    } else {
+      if (opened) line();
+      opened = false;
+      if (c === '"') {
+        inString = true;
+        put(c);
+      } else if (c === '{' || c === '[') {
+        depth++;
+        put(c);
+        opened = true;
+      } else if (c === ',') {
+        put(c);
+        line();
+      } else {
+        put(c === ':' ? ': ' : c);
+      }
+    }
+    if (size > indentBudget) return text;
+  }
+  return parts.join('');
 }
 
 const query = (params) => {
@@ -192,7 +249,7 @@ async function trace(callId) {
       ['trace', t.traceId ? [h('span', { class: 'mono' }, t.traceId), ' ', viewer ? h('a', { href: viewer, target: '_blank', rel: 'noopener noreferrer' }, 'open in the trace viewer') : null] : null],
     ]),
     t.outcome.status === 'ok' ? null : h('div', { class: 'refusal' },
-      facts([['code', t.outcome.errorCode], ['refused by', t.outcome.rule], ['message', t.outcome.message], ['fix', t.outcome.fix]])),
+      facts([['code', t.outcome.errorCode], ['refused by', t.outcome.rule], ['message', t.outcome.message], ['threw', t.outcome.thrown], ['fix', t.outcome.fix]])),
     h('h2', null, 'Steps'),
     t.steps.length === 0 ? h('p', { class: 'muted' }, 'None recorded.') : h('div', { class: 'steps' }, t.steps.map((s) => {
       const offset = Math.max(0, Date.parse(s.at) - started);
@@ -307,8 +364,9 @@ async function job(id) {
   const retry = Number.isSafeInteger(j.id) && String(j.id) === id ? h('button', { class: 'primary', onclick: async () => {
     retry.disabled = true;
     try {
-      // The attempt as served, never through Date: its microseconds would be cut, and a rescue asked for no attempt it ran.
-      await change('POST', `/jobs/${id}/retry${query({ attemptedAt: j.attemptedAt })}`);
+      // Only a running job's attempt is named, as served and never through Date (its microseconds would be cut): the
+      // collector takes a named attempt as a rescue of it alone, so one that finished since isn't run again.
+      await change('POST', `/jobs/${id}/retry${j.state === 'running' ? query({ attemptedAt: j.attemptedAt }) : ''}`);
       route();
     } catch (e) {
       result.replaceChildren(refusal(e));
@@ -467,9 +525,9 @@ async function playground(params) {
   }
   const host = callable.find((x) => x.name === params.get('host')) ?? callable[0];
   const identity = host.signsIn;
-  // A Host that moved its operations (o.Paths.Operations, or a group they're mapped in) is named once, and kept.
+  // Left empty, the Host says where it maps its operations; one mapped where it can't say (in a group) is named once, and kept.
   const pathKey = `levee.playground.path.${host.name}`;
-  const path = h('input', { class: 'mono', size: 16, value: localStorage.getItem(pathKey) ?? '/ops', 'aria-label': `where ${host.name} answers its operations` });
+  const path = h('input', { class: 'mono', size: 16, value: localStorage.getItem(pathKey) ?? '', placeholder: 'where it says', 'aria-label': `where ${host.name} answers its operations` });
   path.addEventListener('change', () => localStorage.setItem(pathKey, path.value.trim()));
   const operation = h('input', { class: 'mono', size: 40, placeholder: 'notes.create', value: params.get('operation') ?? '', list: 'operations' });
   const options = h('datalist', { id: 'operations' });
@@ -480,11 +538,12 @@ async function playground(params) {
   const schema = h('div');
   let listed = [];
 
-  const claim = (name = '', value = '') => {
-    const row = [h('input', { placeholder: 'claim', value: name }), h('input', { placeholder: 'value', value }), h('button', { type: 'button', onclick: () => row.forEach((e) => e.remove()) }, '×')];
+  const claim = (named = 'claim') => {
+    const row = [h('input', { placeholder: named }), h('input', { placeholder: 'value' }), h('button', { type: 'button', onclick: () => row.forEach((e) => e.remove()) }, '×')];
     append(claims, row);
   };
-  if (!identity) claim('sub', '');
+  // Empty, sub only suggested: a row left as it starts is no claim, so the call goes as anyone rather than as half a claim.
+  if (!identity) claim('sub');
 
   const credential = () => {
     if (identity || token.value.trim()) return { token: token.value };
@@ -496,26 +555,26 @@ async function playground(params) {
 
   const call = async (withOperation) => {
     answer.replaceChildren(h('p', { class: 'muted' }, 'Sending…'));
-    let body;
-    if (withOperation) {
-      let parsed;
+    const raw = withOperation ? input.value.trim() : '';
+    if (raw) {
       try {
-        parsed = input.value.trim() ? JSON.parse(input.value) : undefined;
+        JSON.parse(raw);
       } catch (e) {
         answer.replaceChildren(refusal(`The input isn't JSON: ${e.message}`));
         return;
       }
-      body = { host: host.name, path: path.value.trim(), operation: operation.value.trim(), input: parsed, ...credential() };
-    } else {
-      body = { host: host.name, path: path.value.trim(), ...credential() };
     }
+    const asked = JSON.stringify({ host: host.name, path: path.value.trim(), ...(withOperation ? { operation: operation.value.trim() } : {}), ...credential() });
+    // The input goes as it's written, never through a JS number: an id past 2^53 would come out another one.
+    const body = raw ? `${asked.slice(0, -1)},"input":${raw}}` : asked;
     try {
-      const a = await change('POST', '/playground', body);
+      const a = await changeText('POST', '/playground', body);
+      if (!path.value.trim()) path.placeholder = a.path;
       let shown = a.body;
       let json = null;
       try {
         json = JSON.parse(a.body);
-        shown = JSON.stringify(json, null, 2);
+        shown = indented(a.body);
       } catch {
         // Not JSON: shown as the Host sent it.
       }
@@ -524,7 +583,7 @@ async function playground(params) {
         options.replaceChildren(...json.map((o) => h('option', { value: o.name }, o.summary ?? '')));
       }
       answer.replaceChildren(
-        h('p', null, `${a.host} answered `, h('span', { class: `status ${a.status < 400 ? 'ok' : 'failed'}` }, String(a.status)),
+        h('p', null, `${a.host} answered at ${a.path} `, h('span', { class: `status ${a.status < 400 ? 'ok' : 'failed'}` }, String(a.status)),
           a.truncated ? h('span', { class: 'muted' }, ' (cut at 1 MiB)') : null,
           a.operation ? [' · ', link(`#/traces${query({ operation: a.operation })}`, 'calls named so')] : null),
         h('pre', null, shown));
@@ -548,9 +607,9 @@ async function playground(params) {
       h('span', { class: 'muted mono' }, host.url), h('label', null, 'Operations at ', path)),
     h('h2', null, 'As'),
     identity
-      ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in). `, token)
+      ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in), or none to call as anyone. `, token)
       : [claims, h('div', { class: 'bar' }, h('button', { type: 'button', onclick: () => claim() }, 'Add a claim'),
-        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token: '), token)],
+        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token; or neither, to call as anyone: '), token)],
     h('h2', null, 'Call'),
     h('div', { class: 'bar' }, operation, options, h('button', { type: 'button', onclick: () => call(false) }, 'List what this caller may run')),
     schema,

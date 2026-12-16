@@ -190,6 +190,11 @@ internal static partial class MigrationTables
                 context.All($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
             }
         }
+        // Calls through a copy of the builder aren't read as its own: whatever they made, dropped or changed, nothing here is proved.
+        if (body.Escapes)
+        {
+            context.All($"{id} keeps its MigrationBuilder in a local, a field or another slot, and the reader follows no copy of it");
+        }
     }
 
     private static void Operation(string name, System.Collections.Immutable.ImmutableArray<Value> args, Context context, string id, string? branched)

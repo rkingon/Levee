@@ -59,7 +59,7 @@ internal sealed record JobRun
 {
     public DateTimeOffset? Deadline { get; init; }
 
-    /// <summary>Under a dev capture, the job's attempt whose call this is: the first call it dispatches takes its id.</summary>
+    /// <summary>Under a dev capture, the job's attempt whose call this is: the first call it dispatches is recorded into it.</summary>
     public DevAttempt? Attempt { get; init; }
 
     /// <summary>Under a dev capture, the call that enqueued the job, for a call that isn't its attempt's own (a discard's).</summary>

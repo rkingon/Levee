@@ -61,7 +61,12 @@ internal static class Il
     /// Every call is made whenever the method runs: no branch but the compiler's cache of a lambda's delegate, no early
     /// return, no throw, no exception handler. Anything else and no call of it is proved to run.
     /// </param>
-    internal sealed record Body(IReadOnlyList<Call> Calls, bool Linear);
+    /// <param name="Escapes">
+    /// Its first parameter is stored (a local, a field, an element), its address taken, or its slot written: a call made
+    /// through what was stored isn't on <see cref="Kind.Parameter"/>, and the reader follows no alias, so what those calls do
+    /// isn't read.
+    /// </param>
+    internal sealed record Body(IReadOnlyList<Call> Calls, bool Linear, bool Escapes = false);
 
     private static readonly Dictionary<ushort, OpCode> OpCodesByValue = typeof(OpCodes)
         .GetFields(BindingFlags.Public | BindingFlags.Static)
@@ -81,7 +86,8 @@ internal static class Il
         var body = image.GetMethodBody(definition.RelativeVirtualAddress);
         var instructions = Decode(body);
         var cached = CachedDelegates(instructions);
-        return new(Interpret(instructions, metadata, cached), Linear(instructions, body, cached));
+        var (calls, escapes) = Interpret(instructions, metadata, cached);
+        return new(calls, Linear(instructions, body, cached), escapes);
     }
 
     private static List<Instruction> Decode(MethodBodyBlock body)
@@ -200,9 +206,10 @@ internal static class Il
         return true;
     }
 
-    private static List<Call> Interpret(List<Instruction> instructions, MetadataReader metadata, Dictionary<int, int> cached)
+    private static (List<Call> Calls, bool Escapes) Interpret(List<Instruction> instructions, MetadataReader metadata, Dictionary<int, int> cached)
     {
         var calls = new List<Call>();
+        var escapes = false;
         var pending = new Dictionary<int, List<Value>>();
         List<Value>? stack = [];
         foreach (var at in instructions)
@@ -263,7 +270,10 @@ internal static class Il
             }
             else
             {
-                Pop(stack, Popped(code.StackBehaviourPop));
+                var popped = Pop(stack, Popped(code.StackBehaviourPop));
+                // Stored anywhere (stloc, stfld, stelem…), its address taken, or its slot written: an alias the reader won't follow.
+                escapes |= (code.Name!.StartsWith("st", StringComparison.Ordinal) && popped.Any(p => p.Is(Kind.Parameter)))
+                    || ((code == OpCodes.Ldarga || code == OpCodes.Ldarga_S || code == OpCodes.Starg || code == OpCodes.Starg_S) && at.Number == 1);
                 for (var i = Pushed(code.StackBehaviourPush); i > 0; i--)
                 {
                     stack.Add(Value.Opaque);
@@ -279,7 +289,7 @@ internal static class Il
                 stack = null;
             }
         }
-        return calls;
+        return (calls, escapes);
     }
 
     // Two paths meeting: what both agree on is kept, the rest is opaque; stacks of different depths prove nothing.

@@ -25,13 +25,13 @@ internal static class DevTool
                 + "Fix: dotnet levee new --tool writes one, as src/<YourApp>.Tool; add it to the app's solution."),
             _ => throw new CliException(DevDatabase.SeveralTools(app.Tools)),
         };
-        var all = await DevDatabase.SigningAsync(Dev.Find(root), ct);
+        var all = await DevDatabase.EvaluatedAsync(await DevDatabase.SigningAsync(Dev.Find(root), ct), ct);
         Dev.OneKeyPerName(all);
         app = app with { Drains = all.Any(r => r.Drains) };
         var given = DevDatabase.Unset(all, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (given.Count == 0)
         {
-            throw new CliException("No Host of the app runs on dev's database: each names a Postgres:Host of its own, or none runs in Development. "
+            throw new CliException("No Host of the app runs on dev's database: each names a server of its own (Postgres:Host, or a login's own Host or Port), or none runs in Development. "
                 + "Fix: run the Tool with that database's owner settings (Postgres__Logins__owner__Username and __Password, with the server's).");
         }
         var roles = DevDatabase.Named(given.Keys, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);

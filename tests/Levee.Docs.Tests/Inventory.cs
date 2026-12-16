@@ -81,6 +81,15 @@ internal static class Inventory
                   - run: dotnet test {0} -c Release --no-build {1} --filter "${{{{ matrix.shard.filter }}}}"
 
             """),
+        new("Integration", "integration", """
+                  - run: dotnet build {0} -c Release
+                  - run: dotnet test {0} -c Release --no-build {1} --logger "trx;LogFileName=${{{{ matrix.shard.name }}}}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{{{ matrix.shard.filter }}}}"
+                    env:
+                      LEVEE_POSTGRES_IMAGE: ${{{{ matrix.postgres }}}}
+                  - if: matrix.shard.name == 'the rest'
+                    run: dotnet test {0} -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
+
+            """),
         new("Web", "web", """
                   - run: dotnet test {0} -c Release --no-build {1}
                     env:
@@ -92,6 +101,39 @@ internal static class Inventory
     ];
 
     public const string NoLane = "None";
+
+    /// <summary>
+    /// The integration suite's shards, balanced by measured time: each runs the classes (<c>InboundTests</c>) and the methods
+    /// (<c>IdentityHostTests.A_l</c>, every one whose name starts so) it names, and a last, <c>the rest</c>, every test none of
+    /// them names, so a new class or method is never left out. Its classes run in parallel but each one's tests in order, so
+    /// IdentityHostTests, a quarter of the suite alone, is split by its methods. A test is matched as vstest's <c>~</c> does,
+    /// ignoring case: two shards naming what one test matches would run it twice, which CI's integration-shards refuses.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string[] Tests)> IntegrationShards { get; } =
+    [
+        ("one", ["IdentityHostTests.A_l", "IdentityHostTests.A_n", "IdentityHostTests.A_s", "IdentityHostTests.A_w", "ExactKeyTests", "InboundChildrenTests",
+            "TableIsolationTests", "JobTimeoutTests", "OAuthGrantTests", "PipelineTests", "ProcessStepKeyTests", "RoleResetTests", "TestingTests"]),
+        ("two", ["IdentityHostTests.A_c", "IdentityHostTests.A_d", "IdentityHostTests.A_g", "IdentityHostTests.A_r", "BilledSendUpgradeFromAlpha5Tests",
+            "InboundConnectionTests", "InboundPlatformTests", "InboundPollTests", "JobEndTests", "JobEndUpgradeTests", "JoiningTests", "ReleaseUpgradeTests",
+            "SealedCredentialTests"]),
+        ("three", ["IdentityHostTests.A_f", "IdentityHostTests.A_h", "IdentityHostTests.A_m", "IdentityHostTests.A_p", "IdentityHostTests.A_t", "ChildRowTests",
+            "CredentialHandoverTests", "HeldSocketTests", "HostHealthTests", "InboundSocketTests", "InboundTests", "LongStepTests", "OAuthExchangeTests",
+            "SchemaAgainTests"]),
+    ];
+
+    /// <summary>A sharded job's <c>matrix.shard</c>: each shard's filter, then the rest's, the negation of them all.</summary>
+    public static string Matrix(IReadOnlyList<(string Name, string[] Tests)> shards)
+    {
+        // A class's dots keep InboundTests from matching InboundPollTests; a method's name is matched as it starts.
+        static string Match(string test) => test.Contains('.', StringComparison.Ordinal) ? $".{test}" : $".{test}.";
+        var text = new StringBuilder("        shard:\n");
+        foreach (var (name, tests) in shards)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"          - name: {name}\n            filter: {string.Join('|', tests.Select(t => $"FullyQualifiedName~{Match(t)}"))}\n");
+        }
+        var rest = shards.SelectMany(s => s.Tests).Select(t => $"FullyQualifiedName!~{Match(t)}");
+        return text.Append(CultureInfo.InvariantCulture, $"          - name: the rest\n            filter: {string.Join('&', rest)}\n").ToString();
+    }
 
     /// <param name="Adapter">References the test adapter, so <c>dotnet test</c> runs it: a suite, not a harness run as its own program.</param>
     public sealed record TestProject(string Project, string? Lane, bool Adapter);

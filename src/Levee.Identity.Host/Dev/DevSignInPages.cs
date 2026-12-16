@@ -53,7 +53,8 @@ internal static class DevSignInPages
         {
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
         }
-        if (request.Headers.Origin.ToString() != request.Scheme + Uri.SchemeDelimiter + request.Host)
+        // The page sends no referrer, so a browser posts its form as Origin: null; the form's token is what proves the page.
+        if (request.Headers.Origin.ToString() is { Length: > 0 } origin && origin != "null" && origin != request.Scheme + Uri.SchemeDelimiter + request.Host)
         {
             return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Said(DevSignIn.Refused.Origin));
         }
@@ -63,6 +64,10 @@ internal static class DevSignInPages
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
         }
         var form = await request.ReadFormAsync(http.RequestAborted);
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(form[FormField].ToString()), Encoding.UTF8.GetBytes(FormToken(pending))))
+        {
+            return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Said(DevSignIn.Refused.Origin));
+        }
         var (who, problem) = form["pick"].ToString() is { Length: > 0 } pick
             ? int.TryParse(pick, NumberStyles.None, CultureInfo.InvariantCulture, out var at) && at < pending.Recent.Count
                 ? (pending.Recent[at], null)
@@ -121,6 +126,15 @@ internal static class DevSignInPages
         return (new DevIdentity(subject, email, named, said), null);
     }
 
+    internal const string FormField = "form";
+
+    /// <summary>
+    /// What the page's own form carries: a page of another port on this machine is same-site, so the binding cookie rides
+    /// its post too, but it can't read this page to learn the token. Derived from the binding, so the binding stays in its cookie.
+    /// </summary>
+    internal static string FormToken(DevPending pending) =>
+        Base64UrlEncoder.Encode(HMACSHA256.HashData(Encoding.UTF8.GetBytes(pending.Binding), "Levee dev sign-in form"u8));
+
     private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static async Task<IResult> FormAsync(HttpContext http, DevPending pending, ExternalSchemes schemes, string? problem, IFormCollection? given)
@@ -150,7 +164,7 @@ internal static class DevSignInPages
         {
             body.Append(CultureInfo.InvariantCulture, $"<p class=problem role=alert>{e.Encode(problem)}</p>");
         }
-        body.Append("<form method=post>");
+        body.Append(CultureInfo.InvariantCulture, $"<form method=post><input type=hidden name={FormField} value=\"{FormToken(pending)}\">");
         if (pending.Recent.Count > 0)
         {
             body.Append("<p>Lately:</p><p>");

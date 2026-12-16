@@ -52,14 +52,15 @@ internal static partial class GenerateAction
 
     private static ContractTypes.Type Operation(ContractTypes contracts, string name)
     {
-        var found = contracts.Types.FirstOrDefault(t => t.Name == name && t.Generic("IOperation") is not null);
+        var found = contracts.Named(name, "IOperation");
         if (found is null)
         {
-            throw new CliException(contracts.Types.Any(t => t.Name == name && t.Generic("ISubscription") is not null)
+            throw new CliException(contracts.Named(name, "ISubscription") is not null
                 ? $"{name} is a subscription, which streams what changes rather than changing it; nothing was written. Fix: --operation the write each row's button sends."
                 : $"Contracts declares no operation {name}; nothing was written. Fix: --operation one it declares, or write it first: "
-                    + $"dotnet levee generate operation <your-area>.<your-verb> {name} --writes --idempotency idempotent --scoped-by <YourScopeKey> --access <your-access> --summary \"<YourSummary>\", then give it the row's id.");
+                    + $"dotnet levee generate operation {ContractTypes.Undeclared(name)} --writes --idempotency idempotent --scoped-by <YourScopeKey> --access <your-access> --summary \"<YourSummary>\", then give it the row's id.");
         }
+        name = found.Name;
         if (found.Positional is null)
         {
             throw new CliException($"{name} isn't a positional record, so what its button fills isn't clear; nothing was written. Fix: declare what it takes as the record's parameters, "
@@ -388,7 +389,7 @@ internal static partial class GenerateAction
         private string Test(string tests)
         {
             var item = _page.Item;
-            var operation = _operation.Operation ?? _operation.Name;
+            var operation = _operation.Served;
             var list = _page.ListOperation;
             Dictionary<string, string>? moved = _version is null ? null : new(StringComparer.Ordinal) { [_version.Name] = Samples.Of(item, _version, 2) };
             var before = $"[{Samples.Of(item, 1)}]";
@@ -459,7 +460,7 @@ internal static partial class GenerateAction
                     public {{_name}}ActionTests() => _web = new WebApplicationFactory<{{_web.Project}}.Entry>().WithWebHostBuilder(web =>
                     {
                         web.UseEnvironment("Development");
-                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
+                        web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{GenerateLive.IdentitySettings}}
                         web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                     });
 

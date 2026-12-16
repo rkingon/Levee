@@ -41,6 +41,9 @@ internal static class DevShapes
 
     public const int Recipients = 16;
 
+    /// <summary>The longest thrown type's name a record carries: a generic's full name can run past any sense.</summary>
+    public const int TypeName = 512;
+
     /// <summary>
     /// A collector URL as dev hands it, checked before anything carries the token to it: http, a loopback address's literal,
     /// nothing past its origin.
@@ -58,9 +61,9 @@ internal static class DevShapes
 internal static class DevJson
 {
     /// <summary>
-    /// What a Host sends and the collector takes: every member written, a null one as null, and each the record's constructor
-    /// names required, non-null where it's declared so. A record missing one (a send's <c>codeBearing</c>, which decides
-    /// what the inbox shows) is refused, never filled in with a default.
+    /// What a Host or the CLI sends and the collector takes: every member written, a null one as null, and each the
+    /// record's constructor names required, non-null where it's declared so. A record missing one (a send's
+    /// <c>codeBearing</c>, which decides what the inbox shows) is refused, never filled in with a default.
     /// </summary>
     public static JsonSerializerOptions Wire { get; } = new(JsonSerializerDefaults.Web)
     {
@@ -77,12 +80,15 @@ internal static class DevJson
     };
 }
 
+/// <summary>
+/// What a call is. An event a drain delivers is no call of its own: it's delivered to the app's sink, not dispatched, and
+/// what it leads to (a job, an operation) is traced as that call.
+/// </summary>
 internal enum DevCallKind
 {
     Operation,
     Query,
     Job,
-    Event,
     Inbound,
 }
 
@@ -160,7 +166,16 @@ internal sealed record DevTrace(
     /// <summary>The call this one was dispatched from (a handler's or a process step's send): its caller, unlike <c>LinkedCallId</c>'s enqueuer.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ParentCallId { get; init; }
+
+    /// <summary>The job and the attempt of it this call is, for a job's attempt (or a process's): what its row's errors name it by.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DevJobRun? Job { get; init; }
 }
+
+/// <param name="Queue">The queue it's in, as <c>JobQueue.Of</c> names it: a job's id is one queue's, and a checkout's runs can each have their own.</param>
+/// <param name="Id">The job's id in that queue.</param>
+/// <param name="Attempt">Which attempt of it, as Oxbow numbers them (from 1) and its row's errors record them.</param>
+internal sealed record DevJobRun(string Queue, long Id, int Attempt);
 
 internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);
 
@@ -179,8 +194,12 @@ internal sealed record DevSql(string? Text, double DurationMs, int? Rows);
 
 internal sealed record DevEnqueued(string Kind, string Name);
 
-/// <summary>How a call ended; its message Levee's own, never an exception's text.</summary>
-internal sealed record DevOutcome(DevStatus Status, string? ErrorCode, string? Rule, string? Fix, string? Message);
+/// <summary>
+/// How a call ended; its message Levee's own, never an exception's text. <c>Thrown</c> is the type of what a call that
+/// failed as a bug threw, by its full name alone, as the process that caught it read it.
+/// </summary>
+internal sealed record DevOutcome(DevStatus Status, string? ErrorCode, string? Rule, string? Fix, string? Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Thrown = null);
 
 /// <summary>
 /// A delivery the app declared, captured instead of sent; a call to a provider that isn't one is never a send. One

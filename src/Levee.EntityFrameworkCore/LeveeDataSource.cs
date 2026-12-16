@@ -23,6 +23,20 @@ public static class LeveeDataSource
     private const string Section = "Postgres";
 
     /// <summary>
+    /// The settings that say where a login is reached, each the login's own (<c>Postgres:Logins:&lt;login&gt;:Host</c>) over the
+    /// server's (<c>Postgres:Host</c>): a pooler in front of the database is reached apart from it. <c>dotnet levee dev</c> reads
+    /// them by this rule too, so it never gives its database to a Host whose login is reached elsewhere.
+    /// </summary>
+    internal static readonly string[] Endpoint = ["Host", "Port"];
+
+    /// <summary>The key of <paramref name="login"/>'s own <paramref name="name"/>, one of <see cref="Endpoint"/>: <c>Postgres:Logins:&lt;login&gt;:Host</c>.</summary>
+    internal static string LoginKey(string login, string name) => $"{Section}:Logins:{login}:{name}";
+
+    /// <summary>The key under <c>Postgres</c> that <paramref name="name"/>, one of <see cref="Endpoint"/>, is read from for <paramref name="login"/>.</summary>
+    internal static string Reached(IConfiguration configuration, string login, string name) =>
+        string.IsNullOrWhiteSpace(configuration[LoginKey(login, name)]) ? name : $"Logins:{login}:{name}";
+
+    /// <summary>
     /// The data source <paramref name="login"/> connects as: <c>Postgres:Host</c>, <c>Postgres:Port</c> (5432 unset),
     /// <c>Postgres:Database</c>, <c>Postgres:RootCertificate</c> (the CA's path, where the server's certificate doesn't chain to
     /// the OS's trust store) and <c>Postgres:SslMode</c>, shared; <c>Postgres:Logins:&lt;login&gt;:Username</c> and
@@ -64,15 +78,14 @@ public static class LeveeDataSource
             }
             return value;
         }
-        // A login reached elsewhere (a pooler in front of the database) says where; the rest is the server's.
-        var host = (Read($"Logins:{login}:Host", required: false) ?? Read("Host", required: true))?.Trim();
+        var host = Read(Reached(configuration, login, "Host"), required: true)?.Trim();
         var database = Read("Database", required: true)?.Trim();
         var username = Read($"Logins:{login}:Username", required: true)?.Trim();
         // A password's own spaces are part of it; it's never written into a message.
         var password = configuration[$"{Section}:Logins:{login}:Password"];
         var root = Read("RootCertificate", required: false)?.Trim();
         var port = 5432;
-        var portKey = configuration[$"{Section}:Logins:{login}:Port"] is { } own && !string.IsNullOrWhiteSpace(own) ? $"Logins:{login}:Port" : "Port";
+        var portKey = Reached(configuration, login, "Port");
         if (Read(portKey, required: false) is { } portText && !(int.TryParse(portText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and < 65536))
         {
             var key = $"{Section}:{portKey}";
@@ -172,7 +185,7 @@ public static class LeveeDataSource
         }
         if (transactionPool)
         {
-            TransactionPools.Add(source, login);
+            TransactionPools.Add(source, login, NpgsqlRoute.Of);
         }
         var weak = DatabaseTls.Weakness(source.ConnectionString);
         // A Host's start refuses every unverified data source at once; a Tool has no start, so it's refused as it's made.
@@ -199,7 +212,7 @@ public static class LeveeDataSource
             }
             if (transactionPool)
             {
-                TransactionPools.Add(beside, login);
+                TransactionPools.Add(beside, login, NpgsqlRoute.Of);
             }
             return beside;
         })));

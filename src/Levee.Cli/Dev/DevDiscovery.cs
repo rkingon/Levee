@@ -143,14 +143,15 @@ internal sealed class DevClient(HttpClient http) : IDisposable
     internal const string NotRunning = "No dotnet levee dev is running for this checkout, so there's nothing to read. "
         + "Fix: run dotnet levee dev in another terminal, then this again.";
 
-    public static DevClient Open(string workingDirectory)
+    /// <param name="wait">How long an answer is waited for: past what the collector itself waits on, where it waits on a Host.</param>
+    public static DevClient Open(string workingDirectory, TimeSpan? wait = null)
     {
         var root = DevDatabase.Root(workingDirectory);
         if (DevDiscovery.Read(root) is not { } file || !file.Owner.Alive())
         {
             throw new CliException(NotRunning);
         }
-        return new DevClient(Http(file, TimeSpan.FromSeconds(10)));
+        return new DevClient(Http(file, wait ?? TimeSpan.FromSeconds(10)));
     }
 
     /// <summary>
@@ -176,23 +177,25 @@ internal sealed class DevClient(HttpClient http) : IDisposable
     /// <summary>A route's JSON, as the collector serves it; its refusal's message, said as the CLI says one.</summary>
     public async Task<string> GetAsync(string path, CancellationToken ct) => await SendAsync(new HttpRequestMessage(HttpMethod.Get, path.TrimStart('/')), ct);
 
-    public async Task<string> PostAsync(string path, object? body, CancellationToken ct) =>
-        await SendAsync(new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/')) { Content = JsonContent(body) }, ct);
+    /// <param name="lost">What's said where the collector took the request and its answer never came, so what it did may have been done; null where that's as good as never sent.</param>
+    public async Task<string> PostAsync(string path, object? body, CancellationToken ct, string? lost = null) =>
+        await SendAsync(new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/')) { Content = JsonContent(body) }, ct, lost);
 
     public async Task<string> DeleteAsync(string path, CancellationToken ct) => await SendAsync(new HttpRequestMessage(HttpMethod.Delete, path.TrimStart('/')), ct);
 
-    private static ByteArrayContent? JsonContent(object? body)
+    /// <summary>What the CLI sends the collector: as a Host does, every member written, since the collector requires each.</summary>
+    internal static ByteArrayContent? JsonContent(object? body)
     {
         if (body is null)
         {
             return null;
         }
-        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, DevJson.Served));
+        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, body.GetType(), DevJson.Wire));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         return content;
     }
 
-    private async Task<string> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    private async Task<string> SendAsync(HttpRequestMessage request, CancellationToken ct, string? lost = null)
     {
         using (request)
         {
@@ -203,7 +206,8 @@ internal sealed class DevClient(HttpClient http) : IDisposable
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
-                throw new CliException(NotRunning);
+                // Not connected, nothing was sent; connected, the collector may have acted on it before its answer was lost.
+                throw new CliException(e is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } || lost is null ? NotRunning : lost);
             }
             using (response)
             {

@@ -18,6 +18,8 @@ internal sealed class DevCapture
     // call) reads this field and nothing else.
     private static int _live;
 
+    private static readonly Lock Sinks = new();
+
     private static readonly AsyncLocal<DevCapture?> Ambient = new();
 
     private readonly DevSink _sink;
@@ -31,13 +33,19 @@ internal sealed class DevCapture
     private string? _rule;
     private long? _transaction;
     private volatile bool _ended;
+    // A run's (Run) record is its runner's, which tells the queue how it ended (EndRun): a call dispatched into it (Joined)
+    // adds who it ran as, its span, its steps and how it ended, the detail of the runner's word where the two agree.
+    private readonly bool _run;
+    private DevOutcome? _dispatched;
+    private DevOutcome? _settled;
 
-    private DevCapture(DevSink sink, string? callId, string operation, DevCallKind kind, string entry, DevPrincipal principal, DateTimeOffset at,
+    private DevCapture(DevSink sink, bool run, string operation, DevCallKind kind, string entry, DevPrincipal principal, DateTimeOffset at,
         string? traceId, string? spanId)
     {
         _sink = sink;
+        _run = run;
         _started = Stopwatch.GetTimestamp();
-        CallId = callId ?? DevShapes.NewId();
+        CallId = DevShapes.NewId();
         Operation = operation;
         Kind = kind;
         Entry = entry;
@@ -45,8 +53,7 @@ internal sealed class DevCapture
         StartedAt = at;
         TraceId = traceId;
         SpanId = spanId;
-        // A job's attempt and the call it dispatches share an id: that's one call, not a caller and its child.
-        ParentCallId = Ambient.Value is { _ended: false } outer && outer.CallId != CallId ? outer.CallId : null;
+        ParentCallId = Ambient.Value is { _ended: false } outer ? outer.CallId : null;
     }
 
     /// <summary>Whether any dev sink lives in this process: the cheap gate before anything is read or timed for a capture.</summary>
@@ -61,27 +68,32 @@ internal sealed class DevCapture
     /// <summary>A sink was made: SQL is listened for from the first.</summary>
     public static void Hold()
     {
-        if (Interlocked.Increment(ref _live) == 1)
+        // One count and the listener with it: a sink made as the last is disposed would otherwise find the listener
+        // still there, and then lose it to that disposal.
+        lock (Sinks)
         {
-            DevStatements.Listen();
+            if (Interlocked.Increment(ref _live) == 1)
+            {
+                DevStatements.Listen();
+            }
         }
     }
 
     /// <summary>A sink was disposed: with the last, nothing is listened for and no call is looked for.</summary>
     public static void Let()
     {
-        if (Interlocked.Decrement(ref _live) == 0)
+        lock (Sinks)
         {
-            DevStatements.Stop();
+            if (Interlocked.Decrement(ref _live) == 0)
+            {
+                DevStatements.Stop();
+            }
         }
     }
 
-    /// <summary>
-    /// A capture of a dispatched call, or none: no sink, or a stream's recheck, which is no call a caller made. A job's attempt
-    /// hands the id it was given (<paramref name="callId"/>), so the attempt and the call it dispatches are one.
-    /// </summary>
+    /// <summary>A capture of a dispatched call, or none: no sink, or a stream's recheck, which is no call a caller made.</summary>
     public static DevCapture? Start(DevSink? sink, Call call, OperationDescriptor operation, Principal? principal, Entry entry, DateTimeOffset at,
-        string? traceId, Activity? activity, string? callId = null)
+        string? traceId, Activity? activity)
     {
         if (sink is null || call == Call.Recheck)
         {
@@ -93,26 +105,27 @@ internal sealed class DevCapture
             : entry == Levee.Entry.Job ? DevCallKind.Job
             : call == Call.Open || operation.ReadOnly ? DevCallKind.Query
             : DevCallKind.Operation;
-        return new DevCapture(sink, callId, operation.Name, kind, delivery ? "inbound" : EventFacts.Name(entry), PrincipalOf(principal), at, traceId,
+        return new DevCapture(sink, run: false, operation.Name, kind, delivery ? "inbound" : EventFacts.Name(entry), PrincipalOf(principal), at, traceId,
             activity?.SpanId.ToHexString());
     }
 
     /// <summary>
-    /// A capture of a run no single dispatch is (a process's attempt, an inbound delivery's, a job's attempt that ended before
-    /// it dispatched): <see cref="EndRun"/> ends it.
+    /// A capture of a run, from its worker's first look at it (a job's, a process's or an inbound delivery's attempt): the call
+    /// a job's attempt dispatches is recorded into it (<see cref="DevAttempt"/>), and <see cref="EndRun"/> alone ends it.
     /// </summary>
     public static DevCapture? Run(DevSink? sink, DevCallKind kind, string name, string entry, Principal? principal, string? scope, DateTimeOffset at,
-        string? linked = null, string? callId = null)
+        string? linked = null, DevJobRun? job = null)
     {
         if (sink is null)
         {
             return null;
         }
         var activity = Activity.Current;
-        return new DevCapture(sink, callId, name, kind, entry, PrincipalOf(principal) with { Scope = scope }, at, activity?.TraceId.ToHexString(),
+        return new DevCapture(sink, run: true, name, kind, entry, PrincipalOf(principal) with { Scope = scope }, at, activity?.TraceId.ToHexString(),
             activity?.SpanId.ToHexString())
         {
             LinkedCallId = linked,
+            Job = job,
         };
     }
 
@@ -124,7 +137,10 @@ internal sealed class DevCapture
     /// <summary>The call running where this one was dispatched from, if any.</summary>
     public string? ParentCallId { get; }
 
-    public string Operation { get; }
+    /// <summary>For a job's attempt (or a process's), which job and attempt it is: the one key its row's errors are joined by.</summary>
+    public DevJobRun? Job { get; init; }
+
+    public string Operation { get; private set; }
 
     public DevCallKind Kind { get; }
 
@@ -132,9 +148,33 @@ internal sealed class DevCapture
 
     public DateTimeOffset StartedAt { get; }
 
-    public string? TraceId { get; }
+    public string? TraceId { get; private set; }
 
-    public string? SpanId { get; }
+    public string? SpanId { get; private set; }
+
+    /// <summary>
+    /// A job's attempt's run, the call it dispatches recorded into it from here: who that call runs as and its span, learned as
+    /// it's dispatched on whichever path, the run's id, start and scope kept.
+    /// </summary>
+    public DevCapture Joined(Principal? principal, Activity? activity)
+    {
+        if (principal is not null)
+        {
+            _principal = PrincipalOf(principal) with { Scope = _principal.Scope };
+        }
+        if (activity is not null)
+        {
+            (TraceId, SpanId) = (activity.TraceId.ToHexString(), activity.SpanId.ToHexString());
+        }
+        return this;
+    }
+
+    /// <summary>What a run is of, once its worker has read it: an inbound delivery's source, and the partition it was accepted in.</summary>
+    public void Of(string operation, string? scope)
+    {
+        Operation = operation;
+        _principal = _principal with { Scope = scope };
+    }
 
     /// <summary>
     /// Makes <paramref name="capture"/> the call running here (none, to hide an outer one from a call that isn't captured) until
@@ -247,20 +287,57 @@ internal sealed class DevCapture
         {
             _principal = _principal with { Scope = scope.Key ?? scope.Parent };
         }
-        Offer(elapsed, () => DevOutcomes.Of(observed.Error, observed.Error is { } error ? code(error.Code) : null, _rule, _threw));
+        var outcome = () => DevOutcomes.Of(observed.Error, observed.Error is { } error ? code(error.Code) : null, _rule, _threw);
+        if (_run)
+        {
+            _dispatched = outcome();
+            return;
+        }
+        Offer(elapsed, outcome);
     }
 
-    /// <summary>The call is over, whether or not it ended: nothing more is recorded into it, and no record is made where none was.</summary>
+    /// <summary>
+    /// The call is over, whether or not it ended: nothing more is recorded into it, and no record is made where none was. A
+    /// run's goes on past a call it dispatched, to its runner's end.
+    /// </summary>
     public void Invalidate()
     {
+        if (_run)
+        {
+            return;
+        }
         lock (_gate)
         {
             _ended = true;
         }
     }
 
-    /// <summary>A run (<see cref="Run"/>) ended, as its outcome says: offered once.</summary>
-    public void EndRun(DevOutcome outcome) => Offer(Stopwatch.GetElapsedTime(_started), () => outcome);
+    /// <summary>How its runner settled a run in its own words, before it ended: what its record says, however it ends.</summary>
+    public void Settled(DevOutcome outcome) => _settled = outcome;
+
+    /// <summary>
+    /// A run (<see cref="Run"/>) ended as its runner told the queue (<paramref name="ending"/>, with Levee's
+    /// <paramref name="code"/> for it where one is known): offered once.
+    /// </summary>
+    public void EndRun(DevRunEnding ending, string? code = null) => Offer(Stopwatch.GetElapsedTime(_started), () => _settled ?? Outcome(ending, code));
+
+    /// <summary>
+    /// How the queue was told it ended, as its record says it, in the dispatched call's words where they're why: a run done, or
+    /// ended for good, ended as its call did (a refusal whose discard was delivered is the refusal); one that failed failed as
+    /// its call did where that call failed too, under the same code if the runner names one. A snooze is the run put back,
+    /// whatever its call did; a failure after the call (its discard not kept) is the runner's alone.
+    /// </summary>
+    private DevOutcome Outcome(DevRunEnding ending, string? code) => (ending, _dispatched) switch
+    {
+        (DevRunEnding.Completed, { } dispatched) => dispatched,
+        (DevRunEnding.Completed or DevRunEnding.Snoozed, _) => new DevOutcome(DevStatus.Ok, null, null, null, null),
+        (DevRunEnding.Ended, { Status: not DevStatus.Ok } dispatched) => dispatched,
+        (DevRunEnding.Ended, _) => new DevOutcome(DevStatus.Refused, code, null, null, null),
+        (DevRunEnding.Failed, { Status: DevStatus.Failed } dispatched) when code is null || code == dispatched.ErrorCode => dispatched,
+        (DevRunEnding.Failed, _) => new DevOutcome(DevStatus.Failed, code, null, null, null),
+        (DevRunEnding.Stopped, _) => new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null),
+        _ => throw new ArgumentOutOfRangeException(nameof(ending), ending, "A run ends as one of DevRunEnding's."),
+    };
 
     private void Offer(TimeSpan elapsed, Func<DevOutcome> outcome)
     {
@@ -282,7 +359,7 @@ internal sealed class DevCapture
                 enqueued = [.. _enqueued];
             }
             _sink.Offer(new DevTrace(CallId, TraceId, SpanId, LinkedCallId, Operation, Kind, Entry, _principal, StartedAt, elapsed.TotalMilliseconds,
-                steps, sql, enqueued, outcome()) { ParentCallId = ParentCallId });
+                steps, sql, enqueued, outcome()) { ParentCallId = ParentCallId, Job = Job });
         }
         catch (Exception)
         {
@@ -308,17 +385,16 @@ internal sealed class DevCapture
 }
 
 /// <summary>
-/// A job's attempt under a dev capture: its own id, which the call it dispatches takes, and the call that enqueued the job.
-/// An attempt that ends before it dispatches anything (its deadline passed, its caller can't be restored) is recorded as a call
-/// of its own under the same id, so every attempt is one call, whatever it got to.
+/// A job's attempt under a dev capture: one call, whatever it got to, its record (<see cref="Capture"/>) from its worker's
+/// first look at it to what Oxbow is told, the call it dispatches recorded into it, linked to the call that enqueued the job.
 /// </summary>
-internal sealed class DevAttempt(string callId, string? linked)
+internal sealed class DevAttempt(DevCapture capture)
 {
-    public string CallId { get; } = callId;
+    public DevCapture Capture { get; } = capture;
 
-    public string? LinkedCall { get; } = linked;
+    public string? LinkedCall => Capture.LinkedCallId;
 
-    /// <summary>Whether a call has taken its id: then that call's record is the attempt's.</summary>
+    /// <summary>Whether a call has been recorded into it: another it dispatches is a call of its own.</summary>
     public bool Dispatched { get; set; }
 
     /// <summary>Levee's code for how it ended before it dispatched, where one is known (its deadline passed).</summary>
@@ -326,4 +402,23 @@ internal sealed class DevAttempt(string callId, string? linked)
 
     /// <summary>Whether its cancel's mark was read before it ran: handed back unrun, it ends cancelled, not snoozed.</summary>
     public bool Cancelled { get; set; }
+}
+
+/// <summary>What a run's worker told the queue of it: the one word its record's end is read from.</summary>
+internal enum DevRunEnding
+{
+    /// <summary>Done: nothing of it is left to run.</summary>
+    Completed,
+
+    /// <summary>Ended for good without being done: refused, its attempts or its time spent.</summary>
+    Ended,
+
+    /// <summary>Put back to run later, no attempt spent: no failure.</summary>
+    Snoozed,
+
+    /// <summary>Failed, to be tried again while it has attempts.</summary>
+    Failed,
+
+    /// <summary>Stopped before it finished, by a cancel asked of it, the node shutting down, or a rescuer taking it over.</summary>
+    Stopped,
 }

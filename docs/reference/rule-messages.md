@@ -776,7 +776,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ## LEVEE127: What the catalog declares, a test asserts
 
 ```text wrap
-… is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.…(new …(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);
+… is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.…(new …(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); where a webhook's delivery for a connection a scope or a parent owns sends it, that caller is the connection, which only Levee makes in production and a test makes with InboundCallers.InScope("<your-source>", "public.<your_table>", <yourConnection>, <yourScope>) (InboundCallers.UnderParent for a parent's), and one bound to the platform runs as the system its policy grants: a test posting the delivery to its route proves the route, not what this answers
 ```
 
 ```text wrap
@@ -1106,7 +1106,7 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 ## LEVEE205: A provider declares what it uses in dev
 
 ```text wrap
-… ([Provider("…")]) …, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
+… ([Provider("…")]) …: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; [Provider("…", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; or Dev = DevUses.Real, Because = "<what no stand-in, sandbox or emulator gives>"
 ```
 
 ## LEVEE206: Drop is for a provider that answers nothing

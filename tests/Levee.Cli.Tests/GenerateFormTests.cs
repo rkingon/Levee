@@ -136,6 +136,94 @@ public sealed class GenerateFormTests : IDisposable
     }
 
     [Fact]
+    public async Task Its_test_gives_the_web_the_identity_providers_settings_which_a_web_moved_to_the_hosts_sign_in_reads()
+    {
+        await Web();
+
+        Assert.Equal(0, (await Run(App, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes")).Code);
+
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NewNoteFormTests.cs");
+        Assert.Contains("web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n        web.UseSetting(\"Identity:ClientId\", \"web\");\n        web.UseSetting(\"Identity:ClientSecret\", \"web-secret\");", test, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Operation(")]
+    [InlineData("[Levee.OperationAttribute (")]
+    [InlineData("[System.Obsolete, global::Levee.Operation(")]
+    [InlineData("[Operation(/* as the catalog spells it */ @")]
+    public async Task The_operation_is_named_by_its_type_or_as_the_catalog_spells_it(string opening)
+    {
+        await Web();
+        await Operation($$"""
+            {{opening}}"notes.create", "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+            public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """);
+
+        var (code, output, error) = await Run(App, "generate", "form", "NewNote", "--operation", "notes.create", "--on", "Notes");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("NewNoteForm sends CreateNote", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Names.Create")]
+    [InlineData("\"notes.\" + \"create\"")]
+    public async Task An_operation_named_otherwise_than_by_a_literal_is_refused_rather_than_stubbed_under_another_name(string named)
+    {
+        await Web();
+        await Operation($$"""
+            public static class Names { public const string Create = "notes.create"; }
+
+            [Operation({{named}}, "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+            public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """);
+        var before = Tree();
+
+        var (code, _, error) = await Run(App, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes");
+
+        Assert.Equal(1, code);
+        Assert.Contains("CreateNote's [Operation] names it otherwise than by a literal, so what the platform serves it as can't be read here; nothing was written. "
+            + "Fix: name it with a literal on CreateNote, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].", error, StringComparison.Ordinal);
+        Assert.Equal(before, Tree());
+    }
+
+    [Theory]
+    [InlineData("notes.missing", "Contracts declares no operation notes.missing; nothing was written. Fix: --operation one it declares, or write it first: "
+        + "dotnet levee generate operation notes.missing <YourType> --writes")]
+    [InlineData("MissingNote", "Contracts declares no operation MissingNote; nothing was written. Fix: --operation one it declares, or write it first: "
+        + "dotnet levee generate operation <your-area>.<your-verb> MissingNote --writes")]
+    [InlineData("archive", "Contracts declares no operation archive; nothing was written. Fix: --operation one it declares, or write it first: "
+        + "dotnet levee generate operation archive <YourType> --writes")]
+    [InlineData("member", "Contracts declares no operation member;")]
+    public async Task An_operation_contracts_doesnt_declare_is_told_the_command_that_writes_it(string named, string said)
+    {
+        await Web();
+        // Named by a constant, its access word its only literal: never taken for its name.
+        await Operation("""
+            public static class Names { public const string Create = "notes.create"; }
+
+            [Operation(Names.Create, "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+            public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """);
+        var before = Tree();
+
+        var (code, _, error) = await Run(App, "generate", "form", "NewNote", "--operation", named, "--on", "Notes");
+
+        Assert.Equal(1, code);
+        Assert.Contains(said, error, StringComparison.Ordinal);
+        Assert.Equal(before, Tree());
+    }
+
+    [Fact]
     public async Task On_a_page_the_web_has_it_goes_after_its_heading_its_route_the_pages()
     {
         await Web();

@@ -22,6 +22,12 @@ internal sealed record HeldConnection(object Identity, string Name, Func<IServic
     }
 }
 
+/// <summary>
+/// Where a connection goes, as one pooler tells its pools apart: the address (a host's case is the DNS's to ignore), the
+/// port, the database and the user, each as the provider reads its connection string, its defaults filled in.
+/// </summary>
+internal sealed record DatabaseRoute(string Host, int Port, string Database, string Username);
+
 /// <param name="Source">The data source its connections come from; for a context, only one Levee made, null otherwise.</param>
 /// <param name="ConnectionString">What it connects with, without its password.</param>
 internal sealed record HeldDatabase(System.Data.Common.DbDataSource? Source, string ConnectionString);
@@ -36,22 +42,17 @@ internal static class TransactionPools
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, Pool> Pooled = new();
 
-    private sealed record Pool(string Login, Route Route);
+    // RoutesOf: how the provider that declared the pool reads a connection string's routes, so Levee's core reads none.
+    private sealed record Pool(string Login, IReadOnlyList<DatabaseRoute> Routes, Func<string, IReadOnlyList<DatabaseRoute>> RoutesOf);
 
-    private sealed record Route(string Host, int Port, string Database, string Username);
-
-    public static void Add(System.Data.Common.DbDataSource source, string login)
+    /// <summary>
+    /// <paramref name="source"/>, <paramref name="login"/>'s, as a declared transaction pool; <paramref name="routesOf"/> the
+    /// routes a connection string of its provider may take (one for each host it lists), its aliases and defaults as it reads
+    /// them, none where it can't be read.
+    /// </summary>
+    public static void Add(System.Data.Common.DbDataSource source, string login, Func<string, IReadOnlyList<DatabaseRoute>> routesOf)
     {
-        Pooled.AddOrUpdate(source, new Pool(login, RouteOf(source.ConnectionString)));
-    }
-
-    // Levee's core reads no provider's settings: Npgsql writes these under its canonical keys. A host's case is the DNS's to ignore.
-    private static Route RouteOf(string connectionString)
-    {
-        var settings = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
-        string Text(string key) => settings.TryGetValue(key, out var value) ? value?.ToString() ?? "" : "";
-        var port = int.TryParse(Text("Port"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 5432;
-        return new Route(Text("Host").ToLowerInvariant(), port, Text("Database"), Text("Username"));
+        Pooled.AddOrUpdate(source, new Pool(login, routesOf(source.ConnectionString), routesOf));
     }
 
     /// <summary>Whether <paramref name="source"/> is a declared transaction pool, and the login that declared it.</summary>
@@ -71,30 +72,38 @@ internal static class TransactionPools
     /// <see cref="HeldConnection"/>), and the login that declared it. Only the Host's own: another's, in the same process
     /// (a test's), is no route of this one's.
     /// </summary>
-    public static bool Holds(System.Data.Common.DbDataSource? source, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
+    public static bool Holds(System.Data.Common.DbDataSource? source, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login) =>
+        Holds(source is null ? null : new HeldDatabase(source, source.ConnectionString), services, out login);
+
+    /// <summary>
+    /// Whether <paramref name="held"/> is a declared transaction pool or takes the route of one this Host holds, as
+    /// <see cref="Holds(System.Data.Common.DbDataSource?, IServiceProvider, out string?)"/> judges a data source: a context's
+    /// connection by its connection string where no data source Levee made made it.
+    /// </summary>
+    public static bool Holds(HeldDatabase? held, IServiceProvider services, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? login)
     {
-        if (Holds(source, out login))
+        if (Holds(held?.Source, out login))
         {
             return true;
         }
-        if (source is null)
+        if (held is null)
         {
             return false;
         }
-        var route = RouteOf(source.ConnectionString);
-        foreach (var held in services.GetServices<HeldConnection>())
+        foreach (var connection in services.GetServices<HeldConnection>())
         {
             System.Data.Common.DbDataSource? other;
             try
             {
-                other = held.Resolve(services)?.Source;
+                other = connection.Resolve(services)?.Source;
             }
             // What it lacks is the other checks' to name, as they reach it.
             catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
                 continue;
             }
-            if (other is not null && other != source && Pooled.TryGetValue(other, out var pool) && pool.Route == route)
+            // Any route the connection may take that the pool takes: a host list's connection may be handed any of its hosts.
+            if (other is not null && other != held.Source && Pooled.TryGetValue(other, out var pool) && pool.RoutesOf(held.ConnectionString).Intersect(pool.Routes).Any())
             {
                 login = pool.Login;
                 return true;

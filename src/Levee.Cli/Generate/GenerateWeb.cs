@@ -964,7 +964,10 @@ internal static partial class GenerateWeb
 
                 protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
                 {
-                    var operation = request.RequestUri!.AbsolutePath.Replace("/ops/", "", StringComparison.Ordinal);
+                    // Read from the path's end, so it's the operation wherever the platform serves them (o.Paths.Operations, the client's
+                    // Prefix): a call's last segment, a subscription's opening (a GET of <operation>/events) its last two.
+                    var path = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    var operation = request.Method == HttpMethod.Get && path is [.., var subscription, "events"] ? $"{subscription}/events" : path[^1];
                     Sent.Add(operation);
                     Credentials.Add(request.Headers.Authorization?.ToString());
                     Inputs[operation] = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
@@ -1009,7 +1012,7 @@ internal static partial class GenerateWeb
                 public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
-                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{GenerateLive.IdentitySettings}}
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 
@@ -1112,7 +1115,7 @@ internal static partial class GenerateWeb
                 public {{Name}}BrowserTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
-                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{GenerateLive.IdentitySettings}}
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 
@@ -1148,14 +1151,6 @@ internal static partial class GenerateWeb
             }
 
             """";
-
-        // The provider the web signs in against, never asked: a test's session is the web's own cookie.
-        private const string IdentitySettings = """
-
-                    web.UseSetting("Identity:Authority", "https://identity.test/");
-                    web.UseSetting("Identity:ClientId", "web");
-                    web.UseSetting("Identity:ClientSecret", "web-secret");
-            """;
 
         private string SignInTest() => Public ? "" : SignsIn ? """"
 

@@ -232,6 +232,23 @@ public sealed class DevCollectorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Codes_are_served_newest_sent_first_whenever_each_arrived()
+    {
+        var sent = DateTimeOffset.Parse("2026-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var (id, at) in new[] { ("newer", sent.AddSeconds(30)), ("older", sent) })
+        {
+            var send = JsonNode.Parse(Fixture("send.v1.json"))!.AsObject();
+            send["id"] = id;
+            send["at"] = at;
+            await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: $"[{send.ToJsonString()}]"));
+        }
+
+        var codes = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/codes?to=ada@example.com"))).Content.ReadAsStringAsync(Ct))!.AsArray();
+
+        Assert.Equal(["newer", "older"], codes.Select(c => c!["id"]!.GetValue<string>()));
+    }
+
+    [Fact]
     public async Task The_model_is_a_running_Hosts()
     {
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, "/model"))).StatusCode);
@@ -255,6 +272,23 @@ public sealed class DevCollectorTests : IAsyncLifetime
         Assert.DoesNotContain("Site", message, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Contains("?host=Api", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_is_chosen_by_the_assembly_its_build_names()
+    {
+        _collector.Run.Add(new DevLaunch("two", DevProcess.Current, [
+            new DevRunnable("Api", Path.Combine(_root, "Api", "Api.csproj"), false, true, false, true, "http://localhost:5101", Assembly: "Billing.Service"),
+            new DevRunnable("Worker", Path.Combine(_root, "Worker", "Worker.csproj"), false, false, false, true, null, Assembly: "Worker")]));
+
+        var several = await Send(Request(HttpMethod.Get, "/model"));
+        // Chosen, then read from a build this test has none of: past the choosing, so not a Host it can't find.
+        var chosen = await Send(Request(HttpMethod.Get, "/model?host=Billing.Service"));
+
+        var message = await several.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("Api, built as Billing.Service", message, StringComparison.Ordinal);
+        Assert.Contains("?host=Billing.Service", message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Conflict, chosen.StatusCode);
     }
 
     [Theory]

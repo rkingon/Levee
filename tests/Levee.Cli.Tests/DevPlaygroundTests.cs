@@ -36,9 +36,9 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         }
     }
 
-    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null, string path = "/ops")
+    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null, string path = "/ops", Found found = Found.Says)
     {
-        var host = await FakeHost.StartAsync(RunToken, hello, ops, path);
+        var host = await FakeHost.StartAsync(RunToken, hello, ops, path, found);
         _hosts.Add(host);
         return host;
     }
@@ -70,7 +70,8 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         var post = Assert.Single(host.Requests, r => r.Method == "POST");
         Assert.Equal("/ops", hello.Path);
         Assert.Equal("/ops/notes.create", post.Path);
-        Assert.Equal(hello.Connection, post.Connection);
+        Assert.All(host.Requests, r => Assert.Equal(hello.Connection, r.Connection));
+        Assert.Equal([DevReplay.PathsMethod, DevReplay.HelloMethod, "POST"], host.Requests.Select(r => r.Method));
         Assert.Equal("""{"title":"hi"}""", post.Body);
         var values = DevelopmentToken.Read(post.Authorization!["Bearer ".Length..])!;
         Assert.Equal([KeyValuePair.Create("sub", "ada"), KeyValuePair.Create("tenant", "acme")], values);
@@ -109,7 +110,6 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
     [InlineData("claims and a token")]
     [InlineData("a claim named twice")]
     [InlineData("a blank claim")]
-    [InlineData("no claims")]
     [InlineData("claims past a token's length")]
     [InlineData("a token with a space")]
     [InlineData("an Identity Host and claims")]
@@ -122,7 +122,6 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
             "claims and a token" => Ask(token: "abc", claims: [("sub", "ada")]),
             "a claim named twice" => Ask(claims: [("sub", "ada"), ("sub", "bob")]),
             "a blank claim" => Ask(claims: [("sub", " ")]),
-            "no claims" => Ask() with { Claims = [] },
             "claims past a token's length" => Ask(claims: [.. Enumerable.Range(0, 16).Select(i => ($"c{i}", new string('v', 256)))]),
             "a token with a space" => Ask(token: "abc def"),
             "a name that isn't an operation's" => Ask(operation: "../admin"),
@@ -138,9 +137,9 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Operations_the_Host_moved_are_called_where_the_call_names_them()
+    public async Task Operations_the_Host_moved_without_saying_where_are_called_where_the_call_names_them()
     {
-        var host = await HostAsync(path: "/api/ops");
+        var host = await HostAsync(path: "/api/ops", found: Found.Silent);
 
         var unnamed = await SendAsync(Ask(), Run(Api(host.Url)));
         var (status, message, answer) = await SendAsync(Ask() with { Path = "/api/ops" }, Run(Api(host.Url)));
@@ -149,7 +148,87 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Assert.Contains("o.Paths.Operations", unnamed.Message, StringComparison.Ordinal);
         Assert.True(status == 200, message);
         Assert.Equal(201, answer!.Status);
-        Assert.Equal([$"{DevReplay.HelloMethod} /ops", $"{DevReplay.HelloMethod} /api/ops", "POST /api/ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
+        Assert.Equal([$"{DevReplay.PathsMethod} /", $"{DevReplay.HelloMethod} /ops", $"{DevReplay.HelloMethod} /api/ops", "POST /api/ops/notes.create"],
+            host.Requests.Select(r => $"{r.Method} {r.Path}"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Operations_the_Host_moved_are_called_where_it_says_it_maps_them_unless_the_call_names_them(string? path)
+    {
+        var host = await HostAsync(path: "/api/ops");
+
+        var (status, message, answer) = await SendAsync(Ask() with { Path = path }, Run(Api(host.Url)));
+
+        Assert.True(status == 200, message);
+        Assert.Equal(("/api/ops", 201), (answer!.Path, answer.Status));
+        Assert.Equal([$"{DevReplay.PathsMethod} /", $"{DevReplay.HelloMethod} /api/ops", "POST /api/ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
+    }
+
+    [Theory]
+    [InlineData(Found.Silent)]
+    [InlineData(Found.Refuses)]
+    [InlineData(Found.NotAnObject)]
+    public async Task A_Host_that_doesn_t_say_where_is_called_at_ops(Found found)
+    {
+        var host = await HostAsync(found: found);
+
+        var (status, message, answer) = await SendAsync(Ask(), Run(Api(host.Url)));
+
+        Assert.True(status == 200, message);
+        Assert.Equal(("/ops", 201), (answer!.Path, answer.Status));
+    }
+
+    [Fact]
+    public async Task Where_a_Host_says_is_taken_only_proved_with_the_runs_token_and_only_one_place()
+    {
+        var lying = await HostAsync(path: "/api/ops", found: Found.Lies);
+        var several = await HostAsync(found: Found.Several);
+        var unproved = await HostAsync(Hello.Wrong);
+
+        var (lied, liedMessage, _) = await SendAsync(Ask(), Run(Api(lying.Url)));
+        var (both, bothMessage, _) = await SendAsync(Ask(), Run(Api(several.Url)));
+        var (wrong, wrongMessage, _) = await SendAsync(Ask(), Run(Api(unproved.Url)));
+
+        Assert.Equal((502, true), (lied, liedMessage!.Contains("nothing was sent", StringComparison.Ordinal)));
+        Assert.Equal((409, true), (both, bothMessage!.Contains("/ops, /v2/ops", StringComparison.Ordinal)));
+        Assert.Equal((502, true), (wrong, wrongMessage!.Contains("nothing was sent", StringComparison.Ordinal)));
+        // What it said unproved isn't taken: its operations are asked for at /ops, where it has none.
+        Assert.Equal([$"{DevReplay.PathsMethod} /", $"{DevReplay.HelloMethod} /ops"], lying.Requests.Select(r => $"{r.Method} {r.Path}"));
+        Assert.Equal([DevReplay.PathsMethod], several.Requests.Select(r => r.Method));
+        Assert.DoesNotContain(unproved.Requests, r => r.Method == "POST");
+        Assert.All(lying.Requests.Concat(several.Requests).Concat(unproved.Requests), r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task A_connection_closed_after_saying_where_is_never_replaced()
+    {
+        var host = await HostAsync(found: Found.Closes);
+
+        var (status, message, _) = await SendAsync(Ask(), Run(Api(host.Url)));
+
+        Assert.Equal(502, status);
+        Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
+        Assert.Equal([DevReplay.PathsMethod], host.Requests.Select(r => r.Method));
+    }
+
+    [Theory]
+    [InlineData(null, "notes.create")]
+    [InlineData("", "notes.create")]
+    [InlineData("  ", null)]
+    [InlineData("Bearer ", null)]
+    public async Task Without_claims_or_a_token_it_calls_as_anyone_with_no_credential_even_a_Host_that_signs_people_in(string? token, string? operation)
+    {
+        var host = await HostAsync();
+
+        var (status, message, answer) = await SendAsync(new DevPlayground.Ask(null, operation, null, [], token), Run(Api(host.Url, signsIn: true)));
+
+        Assert.True(status == 200, message);
+        Assert.Equal(operation is null ? 200 : 201, answer!.Status);
+        Assert.Contains(host.Requests, r => r.Method == (operation is null ? "GET" : "POST"));
+        Assert.All(host.Requests, r => Assert.Null(r.Authorization));
     }
 
     [Theory]
@@ -180,8 +259,21 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
 
         Assert.Equal(502, status);
         Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
-        Assert.Equal([DevReplay.HelloMethod], host.Requests.Select(r => r.Method));
+        Assert.Equal([DevReplay.PathsMethod, DevReplay.HelloMethod], host.Requests.Select(r => r.Method));
         Assert.All(host.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task A_Host_that_never_answers_its_hello_is_sent_nothing_and_said_so()
+    {
+        var host = await HostAsync(Hello.Stalls);
+
+        var (status, message, _) = await SendAsync(Ask(), Run(Api(host.Url)));
+
+        Assert.Equal(502, status);
+        Assert.Contains($"didn't answer at {host.Url}", message, StringComparison.Ordinal);
+        Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Requests, r => r.Method == "POST");
     }
 
     [Fact]
@@ -261,6 +353,18 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Missing,
         Wrong,
         ProvesThenCloses,
+        Stalls,
+    }
+
+    public enum Found
+    {
+        Says,
+        Silent,
+        Refuses,
+        NotAnObject,
+        Lies,
+        Closes,
+        Several,
     }
 
     internal sealed record Seen(string Method, string Path, string Connection, string? Authorization, string? Cookie, string? Antiforgery, string Body);
@@ -280,7 +384,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
 
         public ConcurrentQueue<Seen> Requests { get; } = new();
 
-        public static async Task<FakeHost> StartAsync(string token, Hello hello, Func<HttpContext, Task>? ops, string path = "/ops")
+        public static async Task<FakeHost> StartAsync(string token, Hello hello, Func<HttpContext, Task>? ops, string path = "/ops", Found found = Found.Says)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
@@ -295,15 +399,33 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
                     Header(http, DevCollector.Antiforgery), body));
                 await next(http);
             });
-            app.MapMethods(path, [DevReplay.HelloMethod], (string c, HttpContext http) =>
+            app.MapMethods(path, [DevReplay.HelloMethod], async (string c, HttpContext http) =>
             {
                 if (hello == Hello.ProvesThenCloses)
                 {
                     http.Response.Headers.Connection = "close";
                 }
+                if (hello == Hello.Stalls)
+                {
+                    await Task.Delay(Timeout.Infinite, http.RequestAborted);
+                }
                 return hello == Hello.Missing ? Results.NotFound()
                     : Results.Json(new { proof = hello == Hello.Wrong ? "nope" : DevReplay.OperationsHello(token, c, http.Request.Host.Value!, http.Request.Path) });
             });
+            if (found is not Found.Silent)
+            {
+                app.MapMethods("/", [DevReplay.PathsMethod], (string c, HttpContext http) =>
+                {
+                    string[] paths = found == Found.Several ? [path, "/v2/ops"] : [path];
+                    if (found == Found.Closes)
+                    {
+                        http.Response.Headers.Connection = "close";
+                    }
+                    return found == Found.Refuses ? Results.Unauthorized()
+                        : found == Found.NotAnObject ? Results.Json(Array.Empty<string>())
+                        : Results.Json(new { paths, proof = DevReplay.OperationsPaths(found == Found.Lies ? "another" : token, c, http.Request.Host.Value!, paths) });
+                });
+            }
             app.MapGet(path, () => Results.Json(new[] { new { name = "notes.create" } }));
             if (ops is null)
             {
@@ -380,7 +502,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Forbidden, await PlayAsync(collector.BrowserOrigin, null));
             Assert.Empty(host.Requests);
             Assert.Equal(HttpStatusCode.OK, await PlayAsync(collector.BrowserOrigin, antiforgery));
-            Assert.Equal([$"{DevReplay.HelloMethod} /ops", "POST /ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
+            Assert.Equal([$"{DevReplay.PathsMethod} /", $"{DevReplay.HelloMethod} /ops", "POST /ops/notes.create"], host.Requests.Select(r => $"{r.Method} {r.Path}"));
             Assert.All(host.Requests, r => Assert.Null(r.Cookie));
             Assert.All(host.Requests, r => Assert.Null(r.Antiforgery));
         }

@@ -111,6 +111,10 @@ internal static class DevTraceText
         {
             text.Append(indent).Append(message).Append('\n');
         }
+        if (outcome.Thrown is { } thrown)
+        {
+            text.Append(indent).Append("threw ").Append(thrown).Append('\n');
+        }
         if (outcome.Fix is { } fix)
         {
             text.Append(indent).Append("Fix: ").Append(fix).Append('\n');

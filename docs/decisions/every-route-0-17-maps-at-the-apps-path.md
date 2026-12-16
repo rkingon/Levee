@@ -18,8 +18,10 @@ mount](every-route-at-the-apps-path-under-its-mount.md); nothing answers at `/_l
   to prove it holds the run's token by a method of its own, `LEVEE-DEV-HELLO`: a webhook's at the Host's root, naming no
   route or connection until the Host proved itself, and the operations' at their own path, an anonymous endpoint of their
   group (a grouped mapping and the group's authorization keep it), its proof bound to that path.
-- **The playground calls the operations where the Host put them:** `/ops`, or the path named beside the Host (its
-  `o.Paths.Operations` under any group it maps them in), kept by the page.
+- **The playground calls the operations where the Host says they are:** asked at the Host's root by a method of its own,
+  `LEVEE-DEV-OPERATIONS`, a Host that maps them on the app names their paths, its answer proved with the run's token over
+  the paths it names; then the operations' hello at the path chosen, and the call on that connection. A Host mapping them
+  in a group of its own names none, and the page's path beside the Host (its `o.Paths.Operations` under the group) stands.
 - **`dotnet levee dev signin`** opens a web's `/sign-in` unless `--path` names where its `o.Paths.SignIn` moved it, as
   the page's sign-in does.
 - **A consent's return address is held to the app's mount**, in a web and a Host part alike: under `/app`, a `returnUrl`
@@ -36,9 +38,9 @@ Not taken:
 
 - **`/_levee/dev/...` kept as a development-only exception:** the picker is a page at the app's origin, and the proofs
   need no path at all, so nothing justified one.
-- **The Host announcing its operations' path to the collector:** dev hands a Host the collector's address and the run's
-  token, not which of its runnables it is, so an announcement needs a new handoff, an ingest route and launch state for
-  one input the playground's page keeps once named.
+- **The Host announcing its operations' path to the collector as it starts:** dev hands a Host the collector's address and
+  the run's token, not which of its runnables it is, so an announcement needs a new handoff, an ingest route and launch
+  state; the collector asks the Host it's about to call instead, at its root, the same proof the hellos take.
 - **The webhook's hello at the replay's route:** a listener that isn't the Host would learn the route and its connection
   before proving anything.
 - **The picker's path checked against the Host's operations and probes:** those are judged as configured, not as mapped

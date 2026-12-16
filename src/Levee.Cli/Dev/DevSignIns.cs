@@ -94,6 +94,8 @@ internal static class DevSignInRoutes
 
     private static string? Unfit(DevSignInArm arm) =>
         string.IsNullOrWhiteSpace(arm.As) ? "An arm names who signs in: \"as\", an email or a subject."
+        // Held to no client, whichever web signs in first would take it.
+        : string.IsNullOrWhiteSpace(arm.Client) ? "An arm names the web's client it's held to: \"client\", the web's Identity:ClientId."
         : new[] { arm.As, arm.Scheme, arm.Tenant, arm.Client }.Any(s => s?.Length > DevSignInArm.Longest) ? $"Each of an arm's names is {DevSignInArm.Longest} characters at most."
         : arm.As.Any(char.IsControl) ? "An arm's \"as\" is one line of text."
         : null;

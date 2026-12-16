@@ -255,12 +255,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var admitting = AmbientOperation.CheckedFor;
         var attempt = job?.Attempt is { Dispatched: false } running ? running : null;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
-            enqueuedBy, Dev, attempt?.CallId);
-        // A job's attempt is the call it dispatches, linked to the one that enqueued it.
-        if (observed.Dev is { } capture)
+            enqueuedBy, Dev, attempt?.Capture);
+        // A job's attempt is the call it dispatches, its record linked already to the call that enqueued it.
+        attempt?.Dispatched = true;
+        if (attempt is null && observed.Dev is { } capture)
         {
-            attempt?.Dispatched = true;
-            capture.LinkedCallId = attempt?.LinkedCall ?? job?.LinkedCall;
+            capture.LinkedCallId = job?.LinkedCall;
         }
         observed.SentBy = sentBy;
         observed.ReadFrom = readFrom;

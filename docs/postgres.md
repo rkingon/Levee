@@ -719,7 +719,7 @@ rerun, or an owner that revoked it itself) there's nothing to revoke, and making
 
 ## In development
 
-`dotnet levee dev` runs the setup above for a Host it starts in Development with no `Postgres:Host` of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
+`dotnet levee dev` runs the setup above for a Host it starts in Development naming no server of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
 database up one way:
 
 - **The container:** Postgres in Docker, the checkout's own: `levee-acme-billing-dev-<checkout>`, the hash of the app
@@ -788,12 +788,13 @@ database up one way:
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
   app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host `drain`, made and granted the drains' reads
   (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
-  with a `Postgres:Host` of its own (its appsettings, user secrets, launch profile or the environment) keeps its database,
+  naming a server of its own (its appsettings, user secrets, launch profile or the environment) keeps its database: a
+  `Postgres:Host`, or a login's own `Host` or `Port` under `Postgres:Logins`, which the login is reached at over the server's,
   and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
   named for the developer to set. Docker missing or not running fails the run with the fix.
 - **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
   so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
-  `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
+  server of their own (read for the environment each runs in) is refused: give them the same settings in the
   project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
   ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
   that doesn't exist is told which roles dev makes and the settings that name them.

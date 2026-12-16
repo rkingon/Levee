@@ -87,23 +87,24 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
     /// <param name="before">The code the attempt before this one ended with, if it told one.</param>
     private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, string? before, CancellationToken ct)
     {
-        var seal = queue.Seal ?? throw new OperationUnavailableException(InboxChecks.UnsealedAtStart.Format("here"));
-        var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
-        // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
-        if (receipt is null || receipt.Id != named || receipt.State != "pending")
-        {
-            return;
-        }
-        // Under a dev capture the delivery's attempt is one call, from here to how the worker settles it or hands it back.
-        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Inbound, receipt.Source, "inbound", principal: null, receipt.Binding.Partition,
+        // Under a dev capture the delivery's attempt is one call, from the worker's first look at it to how it settles it or
+        // hands it back: of its job until its delivery is read.
+        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Inbound, "levee_inbound", "inbound", principal: null, scope: null,
             DateTimeOffset.UtcNow) : null;
-        var settled = new System.Runtime.CompilerServices.StrongBox<DevOutcome?>();
         Exception? ending = null;
         try
         {
             using (DevCapture.Enter(traced))
             {
-                await ProcessPendingAsync(receipt, job, attempted, before, seal, traced, settled, ct);
+                var seal = queue.Seal ?? throw new OperationUnavailableException(InboxChecks.UnsealedAtStart.Format("here"));
+                var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
+                // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
+                if (receipt is null || receipt.Id != named || receipt.State != "pending")
+                {
+                    return;
+                }
+                traced?.Of(receipt.Source, receipt.Binding.Partition);
+                await ProcessPendingAsync(receipt, job, attempted, before, seal, traced, ct);
             }
         }
         catch (Exception e)
@@ -113,23 +114,23 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         }
         finally
         {
-            traced?.EndRun(settled.Value ?? new DevOutcome(ending is null ? DevStatus.Ok : DevStatus.Failed, null, null, null, null));
+            traced?.EndRun(ending is null ? DevRunEnding.Completed : DevRunEnding.Failed);
         }
     }
 
     private async Task ProcessPendingAsync(InboundReceipt receipt, JobLink job, DateTimeOffset attempted, string? before, ResultSeal seal, DevCapture? traced,
-        System.Runtime.CompilerServices.StrongBox<DevOutcome?> settled, CancellationToken ct)
+        CancellationToken ct)
     {
         async Task Settle(string state, string? code, string? reason = null)
         {
             await OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
             Telemetry.Delivery(receipt.Source, state, log);
-            settled.Value = new DevOutcome(state switch
+            traced?.Settled(new DevOutcome(state switch
             {
                 "processed" => DevStatus.Ok,
                 "failed" => DevStatus.Failed,
                 _ => DevStatus.Refused,
-            }, LeveesOwn(code), null, null, null);
+            }, LeveesOwn(code), null, null, null));
         }
         if (receipt.Attempts > receipt.MaxAttempts)
         {
@@ -217,7 +218,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             return;
         }
         // Handed back to be tried again: this attempt failed, with the code it's retried for.
-        settled.Value = new DevOutcome(DevStatus.Failed, LeveesOwn(error.Code), null, null, null);
+        traced?.Settled(new DevOutcome(DevStatus.Failed, LeveesOwn(error.Code), null, null, null));
         throw Run.Ending(raced ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace } : error);
     }
 

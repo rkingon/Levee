@@ -99,15 +99,28 @@ public sealed class DevTraceTests
     }
 
     [Fact]
-    public async Task Any_other_bug_is_answered_in_Levees_words_never_the_exceptions()
+    public async Task Any_other_bug_is_answered_in_Levees_words_and_its_exceptions_type_never_its_text()
     {
         using var sink = new RecordingSink();
 
         await Build(sink).SendAsync(new DevCheck(Check: false), Ada, Ct);
 
         var outcome = Assert.Single(sink.Traces).Outcome;
-        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null), (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix));
+        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null, "System.InvalidOperationException"),
+            (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix, outcome.Thrown));
         Assert.DoesNotContain(DevCheckHandler.Raw, JsonSerializer.Serialize(outcome, DevJson.Wire), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_internal_failure_a_handler_returns_is_answered_without_its_words()
+    {
+        using var sink = new RecordingSink();
+
+        await Build(sink).SendAsync(new DevForward(), Ada, Ct);
+
+        var outcome = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_forward").Outcome;
+        Assert.Equal((DevStatus.Failed, LeveeErrors.Internal, null, null, null, null),
+            (outcome.Status, outcome.ErrorCode, outcome.Rule, outcome.Fix, outcome.Message, outcome.Thrown));
     }
 
     [Fact]
@@ -130,6 +143,106 @@ public sealed class DevTraceTests
         Assert.Equal(("select ?, ?", 3), (statement.Text, statement.Rows));
         Assert.Empty(inner.Sql);
     }
+
+    [Fact]
+    public async Task A_jobs_attempt_is_one_record_from_its_worker_to_its_end_its_dispatch_in_it()
+    {
+        using var sink = new RecordingSink();
+        using var spans = Traced.Start();
+        var (traced, attempt) = Attempt(sink);
+
+        using (DevCapture.Enter(traced))
+        {
+            DevOuterHandler.Npgsql.StartActivity("postgres")?.SetTag("db.query.text", "select 1").Stop();
+            // Who it runs as is never told the run here, as a discard's path never tells it: the call it dispatches says.
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        traced.EndRun(DevRunEnding.Completed);
+
+        var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer");
+        Assert.Equal((traced.CallId, "enqueuer", DevCallKind.Job), (record.CallId, record.LinkedCallId, record.Kind));
+        // Its scope the one the call ran in: a platform operation's, none.
+        Assert.Equal(new DevPrincipal("ada", DevPrincipalKind.Member, null), record.Principal);
+        Assert.Equal(spans.Span("probe.dev_outer").SpanId.ToHexString(), record.SpanId);
+        Assert.Equal(["select ?", "select ?"], record.Sql.Select(s => s.Text));
+        Assert.Contains(record.Steps, s => s.Name == DevStepName.Handler);
+        Assert.Equal(DevStatus.Ok, record.Outcome.Status);
+    }
+
+    [Fact]
+    public async Task An_attempt_that_fails_after_its_call_ended_ok_ends_as_its_worker_told_the_queue()
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_outer", Outer("select 2"), Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        // Its end not kept: the queue was told it failed, to be tried again.
+        traced.EndRun(DevRunEnding.Failed, LeveeErrors.Cancelled);
+
+        Assert.Equal(new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null), Assert.Single(sink.Traces, t => t.Operation == "probe.dev_outer").Outcome);
+    }
+
+    [Fact]
+    public async Task An_attempt_its_calls_refusal_ended_says_the_refusal()
+    {
+        var outcome = await RefusedAsync(DevRunEnding.Completed);
+
+        Assert.Equal((DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess"), (outcome.Status, outcome.ErrorCode, outcome.Rule));
+    }
+
+    [Fact]
+    public async Task An_attempt_put_back_after_its_calls_refusal_is_no_refusal_yet()
+    {
+        var outcome = await RefusedAsync(DevRunEnding.Snoozed);
+
+        Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), outcome);
+    }
+
+    /// <summary>An attempt whose call is refused, ended as its worker told the queue: done once its discard was delivered, put back where it was unavailable.</summary>
+    private static async Task<DevOutcome> RefusedAsync(DevRunEnding ending)
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink, "probe.remember");
+        var input = JsonSerializer.SerializeToElement(new Remember("globex", "milk", Pin), LeveeJson.Options);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.remember", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        traced.EndRun(ending);
+
+        return Assert.Single(sink.Traces, t => t.Operation == "probe.remember").Outcome;
+    }
+
+    [Fact]
+    public async Task An_attempt_whose_operation_threw_records_the_type_it_threw_as_the_queue_was_told_it_failed()
+    {
+        using var sink = new RecordingSink();
+        var (traced, attempt) = Attempt(sink, "probe.dev_check");
+        var input = JsonSerializer.SerializeToElement(new DevCheck(Check: false), LeveeJson.Options);
+
+        using (DevCapture.Enter(traced))
+        {
+            await Build(sink).SendJsonAsync(Entry.Job, "probe.dev_check", input, Ada, pinned: null, default, new JobRun { Attempt = attempt }, Ct);
+        }
+        traced.EndRun(DevRunEnding.Failed, LeveeErrors.Internal);
+
+        var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_check");
+        Assert.Equal((DevCallKind.Job, LeveeErrors.Internal, "System.InvalidOperationException"), (record.Kind, record.Outcome.ErrorCode, record.Outcome.Thrown));
+        // What the collector joins its row's error by: the job and attempt, never a trace id that can be absent or shared.
+        Assert.Equal(new DevJobRun("127.0.0.1:5432/app", 42, 3), record.Job);
+    }
+
+    private static (DevCapture Traced, DevAttempt Attempt) Attempt(RecordingSink sink, string operation = "probe.dev_outer")
+    {
+        var traced = DevCapture.Run(sink, DevCallKind.Job, operation, "job", principal: null, scope: "acme", DateTimeOffset.UtcNow, linked: "enqueuer", new DevJobRun("127.0.0.1:5432/app", 42, 3))!;
+        return (traced, new DevAttempt(traced));
+    }
+
+    private static JsonElement Outer(string statement) => JsonSerializer.SerializeToElement(new DevOuter(statement, DevOuter.Plain), LeveeJson.Options);
 
     [Fact]
     public async Task A_statement_is_the_calls_it_started_in_wherever_it_stops()
@@ -178,6 +291,11 @@ public sealed class DevTraceTests
         Assert.Null(current);
     }
 
+    // Each kind is one a capture is made as (DevCapture.Start, a worker's Run): no record says a kind nothing makes.
+    [Fact]
+    public void A_calls_kind_is_one_something_is_recorded_as() =>
+        Assert.Equal(["operation", "query", "job", "inbound"], Enum.GetValues<DevCallKind>().Select(k => JsonSerializer.Serialize(k, DevJson.Wire).Trim('"')));
+
     [Fact]
     public async Task Capture_lives_as_long_as_a_sink_does()
     {
@@ -195,6 +313,31 @@ public sealed class DevTraceTests
         Assert.False(DevOuterHandler.Npgsql.HasListeners());
         Assert.Null(DevCapture.Current);
         await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_sink_made_as_the_last_one_goes_keeps_SQL_listened_for()
+    {
+        for (var i = 0; i < 5000; i++)
+        {
+            var last = new RecordingSink();
+            RecordingSink? next = null;
+            using var together = new Barrier(2);
+            await Task.WhenAll(
+                Task.Run(() =>
+                {
+                    together.SignalAndWait(Ct);
+                    last.Dispose();
+                }, Ct),
+                Task.Run(() =>
+                {
+                    together.SignalAndWait(Ct);
+                    next = new RecordingSink();
+                }, Ct));
+            var listened = DevOuterHandler.Npgsql.HasListeners();
+            next!.Dispose();
+            Assert.True(listened, $"A sink lived and nothing listened for its SQL, on try {i}.");
+        }
     }
 
     /// <summary>
@@ -262,6 +405,19 @@ public sealed record DevInner(string Key) : IOperation<Unit>;
 
 [Operation("probe.dev_check", "member", Platform = true)]
 public sealed record DevCheck(bool Check) : IOperation<Unit>;
+
+/// <summary>Returns the bug of a read it sends as its own failure, in words of its own.</summary>
+[Operation("probe.dev_forward", "member", Platform = true)]
+public sealed record DevForward : IOperation<Unit>;
+
+internal sealed class DevForwardHandler(Dispatcher dispatcher) : IOperationHandler<DevForward, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(DevForward operation, OperationContext context, CancellationToken ct)
+    {
+        var failed = await dispatcher.SendAsync(new DevCheck(Check: false), context.Principal, ct);
+        return failed.IsSuccess ? Unit.Value : failed.Error with { Message = DevCheckHandler.Raw };
+    }
+}
 
 internal sealed class DevOuterHandler(Dispatcher dispatcher) : IOperationHandler<DevOuter, Unit>
 {

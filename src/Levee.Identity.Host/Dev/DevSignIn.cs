@@ -58,11 +58,24 @@ internal static class DevSignInComposition
         services.AddSingleton(provider => new DevSignIn(real, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
         services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
-        services.Replace(ServiceDescriptor.Transient(typeof(IOptionsFactory<>), typeof(DevSchemeOptionsFactory<>)));
-        services.Replace(ServiceDescriptor.Scoped<IAuthenticationService, DevChallenges>());
+        // The options pipeline's own last step before validation, whichever factory honours it; one that doesn't, the start check refuses.
+        services.AddTransient(typeof(IPostConfigureOptions<>), typeof(DevStandIn<>));
+        // A challenge's properties are seen here whatever events the scheme's handler is given: the app's service, decorated where it answers.
+        // By its place, the last: the one registration may be in the collection more than once.
+        var at = Enumerable.Range(0, services.Count).Last(i => services[i].ServiceType == typeof(IAuthenticationService) && !services[i].IsKeyedService);
+        var authentication = services[at];
+        services[at] = new ServiceDescriptor(typeof(IAuthenticationService), provider => new DevChallenges(
+            provider.GetRequiredKeyedService<IAuthenticationService>(Under), provider.GetRequiredService<DevSignIn>(), provider.GetRequiredService<LeveeIdentityOptions>()),
+            authentication.Lifetime);
+        services.Add(authentication.ImplementationInstance is { } instance ? new ServiceDescriptor(typeof(IAuthenticationService), Under, instance)
+            : authentication.ImplementationFactory is { } factory ? new ServiceDescriptor(typeof(IAuthenticationService), Under, (provider, _) => factory(provider), authentication.Lifetime)
+            : new ServiceDescriptor(typeof(IAuthenticationService), Under, authentication.ImplementationType!, authentication.Lifetime));
         services.AddTransient<IStartupFilter, DevSignInRedirects>();
         StartChecks.Add(services, DevSignInAtStart.Instance);
     }
+
+    /// <summary>The key the app's authentication service is registered again under, as it was, for dev's to decorate.</summary>
+    internal const string Under = "Levee.DevSignIn.Under";
 }
 
 /// <summary>Who a stood-in provider says signed in: the subject its logins are kept by, and what else it says of them.</summary>
@@ -172,11 +185,19 @@ internal sealed partial class DevSignIn : IDisposable
 
     public void Expect(string scheme, string client, string callback, string issuer) => _expected[scheme] = new(client, callback, issuer);
 
+    /// <summary>
+    /// What <see cref="StandIn(string?, RemoteAuthenticationOptions)"/> gave each options instance it stood in, by the instance:
+    /// a monitor's and a snapshot's of one scheme are two, each given its own.
+    /// </summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RemoteAuthenticationOptions, Installed> _installed = new();
+
+    private sealed record Installed(HttpClient Backchannel, object? Discovery);
+
     public DevExpected? Expected(string scheme) => _expected.GetValueOrDefault(scheme);
 
     /// <summary>
-    /// A start scheme's options made to reach this provider, as the last step before they're validated: a scheme the setting
-    /// names real, one added without a display name, and a supplied one (whose options Levee builds itself) are left as they are.
+    /// A start scheme's options made to reach this provider, as they're post-configured: a scheme the setting names real, one
+    /// added without a display name, and a supplied one (whose options Levee builds itself) are left as they are.
     /// </summary>
     public void StandIn(string? name, RemoteAuthenticationOptions options)
     {
@@ -208,7 +229,7 @@ internal sealed partial class DevSignIn : IDisposable
         o.UserInformationEndpoint = Marker(name, "userinfo");
         o.BackchannelHttpHandler = null;
         o.Backchannel = Backchannel(o.BackchannelTimeout);
-        Expect(name, o.ClientId, o.CallbackPath, Marker(name, ""));
+        _installed.AddOrUpdate(o, new(o.Backchannel, null));
         Lax(o.CorrelationCookie);
     }
 
@@ -219,9 +240,6 @@ internal sealed partial class DevSignIn : IDisposable
             o.ClientId = Client;
         }
         o.ClientSecret = Secret;
-        // The issuer the app wrote, so an issuer validator of its own still holds; a marker of the provider's where it wrote none.
-        var issuer = string.IsNullOrEmpty(o.Authority) ? Marker(name, "") : o.Authority;
-        Expect(name, o.ClientId, o.CallbackPath, issuer);
         var client = Backchannel(o.BackchannelTimeout);
         o.BackchannelHttpHandler = null;
         o.Backchannel = client;
@@ -229,9 +247,44 @@ internal sealed partial class DevSignIn : IDisposable
         o.MetadataAddress = Marker(name, ".well-known/openid-configuration");
         o.RequireHttpsMetadata = false;
         o.ConfigurationManager = Discovery(o.MetadataAddress, client);
+        _installed.AddOrUpdate(o, new(client, o.ConfigurationManager));
         Code(o);
         Lax(o.CorrelationCookie);
         Lax(o.NonceCookie);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="options"/>, a stood-in scheme's as its handler is handed them, reach this provider alone: its
+    /// endpoints, and the backchannel and discovery it installed in that instance, none put in their place since; and, for
+    /// OpenID Connect, ask for the one flow it speaks.
+    /// </summary>
+    public bool StoodIn(string name, RemoteAuthenticationOptions options) => _installed.TryGetValue(options, out var installed)
+        && ReferenceEquals(options.Backchannel, installed.Backchannel) && options switch
+        {
+            OpenIdConnectOptions oidc => ReferenceEquals(oidc.ConfigurationManager, installed.Discovery) && oidc.Configuration is null
+                && oidc.MetadataAddress == Marker(name, ".well-known/openid-configuration")
+                && oidc.ResponseType == OpenIdConnectResponseType.Code && oidc.ResponseMode == OpenIdConnectResponseMode.Query,
+            OAuthOptions oauth => oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
+                && oauth.UserInformationEndpoint == Marker(name, "userinfo"),
+            _ => false,
+        };
+
+    /// <summary>
+    /// What the picker holds a stood-in scheme's challenge to, from its options as its handler is handed them, once they're
+    /// known to reach this provider: their client, their callback, and the issuer its tokens name (the one the app wrote, so
+    /// an issuer validator of its own still holds; the provider's marker where it wrote none).
+    /// </summary>
+    public void Hold(string name, RemoteAuthenticationOptions options)
+    {
+        switch (options)
+        {
+            case OpenIdConnectOptions oidc:
+                Expect(name, oidc.ClientId!, oidc.CallbackPath, string.IsNullOrEmpty(oidc.Authority) ? Marker(name, "") : oidc.Authority);
+                break;
+            case OAuthOptions oauth:
+                Expect(name, oauth.ClientId, oauth.CallbackPath, Marker(name, ""));
+                break;
+        }
     }
 
     /// <summary>The one flow the dev provider speaks: the code, by a redirect, with PKCE, sent back by a GET.</summary>
@@ -392,7 +445,7 @@ internal sealed partial class DevSignIn : IDisposable
         Keep(_codes, code, new DevCode(pending.Scheme, pending.Client, pending.RedirectUri, pending.Challenge, pending.Method, pending.Nonce, who, now + CodeLifetime),
             c => c.Expires, now);
         Remember(who);
-        LogSignedIn(_log, pending.Scheme, who.Shown);
+        LogSignedIn(_log, pending.Scheme);
         var back = new Dictionary<string, string?> { ["code"] = code };
         if (pending.State is not null)
         {
@@ -634,8 +687,8 @@ internal sealed partial class DevSignIn : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    [LoggerMessage(LogLevel.Information, "Signed in with {Scheme} as {Who}, through Levee's dev provider.")]
-    private static partial void LogSignedIn(ILogger logger, string scheme, string who);
+    [LoggerMessage(LogLevel.Information, "Signed in with {Scheme}, through Levee's dev provider.")]
+    private static partial void LogSignedIn(ILogger logger, string scheme);
 
     [LoggerMessage(LogLevel.Warning, "A redirect to Levee's dev provider ({Endpoint}) was sent to its refusal ({Why}): it isn't a challenge Levee made, "
         + "as that scheme's handler makes it, on this machine's own name.")]
@@ -727,53 +780,58 @@ internal class DevSignInCollector(Uri collector, string token)
 }
 
 /// <summary>
-/// Options built as the framework builds them, every configuration and post-configuration the app and its packages added,
-/// then, for a start scheme's OAuth or OpenID Connect handler, the dev provider's last, so nothing registered later points
-/// it back at the real provider, and only then validated, so a scheme with no client id or secret set validates as stood in.
+/// A start scheme's OAuth or OpenID Connect handler's options pointed at the dev provider, by the options pipeline's own
+/// post-configuration: after the app's configuration, before validation, so a scheme with no client id or secret set
+/// validates as stood in. Every other options type passes untouched.
 /// </summary>
-internal sealed class DevSchemeOptionsFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>
-    : IOptionsFactory<TOptions>
+internal sealed class DevStandIn<TOptions>(IServiceProvider services) : IPostConfigureOptions<TOptions>
     where TOptions : class
 {
-    private static readonly bool Remote = typeof(OAuthOptions).IsAssignableFrom(typeof(TOptions)) || typeof(OpenIdConnectOptions).IsAssignableFrom(typeof(TOptions));
+    private static readonly bool Remote = DevStandIn.Remote(typeof(TOptions));
 
-    private readonly OptionsFactory<TOptions> _inner;
-
-    // The provider is resolved only for a handler's options, so building AuthenticationOptions, which it reads, never comes back here.
-    public DevSchemeOptionsFactory(IEnumerable<IConfigureOptions<TOptions>> setups, IEnumerable<IPostConfigureOptions<TOptions>> posts,
-        IEnumerable<IValidateOptions<TOptions>> validations, IServiceProvider services)
+    // Resolved only for a handler's options, so building AuthenticationOptions, which the provider reads, never comes back here.
+    public void PostConfigure(string? name, TOptions options)
     {
-        _inner = Remote
-            ? new OptionsFactory<TOptions>(setups, [.. posts, new Last(services)], validations)
-            : new OptionsFactory<TOptions>(setups, posts, validations);
-    }
-
-    public TOptions Create(string name) => _inner.Create(name);
-
-    private sealed class Last(IServiceProvider services) : IPostConfigureOptions<TOptions>
-    {
-        public void PostConfigure(string? name, TOptions options) => services.GetRequiredService<DevSignIn>().StandIn(name, (RemoteAuthenticationOptions)(object)options);
+        if (Remote)
+        {
+            services.GetRequiredService<DevSignIn>().StandIn(name, (RemoteAuthenticationOptions)(object)options);
+        }
     }
 }
 
+internal static class DevStandIn
+{
+    /// <summary>Options of an OAuth or OpenID Connect handler, the dev provider's to stand in for.</summary>
+    public static bool Remote(Type options) => typeof(OAuthOptions).IsAssignableFrom(options) || typeof(OpenIdConnectOptions).IsAssignableFrom(options);
+}
+
 /// <summary>
-/// ASP.NET's authentication service, which also marks a challenge of a stood-in scheme as Levee's: whatever page made it
-/// (Levee's or one an app put in its place), adding a login to an account or signing in, and for which web's sign-in.
+/// The Host's authentication service, the app's own where it registered one, which also marks a challenge of a stood-in
+/// scheme as Levee's: whatever page made it (Levee's or one an app put in its place), adding a login to an account or
+/// signing in, and for which web's sign-in.
 /// </summary>
-internal sealed class DevChallenges(IAuthenticationSchemeProvider schemes, IAuthenticationHandlerProvider handlers, IClaimsTransformation transform,
-    IOptions<AuthenticationOptions> options, DevSignIn provider, LeveeIdentityOptions identity) : AuthenticationService(schemes, handlers, transform, options)
+internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn provider, LeveeIdentityOptions identity) : IAuthenticationService
 {
     // SignInManager's mark on the properties of a challenge that adds a login to the account signed in.
     private const string LinkItem = "XsrfId";
 
-    public override Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => inner.AuthenticateAsync(context, scheme);
+
+    public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
     {
         if (scheme is not null && provider.StandsIn(scheme))
         {
             context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri, identity.Paths.Authorize));
         }
-        return base.ChallengeAsync(context, scheme, properties);
+        return inner.ChallengeAsync(context, scheme, properties);
     }
+
+    public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.ForbidAsync(context, scheme, properties);
+
+    public Task SignInAsync(HttpContext context, string? scheme, System.Security.Claims.ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+        inner.SignInAsync(context, scheme, principal, properties);
+
+    public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.SignOutAsync(context, scheme, properties);
 
     /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
     internal static string? WebClient(string? redirect, string authorize)
@@ -825,6 +883,14 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
         + "so it can't, and nothing is guessed. Fix: sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "
         + "\"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}, with its own settings; or add it as an OAuth or OpenID Connect handler.");
 
+    public static readonly StartupCheck NotStoodIn = new("Security",
+        "Under dotnet levee dev, Levee's dev provider stands in for {0}, and the {1} its handler is handed don't reach it alone: their endpoints, "
+        + "backchannel, discovery or flow (a code, by query) aren't those it gave them. An options factory or monitor of the app's own builds them without each "
+        + "IPostConfigureOptions<{1}>, or a post-configuration of {0} the app registered after AddLeveeIdentity changes them again. "
+        + "Fix: let the app's IOptionsFactory<{1}> run every IPostConfigureOptions<{1}> it's given (OptionsFactory<{1}> does), and register a "
+        + "post-configuration of {0} that sets its endpoints, backchannel or discovery before AddLeveeIdentity; or sign in with the real provider under dev, its name "
+        + "in the Host's appsettings.Development.json, \"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}.");
+
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var provider = services.GetRequiredService<DevSignIn>();
@@ -836,8 +902,17 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
             {
                 continue;
             }
-            if (scheme.HandlerType is { } handler && OptionsOf(handler) is { } options && (typeof(OAuthOptions).IsAssignableFrom(options) || typeof(OpenIdConnectOptions).IsAssignableFrom(options)))
+            if (scheme.HandlerType is { } handler && OptionsOf(handler) is { } options && DevStandIn.Remote(options))
             {
+                var effective = Effective(services, options, scheme.Name);
+                if (provider.StoodIn(scheme.Name, effective))
+                {
+                    provider.Hold(scheme.Name, effective);
+                }
+                else
+                {
+                    problems.Add(DevSignInAtStart.NotStoodIn.Format(scheme.Name, options.Name));
+                }
                 standing.Add(scheme.Name);
             }
             else
@@ -852,6 +927,13 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
                 provider.Real.Count == 0 ? "none" : string.Join(", ", provider.Real.Order(StringComparer.Ordinal)));
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
+    }
+
+    /// <summary>A scheme's options as its handler is handed them: through the monitor's interface, however the monitor implements it.</summary>
+    private static RemoteAuthenticationOptions Effective(IServiceProvider services, Type options, string scheme)
+    {
+        var monitor = typeof(IOptionsMonitor<>).MakeGenericType(options);
+        return (RemoteAuthenticationOptions)monitor.GetMethod(nameof(IOptionsMonitor<object>.Get), [typeof(string)])!.Invoke(services.GetRequiredService(monitor), [scheme])!;
     }
 
     /// <summary>The options a remote handler is made with, or null for a handler that isn't one.</summary>

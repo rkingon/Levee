@@ -83,6 +83,31 @@ internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("token", Acts.Reads)]
     public Task<Result<Token>> TokenAsync(CancellationToken ct) => vendor.SendAsync<Token>(ProviderRequest.Get("token"), ct);
 
+    [ProviderAction("search", Acts.Reads)]
+    public Task<Result<Quote>> SearchAsync(Search search, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Post("search", search), ct);
+
+    [ProviderAction("usage", Acts.Reads)]
+    public Task<Result<Usage>> UsageAsync(CancellationToken ct) => vendor.SendAsync<Usage>(ProviderRequest.Get("usage"), ct);
+
+    [ProviderAction("lease", Acts.Reads)]
+    public Task<Result<Lease>> LeaseAsync(CancellationToken ct) => vendor.SendAsync<Lease>(ProviderRequest.Get("lease"), ct);
+
+    [ProviderAction("customer", Acts.Reads)]
+    public Task<Result<Customer>> CustomerAsync(CancellationToken ct) => vendor.SendAsync<Customer>(ProviderRequest.Get("customer"), ct);
+
+    [ProviderAction("mailing", Acts.Reads)]
+    public Task<Result<Mailing>> MailingAsync(CancellationToken ct) => vendor.SendAsync<Mailing>(ProviderRequest.Get("mailing"), ct);
+
+    [ProviderAction("gauge", Acts.Reads)]
+    public Task<Result<Gauge>> GaugeAsync(CancellationToken ct) => vendor.SendAsync<Gauge>(ProviderRequest.Get("gauge"), ct);
+
+    [ProviderAction("price.queried", Acts.Reads)]
+    public Task<Result<Quote>> PriceQueriedAsync(string apiKey, ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithQuery("api_key", apiKey).WithCredential(credential), ct);
+
+    [ProviderAction("signed", Acts.Reads)]
+    public Task<Result<Quote>> SignedAsync(Signed signed, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Post("signed", signed), ct);
+
     [ProviderAction("fetch", Acts.Reads)]
     public Task<Result<Quote>> FetchAsync(string path, CancellationToken ct) => vendor.SendAsync<Quote>(ProviderRequest.Get(path), ct);
 
@@ -339,6 +364,40 @@ internal sealed record Order(string Id, string Email, int? Eta);
 internal sealed record Refusal(string Message);
 
 internal sealed record Prices(Dictionary<string, decimal> ByEmail);
+
+/// <summary>A read's body whose members only sound like a credential, or are a person's: a request of its own per value.</summary>
+internal sealed record Search(string ProductKey, [property: Personal] string Owner);
+
+/// <summary>An answer whose member only sounds like a credential, and holds a number.</summary>
+internal sealed record Usage(int TokenCount);
+
+/// <summary>An answer holding a secret its constructor reads as a GUID: its marker in the secret's place isn't one.</summary>
+internal sealed record Lease
+{
+    public Lease(string token)
+    {
+        Token = Guid.TryParse(token, out _) ? token : throw new FormatException("The lease's token isn't a GUID.");
+    }
+
+    [Secret]
+    public string Token { get; }
+}
+
+/// <summary>An answer read whole whose getter refuses what it holds: written again, it throws; read, it doesn't.</summary>
+internal sealed record Gauge
+{
+    private readonly int _level;
+
+    public Gauge(int level)
+    {
+        _level = level;
+    }
+
+    public int Level => _level >= 0 ? _level : throw new InvalidOperationException("A gauge below zero isn't shown.");
+}
+
+/// <summary>A body carrying a secret that rotates beside a time as its sender wrote it.</summary>
+internal sealed record Signed(string Part, DateTimeOffset At, [property: Secret] string Assertion);
 
 /// <summary>A record whose constructor quotes what it refuses, as an exception's message carries it wherever it goes.</summary>
 internal sealed record Token

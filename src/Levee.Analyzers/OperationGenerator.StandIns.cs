@@ -7,7 +7,6 @@ namespace Levee.Analyzers;
 public sealed partial class OperationGenerator
 {
     private const string StandInAttribute = "Levee.Http.StandInAttribute";
-    private const string DeliversAttribute = "Levee.Http.DeliversAttribute";
     private const string ProviderClientType = "Levee.Http.ProviderClient`1";
 
     /// <summary>One answer a provider's stand-in gives: its member's name, the action it answers, and the type it's typed by (null: the wire's form).</summary>
@@ -23,20 +22,22 @@ public sealed partial class OperationGenerator
     {
         var source = new StringBuilder();
         // A test project's providers are its own fakes' (held to no rule, their records anywhere): only a shipping provider has a stand-in's interface.
-        foreach (var provider in own.Where(t => !Roles.IsTest(role) && t.TypeKind == TypeKind.Class && !t.IsGenericType
+        // One the generated file can't name (file-local, private nested) has none: nothing outside its file could register it either.
+        foreach (var provider in own.Where(t => !Roles.IsTest(role) && t.TypeKind == TypeKind.Class && !t.IsGenericType && Nameable(compilation, t)
             && t.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute)))
         {
             var members = StandInMembers(compilation, provider);
             var type = provider.ToDisplayString(Global);
             var name = StandInName(provider);
-            var access = provider.DeclaredAccessibility == Accessibility.Public && provider.ContainingType is null ? "public" : "internal";
+            // Public only where every type it names is: a public provider's internal record would make it inconsistent (CS0050).
+            var access = Public(provider) && members.All(m => m.Typed is null || Public(m.Typed)) ? "public" : "internal";
             var ns = provider.ContainingNamespace.IsGlobalNamespace ? null : provider.ContainingNamespace.ToDisplayString();
             if (ns is not null)
             {
                 source.AppendLine($"namespace {ns}").AppendLine("{");
             }
             source.AppendLine($"    /// <summary>What answers for <see cref=\"{type}\"/> in Development: a member per action, its answer sent back through the provider's pipeline as the vendor's.</summary>")
-                .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+                .AppendLine("    " + Known.GeneratedCode)
                 .AppendLine($"    {access} interface {name}")
                 .AppendLine("    {");
             foreach (var member in members)
@@ -85,22 +86,33 @@ public sealed partial class OperationGenerator
 
     private static string StandInName(INamedTypeSymbol provider) => $"I{provider.Name}StandIn";
 
+    /// <summary>Whether <paramref name="type"/> is seen outside its assembly: it, each type it's nested in, and each it's made of.</summary>
+    private static bool Public(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => Public(array.ElementType),
+        ITypeParameterSymbol => true,
+        INamedTypeSymbol named => named.DeclaredAccessibility == Accessibility.Public
+            && (named.ContainingType is null || Public(named.ContainingType))
+            && named.TypeArguments.All(Public),
+        _ => true,
+    };
+
     private static string Xml(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     /// <summary>
-    /// The provider's actions as its stand-in answers them, in declaration order: each typed by what its one send reads a 2xx
-    /// as where that's Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>, or the once overload with its landed read), else
-    /// the wire's form, which the action's own read, its SDK or its stream takes as the vendor's.
+    /// The provider's actions as its stand-in answers them (<see cref="ProviderActionMethods"/>, a delivery's left to its
+    /// capture): each typed by what its one send reads a 2xx as where that's Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>,
+    /// or the once overload with its landed read) and the interface, beside the provider in its namespace, can name it; else the
+    /// wire's form, which the action's own read, its SDK or its stream takes as the vendor's, and Levee's read too.
     /// </summary>
     internal static List<StandInMember> StandInMembers(Compilation compilation, INamedTypeSymbol provider)
     {
         var members = new List<StandInMember>();
         var taken = new HashSet<string>(StringComparer.Ordinal) { "AddStandIn" };
-        foreach (var method in provider.GetMembers().OfType<IMethodSymbol>())
+        foreach (var method in ProviderActionMethods.Of(provider))
         {
-            if (method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ProviderActionAttribute) is not { } declared
-                || declared.ConstructorArguments.FirstOrDefault().Value is not string action
-                || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == DeliversAttribute))
+            if (method.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == ProviderActionMethods.ActionAttribute).ConstructorArguments.FirstOrDefault().Value is not string action
+                || ProviderActionMethods.Has(method, ProviderActionMethods.DeliversAttribute))
             {
                 continue;
             }
@@ -109,10 +121,25 @@ public sealed partial class OperationGenerator
             {
                 member += "_";
             }
-            members.Add(new StandInMember(member, action, TypedAnswer(compilation, method)));
+            members.Add(new StandInMember(member, action, TypedAnswer(compilation, method) is { } typed && Nameable(compilation, typed) ? typed : null));
         }
         return members;
     }
+
+    /// <summary>
+    /// Whether the generated file, at the assembly's namespace level and outside any type, can name <paramref name="type"/>:
+    /// itself, each type argument, and the type it's nested in as constructed (<c>Box&lt;Wire&gt;.Place</c> names <c>Wire</c>).
+    /// A private nested record, a file-local one or a type parameter it can't.
+    /// </summary>
+    private static bool Nameable(Compilation compilation, ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => false,
+        IArrayTypeSymbol array => Nameable(compilation, array.ElementType),
+        INamedTypeSymbol named => compilation.IsSymbolAccessibleWithin(named, compilation.Assembly) && !named.IsFileLocal
+            && named.TypeArguments.All(t => Nameable(compilation, t))
+            && (named.ContainingType is null || Nameable(compilation, named.ContainingType)),
+        _ => false,
+    };
 
     private static ITypeSymbol? TypedAnswer(Compilation compilation, IMethodSymbol action)
     {

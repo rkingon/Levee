@@ -88,9 +88,21 @@ public sealed partial class InventoryTests
             Assert.True(start < open && close < end, $"{Workflow}'s tests {lane.Job} block isn't in its job, {lane.Job}.");
             expected = WithBlock(expected, $"tests {lane.Job}", Inventory.Steps(lane, tests));
         }
+        var (shards, _) = Block(text, "shards integration");
+        var (integration, after) = Job(text, "integration");
+        Assert.True(integration < shards && shards < after, $"{Workflow}'s shards integration block isn't in its job, integration.");
+        expected = WithBlock(expected, "shards integration", Inventory.Matrix(Inventory.IntegrationShards));
         var outside = Inventory.Lanes.Aggregate(text, (t, l) => WithBlock(t, $"tests {l.Job}", "")).Split('\n').Where(l => !l.TrimStart().StartsWith('#'));
         Assert.DoesNotContain(outside, l => l.Contains("dotnet test ", StringComparison.Ordinal));
         Repo.Holds(Workflow, expected);
+    }
+
+    [Fact]
+    public void No_integration_shard_names_what_another_does()
+    {
+        var named = Inventory.IntegrationShards.SelectMany(s => s.Tests.Select(t => (Shard: s.Name, Test: t))).ToList();
+
+        Assert.All(named, a => Assert.DoesNotContain(named, b => a != b && b.Test.StartsWith(a.Test.Contains('.', StringComparison.Ordinal) ? a.Test : $"{a.Test}.", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]

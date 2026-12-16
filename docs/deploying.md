@@ -196,7 +196,10 @@ await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
    which the upgrade lists nowhere: the leads keep each retired behind the app's own,
    `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
    `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
-   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). Where the
+   Tool writes them, the pipeline fixture writes the same as the Tool does, which a 0.14 fixture doesn't: its
+   `LeveePostgres.StartAsync` gets `Sql = LeveeSchema.CredentialLeads(AcmeCredentials.Leads)` in its `LeveePostgresOptions`,
+   or every pipeline test fails at the Host's start ("The Host declares the credential leads …"). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
 3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
@@ -287,6 +290,62 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    it (`EnableScopeHolderIsolation`), then every Host restarted, each proving its roots as it starts
    ([a vendor's delivery bound to a held root](decisions/a-vendors-delivery-bound-to-a-held-root.md)).
 
+### From 0.15 to 0.16
+
+0.16.0 changes no table, Levee's or Oxbow's: no migration of its own. What it asks of an app is its build's, and of
+`dotnet levee dev`. In order:
+
+1. **The tool and the packages, to 0.16.0:** `dotnet tool update levee.cli --version 0.16.0`, and every `Levee*`
+   `PackageVersion` in `Directory.Packages.props` to 0.16.0. An app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or
+   `Oxbow.DataProtection` pins 1.2.0, which `Levee.Oxbow` and `Levee.Testing` take.
+2. **Each provider says what it uses in development, or the build stops:**
+   [LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev) names every `[Provider]` of a project that ships
+   with neither a stand-in nor a `Dev =`, which every provider written for 0.15 is. A test project's provider (a
+   `UnitTest`, `PipelineTest`, `BrowserTest` or `TestSupport` project's) needs neither. For each, one of:
+   - a stand-in beside it, the default: `[StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn :
+     I<YourApi>StandIn`, the interface Levee generates from its actions, a member answering each that isn't a delivery
+     ([in development](providers.md#in-development));
+   - `[Provider("<your-provider>", Dev = DevUses.Sandbox)]` (the vendor's test environment), `Local` (an emulator), `Off`
+     (every action failing as the vendor down), `Drop` (only where every action answers nothing,
+     [LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)) or `Real` with its `Because`
+     ([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why));
+   - for a provider that sends mail, texts, pushes or a tenant's webhooks, each action marked
+     `[Delivers(DeliveryChannel.Email)]` (`Sms`, `Push`, `Webhook`) with its capture registered where the provider is
+     (`services.AddLeveeDelivery<TClient, TBody>(nameof(TClient.Action), body => new DevDelivery([...]) { ... })`, a
+     third type argument, the vendor's record, for an action that reads one): a provider whose every action is a
+     delivery needs no stand-in (a stand-in `generate adapter` wrote for it goes, since its interface no longer has the
+     member), and what it sends lands in `dotnet levee dev`'s inbox, a sign-in code among it ([the inbox](dev.md#inbox)).
+
+   A provider whose sends are authorized by a user's OAuth grant takes `Sandbox`, `Local` or `Real`, an endpoint its
+   grant reaches: Development refuses a stand-in, `Off` or `Drop` for it as the Host starts, before its token is had
+   ([in development](providers.md#in-development)).
+3. **The pipeline tests:** a pipeline test's Host runs as Development, so a provider whose wire the test doesn't fake
+   (`AddLeveeVendorWire`) is now answered as it declares: its stand-in, `Off`'s outage, `Drop`'s nothing, or the endpoint a
+   `Sandbox`, `Local` or `Real` provider's Development settings name. A faked wire is the test's alone, as before. An
+   external sign-in scheme still needs what its handler asks for there (`Google:ClientId` and `Google:ClientSecret` for
+   `.AddGoogle(...)` in a Host that registers it, else every request is 500), since only `dotnet levee dev` stands a
+   provider in for it
+   ([what a fixture sets](testing.md#you-write)).
+4. **The Tool and the Hosts**, as [Upgrading](#upgrading) runs them, the Hosts rolled as any release's: no data moves.
+
+What keeps working: every table and row, a queued job, a credential issued; a web's sessions in its provider's store,
+so a browser signed in under 0.15 stays signed in, its cookies the same; each route and setting the app has, but, under
+`dotnet levee dev`, a sign-in page the app placed where the dev picker maps its own (below).
+
+Then `dotnet levee dev` runs the app as before, and with it the checkout's collector ([Developing locally](dev.md)):
+`dotnet levee dev trace`, `inbox`, `jobs` and `ui` read what the Hosts did. Under it, a Host's external schemes (Google, a
+tenant's single sign-on) sign in through Levee's dev provider, nothing registered with the real one: a scheme added at
+start needs no client id or secret (unless an options factory of the app's own checks them first), and one the app
+supplies names its client id as it always has ([sign in](dev.md#sign-in)). The picker answers at `/dev/sign-in`: where
+the Host refuses dev's start naming a route the provider answers beneath it (its Login page at `/dev/sign-in/login`),
+`AddLeveeIdentity`'s `o.Paths.DevSignIn` moves the picker. A scheme added at start that is neither OAuth 2.0 nor OpenID
+Connect refuses dev's start until `Identity:Dev:Real` in the Host's `appsettings.Development.json` names it, its own
+settings then used. A mail port whose Development settings chose an adapter of the app's own to show a sign-in code (an
+outbox) can choose the vendor's adapter instead, and the code read with `dotnet levee dev inbox --code --to <address>`:
+its deliveries are captured where its provider is answered by its stand-in or dropped, and sent to the vendor under
+`DevUses.Sandbox`, `Local` or `Real`, `--real`, or a `--record` run with nothing recorded for the request
+([In development](sign-in.md#in-development)).
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
@@ -359,8 +418,8 @@ public static IServiceCollection AddPostgresBehindAPooler(this IServiceCollectio
 
 A Host refuses to start where it would hold a session on a declared transaction pool: its signals listened for on it
 (where it declares a subscription), Oxbow working a queue on it without `PollOnly`, a drain on it where its queue is
-worked, sign-in on it. So is a login that takes a declared pool's route (its host, port, database and user) without
-declaring it. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
+worked, sign-in on it. So is a login that may take a declared pool's route (its host, port, database and user) without
+declaring it, a host list's login wherever any host of its list does. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
 `LeveeDataSource.Create` didn't make: say so in `PoolMode`.
 
 ## A Host's health
@@ -507,7 +566,7 @@ public static void IdentityPaths(LeveeIdentityOptions o)
   # forwarded.conf
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto $scheme;
-  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Host $http_host;
 
   location /auth/ { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /auth; proxy_pass http://identity/; }
   location /app/  { include forwarded.conf; proxy_set_header X-Forwarded-Prefix /app;  proxy_pass http://web/; }

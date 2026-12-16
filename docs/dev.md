@@ -28,7 +28,11 @@ dotnet levee dev              # the Hosts, the webs, the database and the collec
 dotnet levee dev trace        # what the Hosts did, newest first
 dotnet levee dev inbox        # what they'd have sent
 dotnet levee dev ui           # the collector in a browser
+dotnet levee dev ui --no-browser   # its one-time URL printed, for a browser of your own
 ```
+
+In the background (`dotnet levee dev &`), `$!` is the .NET SDK's process that runs the tool, which passes on SIGTERM
+alone: `kill $!` stops dev and everything it started, as Ctrl+C does.
 
 A second `dotnet levee dev` in the same checkout (one Host in another terminal) joins the collector the first runs, and
 its Hosts' records go there until the first stops. The CLI finds it through `.levee/dev-collector.json`, which only
@@ -39,7 +43,8 @@ its user can read.
 Each call a Host makes under `dotnet levee dev` is one record: an operation or query, each attempt of a job or a process,
 and each attempt of an inbound delivery. It has an id of its own, and a retry gets a new one. A job's attempt is linked to
 the call that enqueued it, never made its child: the enqueuer's id is kept in the job's row, so every attempt, a retry's
-included, says which call it came from. An operation a handler or a process's step sends is a call of its own too,
+included, says which call it came from, and its record names the job and the attempt it is (`job`), which is how the
+queue's view finds what an attempt threw. An operation a handler or a process's step sends is a call of its own too,
 its record naming the call it was sent from (`parentCallId`).
 
 ```sh
@@ -155,15 +160,15 @@ proves it holds the run's token, and the route takes a replay only from it; the 
 ## Diagram
 
 The collector serves the running app's model ([seen whole](shape.md#seen-whole)) at `/model`, read from the build dev
-made, as `dotnet levee diagram --json` reads it: the one Host's, or with several, the one `?host=<name>` names (asked
-without, it answers 400 naming each). `?format=mermaid&view=modules|roles|operations|data` draws one view, `?format=c4`
+made, as `dotnet levee diagram --json` reads it: the one Host's, or with several, the one `?host=` names, by its name in
+the run or its assembly's as its build names it (asked without, it answers 400 naming each). `?format=mermaid&view=modules|roles|operations|data` draws one view, `?format=c4`
 the containers.
 
 ## UI
 
 `dotnet levee dev ui` opens the collector in a browser at its own origin, `<checkout>.collector.localhost`, which
 browsers resolve to this machine: its one session cookie never sits beside the app's, nor another checkout's. The URL it
-opens is good once, for a minute.
+opens is good once, for a minute. `--no-browser` prints it and opens nothing, for a browser of your own (an agent's).
 
 The page reads what the CLI reads, from the same routes, and shows nothing an agent can't get at a terminal:
 
@@ -181,18 +186,22 @@ The page reads what the CLI reads, from the same routes, and shows nothing an ag
   offline.
 - **Sign in:** opens a web's sign-in in this browser, where the dev provider's page takes who signs in; what a
   `dotnet levee dev signin` armed is shown, since it takes the next sign-in first, and can be disarmed.
-- **Playground:** runs an operation on a Host, through its own operations' route (`/ops`, or where the Host moved them,
-  `o.Paths.Operations` under any group they're mapped in, named once beside the Host and kept): its authentication, its principal's delegate, its
-  access policy and admissions, as a client of it would. A Host with `AddLeveeDevelopment()` is called as the claims you
-  give, the first naming who, as `dotnet levee token` makes them; a Host on Levee.Identity takes its own tokens alone, so
-  you paste one it issued (a device sign-in). Without an operation, it lists the catalog as that caller sees it, each
-  operation's input schema with it.
+- **Playground:** runs an operation on a Host, through its own operations' route (where the Host says it maps them, its
+  `o.Paths.Operations`; one mapped only within a group or a branch, which the Host can't say, is named once beside it and
+  kept): its authentication, its principal's delegate, its access policy and admissions, as a client of it would. A Host
+  with `AddLeveeDevelopment()` is called as the claims you give, the first naming who, as `dotnet levee token` makes them;
+  a Host on Levee.Identity takes its own tokens alone, so you paste one it issued (a device sign-in). With neither, the
+  call carries no credential: an operation anyone may call runs, and the rest answer as they answer anyone. Without an
+  operation, it lists the catalog as that caller sees it, each operation's input schema with it.
 
 The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
-listens on this machine: first the Host proves, at its operations' path, that it holds the run's token, and the call then
-rides the connection that proof came on, or isn't sent. Neither proof takes a path of the app's: each is asked by a method
-of its own, `LEVEE-DEV-HELLO`, answered only by a Host dev handed its collector; a webhook's replay asks it at the Host's
-root, naming no route or connection until the Host has proved itself. A call whose answer never comes may have run, and isn't sent again.
+listens on this machine: first the Host says where it maps its operations (asked at its root by `LEVEE-DEV-OPERATIONS`,
+answered with the run's token over the paths it names, by a Host that maps them on the app; the path it routes, without a
+`UsePathBase` base), then proves, at that path, that it holds the run's token (asked there by `LEVEE-DEV-HELLO`), and the
+call rides the connection those came on, or isn't sent. Neither takes a path of the app's: each is asked by a method of
+its own, answered only by a Host dev handed its collector. A webhook's replay asks `LEVEE-DEV-HELLO` at the Host's root,
+naming no route or connection until the Host has proved itself, and rides that connection too. A call or a replay whose
+answer never comes may have been taken, and isn't sent again.
 
 ## Sign in
 
@@ -203,9 +212,11 @@ Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentit
 under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
-its issuer's binding, a guest's merge, the app's `Decides` and admission. No client id, no secret, no redirect URI
-registered anywhere, and the port is whatever dev chose: the provider is the Host's own process, and its handlers reach it
-through no network.
+its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothing is registered with the real
+provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
+scheme's options before the dev provider's word, keeps them set), one the app supplies still names its client id in its
+own record, no redirect URI is registered anywhere, and the port is whatever dev chose: the provider is the Host's own
+process, and its handlers reach it through no network.
 
 ```sh
 dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme
@@ -216,8 +227,11 @@ dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any schem
 `dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
 its subject; anything else is a subject alone. It's good once, for two minutes, held to the web's client (`--client`, or
-the `Identity:ClientId` its appsettings name) and to `--scheme` or `--tenant` where given; adding a login to an account
-never takes it. A browser signed in already goes straight back as whoever it is: sign out first.
+the `Identity:ClientId` its appsettings name; one kept in user secrets or the environment takes `--client`, and with
+neither nothing is armed) and to `--scheme` or `--tenant` where given; adding a login to an account
+never takes it. A browser signed in already goes straight back as whoever it is: sign out first. `--no-browser` prints the
+web's sign-in URL and opens nothing, for a browser of your own: the arm is the collector's, so whichever browser signs in
+next takes it.
 
 ## Jobs
 
@@ -252,9 +266,11 @@ voids the request, and one heard from lately, or past the attempt read, is refus
 The routes are the collector's (`GET /jobs?state=`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`), behind the run's token,
 a browser's retry behind the collector's origin and its session's antiforgery header
 ([the decision](decisions/dev-reads-the-queue-and-retries-a-job.md)). A retry answers 200 with the job as Oxbow left
-it, 202 with the running job when a rescue was requested, 409 when it's running and no rescue was (or a live job holds
-its unique key), and 404 when it's gone; `?attemptedAt=` names the attempt a rescue is for, the job's `attemptedAt`
-exactly as served (URL-encoded, to the microsecond), and without it the attempt running is the one asked for.
+it, 202 with the running job when a rescue was requested, 409 when no rescue was (the job heard from lately, on a newer
+attempt, or no longer running) or a live job holds its unique key, and 404 when it's gone. `?attemptedAt=` names the
+attempt a rescue is for, the job's `attemptedAt` exactly as served (URL-encoded, to the microsecond), and makes the
+request that rescue alone: a job that finished since is never run again by it. Without it, a job that isn't running is
+retried, and a running one's rescue is asked for the attempt running.
 
 ## Providers
 
@@ -268,22 +284,31 @@ dotnet levee dev --record zip_lookup            # through to the vendor once per
 dotnet levee dev --scenario acme=rate_limited   # the stand-in [StandIn(typeof(AcmeApi), Scenario = "rate_limited")] names
 ```
 
-Each flag repeats, one way per provider; a provider no Host the run starts in Development declares refuses the run. The
+Each flag repeats, one way per provider; a provider no Host the run starts in Development declares, as its build compiled
+it (read once the run has built, or from the build there is under `--no-build`), refuses the run. The
 choices go to each Host dev runs in Development as `LEVEE_DEV_PROVIDERS`, never to a web, and are refused in a launch
 profile; a Host handed them outside Development refuses to start, as does one handed a scenario its provider doesn't
 declare.
 
-`--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request (its method,
-its path and query without credentials, its body without credential-like fields, its connection and its key): a request
-answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only an answer the
-action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members and anything
-named like a credential replaced; one read by its own read, a stream, or a record holding JSON it doesn't model
-(`JsonElement`, extension data) is passed through and not kept, the log saying why. No request header is ever kept. A
+`--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request, named by a
+hash of the request as it was sent, never its record read again (its method, its request target as resolved, no
+fragment and its credential left out where it was placed, the headers it sets, its connection, its key, and its body as
+written with each value its record marks `[Secret]` blanked): a request answered once is replayed, never sent again, and
+two Hosts recording into the checkout send it once. Only an answer the action reads as a record Levee knows is kept, as
+the bytes the vendor sent held to that record (what it doesn't name left out, its `[Secret]` and `[Personal]` values,
+the whole of one a converter writes, and anything named like a credential replaced; one whose marks the record can't
+tell, as an object or a list a converter of the app's reads as it will, isn't kept), and only where the action's own read takes it, before and after; one read by its own read, a
+stream, a record holding JSON it doesn't model (`JsonElement`, extension data), an empty body for a record, or one its
+replacements leave unreadable (a number named like a token) is passed through for the action to read as sent and not
+kept, the log saying why, as is one whose keeping fails anyhow. An answer past the provider's cap fails as it would
+unrecorded. No request header is ever kept. A
 stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
 to record it.
 
 A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
-with credentials left out, and the record it carried with its secrets replaced.
+with credentials left out, and the record it carried with its secrets replaced, or `a body, not shown` where the record
+isn't the type its action declares, or holds a value of a type that isn't sealed (one a converter writes whole included), whose
+marks its declared type can't vouch for.
 
 ## Origins and cookies
 
@@ -318,7 +343,10 @@ Development: a Host deployed as it always is has no dev page, and nothing stands
 challenge Levee's own authentication service made for that scheme, asking for the scheme's own client and callback on
 this origin, reached at `localhost`, a name under it or a loopback address; a choice is taken once, from the page's own
 origin, in the browser the challenge began in. A scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect)
-refuses the start, rather than being guessed at.
+refuses the start, rather than being guessed at. A scheme is stood in by a post-configuration of its options, so
+whatever options factory the app registers builds them as it would; one whose options a scheme's handler is handed
+don't reach the dev provider alone (a factory or monitor that skips the post-configuration, or a post-configuration of
+the app's after `AddLeveeIdentity` that points them back) refuses the start.
 
 ## Your choice
 

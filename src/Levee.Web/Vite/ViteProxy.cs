@@ -15,8 +15,8 @@ internal sealed class ViteProxy(ViteEndpoint endpoint) : IDisposable
         "Host", "Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade", "Proxy-Connection", "TE", "Trailer",
     };
 
-    // Vite reads no cookie, and the web's own (a sign-in's chunked tokens) can outgrow the header limit Vite's Node server
-    // holds to, which answers 431 for every module.
+    // Vite reads no cookie, and the site's together (the app's own beside the web's session) can outgrow the header limit
+    // Vite's Node server holds to, which answers 431 for every module.
     private const string Cookie = "Cookie";
 
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.None })

@@ -1358,7 +1358,7 @@ Where it holds: a Host whose environment is Development, and a pipeline test's H
 its vendor, and a Host handed a run's choices refuses to start.
 
 A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
-token for a send that never leaves, so `Sandbox` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
+token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
 before its token is had. An SDK's call is answered as its vendor's wire (`StandInAnswer.Body`), which the SDK reads; such
 a vendor is usually `Local`. A provider authenticated by client credentials is handed a development token by Levee's own
 token endpoint stand-in, so none is had from the vendor.

@@ -1096,6 +1096,32 @@ public async Task An_event_Acme_signs_is_kept_then_processed_as_the_tenants_conn
 ```
 <!-- end-snippet -->
 
+That proves the route: the delivery verified, kept and processed. It doesn't hold what each operation the hook sends
+answers, since which ones run, and how, is the payload's; so each is sent too, as the connection the delivery came for,
+which only Levee makes in production and a test makes with Levee.Testing's `InboundCallers.InScope(source, table,
+connection, scope)` (`UnderParent` for a connection a parent owns; a delivery bound to the platform runs as the system
+its policy grants), and what it answers asserted, the build holding each to it
+([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)):
+
+<!-- snippet: webhook-operation-test -->
+```csharp
+[Fact]
+public async Task An_acme_event_is_kept_as_its_tenants_connection_and_refused_to_a_member()
+{
+    var ada = NewMember();
+    var connection = InboundCallers.InScope("acme-events", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+    var note = Guid.CreateVersion7();
+
+    var kept = await Dispatcher.SendAsync(new KeepAcmeEvent(note, "Paid"), connection, Ct);
+    var refused = await Dispatcher.SendAsync(new KeepAcmeEvent(Guid.CreateVersion7(), "Paid"), ada, Ct);
+
+    Assert.True(kept.IsSuccess, kept.Error?.Message);
+    Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
+    Assert.Equal(ErrorKind.Forbidden, refused.Error?.Kind);
+}
+```
+<!-- end-snippet -->
+
 A source signed another way is posted as its vendor documents,
 its `Verify` held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
 Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
@@ -1115,9 +1141,10 @@ the poll's page queued on the wire its read goes through, then waits for what pr
 ([Testing](testing.md#polls-and-a-faked-wire)).
 
 **Held:** a delivery posted through `MapLeveeWebhook` is verified, kept and processed as production's is, on the Host's
-own worker, as its connection; nothing refuses a `Verify` held only to a vector the code under test signed, so the test
-says where its vector came from. **You decide:** the vendor's vector `Verify` is held to (or one signed apart from the
-app), and what the test reads back to prove the hook wrote.
+own worker, as its connection; each operation the hook sends is held by the build to a test that sends it, a route test
+crediting none ([why](decisions/a-route-test-credits-a-hooks-operations.md)); nothing refuses a `Verify` held only to a
+vector the code under test signed, so the test says where its vector came from. **You decide:** the vendor's vector
+`Verify` is held to (or one signed apart from the app), and what the test reads back to prove the hook wrote.
 
 ## Observed
 
@@ -1691,3 +1718,5 @@ operation's result in its answer is a hand-written route ([A webhook](clients.md
 
 - [A delivery's connection as a Guid](decisions/a-deliverys-connection-as-a-guid.md): held; a hook's write takes its
   connection from its caller, `context.PrincipalAs<ConnectionInScope>().Connection`.
+- [A route test credits a hook's operations](decisions/a-route-test-credits-a-hooks-operations.md): declined; each is sent
+  as its connection, `InboundCallers.InScope(...)`, beside the route test.

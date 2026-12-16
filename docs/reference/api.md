@@ -2731,7 +2731,7 @@ there to write it with.
 - `static implicit operator Levee.Http.StandInAnswer<T>!(Levee.Http.VendorFailure! failure) -> Levee.Http.StandInAnswer<T>!`
 - `static implicit operator Levee.Http.StandInAnswer<T>!(T value) -> Levee.Http.StandInAnswer<T>!`
 
-**`Levee.Http.StandInAttribute`**: On the class that answers for `StandInAttribute.Provider`'s vendor in Development: it implements the interface Levee generates beside the provider (`I<YourApi>StandIn`), one member per action, so an action without an answer doesn't build. Each answer goes back through the provider's pipeline as the vendor's would. Registered by its project's generated registration; named by `StandInAttribute.Scenario`, an alternative a run chooses (`dotnet levee dev --scenario <provider>=<name>`).
+**`Levee.Http.StandInAttribute`**: On the class that answers for `StandInAttribute.Provider`'s vendor in Development: it implements the interface Levee generates beside the provider (`I<YourApi>StandIn`), one member per action but a delivery (`DeliversAttribute`, captured instead), so an action without an answer doesn't build. Each answer goes back through the provider's pipeline as the vendor's would. Registered by its project's generated registration; named by `StandInAttribute.Scenario`, an alternative a run chooses (`dotnet levee dev --scenario <provider>=<name>`).
 
 - `Provider { get; } -> System.Type!`
 - `Scenario { get; set; } -> string?`: The scenario it answers as, chosen per run; unset, the provider's stand-in every run uses unless one is chosen.

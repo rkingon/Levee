@@ -193,12 +193,224 @@ public sealed class StandInTests
         Assert.Empty(output.Errors);
     }
 
-    [Fact]
-    public async Task A_test_projects_provider_is_held_to_nothing()
+    [Theory]
+    [InlineData("UnitTest")]
+    [InlineData("PipelineTest")]
+    [InlineData("BrowserTest")]
+    [InlineData("TestSupport")]
+    public async Task A_test_projects_provider_is_held_to_nothing_and_has_no_stand_in_interface(string role)
     {
-        var output = await Compile(Zip, role: "Test");
+        var output = await Compile(Zip, role: role);
 
         Assert.DoesNotContain(output.Errors, e => e.Id is "LEVEE205" or "LEVEE206" or "LEVEE207");
+        Assert.DoesNotContain(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.StandIns.g.cs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_way_none_of_the_six_name_fails_the_build_stand_in_or_not()
+    {
+        var output = await Compile(Zip.Replace("[Provider(\"zip_lookup\")]", "[Provider(\"zip_lookup\", Dev = (DevUses)42)]", StringComparison.Ordinal) + "\n" + ZipStandIn);
+
+        Assert.Contains("ZipApi ([Provider(\"zip_lookup\")]) declares (DevUses)42, which isn't one of the six ways",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE205").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_public_providers_stand_in_interface_over_its_internal_records_builds()
+    {
+        var output = await Compile(Zip.Replace("internal sealed class ZipApi", "public sealed class ZipApi", StringComparison.Ordinal)
+            .Replace("public Task<Result<ZipPlace>> FindAsync", "internal Task<Result<ZipPlace>> FindAsync", StringComparison.Ordinal)
+            .Replace("[Provider(\"zip_lookup\")]", "[Provider(\"zip_lookup\", Dev = DevUses.Off)]", StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("internal interface IZipApiStandIn", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answer_the_stand_ins_interface_cant_name_is_answered_in_the_wires_form()
+    {
+        var output = await Compile("""
+            [Provider("zip_lookup", Dev = DevUses.Off)]
+            public sealed class ZipApi(ProviderClient<ZipApi> zips)
+            {
+                [ProviderAction("zips.find", Acts.Reads)]
+                internal async Task<Result<string>> FindAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Wire>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct)).Map(w => w.City);
+
+                private sealed record Wire(string City);
+            }
+            """);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("global::Levee.Http.StandInAnswer Find(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_local_answer_is_answered_in_the_wires_form()
+    {
+        var output = await Compile("""
+            [Provider("zip_lookup", Dev = DevUses.Off)]
+            file sealed class ZipApi(ProviderClient<ZipApi> zips)
+            {
+                [ProviderAction("zips.find", Acts.Reads)]
+                public async Task<Result<string>> FindAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Wire>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct)).Map(w => w.City);
+            }
+
+            [Provider("zip_places", Dev = DevUses.Off)]
+            internal sealed class ZipPlaces(ProviderClient<ZipPlaces> zips)
+            {
+                [ProviderAction("zips.place", Acts.Reads)]
+                public async Task<Result<string>> PlaceAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Wire>(ProviderRequest.Get($"places/{Uri.EscapeDataString(zip)}"), ct)).Map(w => w.City);
+            }
+
+            file sealed record Wire(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Contains("global::Levee.Http.StandInAnswer Place(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_answer_nested_in_a_type_constructed_of_a_file_local_one_is_answered_in_the_wires_form()
+    {
+        var output = await Compile("""
+            [Provider("zip_places", Dev = DevUses.Off)]
+            internal sealed class ZipPlaces(ProviderClient<ZipPlaces> zips)
+            {
+                [ProviderAction("zips.place", Acts.Reads)]
+                public async Task<Result<string>> PlaceAsync(string zip, CancellationToken ct) =>
+                    (await zips.SendAsync<Box<Wire>.Place>(ProviderRequest.Get($"places/{Uri.EscapeDataString(zip)}"), ct)).Map(p => p.City);
+            }
+
+            internal static class Box<T>
+            {
+                internal sealed record Place(string City);
+            }
+
+            file sealed record Wire(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Contains("global::Levee.Http.StandInAnswer Place(global::Levee.Http.StandInRequest request);", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_explicit_implementation_isnt_an_action_as_a_send_from_it_finds_none()
+    {
+        var output = await Compile("""
+            internal interface IAddressBook
+            {
+                Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct);
+            }
+
+            [Provider("letters")]
+            internal sealed class LettersApi(ProviderClient<LettersApi> letters) : IAddressBook
+            {
+                [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+                public Task<Result<Unit>> SendAsync(Letter letter, [SendId] string key, CancellationToken ct) =>
+                    letters.SendAsync<Unit>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(key), ct);
+
+                [ProviderAction("addresses.find", Acts.Reads)]
+                Task<Result<ZipPlace>> IAddressBook.FindAsync(string zip, CancellationToken ct) => Task.FromResult(Result<ZipPlace>.Success(new ZipPlace(zip)));
+            }
+
+            internal sealed record Letter(string To);
+
+            internal sealed record ZipPlace(string City);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE205");
+    }
+
+    [Fact]
+    public async Task An_inherited_static_isnt_an_action_as_a_send_from_it_finds_none()
+    {
+        var output = await Compile("""
+            internal abstract class Lettering
+            {
+                [ProviderAction("letters.count", Acts.Reads)]
+                public static Task<Result<Unit>> CountAsync(CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+
+            [Provider("letters")]
+            internal sealed class LettersApi(ProviderClient<LettersApi> letters) : Lettering
+            {
+                [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+                public Task<Result<Unit>> SendAsync(Letter letter, [SendId] string key, CancellationToken ct) =>
+                    letters.SendAsync<Unit>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(key), ct);
+            }
+
+            internal sealed record Letter(string To);
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE205");
+    }
+
+    private const string Inheriting = """
+        internal abstract class Lookups<TClient>(ProviderClient<TClient> client)
+            where TClient : class
+        {
+            protected ProviderClient<TClient> Client { get; } = client;
+
+            [ProviderAction("addresses.lookup", Acts.Reads)]
+            public Task<Result<ZipPlace>> LookupAsync(string zip, CancellationToken ct) => Client.SendAsync<ZipPlace>(ProviderRequest.Get($"addresses/{zip}"), ct);
+        }
+
+        [Provider("letters")]
+        internal sealed class LettersApi(ProviderClient<LettersApi> letters) : Lookups<LettersApi>(letters)
+        {
+            [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+            public Task<Result<Unit>> SendAsync(Letter letter, [SendId] string key, CancellationToken ct) =>
+                Client.SendAsync<Unit>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(key), ct);
+        }
+
+        internal sealed record Letter(string To);
+
+        internal sealed record ZipPlace(string City);
+        """;
+
+    [Fact]
+    public async Task An_inherited_action_that_isnt_a_delivery_needs_the_stand_in_as_the_host_does()
+    {
+        var output = await Compile(Inheriting);
+
+        Assert.Contains("LettersApi ([Provider(\"letters\")]) declares nothing for Development, and no stand-in in this project answers it",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE205").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_inherited_actions_stand_in_answers_it_beside_the_providers_own()
+    {
+        var output = await Compile(Inheriting + """
+
+            [StandIn(typeof(LettersApi))]
+            internal sealed class LettersStandIn : ILettersApiStandIn
+            {
+                public StandInAnswer<ZipPlace> Lookup(StandInRequest request) => new ZipPlace("Springfield");
+            }
+            """);
+
+        // A send from an inherited method is LEVEE023's to refuse; what the stand-in is held to is the same set the Host's start reads.
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE205" || e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Contains("\"addresses.lookup\" =>", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stand_in_registered_by_hand_through_its_generated_registration_is_refused()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn + """
+
+            public static class Wiring
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    IZipApiStandIn.AddStandIn<ZipStandIn>(services, "named");
+            }
+            """);
+
+        Assert.Contains("IZipApiStandIn.AddStandIn registers a stand-in by hand",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE020").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Theory]
