@@ -38,7 +38,25 @@ public sealed class PlansTests
         more?.Invoke(builder.Services);
         var host = builder.Build();
         await host.StartAsync(Ct);
+        await InOneQuotaWindowAsync(postgres);
         return host;
+    }
+
+    /// <summary>
+    /// Returns once the server's clock has at least a minute left in the hour's quota window its plans count in, far longer than
+    /// a test's calls take: windows are cut from the epoch, so calls straddling one's end are counted in two.
+    /// </summary>
+    private static async Task InOneQuotaWindowAsync(LeveePostgres postgres)
+    {
+        var window = TimeSpan.FromHours(1);
+        await using var source = NpgsqlDataSource.Create(postgres.App);
+        await using var read = source.CreateCommand("select (extract(epoch from clock_timestamp()) * 1000)::int8 % $1");
+        read.Parameters.AddWithValue((long)window.TotalMilliseconds);
+        TimeSpan left;
+        while ((left = window - TimeSpan.FromMilliseconds((long)(await read.ExecuteScalarAsync(Ct))!)) < TimeSpan.FromMinutes(1))
+        {
+            await Task.Delay(left + TimeSpan.FromMilliseconds(100), Ct);
+        }
     }
 
     private static string Tenant() => $"t-{Guid.NewGuid():N}";

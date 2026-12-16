@@ -144,6 +144,22 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task With_no_partition_names_the_consent_page_and_connected_apps_show_each_partitions_key()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db);
+        using var http = Connector(app);
+        var eve = await UserAsync(app, "eve@example.test", "Correct-horse-24");
+        await MemberAsync(db, "acme", eve, "owner");
+
+        var asked = await SignedInAsync(http, Start().Authorize, "eve@example.test", "Correct-horse-24");
+        var page = WebUtility.HtmlDecode(await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct));
+        Assert.Matches("value=\"acme\"[^>]*/> acme</label>", page);
+        Returned(await AnswerAsync(http, asked, partition: "acme"));
+        Assert.Contains(" in acme:", WebUtility.HtmlDecode(await http.GetStringAsync("Identity/Account/Consents", Ct)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_name_made_for_another_partition_is_never_sent_and_the_key_stands_in()
     {
         var db = await DatabaseAsync();

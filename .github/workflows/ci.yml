@@ -41,7 +41,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          shared='^(\.github/workflows/(ci|test)\.yml|global\.json|((src|tests)/)?Directory\.[^/]+|src/Shared/)'
+          shared='^(\.github/(workflows/(ci|test)\.yml|shards\.py)|global\.json|((src|tests)/)?Directory\.[^/]+|src/Shared/)'
           touches() { grep -qE "$shared|^($1)" <<< "$changed" && echo true || echo false; }
           echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.(Cli\.Tests|IntegrationTests)/|tests/Fixtures/|docs/|site/src/lib/')" >> "$GITHUB_OUTPUT"
           echo "web=$(touches 'src/Levee\.(Web|Pages|Client|Analyzers)/|tests/Levee\.Web\.Tests/|tests/Fixtures/Levee\.Web\.Sample|docs/Examples/')" >> "$GITHUB_OUTPUT"
@@ -52,3 +52,17 @@ jobs:
     with:
       cli: ${{ needs.scope.outputs.cli == 'true' }}
       web: ${{ needs.scope.outputs.web == 'true' }}
+
+  # The one check a ruleset requires: its name holds however the suites are split, and a lane a pull request skips by its
+  # paths leaves it green. Always run, so a failed or cancelled run reports as such rather than as a skipped, passing check.
+  result:
+    needs: [scope, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          echo "${failed:-every job succeeded}"
+          [ -z "$failed" ]

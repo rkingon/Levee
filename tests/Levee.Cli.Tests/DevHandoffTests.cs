@@ -1,4 +1,12 @@
 using System.Diagnostics;
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Cli.Tests;
 
@@ -14,7 +22,7 @@ public sealed class DevHandoffTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly Dev.Handoff Collector = new("http://127.0.0.1:5999/", "t0ken");
+    private static readonly Dev.Handoff Collector = new("http://127.0.0.1:5999/", "t0ken", "l1");
 
     private string Project(string name, string? launchSettings = null)
     {
@@ -47,8 +55,11 @@ public sealed class DevHandoffTests : IDisposable
         foreach (var host in new[] { commands[0], commands[2] })
         {
             Assert.Equal(Collector.Url, host.Start.Environment[DevShapes.CollectorVariable]);
-            Assert.Equal(Collector.Token, host.Start.Environment[DevShapes.TokenVariable]);
+            Assert.Equal(DevCollector.HostCredential(Collector.Token, Collector.Launch, host.Runnable.Project), host.Start.Environment[DevShapes.TokenVariable]);
         }
+        // Each its own, and never the run's token, which reaches every route of the collector.
+        Assert.NotEqual(commands[0].Start.Environment[DevShapes.TokenVariable], commands[2].Start.Environment[DevShapes.TokenVariable]);
+        Assert.DoesNotContain(commands, c => c.Start.Environment.TryGetValue(DevShapes.TokenVariable, out var token) && token == Collector.Token);
         Assert.False(commands[1].Start.Environment.ContainsKey(DevShapes.CollectorVariable));
         Assert.False(commands[1].Start.Environment.ContainsKey(DevShapes.TokenVariable));
     }
@@ -232,23 +243,62 @@ public sealed class DevHandoffTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "App.slnx"), "<Solution />");
         var site = new Dev.Runnable("Site", Project("Site"), Web: true);
         var host = new Dev.Runnable("Host", Project("Host"), Web: false);
+        var worker = new Dev.Runnable("Worker", Project("Worker"), Web: false, Listens: false);
         var first = Dev.Launch([host], [], _ => null);
-        var second = Dev.Launch([site], [], _ => null);
+        var second = Dev.Launch([site, worker], [], _ => null);
 
         await using (var owner = await Dev.Collecting.StartAsync(_dir, first, Ct))
         {
+            string? credential;
             await using (var joined = await Dev.Collecting.StartAsync(_dir, second, Ct))
             {
-                Assert.Equal(owner.Handoff, joined.Handoff);
+                Assert.Equal((owner.Handoff.Url, owner.Handoff.Token), (joined.Handoff.Url, joined.Handoff.Token));
                 using var client = DevClient.Open(_dir);
                 var run = await client.GetAsync("/run", Ct);
                 Assert.Contains("\"Site\"", run, StringComparison.Ordinal);
                 Assert.Contains("\"Host\"", run, StringComparison.Ordinal);
+                // What the joined dev hands its Host, from the run's token it read, the collector takes from that Host.
+                credential = Handed(worker, joined.Handoff);
+                Assert.Equal(HttpStatusCode.Accepted, await IngestAsync(owner.Handoff.Url, credential));
+                Assert.Equal(HttpStatusCode.Accepted, await IngestAsync(owner.Handoff.Url, Handed(host, owner.Handoff)));
             }
             using var after = DevClient.Open(_dir);
             Assert.DoesNotContain("\"Site\"", await after.GetAsync("/run", Ct), StringComparison.Ordinal);
+            // A launch that left takes its Hosts' credentials with it, and leaves the rest's.
+            Assert.Equal(HttpStatusCode.Unauthorized, await IngestAsync(owner.Handoff.Url, credential));
+            Assert.Equal(HttpStatusCode.Accepted, await IngestAsync(owner.Handoff.Url, Handed(host, owner.Handoff)));
         }
         Assert.Null(DevDiscovery.Read(_dir));
+    }
+
+    [Fact]
+    public async Task A_dev_joins_no_collector_of_a_tool_that_takes_the_runs_token_from_its_Hosts_and_leaves_it_at_once()
+    {
+        // An earlier tool's collector: it takes a launch and says nothing of its Hosts' credentials.
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        await using var earlier = builder.Build();
+        List<string> asked = [];
+        earlier.MapGet("/health", () => Results.Json(new { ok = true }));
+        earlier.MapPost("/run/launches", () =>
+        {
+            asked.Add("joined");
+            return Results.Json(new { id = "x" });
+        });
+        earlier.MapDelete("/run/launches/{id}", (string id) =>
+        {
+            asked.Add("left");
+            return Results.NoContent();
+        });
+        await earlier.StartAsync(Ct);
+        var url = earlier.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single() + "/";
+        DevDiscovery.Publish(_dir, new DevCollectorFile(url, "http://x.collector.localhost:9", "t0ken", DevProcess.Current));
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => Dev.Collecting.StartAsync(_dir, Dev.Launch([new Dev.Runnable("Host", Project("Host"), Web: false)], [], _ => null), Ct));
+
+        Assert.Equal(DevCollector.EarlierTool, refused.Message);
+        Assert.Equal(["joined", "left"], asked);
     }
 
     [Fact]
@@ -259,7 +309,7 @@ public sealed class DevHandoffTests : IDisposable
         var both = await Task.WhenAll(Dev.Collecting.StartAsync(_dir, Dev.Launch([host], [], _ => null), Ct), Dev.Collecting.StartAsync(_dir, Dev.Launch([host], [], _ => null), Ct));
         try
         {
-            Assert.Equal(both[0].Handoff, both[1].Handoff);
+            Assert.Equal((both[0].Handoff.Url, both[0].Handoff.Token), (both[1].Handoff.Url, both[1].Handoff.Token));
         }
         finally
         {
@@ -269,5 +319,22 @@ public sealed class DevHandoffTests : IDisposable
                 await each.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>The token dev hands a runnable's process: what its watch starts it with.</summary>
+    private static string? Handed(Dev.Runnable runnable, Dev.Handoff handoff)
+    {
+        var start = new ProcessStartInfo("dotnet");
+        Dev.Hand(start, runnable, _ => null, handoff);
+        return start.Environment[DevShapes.TokenVariable];
+    }
+
+    private static async Task<HttpStatusCode> IngestAsync(string collector, string? credential)
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(collector) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, DevShapes.TracesIngest.TrimStart('/')) { Content = new StringContent("[]", System.Text.Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", credential);
+        using var response = await http.SendAsync(request, Ct);
+        return response.StatusCode;
     }
 }

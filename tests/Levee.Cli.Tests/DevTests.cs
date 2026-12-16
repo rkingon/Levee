@@ -251,6 +251,40 @@ public sealed class DevTests : IDisposable
         Assert.False(Dev.Commands([Host, other, Site], Assign([Host, other, Site]), "/app", _ => null)[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
     }
 
+    [Fact]
+    public void A_web_beside_several_listening_Hosts_is_told_why_it_has_no_platform_unless_its_settings_set_one()
+    {
+        var other = new Dev.Runnable("Admin", "/app/src/Acme.Admin/Acme.Admin.csproj", Web: false);
+        var ports = Assign([Host, other, Site]);
+
+        var said = Assert.Single(Dev.NoPlatform([Host, other, Site], ports, _ => false));
+
+        Assert.StartsWith($"Site is given no Levee:Platform: dev runs 2 Hosts that listen (Host at {ports[0].Url}, Admin at {ports[1].Url}), and which one's catalog "
+            + "a web calls isn't dev's to choose; a web generate web wrote refuses to start without it. Fix: set Levee:Platform in Site's settings", said, StringComparison.Ordinal);
+        Assert.EndsWith("or run the web with that Host alone: dotnet levee dev Site Host.", said, StringComparison.Ordinal);
+        Assert.Empty(Dev.NoPlatform([Host, other, Site], ports, r => r == Site));
+        Assert.Empty(Dev.NoPlatform([Host, Site], Assign([Host, Site]), _ => false));
+        Assert.Empty(Dev.NoPlatform([Host, Worker, Site], Assign([Host, Worker, Site]), _ => false));
+    }
+
+    [Fact]
+    public void A_webs_own_platform_is_read_in_the_environment_it_runs_in()
+    {
+        var project = Path.Combine(_dir, "Acme.Site", "Acme.Site.csproj");
+        Directory.CreateDirectory(Path.Combine(_dir, "Acme.Site", "Properties"));
+        var web = new Dev.Runnable("Site", project, Web: true);
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "appsettings.Development.json"), """{ "Levee": { "Platform": "http://localhost:5100" } }""");
+
+        Assert.True(Dev.PlatformSet(web, _ => null));
+        Assert.False(Dev.PlatformSet(web, n => n == "ASPNETCORE_ENVIRONMENT" ? "Staging" : null));
+
+        // Its launch profile's environment over the one inherited, as dotnet watch hands it.
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Site": { "commandName": "Project", "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Staging" } } } }""");
+        Assert.False(Dev.PlatformSet(web, n => n == "ASPNETCORE_ENVIRONMENT" ? "Development" : null));
+        Assert.True(Dev.PlatformSet(web, n => n == "Levee__Platform" ? "http://localhost:5100" : null));
+    }
+
     private static readonly Dev.Runnable Worker = new("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false);
 
     [Fact]
@@ -556,6 +590,197 @@ public sealed class DevTests : IDisposable
     [Fact]
     public void Devs_build_says_each_project_as_its_built() =>
         Assert.Equal(["build", "/app/Acme.slnx", "-nologo", "-v:m", .. Child.NoBuildServers], Dev.BuildArguments("/app/Acme.slnx"));
+
+    /// <summary>
+    /// An app of a Host, a web, a Tool, a library they share, a migrations project nothing references and a PipelineTest
+    /// project whose build fails, as one LEVEE127 fails: in an .slnx of folders, or an .sln as Visual Studio writes it.
+    /// </summary>
+    private string Unasserted(string kind)
+    {
+        void Project(string folder, string name, string role, string references = "", string source = "public static class Marker { }")
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, folder, name));
+            File.WriteAllText(Path.Combine(_dir, folder, name, $"{name}.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>{role}</LeveeRole></PropertyGroup>
+                  <ItemGroup>{references}</ItemGroup>
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(_dir, folder, name, "Code.cs"), $"namespace {name.Replace('.', '_')}; {source}");
+        }
+        var domain = """<ProjectReference Include="../Acme.Domain/Acme.Domain.csproj" />""";
+        Project("src", "Acme.Domain", "Domain");
+        Project("src", "Acme.Host", "Host", domain);
+        Project("src", "Acme.Site", "Web", domain);
+        Project("src", "Acme.Tool", "Tool", domain);
+        Project("db", "Acme.Migrations", "Infrastructure", """<ProjectReference Include="../../src/Acme.Domain/Acme.Domain.csproj" />""");
+        // A role said only in a comment, or under a condition (its role imported, say), is no test's: built.
+        Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Seed"));
+        File.WriteAllText(Path.Combine(_dir, "src", "Acme.Seed", "Code.cs"), "namespace Acme_Seed; public static class Marker { }");
+        File.WriteAllText(Path.Combine(_dir, "src", "Acme.Seed", "Acme.Seed.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <!-- <LeveeRole>PipelineTest</LeveeRole> -->
+              <Choose><When Condition="'$(Nope)' == 'yes'"><PropertyGroup><LeveeRole>BrowserTest</LeveeRole></PropertyGroup></When></Choose>
+              <ItemGroup><ProjectReference Include="../Acme.Domain/Acme.Domain.csproj" /></ItemGroup>
+            </Project>
+            """);
+        Project("tests", "Acme.PipelineTests", "PipelineTest", """<ProjectReference Include="../../src/Acme.Host/Acme.Host.csproj" />""",
+            "public static class Unasserted { public const int Outcome = \"no test asserts it\"; }");
+        string[] projects = ["src/Acme.Domain/Acme.Domain.csproj", "src/Acme.Host/Acme.Host.csproj", "src/Acme.Site/Acme.Site.csproj", "src/Acme.Tool/Acme.Tool.csproj",
+            "src/Acme.Seed/Acme.Seed.csproj", "db/Acme.Migrations/Acme.Migrations.csproj", "tests/Acme.PipelineTests/Acme.PipelineTests.csproj"];
+        if (kind == "slnx")
+        {
+            File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), $"""
+                <Solution>
+                  <Folder Name="/src/">{string.Concat(projects.Where(p => p.StartsWith("src/", StringComparison.Ordinal)).Select(p => $"<Project Path=\"{p}\" />"))}</Folder>
+                  <Project Path="./db/Acme.Migrations/Acme.Migrations.csproj" />
+                  <Folder Name="/tests/"><Project Path="tests/Acme.PipelineTests/Acme.PipelineTests.csproj" /></Folder>
+                </Solution>
+                """);
+            return Path.Combine(_dir, "Acme.slnx");
+        }
+        // As Visual Studio writes one: backslashes, a configuration for each project.
+        var ids = projects.Select(_ => Guid.NewGuid().ToString("B").ToUpperInvariant()).ToList();
+        File.WriteAllText(Path.Combine(_dir, "Acme.sln"), string.Join("\r\n",
+        [
+            "Microsoft Visual Studio Solution File, Format Version 12.00",
+            .. projects.Zip(ids).SelectMany(p => new[]
+            {
+                $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{Path.GetFileNameWithoutExtension(p.First)}\", \"{p.First.Replace('/', '\\')}\", \"{p.Second}\"",
+                "EndProject",
+            }),
+            "Global",
+            "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution",
+            "\t\tDebug|Any CPU = Debug|Any CPU",
+            "\tEndGlobalSection",
+            "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution",
+            .. ids.SelectMany(id => new[] { $"\t\t{id}.Debug|Any CPU.ActiveCfg = Debug|Any CPU", $"\t\t{id}.Debug|Any CPU.Build.0 = Debug|Any CPU" }),
+            "\tEndGlobalSection",
+            "EndGlobal",
+            "",
+        ]));
+        return Path.Combine(_dir, "Acme.sln");
+    }
+
+    [Theory]
+    [InlineData("<PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole> BrowserTest </LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>TestSupport</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup><LeveeRole Condition=\"'$(X)' == 'y'\">PipelineTest</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup Condition=\"'$(X)' == 'y'\"><LeveeRole>PipelineTest</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<Target Name=\"T\"><PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Target>", true)]
+    [InlineData("<!-- <LeveeRole>PipelineTest</LeveeRole> -->", true)]
+    [InlineData("<Import Project=\"role.props\" />", true)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole>", true)]
+    public void A_project_is_left_out_of_devs_build_only_where_its_own_file_says_unconditioned_that_its_a_tests(string body, bool built)
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"), $"<Project Sdk=\"Microsoft.NET.Sdk\">{body}</Project>");
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /><Project Path="Gone/Gone.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, Path.Combine(_dir, "Acme.slnx"))));
+
+        // An entry whose file is gone is kept, as the solution's own build reports it.
+        Assert.Equal(built ? ["P/P.csproj", "Gone/Gone.csproj"] : ["Gone/Gone.csproj"],
+            json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Theory]
+    [InlineData("slnx")]
+    [InlineData("sln")]
+    public void Devs_build_keeps_every_project_the_solution_builds_whatever_its_kind_and_no_solution_folder(string kind)
+    {
+        foreach (var (folder, file, body) in new[]
+        {
+            ("P", "P.csproj", "<PropertyGroup><LeveeRole>Domain</LeveeRole></PropertyGroup>"),
+            ("T", "T.csproj", "<PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup>"),
+            ("build", "Assets.build", "<Target Name=\"Build\" />"),
+        })
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, folder));
+            File.WriteAllText(Path.Combine(_dir, folder, file), $"<Project Sdk=\"Microsoft.NET.Sdk\">{body}</Project>");
+        }
+        var solution = Path.Combine(_dir, $"Acme.{kind}");
+        File.WriteAllText(solution, kind == "slnx"
+            ? """<Solution><Folder Name="/src/"><Project Path="P/P.csproj" /></Folder><Project Path="T/T.csproj" /><Project Path="build/Assets.build" /></Solution>"""
+            : string.Join("\r\n",
+            [
+                "Microsoft Visual Studio Solution File, Format Version 12.00",
+                "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"src\", \"src\", \"{11111111-1111-1111-1111-111111111111}\"",
+                "EndProject",
+                "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"P\", \"P\\P.csproj\", \"{22222222-2222-2222-2222-222222222222}\"",
+                "EndProject",
+                "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"T\", \"T\\T.csproj\", \"{33333333-3333-3333-3333-333333333333}\"",
+                "EndProject",
+                "Project(\"{13B669BE-BB05-4DDF-9536-439F39A36129}\") = \"Assets\", \"build\\Assets.build\", \"{44444444-4444-4444-4444-444444444444}\"",
+                "EndProject",
+                "",
+            ]));
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, solution)));
+
+        Assert.Equal(kind == "slnx" ? ["P/P.csproj", "build/Assets.build"] : ["P\\P.csproj", "build\\Assets.build"],
+            json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Theory]
+    [InlineData("slnx")]
+    [InlineData("sln")]
+    public void Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
+    {
+        var solution = Unasserted(kind);
+
+        var filter = Dev.BuildFilter(_dir, solution);
+
+        Assert.Equal(Dev.BuildFilterFile(_dir), filter);
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(filter));
+        var named = json.RootElement.GetProperty("solution");
+        Assert.Equal(solution, Path.GetFullPath(named.GetProperty("path").GetString()!, Path.GetDirectoryName(filter)!));
+        var listed = Files.SolutionEntries(solution).Select(e => e.Listed).Where(e => e.EndsWith(".csproj", StringComparison.Ordinal)).ToList();
+        Assert.Equal(listed.Where(e => !e.Contains("PipelineTests", StringComparison.Ordinal)), named.GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+        Assert.Contains("*", File.ReadAllLines(Path.Combine(_dir, ".levee", ".gitignore")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_dir, ".levee"), "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("slnx")]
+    [InlineData("sln")]
+    public async Task A_test_project_that_fails_its_build_keeps_nothing_dev_runs_from_starting_clean_or_again_and_still_fails_the_solutions(string kind)
+    {
+        var solution = Unasserted(kind);
+        var ct = TestContext.Current.CancellationToken;
+        async Task<(int Code, string Said)> DevAsync()
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bounded.CancelAfter(TimeSpan.FromMinutes(3));
+            // Past its build, dev reads what the Host declares, and --off a provider none declares stops it there: as far as a start.
+            var code = await global::Levee.Cli.Cli.RunAsync(["dev", "--no-database", "--off", "ghost"], output, error, _dir, ct: bounded.Token);
+            return (code, $"{output}{error}");
+        }
+
+        var clean = await DevAsync();
+        string[] built = ["src/Acme.Host", "src/Acme.Site", "src/Acme.Tool", "src/Acme.Seed", "db/Acme.Migrations"];
+        var each = built.Select(p => File.Exists(Path.Combine(_dir, p, "bin", "Debug", "net10.0", $"{Path.GetFileName(p)}.dll"))).ToList();
+        var tests = Directory.Exists(Path.Combine(_dir, "tests", "Acme.PipelineTests", "bin"));
+        var again = await DevAsync();
+        // One node: this fixture's parallel solution build can race its own copies, which is no part of what's asserted.
+        var whole = await Child.RunAsync(Child.Dotnet([.. Dev.BuildArguments(solution), "-m:1"], _dir), Child.Build, ct);
+
+        Assert.All(new[] { clean, again }, run =>
+        {
+            Assert.DoesNotContain("The build failed", run.Said, StringComparison.Ordinal);
+            Assert.Contains("ghost: no Host this run starts in Development declares it", run.Said, StringComparison.Ordinal);
+        });
+        Assert.All(each, Assert.True);
+        Assert.False(tests);
+        Assert.NotEqual(0, whole.Code);
+        Assert.Contains("error CS0029", whole.Said + whole.Output, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void A_port_something_listens_on_everywhere_isnt_free()

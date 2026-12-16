@@ -34,6 +34,8 @@ internal static class Identifiers
 /// one of their sets of policies, each for the command, roles and permissiveness they're made with, its predicates the text
 /// Postgres prints for them, and its dependencies exactly Levee's own functions and the owner's column. Anything else is no
 /// isolation Levee binds to: a delivery's connection root and its children, a sealed row's handover, a plan's tables.
+/// Each predicate is read in either of two forms, whole: each of Levee's calls as it is, or each in a scalar subquery read
+/// once a statement, so the Host proves a table whichever form the Tool that installed it writes.
 /// </summary>
 internal static class TableIsolation
 {
@@ -93,11 +95,19 @@ internal static class TableIsolation
     // Restrictive, for every command, its check its using, over one column of a key's type, reading Levee's two holder functions alone.
     private static bool IsHolder(Policy p, long[] functions) =>
         functions.All(f => f != 0) && p is { Command: "*", Permissive: false, Public: true, Plain: true, Columns: [_], Printed: [var printed], Types: [var type] }
-        && IsKeyType(type) && p.Using == Holder(printed, type) && p.Check == p.Using && p.Functions.Order().SequenceEqual(functions.Order());
+        && IsKeyType(type) && p.Using is { } predicate && Holder(printed, type).Contains(predicate) && p.Check == p.Using
+        && p.Functions.Order().SequenceEqual(functions.Order());
 
-    /// <summary>The predicate <see cref="LeveeSchema.HolderIsolation"/> writes for a holder column of <paramref name="type"/>, as Postgres prints it.</summary>
-    private static string Holder(string column, string type) =>
-        $"(levee_holders_any() OR ({column} IS NULL) OR ({(type == "text" ? column : $"({column})::text")} = (NULLIF(levee_holder(), ''::text) COLLATE \"C\")))";
+    /// <summary>
+    /// The predicate <see cref="LeveeSchema.HolderIsolation"/> writes for a holder column of <paramref name="type"/>, as Postgres
+    /// prints it, and the same with each of Levee's calls read once a statement.
+    /// </summary>
+    private static string[] Holder(string column, string type)
+    {
+        var owner = type == "text" ? column : $"({column})::text";
+        return [$"(levee_holders_any() OR ({column} IS NULL) OR ({owner} = {Key("levee_holder()", once: false)}))",
+            $"({Once("levee_holders_any()")} OR ({column} IS NULL) OR ({owner} = {Key("levee_holder()", once: true)}))"];
+    }
 
     /// <summary>
     /// Each policy on the table <paramref name="oid"/> names that's named as one of Levee's comparing a key (its scope's, its
@@ -135,7 +145,7 @@ internal static class TableIsolation
         {
             return ([], [.. unkeyed.Select(p => Unkeyed(p, relation, table, named))]);
         }
-        bool Writes(string name) => policies.Any(p => p.Name == name && Is(p, "*", [WritesPredicate], [], platform));
+        bool Writes(string name) => policies.Any(p => p.Name == name && Is(p, "*", WritesPredicate, [], platform));
         return ([.. policies.Where(p => p switch
         {
             { Name: "levee_scope", Columns: [var column], Printed: [var printed], Types: [var type] } =>
@@ -169,7 +179,7 @@ internal static class TableIsolation
             "levee_scope" when Was(Scope, "*") => "EnableScopeIsolation",
             "levee_scope" when Was(Partition, "*") => "EnableScopePartitionIsolation",
             "levee_partition_read" when Was(Partition, "r") => "EnableScopePartitionReadOnly",
-            "levee_parent_read" when Was(Parent, "r") => "EnableScopeParentIsolation",
+            "levee_parent_read" when Was(Once(Parent), "r") => "EnableScopeParentIsolation",
             _ => null,
         };
         // A type that keeps each owner one value: bigint only where a number is a whole one.
@@ -251,10 +261,24 @@ internal static class TableIsolation
         return (null, policies, platform, scope, parent);
     }
 
-    private const string WritesPredicate = "levee_platform()";
+    private static readonly string[] WritesPredicate = ["levee_platform()", Once("levee_platform()")];
     private const string Scope = "levee_scope()";
     private const string Partition = "split_part(levee_scope(), ':'::text, 1)";
-    private const string Parent = "( SELECT levee_parent() AS levee_parent)";
+    private const string Parent = "levee_parent()";
+
+    /// <summary>
+    /// A call of Levee's read once a statement, as Postgres prints it in a scalar subquery: an InitPlan, where the bare call
+    /// in a policy is evaluated again for each row it filters.
+    /// </summary>
+    private static string Once(string call) => $"( SELECT {call} AS {call[..call.IndexOf('(', StringComparison.Ordinal)]})";
+
+    /// <summary>
+    /// The key a policy compares its owner with, under "C": empty is none. Read once, the whole key is the scalar subquery;
+    /// otherwise the parent's alone is (its installer has always read it so), the scope's a bare call.
+    /// </summary>
+    private static string Key(string key, bool once) => once
+        ? $"(( SELECT NULLIF({key}, ''::text) AS \"nullif\") COLLATE \"C\")"
+        : $"(NULLIF({(key == Parent ? Once(key) : key)}, ''::text) COLLATE \"C\")";
 
     // A policy for every command checks a write as it reads (its WITH CHECK its USING); a read's has none.
     private static bool Is(Policy p, string command, IReadOnlyCollection<string> @using, string[] columns, params long[] functions) =>
@@ -273,20 +297,20 @@ internal static class TableIsolation
                     : Is(only, "*", Keyed(printed, type, Partition), [column], platform, scope) ? (new(RootLevel.Partition, column, false, type), "")
                     : (null, "its levee_scope policy isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes" + Before);
             case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_parent_write" } write]:
-                return Is(read, "r", Keyed(printed, type, Parent), [column], platform, parent) && Is(write, "*", [WritesPredicate], [], platform)
+                return Is(read, "r", Keyed(printed, type, Parent), [column], platform, parent) && Is(write, "*", WritesPredicate, [], platform)
                     ? (new(RootLevel.Parent, column, true, type), "")
                     : (null, "its levee_parent_read and levee_parent_write policies aren't the ones EnableScopeParentIsolation writes" + Before);
             // Bound as a partition's root is, its writes the platform's: no fill kept for everyone takes it as the platform's.
             case [{ Name: "levee_partition_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_partition_write" } write]:
-                return Is(read, "r", Keyed(printed, type, Partition), [column], platform, scope) && Is(write, "*", [WritesPredicate], [], platform)
+                return Is(read, "r", Keyed(printed, type, Partition), [column], platform, scope) && Is(write, "*", WritesPredicate, [], platform)
                     ? (new(RootLevel.Partition, column, true, type), "")
                     : (null, "its levee_partition_read and levee_partition_write policies aren't the ones EnableScopePartitionReadOnly writes" + Before);
             case [{ Name: "levee_shared_read" } read, { Name: "levee_shared_write" } write]:
-                return Is(read, "r", ["true"], []) && Is(write, "*", [WritesPredicate], [], platform)
+                return Is(read, "r", ["true"], []) && Is(write, "*", WritesPredicate, [], platform)
                     ? (new(RootLevel.Platform, null, true), "")
                     : (null, "its levee_shared_read and levee_shared_write policies aren't the ones ShareAcrossScopes writes");
             case [{ Name: "levee_platform_only" } only] when platformOnly:
-                return Is(only, "*", [WritesPredicate], [], platform)
+                return Is(only, "*", WritesPredicate, [], platform)
                     ? (new(RootLevel.Platform, null, true), "")
                     : (null, "its levee_platform_only policy isn't the one EnablePlatformOnly writes");
             default:
@@ -296,13 +320,19 @@ internal static class TableIsolation
 
     /// <summary>
     /// The predicate <see cref="LeveeSchema.Keyed"/> writes for an owner column of <paramref name="type"/>, as Postgres prints it:
-    /// the column's own text (a text column's needs no cast) equal to the key under "C". None for a type outside
-    /// <see cref="LeveeSchema.KeyTypes"/>, whose text isn't one spelling of each value.
+    /// the column's own text (a text column's needs no cast) equal to the key under "C"; and the same with each of Levee's
+    /// calls read once a statement, each whole. None for a type outside <see cref="LeveeSchema.KeyTypes"/>, whose text isn't one
+    /// spelling of each value.
     /// </summary>
-    private static string[] Keyed(string column, string type, string key) =>
-        LeveeSchema.KeyTypes.Contains(type.Split('(')[0], StringComparer.Ordinal)
-            ? [$"(levee_platform() OR ({(type == "text" ? column : $"({column})::text")} = (NULLIF({key}, ''::text) COLLATE \"C\")))"]
-            : [];
+    private static string[] Keyed(string column, string type, string key)
+    {
+        if (!IsKeyType(type))
+        {
+            return [];
+        }
+        var owner = type == "text" ? column : $"({column})::text";
+        return [$"(levee_platform() OR ({owner} = {Key(key, once: false)}))", $"({Once("levee_platform()")} OR ({owner} = {Key(key, once: true)}))"];
+    }
 
     /// <summary>The predicate with Levee's schema left off its functions, as Postgres prints them when it's on the search path; the dependencies say which functions they are.</summary>
     private static string Unqualified(string predicate, string levee) => predicate.Replace($"{levee}.levee_", "levee_", StringComparison.Ordinal);

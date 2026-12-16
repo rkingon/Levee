@@ -36,9 +36,13 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         }
     }
 
-    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null, string path = "/ops", Found found = Found.Says)
+    /// <summary>The credential dev hands the Host of that name, in <see cref="Run"/>'s launch.</summary>
+    private static string Credential(string name = "Api", string launch = "one") => DevCollector.HostCredential(RunToken, launch, $"/app/{name}/{name}.csproj");
+
+    private async Task<FakeHost> HostAsync(Hello hello = Hello.Proves, Func<HttpContext, Task>? ops = null, string path = "/ops", Found found = Found.Says,
+        string? holds = null)
     {
-        var host = await FakeHost.StartAsync(RunToken, hello, ops, path, found);
+        var host = await FakeHost.StartAsync(holds ?? Credential(), hello, ops, path, found);
         _hosts.Add(host);
         return host;
     }
@@ -332,6 +336,41 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Assert.Single(moved.Requests, r => r.Method == "POST");
     }
 
+    [Theory]
+    [InlineData("another Host's credential")]
+    [InlineData("the run's token")]
+    [InlineData("its credential of another launch")]
+    public async Task A_Host_holding_another_Hosts_credential_or_the_runs_token_is_sent_no_credential(string holds)
+    {
+        var host = await HostAsync(holds: holds switch
+        {
+            "the run's token" => RunToken,
+            "another Host's credential" => Credential("Worker"),
+            _ => Credential(launch: "two"),
+        });
+
+        var (status, message, answer) = await SendAsync(Ask(), Run(Api(host.Url)));
+
+        Assert.Equal(502, status);
+        Assert.Null(answer);
+        Assert.Contains("isn't Api as this run started it", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Requests, r => r.Method == "POST");
+        Assert.All(host.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task Two_Hosts_of_one_collector_each_prove_with_their_own()
+    {
+        var api = await HostAsync();
+        var worker = await HostAsync(holds: Credential("Worker"));
+        var launches = Run(Api(api.Url), Api(worker.Url, name: "Worker"));
+
+        Assert.Equal(200, (await SendAsync(Ask(host: "Api"), launches)).Status);
+        Assert.Equal(200, (await SendAsync(Ask(host: "Worker"), launches)).Status);
+        Assert.Single(api.Requests, r => r.Method == "POST");
+        Assert.Single(worker.Requests, r => r.Method == "POST");
+    }
+
     [Fact]
     public async Task It_goes_only_to_one_Host_dev_runs_in_Development_that_listens_at_one_url()
     {
@@ -343,6 +382,8 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Assert.Equal(404, (await SendAsync(Ask(host: "Nope"), Run(Api(host.Url)))).Status);
         Assert.Equal(409, (await SendAsync(Ask(), Run(Api(host.Url), Api("http://127.0.0.1:2", name: "Worker")))).Status);
         Assert.Equal(409, (await SendAsync(Ask(host: "Api"), [.. Run(Api(host.Url)), new DevLaunch("two", DevProcess.Current, [Api("http://127.0.0.1:2")])])).Status);
+        // At one URL too: each launch hands its Api a credential of its own, and the call proves one.
+        Assert.Equal(409, (await SendAsync(Ask(host: "Api"), [.. Run(Api(host.Url)), new DevLaunch("two", DevProcess.Current, [Api(host.Url)])])).Status);
         Assert.Equal(400, (await SendAsync(Ask(), Run(Api("http://example.com:5100")))).Status);
         Assert.Empty(host.Requests);
     }
@@ -458,8 +499,8 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         try
         {
             await using var collector = await DevCollector.StartAsync(root, new DevRun(root), Ct);
-            // The Host proves the collector's own run token, as one dev started would.
-            await using var host = await FakeHost.StartAsync(collector.Token, Hello.Proves, null);
+            // The Host proves the credential the collector's run hands it, as one dev started would.
+            await using var host = await FakeHost.StartAsync(DevCollector.HostCredential(collector.Token, "one", "/app/Api/Api.csproj"), Hello.Proves, null);
             collector.Run.Add(Run(Api(host.Url))[0]);
             using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = collector.Url };
             var browser = $"{collector.BrowserHost}:{collector.Port}";

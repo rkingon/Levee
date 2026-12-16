@@ -119,7 +119,9 @@ public sealed class GenerateWebTests : IDisposable
             Assert.Null(DevPorts.Settings(Path.Combine(App, "src", project, $"{project}.csproj")));
         }
         Assert.DoesNotContain("Platform", Read("src", "Acme.Billing.Site", "appsettings.json"), StringComparison.Ordinal);
-        Assert.Contains("dotnet levee dev, which starts its Host and gives each web its URL", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        // True of a web dev runs beside several Hosts too, where dev gives it none.
+        Assert.Contains("dotnet levee dev sets it where it runs one Host that listens, and says why where it runs several.", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("run the app with dotnet levee dev", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         // In Levee's own section, which no MSBuild property shares, since dev sets it as an environment variable.
         Assert.Contains("builder.Configuration[\"Levee:Platform\"]", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("the Levee__Platform environment variable", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
@@ -138,6 +140,8 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.BrowserTests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        // Registered in Development alone: elsewhere the Host starts with no scheme, never refused.
+        Assert.Contains("it has no scheme: every caller is anonymous, and only what anyone may run answers.", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(http => Authentication.Principal(http.User));", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("(\"member\", Member) => null,", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));

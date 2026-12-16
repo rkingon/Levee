@@ -272,7 +272,8 @@ public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 **Held:** the app's role owns nothing and doesn't bypass row-level security, and a Host given the owner's connection
 doesn't start ([the runtime role](postgres.md#the-runtime-role)); `LeveePostgres.StartAsync` refuses options that can't
 make the database production has ([run-time checks](reference/run-time-checks.md#testing)); each declared outcome no
-test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). **You decide:**
+test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), the test
+project's, which `dotnet levee dev` leaves out of its build ([developing locally](dev.md#you-write)). **You decide:**
 the vendors' wires the fixture fakes, the tenants and principals each test sends as, and what it asserts beyond the
 codes.
 
@@ -456,8 +457,8 @@ says how it's made, in the order it's made:
 
 - `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. The app's first
   migration adds it all the same, as production needs ([Migrations](postgres.md#migrations)), and either makes only
-  what's missing, so the scaffold's fixture leaves it on until that migration exists; off, the test proves the migration
-  adds it.
+  what's missing; off, the test proves the migration adds it, as the scaffold's fixture has it, its first migration
+  making Levee's schema.
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
   does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and

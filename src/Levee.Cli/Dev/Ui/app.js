@@ -59,6 +59,8 @@ class Refusal extends Error {
 }
 
 let antiforgery = null;
+// The view being shown: the next one aborts its reads, so an answer it was waiting on, arriving late, never replaces the next.
+let routing = null;
 let antiforgeryHeader = 'X-Levee-Antiforgery';
 
 async function read(response) {
@@ -74,7 +76,7 @@ async function read(response) {
 }
 
 async function get(path) {
-  return read(await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json, text/plain' } }));
+  return read(await fetch(path, { credentials: 'same-origin', signal: routing?.signal, headers: { Accept: 'application/json, text/plain' } }));
 }
 
 function change(method, path, body) {
@@ -256,7 +258,7 @@ async function trace(callId) {
       const bar = h('div', { class: 'bar' });
       bar.style.left = `${Math.min(100, (offset / total) * 100)}%`;
       bar.style.width = `${Math.min(100, (s.durationMs / total) * 100)}%`;
-      const call = s.call ? ` ${s.call.provider}.${s.call.action} ${s.call.disposition}${s.call.status ? ` ${s.call.status}` : ''}` : '';
+      const call = s.call ? ` ${s.call.provider}.${s.call.action} ${s.call.replayed ? 'replayed' : s.call.disposition}${s.call.status ? ` ${s.call.status}` : ''}` : '';
       return [
         h('span', { class: 'mono', title: s.detail ?? '' }, s.name, call ? h('span', { class: 'muted' }, call) : null),
         h('div', { class: 'track' }, bar),
@@ -266,7 +268,7 @@ async function trace(callId) {
     t.steps.some((s) => s.detail) ? h('table', null, t.steps.filter((s) => s.detail).map((s) => h('tr', null, h('td', null, s.name), h('td', null, s.detail)))) : null,
     h('h2', null, `SQL (${t.sql.length})`),
     t.sql.map((q) => h('div', null,
-      h('div', { class: 'muted' }, ms(q.durationMs), q.rows !== undefined && q.rows !== null ? `, ${q.rows} rows` : ''),
+      h('div', { class: 'muted' }, ms(q.durationMs), q.rows !== undefined && q.rows !== null ? `, ${q.rows} rows` : '', q.role ? `, as ${q.role}` : ''),
       h('pre', null, q.text ?? '(its text withheld: Levee couldn\'t strip its literals safely)'))),
     t.enqueued.length ? [h('h2', null, 'Enqueued'), h('ul', null, t.enqueued.map((e) => h('li', null, `${e.kind} ${e.name}`)))] : null,
     linked.length ? [h('h2', null, 'Attempts of what it enqueued'), h('table', null, linked.map((a) => h('tr', null,
@@ -609,7 +611,7 @@ async function playground(params) {
     identity
       ? h('p', null, `${host.name} signs people in with Levee.Identity, which takes its own tokens alone: paste one it issued (a device sign-in), or none to call as anyone. `, token)
       : [claims, h('div', { class: 'bar' }, h('button', { type: 'button', onclick: () => claim() }, 'Add a claim'),
-        h('span', { class: 'muted' }, 'The first claim names who, as the Host\'s AddLeveeDevelopment() reads it. Or a token; or neither, to call as anyone: '), token)],
+        h('span', { class: 'muted' }, 'The claims make a Development token, the first naming who, which a Host reads where it registers AddLeveeDevelopment(). Or a token its own authentication takes (an API key); or neither, to call as anyone: '), token)],
     h('h2', null, 'Call'),
     h('div', { class: 'bar' }, operation, options, h('button', { type: 'button', onclick: () => call(false) }, 'List what this caller may run')),
     schema,
@@ -648,6 +650,9 @@ function go(hash) {
 }
 
 async function route() {
+  routing?.abort();
+  routing = new AbortController();
+  const { signal } = routing;
   const [path, search] = (location.hash.slice(1) || '/traces').split('?');
   const [, section, id] = path.split('/');
   const params = new URLSearchParams(search ?? '');
@@ -665,7 +670,7 @@ async function route() {
       default: location.hash = '#/traces';
     }
   } catch (e) {
-    show(refusal(e));
+    if (!signal.aborted) show(refusal(e));
   }
 }
 

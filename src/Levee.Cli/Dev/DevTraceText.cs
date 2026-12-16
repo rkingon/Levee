@@ -5,8 +5,8 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee dev trace</c> as a person reads it: a line a call, newest first, a refusal's rule and fix beneath it; one
-/// call whole (its steps against its start, its SQL, what it enqueued, how it ended, and the attempts of the jobs it enqueued).
-/// What an agent reads is <c>--json</c>, the collector's records as served.
+/// call whole (its steps against its start, its SQL and the role each statement ran as, what it enqueued, how it ended, and
+/// the attempts of the jobs it enqueued). What an agent reads is <c>--json</c>, the collector's records as served.
 /// </summary>
 internal static class DevTraceText
 {
@@ -48,7 +48,7 @@ internal static class DevTraceText
             {
                 var offset = (step.At - trace.StartedAt).TotalMilliseconds;
                 var said = step.Call is { } call
-                    ? $"{call.Provider}.{call.Action} {Word(call.Disposition)}{(call.Status is { } status ? $" {status}" : "")}"
+                    ? $"{call.Provider}.{call.Action} {(call.Replayed == true ? "replayed" : Word(call.Disposition))}{(call.Status is { } status ? $" {status}" : "")}"
                     : step.Detail;
                 text.Append(string.Create(CultureInfo.InvariantCulture, $"  +{Ms(offset),-9} {Word(step.Name),-10} {Ms(step.DurationMs),9}  {said}").TrimEnd()).Append('\n');
             }
@@ -59,7 +59,8 @@ internal static class DevTraceText
             foreach (var statement in trace.Sql)
             {
                 var rows = statement.Rows is { } count ? $"{count} row{(count == 1 ? "" : "s")}" : "";
-                text.Append(CultureInfo.InvariantCulture, $"  {Ms(statement.DurationMs),9}  {rows,-9}  {statement.Text ?? "(text left out: not one Levee can strip of its values)"}\n");
+                var role = statement.Role is { } named ? $"as {named}  " : "";
+                text.Append(CultureInfo.InvariantCulture, $"  {Ms(statement.DurationMs),9}  {rows,-9}  {role}{statement.Text ?? "(text left out: not one Levee can strip of its values)"}\n");
             }
         }
         if (trace.Enqueued.Count > 0)

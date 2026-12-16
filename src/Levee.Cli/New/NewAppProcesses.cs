@@ -152,50 +152,108 @@ internal static partial class NewApp
         if (shape.Tool)
         {
             files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: ["Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
+                packages: [.. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(), "Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
                   <ItemGroup>
                     <!-- Beside the Tool wherever it runs from (its content root): dotnet levee dev, a deploy's image, a shell. -->
                     <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
                   </ItemGroup>
                 </Project>
                 """, StringComparison.Ordinal);
-            files[$"src/{name}.Tool/Program.cs"] = $$"""
-                using Levee;
-                using Levee.EntityFrameworkCore;
-                using Levee.Generated;
-                using Microsoft.EntityFrameworkCore;
-                using Microsoft.Extensions.Hosting;
-                using {{name}}.Adapters;{{(shape.ApiAccess ? $"\nusing {name}.Contracts;" : "")}}
-
-                // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
-                // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
-                // root is beside its build, so its appsettings files are read wherever it runs from.
-                var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
-                await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
-
-                await using (var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options))
-                {
-                    await db.Database.MigrateAsync();
-                }
-                // The modules of Levee's own the app composes, every run, after its migrations and before its roles' grants: each
-                // installed the first time and brought up to its package's release after. None composed, nothing to run.
-                if (LeveeSchema.Modules(LeveeComposition.Modules) is { Length: > 0 } modules)
-                {
-                    await using var install = owner.CreateCommand(modules);
-                    await install.ExecuteNonQueryAsync();
-                }{{(shape.ApiAccess ? $$"""
-
-                // The prefixes of the credentials the app hands out, kept by API access, from the declaration the Host composes with,
-                // every run: moving a lead is an edit there alone, and the Host doesn't start where the database's differ.
-                await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Credentials(name)}}.Leads)))
-                {
-                    await leads.ExecuteNonQueryAsync();
-                }
-                """ : "")}}
-                Console.WriteLine("Migrated.");
-
-                """;
+            files[$"src/{name}.Tool/Program.cs"] = Tool(name, shape);
         }
+    }
+
+    /// <summary>
+    /// The owner's work, every deploy, in the order docs/postgres.md's Tool runs it: the migrations, Oxbow's tables, the roles the
+    /// Hosts connect as, then the modules, the leads and every role's grants in one transaction.
+    /// </summary>
+    private static string Tool(string name, NewAppShape shape)
+    {
+        string[] usings =
+        [
+            "Levee",
+            "Levee.EntityFrameworkCore",
+            "Levee.Generated",
+            .. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(),
+            "Microsoft.EntityFrameworkCore",
+            "Microsoft.Extensions.Hosting",
+            "Npgsql",
+            $"{name}.Adapters",
+            .. shape.ApiAccess ? [$"{name}.Contracts"] : Array.Empty<string>(),
+        ];
+        var jobs = shape.Jobs;
+        return $$""""
+            {{Usings(name, usings)}}
+            // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
+            // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
+            // root is beside its build, so its appsettings files are read wherever it runs from. Each step is safe to run again, so
+            // every deploy runs all of them and the database comes up to the code.
+            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
+            await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+
+            // The roles the Hosts connect as, by the logins they're given (dotnet levee dev gives this Tool the same).
+            var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";{{(jobs ? """
+
+            var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+            """ : "")}}
+
+            // The app's migrations first: the first makes Levee's schema, which every step after it needs.
+            using (LeveeOwner.Run())
+            {
+                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+                await db.Database.MigrateAsync();
+            }
+            await using var connection = await owner.OpenConnectionAsync();{{(jobs ? """
+
+
+            // Oxbow's tables and Levee's guard on them: installed the first time, migrated to this release's after.
+            await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
+            {
+                await jobsSchema.ExecuteNonQueryAsync();
+            }
+            """ : "")}}
+
+            // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
+            // row-level security, no making roles or databases. A role this Tool makes gets the password it's given for that
+            // login, where it's given one; a role already there keeps its own, since changing one under running Hosts is the
+            // deployment's step. Then, in the same transaction so all hold or none: the modules of Levee's own the app composes,
+            // installed the first time and brought up to their package's release after;{{(shape.ApiAccess ? "\n// the credential leads the Host composes with, from its one declaration;" : "")}}
+            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}}.
+            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}];
+            await using (var setup = await connection.BeginTransactionAsync())
+            {
+                foreach (var (login, role) in logins)
+                {
+                    if (builder.Configuration[$"Postgres:Logins:{login}:Password"] is { Length: > 0 } password)
+                    {
+                        // Read by the server from the transaction's own settings, so the password is in no statement's text.
+                        await using var given = new NpgsqlCommand("select set_config('tool.role', $1, true), set_config('tool.password', $2, true)", connection, setup)
+                        {
+                            Parameters = { new() { Value = role }, new() { Value = password } },
+                        };
+                        await given.ExecuteNonQueryAsync();
+                        await using var made = new NpgsqlCommand("""
+                            do $made$
+                            begin
+                              if not exists (select from pg_catalog.pg_roles where rolname = current_setting('tool.role')) then
+                                execute format('create role %I login password %L', current_setting('tool.role'), current_setting('tool.password'));
+                              end if;
+                            end $made$
+                            """, connection, setup);
+                        await made.ExecuteNonQueryAsync();
+                    }
+                }
+                await using var grants = new NpgsqlCommand($"""
+                    {LeveeSchema.Roles([.. logins.Select(l => l.Role)])}
+                    {LeveeSchema.Modules(LeveeComposition.Modules)}{{(shape.ApiAccess ? $"\n        {{LeveeSchema.CredentialLeads({Credentials(name)}.Leads)}}" : "")}}
+                    {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}
+                    """, connection, setup);
+                await grants.ExecuteNonQueryAsync();
+                await setup.CommitAsync();
+            }
+            Console.WriteLine("Migrated.");
+
+            """";
     }
 
     /// <summary>The app's registration, as the Host or the Composition project writes it.</summary>
@@ -241,12 +299,13 @@ internal static partial class NewApp
         string.Concat(namespaces.Distinct().OrderBy(n => n.StartsWith(name + ".", StringComparison.Ordinal)).ThenBy(n => n, StringComparer.Ordinal)
             .Select(n => $"using {n};\n"));
 
-    /// <summary>The Host's Development authentication, refused at start anywhere else.</summary>
+    /// <summary>The Host's Development authentication, registered in Development alone.</summary>
     private const string DevelopmentAuthentication = """
 
         // Who a request runs as: in Development, the token a web's Development sign-in made (the fields its form asks, each a
         // claim, no password), until the app's own takes its place (JwtBearer with MapInboundClaims = false, validating its
-        // identity provider's tokens, whose claims keep their names); it refuses to start outside Development. Either way,
+        // identity provider's tokens, whose claims keep their names). Registered anywhere else, the Host would refuse to start;
+        // so elsewhere, until then, it has no scheme: every caller is anonymous, and only what anyone may run answers. Either way,
         // Authentication.Principal makes the caller from the claims.
         var authentication = builder.Services.AddAuthentication();
         if (builder.Environment.IsDevelopment())

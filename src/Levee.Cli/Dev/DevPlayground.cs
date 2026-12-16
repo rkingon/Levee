@@ -13,10 +13,10 @@ namespace Levee.Cli;
 /// The UI's playground: <c>POST /playground</c> runs one operation on a Host dev runs in Development, through that Host's own
 /// operations (where the call names them, else where the Host says it maps them, else <c>/ops</c>), its authentication and
 /// its principal's delegate, as a client of it would; without an operation, it lists the catalog as that caller sees it.
-/// The credential is a Development token made from the claims given (the Host's <c>AddLeveeDevelopment()</c> reads it), a
-/// token pasted (a Host on Levee.Identity takes its own tokens alone), or none, to call as anyone.
-/// It goes only to a Host that proved, on the one connection it then rides, that it holds the run's token and maps Levee's
-/// operations at that path.
+/// The credential is a Development token made from the claims given (read by a Host that registers <c>AddLeveeDevelopment()</c>),
+/// a token pasted (a Host on Levee.Identity takes its own tokens alone), or none, to call as anyone.
+/// It goes only to a Host that proved, on the one connection it then rides, that it holds the credential this run handed
+/// it and maps Levee's operations at that path.
 /// </summary>
 internal static partial class DevPlayground
 {
@@ -77,11 +77,14 @@ internal static partial class DevPlayground
         {
             return (StatusCodes.Status400BadRequest, unfit, null);
         }
-        var (host, unchosen) = Choose(ask.Host, launches);
-        if (host is null)
+        var (chosen, unchosen) = Choose(ask.Host, launches);
+        if (chosen is not { } pick)
         {
             return unchosen!.Value;
         }
+        var (launch, host) = pick;
+        // The Host's own credential, never the run's: a listener holding another Host's can't prove itself this one.
+        var key = DevCollector.HostCredential(token, launch, host.Project);
         if (host.SignsIn && made)
         {
             return (StatusCodes.Status400BadRequest, $"{host.Name} signs people in with Levee.Identity, which takes its own tokens alone, never a Development token. "
@@ -101,14 +104,14 @@ internal static partial class DevPlayground
         {
             if (path is null)
             {
-                var (found, unfound) = await FoundAsync(http, at, token, host.Name, deadline.Token);
+                var (found, unfound) = await FoundAsync(http, at, key, host.Name, deadline.Token);
                 if (unfound is not null)
                 {
                     return unfound.Value;
                 }
                 path = found ?? Prefix;
             }
-            if (await ProvenAsync(http, at, path, token, host.Name, deadline.Token) is { } unproven)
+            if (await ProvenAsync(http, at, path, key, host.Name, deadline.Token) is { } unproven)
             {
                 return (StatusCodes.Status502BadGateway, unproven, null);
             }
@@ -196,10 +199,10 @@ internal static partial class DevPlayground
     }
 
     /// <summary>The Host named (the only one, where none is): run by dev in Development, listening, and at one URL.</summary>
-    private static (DevRunnable? Host, (int, string?, Answer?)? Refusal) Choose(string? named, IReadOnlyList<DevLaunch> launches)
+    private static ((string Launch, DevRunnable Host)? Chosen, (int, string?, Answer?)? Refusal) Choose(string? named, IReadOnlyList<DevLaunch> launches)
     {
-        var hosts = launches.SelectMany(l => l.Runnables).Where(r => !r.Web && r.Listens && r.Development && r.Url is not null)
-            .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var hosts = launches.SelectMany(l => l.Runnables.Where(r => !r.Web && r.Listens && r.Development && r.Url is not null).Select(r => (Launch: l.Id, Host: r)))
+            .GroupBy(r => r.Host.Name, StringComparer.OrdinalIgnoreCase).ToList();
         var listed = hosts.Count == 0 ? "" : $" ({string.Join(", ", hosts.Select(h => h.Key))})";
         var chosen = named is null ? hosts : [.. hosts.Where(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase))];
         switch (chosen)
@@ -208,8 +211,9 @@ internal static partial class DevPlayground
                 return (null, (StatusCodes.Status404NotFound, "No Host dotnet levee dev runs in Development listens, so there's no /ops to call. Fix: run the Host with dotnet levee dev.", null));
             case []:
                 return (null, (StatusCodes.Status404NotFound, $"{named} isn't a Host dotnet levee dev runs in Development that listens{listed}. Fix: name one of those.", null));
-            case [var one] when one.Select(r => r.Url!.TrimEnd('/')).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1:
-                return (null, (StatusCodes.Status409Conflict, $"{one.Key} runs at several URLs ({string.Join(", ", one.Select(r => r.Url).Distinct())}), one per dotnet levee dev of the checkout: "
+            // Each launch hands its Host its own credential: one name in two launches is two Hosts, at one URL or several.
+            case [var one] when one.Count() > 1:
+                return (null, (StatusCodes.Status409Conflict, $"{one.Key} runs under several dotnet levee devs of the checkout ({string.Join(", ", one.Select(r => r.Host.Url).Distinct())}): "
                     + "a call goes to one. Fix: stop the second dotnet levee dev.", null));
             case [var one]:
                 return (one.First(), null);
@@ -219,7 +223,7 @@ internal static partial class DevPlayground
     }
 
     /// <summary>
-    /// Where the Host says it maps its operations, proved with the run's token over the paths it names: null where it says
+    /// Where the Host says it maps its operations, proved with its own credential over the paths it names: null where it says
     /// nothing it proves (a Host of an earlier Levee, or operations mapped only in a group or a branch), which the path's
     /// own proof then checks; else why nothing was sent.
     /// </summary>
@@ -300,7 +304,7 @@ internal static partial class DevPlayground
         {
         }
         return DevReplay.Same(DevReplay.OperationsHello(token, challenge, at.Authority, asked.AbsolutePath), proof) ? null
-            : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the run's token): nothing was sent. Fix: restart dotnet levee dev.";
+            : $"What answers at {at} isn't {name} as this run started it (it doesn't hold the credential this run handed it): nothing was sent. Fix: restart dotnet levee dev.";
     }
 
     private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);

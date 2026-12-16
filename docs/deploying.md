@@ -103,8 +103,9 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 
 1. **The tool and the packages, to one version.** `dotnet tool update levee.cli --version <version>` moves the app's tool
    manifest, and every `Levee*` `PackageVersion` in `Directory.Packages.props` moves to the same version. Just after a
-   release, a restore can answer `NU1102` (only the release before found) from NuGet's cached list of versions:
-   `dotnet nuget locals http-cache --clear`, then build again.
+   release, NuGet's cached list of versions can lag it: a restore answers `NU1102` (only the release before found), and
+   `dotnet tool update` or `dotnet tool exec levee.cli@<version>` (a `new` from it too) that the version isn't found.
+   `dotnet nuget locals http-cache --clear`, then run it again.
 2. **What the release asks of the app.** Each of its **Upgrading** notes
    ([the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md)) that names something the app declares (a
    long step's port, a sign-in setting, a polled source's roots) is done now, before anything rolls: some stop the build,
@@ -230,6 +231,29 @@ routed pages inside it:
 <Shell><Routes /></Shell>
 ```
 <!-- end-snippet -->
+
+### From 0.17.0 to 0.17.1
+
+The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
+keys and once markers by a holder's key in place of the holder whole, so a holder of any length fits
+([the decision](decisions/a-holder-of-any-length-in-the-ledgers.md)). It adds a column to each, fills it by an update and
+rebuilds each key, holding both tables until the migration commits, for as long as their rows take: meanwhile a call
+that reaches either (one sent with an idempotency key, or marking an effect once) waits for the commit, failing past
+its command timeout. After it, 0.17.0 Hosts work against the upgraded schema as before, so the Hosts roll as any
+release's do, but for one key: at Postgres's 2,704-byte index entry, its holder 32 bytes or more and compressed below
+32 in it, whose SHA-256 takes a few bytes more. 0.17.0 took it; after the upgrade its claim is refused (Postgres's
+`54000`, the entry's size named), from either release, and one 0.17.0 kept refuses the upgrade, as one transaction,
+changing nothing, until that row is gone: swept once its lifetime ends, or deleted by the owner, which lets that key's call, or
+that marker's effect, run again. Run the migration again then.
+
+Run the Tool first, as for any release: a 0.17.1 Host starts on a schema not yet upgraded and serves as 0.17.0 does, so
+a holder past the old limit still fails its write there until the migration has run. Nothing at start refuses the old
+schema: a patch's Host runs on its minor's.
+
+An app scaffolded before 0.17.1 keeps what it has: nothing of the scaffold is rewritten. To take what a new one ships, pin
+`dotnet-ef` beside `levee.cli`, add the design-time factory and a first migration calling `AddLeveeSchema()`
+([Migrations](postgres.md#migrations)), and give its Tool the roles and grants of
+[the Tool, whole](postgres.md#the-tool-whole).
 
 ### From 0.16 to 0.17
 

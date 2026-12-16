@@ -449,9 +449,31 @@ Each table the migrations make and the isolation they install, a dashed one wher
 title: "Data: each table its migrations make, the isolation they install, and the root each child is held to"
 ---
 flowchart LR
-  u0["Examples.Adapters.AppDbContext · Examples.Adapters<br/>tables unknown: raw SQL in 20261213120000_CredentialLeads, which the reader doesn't read"]
+  subgraph c0["Examples.Adapters.AppDbContext · Examples.Adapters"]
+    t0[("bills<br/>scope(Tenant)")]
+    t1[("campaign_estimates<br/>scope(tenant) · append-only")]
+    t2[("campaigns<br/>scope(Tenant)")]
+    t3[("digests<br/>scope(tenant)")]
+    t4[("drive_connections<br/>isolation unknown")]
+    t5[("notes<br/>scope(Tenant) · feed")]
+    t6[("onboarding_checklists<br/>scope(Tenant)")]
+    t7[("operators<br/>shared")]
+    t8[("platform_accounts<br/>shared")]
+    t9[("reminders<br/>scope(Tenant)")]
+    t10[("restore_attempts<br/>scope(Tenant)")]
+    t11[("sent_messages<br/>scope(Tenant)")]
+    t12[("sign_on_domains<br/>scope(Tenant)")]
+    t13[("sign_on_providers<br/>scope(Tenant)")]
+    t14[("subscriptions<br/>scope(Tenant)")]
+    t15[("team_members<br/>scope(tenant)")]
+    t16[("teams<br/>scope(tenant)")]
+    t17[("tenant_connections<br/>scope(Tenant)")]
+    t18[("tenant_webhooks<br/>scope(Tenant)")]
+    t19[("text_lines<br/>parent(Organization)")]
+  end
+  t15 -->|child of, by team_id| t16
   classDef unknown stroke-dasharray: 4 4
-  class u0 unknown
+  class t4 unknown
 ```
 
 ## Containers
@@ -464,7 +486,7 @@ C4Container
   Container(a6, "Examples.Host", "Host", "129 operations, 1 subscription")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
-  ContainerDb(db, "PostgreSQL", "", "0 tables its migrations make, and those of 1 context(s) not proved")
+  ContainerDb(db, "PostgreSQL", "", "20 tables its migrations make")
   System_Ext(v0, "acme", "a vendor")
   System_Ext(v1, "acme_auth", "a vendor")
   System_Ext(v2, "acme_chat", "a vendor")

@@ -2,18 +2,20 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Levee.Web.Vite;
 
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
-/// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
-/// before it has built, so no two start by building the projects they share together. Each that listens does on the port
-/// <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them
-/// are up, it says where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C
-/// stops them all, each with everything it started.
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution
+/// less its tests and one install of the webs' packages, so no two hosts install the same workspace together; each
+/// watch starts once the one before it has built, so no two start by building the projects they share together. Each
+/// that listens does on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its
+/// <see cref="PlatformSetting"/>; once all of them are up, it says where. Each web's host runs its own Vite on a port
+/// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
 internal static partial class Dev
 {
@@ -102,8 +104,10 @@ internal static partial class Dev
         if (!args.Flag("no-build"))
         {
             // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
-            output.WriteLine($"dotnet build {Path.GetFileName(solution)} (a project at a time; the first build takes a few minutes)");
-            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(solution), root), Child.Build, stop.Token,
+            var filter = BuildFilter(root, solution);
+            output.WriteLine($"dotnet build {Path.GetRelativePath(root, filter)} ({Path.GetFileName(solution)} without its tests, which dotnet test builds; "
+                + "a project at a time; the first build takes a few minutes)");
+            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(filter), root), Child.Build, stop.Token,
                 line => Say(output, line), line => Say(error, line));
             if (built.Code != 0)
             {
@@ -150,14 +154,60 @@ internal static partial class Dev
         }
         await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable, jobsRole), stop.Token);
         output.WriteLine(collecting.Said);
+        foreach (var said in NoPlatform(chosen, ports, r => PlatformSet(r, Environment.GetEnvironmentVariable)))
+        {
+            output.WriteLine(said);
+        }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff, providers)
                 .Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
 
-    /// <summary>The solution's build, at minimal verbosity.</summary>
+    /// <summary>The solution's build, or a filter of it, at minimal verbosity.</summary>
     internal static string[] BuildArguments(string solution) => ["build", solution, "-nologo", "-v:m", .. Child.NoBuildServers];
+
+    internal static string BuildFilterFile(string root) => Path.Combine(root, ".levee", "dev-build.slnf");
+
+    /// <summary>
+    /// What dev builds: the solution less its tests, each other entry as the solution spells it. The app's PipelineTest
+    /// project is held to every outcome the catalog declares (LEVEE127): built here, it would keep a Host from starting, and
+    /// saying what it refuses as it starts, until every test is written. <c>dotnet test</c> and a build of the solution hold
+    /// the tests as they always did. A test is known by its role as its project file writes it, unconditioned, and only
+    /// that: one whose role is imported, conditioned, or said along with another is built.
+    /// </summary>
+    internal static string BuildFilter(string root, string solution)
+    {
+        var filter = BuildFilterFile(root);
+        var directory = Path.GetDirectoryName(filter)!;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
+        var projects = Files.SolutionEntries(solution)
+            .Where(e => !Test(e.Path))
+            .Select(e => e.Listed).Distinct(StringComparer.Ordinal);
+        // Written whole, then moved over the last: a second dev of the checkout may be building from it.
+        var temporary = Path.Combine(directory, $"dev-build.{Environment.ProcessId}.tmp");
+        File.WriteAllText(temporary, JsonSerializer.Serialize(new { solution = new { path = Path.GetRelativePath(directory, solution), projects } }, FilterJson) + "\n");
+        File.Move(temporary, filter, overwrite: true);
+        return filter;
+    }
+
+    private static bool Test(string project)
+    {
+        try
+        {
+            var roles = XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "LeveeRole").ToList();
+            // Each in a PropertyGroup of the project itself, neither conditioned: one in a Choose or a Target may not apply.
+            return roles.Count > 0 && roles.All(r => r.Attribute("Condition") is null && r.Parent is { Name.LocalName: "PropertyGroup" } group
+                && group.Attribute("Condition") is null && group.Parent?.Parent is null && TestRoles.Includes(r.Value.Trim()));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly JsonSerializerOptions FilterJson = new() { WriteIndented = true };
 
     internal const string AspNetCoreEnvironment = "ASPNETCORE_ENVIRONMENT";
 
@@ -187,27 +237,37 @@ internal static partial class Dev
     /// </summary>
     internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
     {
-        var profile = DevDatabase.LaunchVariables(runnable.Project);
-        // The launch profile's first, as dotnet watch sets it over what the Host inherits: of two that differ only in case, its
-        // spelling is the one the Host reads its environment's settings file by.
+        var written = DevDatabase.LaunchVariables(runnable.Project);
+        // What dev sets, from the profile as written: the launch profile's first, as dotnet watch sets it over what the Host
+        // inherits; of two that differ only in case, its spelling is the one the Host reads its environment's settings file by.
         string[] Given(string variable) =>
-            [.. new[] { profile.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            [.. new[] { written.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
         var dotnet = Given(DotnetEnvironment);
         var aspNetCore = Given(AspNetCoreEnvironment);
+        var (variable, value) = runnable.Listens
+            ? dotnet.Length + aspNetCore.Length == 0 ? (AspNetCoreEnvironment, Development) : default
+            : dotnet.Length > 0 ? default
+            : aspNetCore.Length == 0 ? (DotnetEnvironment, Development)
+            // Left unset where the values given disagree, a generic host runs as Production.
+            : aspNetCore.Length == 1 ? (DotnetEnvironment, aspNetCore[0]) : default((string?, string?));
+        // What the process is handed: the profile's value as dotnet watch expands it, empty too (an environment named nothing),
+        // over what dev sets, over what it inherits. A value inherited under the profile's is one too, neither taken over the other.
+        var profile = DevDatabase.LaunchVariables(runnable.Project, inherited);
+        string? Handed(string named) => profile.TryGetValue(named, out var set) ? set : variable == named ? value : inherited(named);
+        string? Beneath(string named) => variable != named && inherited(named) is { Length: > 0 } below ? below : null;
         if (runnable.Listens)
         {
-            return dotnet.Length + aspNetCore.Length == 0 ? new([Development], AspNetCoreEnvironment, Development) { Effective = Development }
-                : new([.. dotnet.Concat(aspNetCore).Distinct(StringComparer.OrdinalIgnoreCase)])
-                {
-                    Effective = (dotnet.FirstOrDefault(), aspNetCore.FirstOrDefault()) is var (d, a) && (d is null || a is null || d == a) ? d ?? a : null,
-                };
+            var (d, a) = (Handed(DotnetEnvironment), Handed(AspNetCoreEnvironment));
+            // An empty one is an environment too, whatever the other names: which of the two wins is the host builder's, so a
+            // process handed one is never taken as running in Development.
+            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>()
+                .Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
+            {
+                Effective = d is null || a is null || d == a ? d ?? a : null,
+            };
         }
-        Environments environments = dotnet.Length > 0 ? new(dotnet)
-            : aspNetCore.Length == 0 ? new([Development], DotnetEnvironment, Development)
-            : aspNetCore.Length == 1 ? new(aspNetCore, DotnetEnvironment, aspNetCore[0])
-            // Left unset where the values given disagree, a generic host runs as Production.
-            : new(["Production"]);
-        return environments with { Effective = environments.Names[0] };
+        var runs = Handed(DotnetEnvironment) ?? "Production";
+        return new([.. new[] { runs, Beneath(DotnetEnvironment) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)], variable, value) { Effective = runs };
     }
 
     /// <summary>
@@ -283,6 +343,34 @@ internal static partial class Dev
             }),
         ];
     }
+
+    /// <summary>
+    /// Why a web is given no <see cref="PlatformSetting"/> beside several Hosts that listen, where its own settings set none
+    /// (<paramref name="set"/>): which Host's catalog it calls isn't dev's to choose.
+    /// </summary>
+    internal static IEnumerable<string> NoPlatform(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports, Func<Runnable, bool> set)
+    {
+        var hosts = ports.Where(p => !p.Runnable.Web).ToList();
+        if (hosts.Count < 2)
+        {
+            yield break;
+        }
+        foreach (var web in chosen.Where(r => r.Web && !set(r)))
+        {
+            yield return $"{web.Name} is given no {PlatformSetting}: dev runs {hosts.Count} Hosts that listen ({string.Join(", ", hosts.Select(h => $"{h.Runnable.Name} at {h.Url}"))}), "
+                + $"and which one's catalog a web calls isn't dev's to choose; a web generate web wrote refuses to start without it. Fix: set {PlatformSetting} in "
+                + $"{web.Name}'s settings for the environment it runs in (appsettings.Development.json) to that Host's URL, its port pinned by the Host's "
+                + $"launchSettings.json's applicationUrl; or run the web with that Host alone: dotnet levee dev {web.Name} {hosts[0].Runnable.Name}.";
+        }
+    }
+
+    /// <summary>
+    /// Whether a web's own configuration sets <see cref="PlatformSetting"/>, read in the one environment it runs in; false where
+    /// that can't be said, so dev says why it gave none.
+    /// </summary>
+    internal static bool PlatformSet(Runnable web, Func<string, string?> environment) =>
+        EnvironmentOf(web, environment).Effective is { } effective
+        && DevDatabase.HostSettings.Set(DevDatabase.HostSettings.Of(web, environment, environments: [effective]), PlatformSetting) is not null;
 
     /// <summary>The level of the log that says an app is up, as the variable dev sets: over any the app's settings give it.</summary>
     internal const string LifetimeVariable = "Logging__LogLevel__Microsoft.Hosting.Lifetime";

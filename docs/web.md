@@ -491,7 +491,7 @@ web, sign in at its `/sign-in` (the path its `Program.cs` names) with a subject,
 tenants their memberships name, on that database. It says what it did to the database in one line:
 
 ```text
-Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. Its owner is postgres, password levee. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
+Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Oxbow's tables installed, 1 migration applied, app and jobs granted); Host connects as app, its jobs as jobs. Its owner is postgres, password levee. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
 ```
 
 `dotnet watch` on one web is the development command too. In Development the host runs the web's Vite (installing when its
@@ -525,11 +525,12 @@ and what the Host's own settings say stands ([webs'](decisions/dev-gives-each-ho
 [Hosts'](decisions/dev-gives-each-host-every-hosts-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
-`appsettings.Development.json`) or run `dotnet levee dev`.
+`appsettings.Development.json`).
 
 A Host that doesn't listen, a Worker (`Microsoft.NET.Sdk.Worker`, or a Host on `Microsoft.NET.Sdk.Web` that runs only
 background services and sets `<LeveeDevListens>false</LeveeDevListens>`), gets no port: it's up once its host logs
-`Application started.`, and the list says it's `running (no HTTP)`. A web is given the URL of the one Host that listens.
+`Application started.`, and the list says it's `running (no HTTP)`. A web is given the URL of the one Host that listens; beside several, which one's catalog it calls isn't `dev`'s to
+choose, so it's given none, and `dev` says so for a web whose own settings don't set `Levee:Platform`.
 A generic host reads `DOTNET_ENVIRONMENT` alone, so where that's unset `dev` sets it for the Host, to the
 `ASPNETCORE_ENVIRONMENT` given, else `Development`; a Host that listens is given `ASPNETCORE_ENVIRONMENT=Development`
 where neither is set ([the decision](decisions/dev-runs-a-host-that-doesnt-listen.md)).

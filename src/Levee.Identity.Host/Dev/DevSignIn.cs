@@ -291,15 +291,28 @@ internal sealed partial class DevSignIn : IDisposable
                 {
                     return "they require pushed authorization, which it doesn't offer";
                 }
-                // The handler's own audience check, as it would run on a token naming the client: its validator, its trailing slash.
+                // The handler's own audience check, as it would run on a token issued to the client: its validator, its trailing
+                // slash. A validator that took none, asked without a token, still does: who signs in, whose claims this token
+                // can't carry, is the callback's to judge.
+                Exception refused;
                 try
                 {
-                    Validators.ValidateAudience([oidc.ClientId!], null, oidc.TokenValidationParameters);
+                    // Each probe on a copy, as the handler validates on one: a validator may change what it's handed.
+                    Validators.ValidateAudience([oidc.ClientId!], Issued(name, oidc), oidc.TokenValidationParameters.Clone());
+                    return null;
+                }
+                catch (Exception e)
+                {
+                    refused = e;
+                }
+                try
+                {
+                    Validators.ValidateAudience([oidc.ClientId!], null, oidc.TokenValidationParameters.Clone());
                     return null;
                 }
                 catch (Exception e) when (e is SecurityTokenException or ArgumentException)
                 {
-                    return $"the tokens it issues to their client ({oidc.ClientId}) fail their audience check ({e.Message})";
+                    return $"the tokens it issues to their client ({oidc.ClientId}) fail their audience check ({(refused is SecurityTokenException or ArgumentException ? refused : e).Message})";
                 }
             case OAuthOptions oauth:
                 return oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
@@ -578,17 +591,31 @@ internal sealed partial class DevSignIn : IDisposable
         {
             claims["nonce"] = code.Nonce;
         }
-        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        return Signed(Expected(code.Scheme)?.Issuer ?? Marker(code.Scheme, ""), code.Client, claims, now);
+    }
+
+    /// <summary>
+    /// An identity token as this provider issues one to <paramref name="oidc"/>'s client, in the type its handler hands an
+    /// audience validator, for one of the app's that reads the token as well as its audience.
+    /// </summary>
+    private SecurityToken Issued(string name, OpenIdConnectOptions oidc)
+    {
+        var token = Signed(string.IsNullOrEmpty(oidc.Authority) ? Marker(name, "") : oidc.Authority, oidc.ClientId!,
+            new Dictionary<string, object> { ["sub"] = "levee-dev" }, _time.GetUtcNow());
+        return oidc.UseSecurityTokenValidator ? new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(token) : new JsonWebToken(token);
+    }
+
+    private string Signed(string issuer, string audience, Dictionary<string, object> claims, DateTimeOffset now) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = Expected(code.Scheme)?.Issuer ?? Marker(code.Scheme, ""),
-            Audience = code.Client,
+            Issuer = issuer,
+            Audience = audience,
             IssuedAt = now.UtcDateTime,
             NotBefore = now.UtcDateTime,
             Expires = (now + TokenLifetime).UtcDateTime,
             Claims = claims,
             SigningCredentials = new SigningCredentials(_signing, SecurityAlgorithms.EcdsaSha256),
         });
-    }
 
     /// <summary>What the identity token says of a person besides the protocol's: email, name, and their own claims.</summary>
     private static Dictionary<string, object> Owned(DevIdentity who)
@@ -789,8 +816,9 @@ internal sealed class DevSignInWire(DevSignIn provider) : HttpMessageHandler
 }
 
 /// <summary>
-/// The collector's armed identity, taken as a Host's dev provider is about to show its page: over loopback, with the run's
-/// token, never through a proxy or a redirect, and never waited on long. A collector gone, slow or refusing arms nothing.
+/// The collector's armed identity, taken as a Host's dev provider is about to show its page: over loopback, with the
+/// credential dev handed the Host, never through a proxy or a redirect, and never waited on long. A collector gone, slow
+/// or refusing arms nothing.
 /// </summary>
 internal class DevSignInCollector(Uri collector, string token)
 {

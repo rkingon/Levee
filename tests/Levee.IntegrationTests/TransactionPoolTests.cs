@@ -230,17 +230,69 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     {
         var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
-        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
-        var (tenant, ada) = NewTenant();
+        var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var watch = await WatchAsync(host, tenant, ada, watching.Token);
-        Assert.Equal("ready", await Next(watch));
+        IAsyncEnumerator<string>? watch = null;
+        Exception? failed = null;
+        try
+        {
+            var (tenant, ada) = NewTenant();
+            watch = await Within(WatchAsync(host, tenant, ada, watching.Token), "opening the watch");
+            Assert.Equal("ready", await Next(watch));
 
-        await postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{name}' and query = 'listen levee_signals'");
+            await Within(postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{name}' and query = 'listen levee_signals'"),
+                "ending the listener's backend");
 
-        Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct));
-        Assert.Equal("*", watch.Current);
-        await watching.CancelAsync();
+            Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct));
+            Assert.Equal("*", watch.Current);
+        }
+        catch (Exception e)
+        {
+            failed = e;
+            throw;
+        }
+        finally
+        {
+            await watching.CancelAsync();
+            var released = ReleaseAsync(watch, host);
+            // A step that failed above is what the test reports, not a release that then hangs behind it.
+            if (failed is null)
+            {
+                await Within(released, "letting the watch and the Host go");
+            }
+            else
+            {
+                await Task.WhenAny(released, Task.Delay(TimeSpan.FromSeconds(30), CancellationToken.None));
+            }
+        }
+    }
+
+    private static async Task ReleaseAsync(IAsyncEnumerator<string>? watch, IHost host)
+    {
+        if (watch is not null)
+        {
+            await watch.DisposeAsync();
+        }
+        await ((IAsyncDisposable)host).DisposeAsync();
+    }
+
+    /// <summary>
+    /// <paramref name="step"/>, failed naming <paramref name="what"/> once it has taken 30 seconds: a step that never ends
+    /// would otherwise hold the run until its hang timeout, naming only the test.
+    /// </summary>
+    private static async Task Within(Task step, string what)
+    {
+        if (await Task.WhenAny(step, Task.Delay(TimeSpan.FromSeconds(30), Ct)) != step)
+        {
+            Assert.Fail($"{what} didn't end in 30 seconds");
+        }
+        await step;
+    }
+
+    private static async Task<T> Within<T>(Task<T> step, string what)
+    {
+        await Within((Task)step, what);
+        return await step;
     }
 
     [Fact]

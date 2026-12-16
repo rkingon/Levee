@@ -375,7 +375,8 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
         Assert.Contains("MapLeveeConsent answers with the ConsentRefused page", refused.Message, StringComparison.Ordinal);
         Assert.Contains("@inherits LeveePage<ConsentRefusedState>", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>())", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("your page's type in place of <YourConsentRefusedPage>: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>())",
+            refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -285,6 +285,55 @@ public sealed class NewAppTests : IDisposable
         Assert.Equal("'it'\\''s'", Shell.Quote("it's", powerShell: false));
     }
 
+    /// <summary>
+    /// What an app wrote by hand before its first table: dotnet ef pinned beside the CLI at the EF Core Levee is on, the
+    /// design-time factory it makes the context from, the first migration making Levee's schema; and, with a Tool, the owner's
+    /// whole setup (Oxbow's tables, the roles the Hosts connect as, the modules, the grants), each as dev reads it so dev steps
+    /// aside for what the app does itself.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task The_scaffold_ships_dotnet_ef_its_first_migration_and_a_Tool_that_sets_the_database_up_whole(bool tool, bool jobs)
+    {
+        Assert.Equal(0, (await Run(null, ["new", "Ledger", "--no-build", .. tool ? ["--tool"] : Array.Empty<string>(), .. jobs ? Array.Empty<string>() : ["--no-jobs"]])).Code);
+        var root = Path.Combine(_dir, "Ledger");
+
+        Assert.Contains($$"""
+            "dotnet-ef": {
+                  "version": "{{NewApp.EfVersion}}",
+            """.ReplaceLineEndings("\n"), Read("Ledger", ".config", "dotnet-tools.json"), StringComparison.Ordinal);
+        Assert.Contains($"""<PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="{NewApp.EfVersion}" />""", Read("Ledger", "Directory.Packages.props"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class DesignTimeAppDbContext : IDesignTimeDbContextFactory<AppDbContext>", Read("Ledger", "src", "Ledger.Adapters", "DesignTimeAppDbContext.cs"),
+            StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(root, "src", "Ledger.Adapters", "Migrations", "AppDbContextModelSnapshot.cs")));
+        Assert.True(File.Exists(Path.Combine(root, "src", "Ledger.Adapters", "Migrations", $"{NewApp.InitialMigration}.Designer.cs")));
+        // The pipeline test's database made by that migration, as production's is.
+        Assert.Contains("LeveeSchema = false,", Read("Ledger", "tests", "Ledger.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
+
+        var app = DevDatabase.Read(root);
+        var migration = Assert.Single(app.Migrations);
+        Assert.Equal((NewApp.InitialMigration, true), (migration.Id, migration.AddsLeveeSchema));
+        Assert.True(app.DotnetEf);
+        // No drain's grants: the scaffold composes no Levee.Events, and a role it granted them would read every tenant's audit.
+        Assert.Equal((tool && jobs, tool, false), (app.ToolInstallsJobs, app.ToolGrants, app.ToolGrantsDrains));
+        if (!tool)
+        {
+            return;
+        }
+        var program = Read("Ledger", "src", "Ledger.Tool", "Program.cs");
+        string[] order = jobs
+            ? ["MigrateAsync()", "LeveeJobsSchema.Create()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeJobsSchema.Grants(app, jobs)", "CommitAsync()"]
+            : ["MigrateAsync()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "CommitAsync()"];
+        Assert.Equal(order, order.OrderBy(step => program.IndexOf(step, StringComparison.Ordinal)));
+        Assert.All(order, step => Assert.Contains(step, program, StringComparison.Ordinal));
+        Assert.Equal(jobs, program.Contains("Oxbow", StringComparison.Ordinal));
+        Assert.Equal(jobs, Read("Ledger", "src", "Ledger.Tool", "Ledger.Tool.csproj").Contains("<PackageReference Include=\"Levee.Oxbow\" />", StringComparison.Ordinal));
+        // A password only ever as a setting the server reads: never in a statement's text.
+        Assert.Contains("execute format('create role %I login password %L', current_setting('tool.role'), current_setting('tool.password'))", program, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_feed_is_written_absolute_and_as_xml_whatever_its_path_holds()
     {

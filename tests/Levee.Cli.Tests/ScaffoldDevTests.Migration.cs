@@ -4,8 +4,8 @@ using Npgsql;
 namespace Levee.Cli.Tests;
 
 /// <summary>
-/// The trial's path: <c>dotnet levee dev</c> on a fresh scaffold makes Levee's schema and Oxbow's tables before the app has
-/// a migration; the app's first migration, as the docs write it (<c>AddLeveeSchema()</c> and a table isolated by tenant),
+/// The trial's path, as an app scaffolded before 0.17.1 (which shipped no migration) takes it: <c>dotnet levee dev</c> makes
+/// Levee's schema and Oxbow's tables before the app has a migration; the app's first migration, as the docs write it (<c>AddLeveeSchema()</c> and a table isolated by tenant),
 /// is then applied by the next <c>dev</c> over what the first made, its container removed between them and its volume kept.
 /// </summary>
 public sealed partial class ScaffoldDevTests
@@ -29,6 +29,8 @@ public sealed partial class ScaffoldDevTests
         // A Tool, which dev runs as the owner to migrate: the scaffold's way to apply a migration without dotnet ef.
         await Levee(_dir, "new", _name, "--tool", "--api-access", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);
+        // Scaffolded with no migration, as before 0.17.1.
+        Directory.Delete(Path.Combine(app, "src", $"{_name}.Adapters", "Migrations"), recursive: true);
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
         await RestoreApart(app);
@@ -46,7 +48,7 @@ public sealed partial class ScaffoldDevTests
             """);
 
         var first = await DevUntilListening(app, steps.Next("dev"));
-        Assert.Matches(@"migrated \(Levee's schema made, Oxbow's tables installed, no migrations yet, Levee's module api_access installed by its Tool, app and jobs granted\)", first);
+        Assert.Matches(@"migrated \(Levee's schema made, no migrations yet, Levee's module api_access installed by its Tool, granted by its Tool\)", first);
         // Read under dev, and what it writes shown as it runs.
         Assert.Contains("Tool | probe: the Tool's own", first, StringComparison.Ordinal);
         Assert.Contains("Its owner is postgres, password levee; dotnet levee dev tool -- <args> runs", first, StringComparison.Ordinal);
@@ -118,7 +120,7 @@ public sealed partial class ScaffoldDevTests
 
         var again = await DevUntilListening(app, steps.Next("dev again"));
         // API access installed by the Tool as it migrates, before the leads it writes.
-        Assert.Matches(@", made, migrated \(Oxbow's tables up to date, 1 migration applied, Levee's module api_access installed by its Tool, app and jobs granted\)", again);
+        Assert.Matches(@", made, migrated \(1 migration applied, Levee's module api_access installed by its Tool, granted by its Tool\)", again);
         Assert.DoesNotContain("no policy", again, StringComparison.Ordinal);
         var port = int.Parse(Regex.Match(again, @"on 127\.0\.0\.1:(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         await using var owner = new NpgsqlConnection(DevDatabase.Connection(Database, port));
