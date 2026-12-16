@@ -19,7 +19,7 @@ It builds the solution first, once, less its tests (each project whose `LeveeRol
 it writes to `.levee/dev-build.slnf`: an outcome no test asserts yet
 ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)) fails the test project's build, under
 `dotnet test` and a build of the solution as always, and keeps no Host from starting and saying what it refuses as it
-starts. So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without
+starts ([the decision](decisions/dev-builds-the-solution-less-its-tests.md)). So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without
 `--no-build`.
 
 ## The collector

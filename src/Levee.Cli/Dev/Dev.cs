@@ -10,12 +10,12 @@ using Levee.Web.Vite;
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution less its tests and one
-/// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
-/// before it has built, so no two start by building the projects they share together. Each that listens does on the port
-/// <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them
-/// are up, it says where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C
-/// stops them all, each with everything it started.
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution
+/// less its tests and one install of the webs' packages, so no two hosts install the same workspace together; each
+/// watch starts once the one before it has built, so no two start by building the projects they share together. Each
+/// that listens does on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its
+/// <see cref="PlatformSetting"/>; once all of them are up, it says where. Each web's host runs its own Vite on a port
+/// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
 internal static partial class Dev
 {
@@ -195,15 +195,13 @@ internal static partial class Dev
             var roles = XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "LeveeRole").ToList();
             // Each in a PropertyGroup of the project itself, neither conditioned: one in a Choose or a Target may not apply.
             return roles.Count > 0 && roles.All(r => r.Attribute("Condition") is null && r.Parent is { Name.LocalName: "PropertyGroup" } group
-                && group.Attribute("Condition") is null && group.Parent?.Parent is null && TestRoles.Contains(r.Value.Trim()));
+                && group.Attribute("Condition") is null && group.Parent?.Parent is null && TestRoles.Includes(r.Value.Trim()));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             return false;
         }
     }
-
-    private static readonly HashSet<string> TestRoles = new(["UnitTest", "PipelineTest", "BrowserTest", "TestSupport"], StringComparer.Ordinal);
 
     private static readonly JsonSerializerOptions FilterJson = new() { WriteIndented = true };
 

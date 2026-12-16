@@ -45,6 +45,7 @@
     <Compile Include="../Shared/DevPostgresImage.cs" Link="DevPostgresImage.cs" />
     <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
     <Compile Include="../Shared/DevShapes.cs" Link="DevShapes.cs" />
+    <Compile Include="../Shared/TestRoles.cs" Link="TestRoles.cs" />
     <Compile Include="../Shared/DevProviders.cs" Link="DevProviders.cs" />
     <Compile Include="../Shared/DevReplay.cs" Link="DevReplay.cs" />
     <Compile Include="../Shared/ProviderActionSet.cs" Link="ProviderActionSet.cs" />

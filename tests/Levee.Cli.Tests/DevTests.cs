@@ -613,6 +613,31 @@ public sealed class DevTests : IDisposable
     }
 
     [Theory]
+    [InlineData("<PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole> BrowserTest </LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>TestSupport</LeveeRole></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup><LeveeRole Condition=\"'$(X)' == 'y'\">PipelineTest</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup Condition=\"'$(X)' == 'y'\"><LeveeRole>PipelineTest</LeveeRole></PropertyGroup>", true)]
+    [InlineData("<Target Name=\"T\"><PropertyGroup><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Target>", true)]
+    [InlineData("<!-- <LeveeRole>PipelineTest</LeveeRole> -->", true)]
+    [InlineData("<Import Project=\"role.props\" />", true)]
+    [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole>", true)]
+    public void A_project_is_left_out_of_devs_build_only_where_its_own_file_says_unconditioned_that_its_a_tests(string body, bool built)
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"), $"<Project Sdk=\"Microsoft.NET.Sdk\">{body}</Project>");
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /><Project Path="Gone/Gone.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, Path.Combine(_dir, "Acme.slnx"))));
+
+        // An entry whose file is gone is kept, as the solution's own build reports it.
+        Assert.Equal(built ? ["P/P.csproj", "Gone/Gone.csproj"] : ["Gone/Gone.csproj"],
+            json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]
     public async Task Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
