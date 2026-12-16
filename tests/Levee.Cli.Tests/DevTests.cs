@@ -716,6 +716,20 @@ public sealed class DevTests : IDisposable
         Assert.Equal(built ? ["P/P.csproj"] : [], json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
     }
 
+    [Fact]
+    public async Task A_test_in_a_checkout_whose_path_holds_a_property_separator_is_left_out_all_the_same()
+    {
+        var root = Path.Combine(_dir, "acme,dev;1");
+        Directory.CreateDirectory(Path.Combine(root, "P"));
+        File.WriteAllText(Path.Combine(root, "P", "P.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(root, "Acme,Desk.slnx"), """<Solution><Project Path="P/P.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(root, Path.Combine(root, "Acme,Desk.slnx"), TestContext.Current.CancellationToken)));
+
+        Assert.Empty(json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray());
+    }
+
     [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]

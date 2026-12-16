@@ -220,20 +220,33 @@ internal static partial class Dev
         var dir = Path.GetDirectoryName(solution)!;
         string[] properties =
         [
-            "BuildingSolutionFile=true", $"SolutionDir={dir}{Path.DirectorySeparatorChar}", $"SolutionPath={solution}",
-            $"SolutionName={Path.GetFileNameWithoutExtension(solution)}", $"SolutionFileName={Path.GetFileName(solution)}", $"SolutionExt={Path.GetExtension(solution)}",
+            "BuildingSolutionFile=true", $"SolutionDir={Escaped($"{dir}{Path.DirectorySeparatorChar}")}", $"SolutionPath={Escaped(solution)}",
+            $"SolutionName={Escaped(Path.GetFileNameWithoutExtension(solution))}", $"SolutionFileName={Escaped(Path.GetFileName(solution))}",
+            $"SolutionExt={Path.GetExtension(solution)}",
         ];
         try
         {
-            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", project, .. Child.NoNodeReuse, "-getProperty:LeveeRole", "-nologo", .. properties.Select(p => $"-p:{p}")]),
-                Child.Evaluate, ct);
-            return ran.Code == 0 && TestRoles.Includes(ran.Output.Trim());
+            // Two properties, so the answer is JSON, apart from anything else MSBuild writes.
+            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", project, .. Child.NoNodeReuse, "-getProperty:LeveeRole", "-getProperty:MSBuildProjectFile", "-nologo",
+                .. properties.Select(p => $"-p:{p}")]), Child.Evaluate, ct);
+            var answer = ran.Output.IndexOf('{', StringComparison.Ordinal);
+            if (ran.Code != 0 || answer < 0)
+            {
+                return false;
+            }
+            using var json = JsonDocument.Parse(ran.Output[answer..]);
+            return json.RootElement.TryGetProperty("Properties", out var evaluated) && evaluated.TryGetProperty("LeveeRole", out var role)
+                && TestRoles.Includes(role.GetString()?.Trim() ?? "");
         }
-        catch (CliException)
+        catch (Exception e) when (e is CliException or JsonException)
         {
             return false;
         }
     }
+
+    /// <summary>A property's value as a <c>-p:</c> switch takes it: a <c>;</c> or <c>,</c> in a path would split it.</summary>
+    private static string Escaped(string value) =>
+        value.Replace("%", "%25", StringComparison.Ordinal).Replace(";", "%3B", StringComparison.Ordinal).Replace(",", "%2C", StringComparison.Ordinal);
 
     private static readonly JsonSerializerOptions FilterJson = new() { WriteIndented = true };
 
@@ -268,7 +281,7 @@ internal static partial class Dev
     internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited, IEnumerable<string>? names = null)
     {
         var known = (names ?? InheritedNames()).ToList();
-        // Its own spelling first: where values differ only in case, the first is the one its settings file is read by.
+        // Its own spelling first: of values that differ only in case, dev reads its settings file by the first.
         static IEnumerable<string> Spellings(IEnumerable<string> keys, string variable) =>
             keys.Where(k => string.Equals(k, variable, StringComparison.OrdinalIgnoreCase)).OrderBy(k => k != variable);
         string[] Inherited(string variable) => [.. Spellings(known.Append(variable), variable).Distinct(StringComparer.Ordinal).Select(inherited).OfType<string>()];
@@ -288,7 +301,9 @@ internal static partial class Dev
         // What the process is handed: the profile's value as dotnet watch expands it, empty too (an environment named nothing),
         // over what dev sets, over what it inherits. A value inherited under the profile's is one too, neither taken over the other.
         var profile = DevDatabase.LaunchVariables(runnable.Project, inherited);
-        string[] Handed(string named) => Spellings(profile.Keys, named).ToArray() is { Length: > 0 } keys ? [.. keys.Select(k => profile[k])]
+        // The profile replaces only the spellings it names: another inherited stays beside it, either the one read.
+        string[] Handed(string named) => Spellings(profile.Keys, named).ToArray() is { Length: > 0 } keys
+            ? [.. keys.Select(k => profile[k]), .. Spellings(known.Append(named), named).Distinct(StringComparer.Ordinal).Except(keys, StringComparer.Ordinal).Select(inherited).OfType<string>()]
             : variable == named ? [value!] : Inherited(named);
         string[] Beneath(string named) => variable != named ? [.. Inherited(named).Where(v => v.Length > 0)] : [];
         if (runnable.Listens)

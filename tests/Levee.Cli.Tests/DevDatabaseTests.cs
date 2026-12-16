@@ -294,6 +294,11 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.True(Handed(bare, None, []));
         Assert.Equal(("Development,Production", null, null, false), Resolved(both, None, []));
         Assert.Null(DevDatabase.Own(both, None, inherited: []));
+        // A profile's spelling over another inherited: both reach the process, so which it runs in can't be said.
+        var web = Host(name: "Web", appsettings: """{ "Identity": { "ClientId": "web" } }""", profile: """{ "DOTNET_environment": "Development" }""") with { Web = true };
+        string? Staging(string name) => name == Dev.DotnetEnvironment ? "Staging" : null;
+        Assert.Null(Dev.EnvironmentOf(web, Staging, [Dev.DotnetEnvironment]).Effective);
+        Assert.Null(DevDatabase.ClientId(web, Staging));
     }
 
     [Fact]
