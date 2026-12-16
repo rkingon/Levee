@@ -262,9 +262,10 @@ public static class LeveeEndpointRouteBuilderExtensions
         Func<CancellationToken, Task<Error?>> stillAllowed, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         // The pump stops with the stream, however it ends (a failed recheck, a client gone), and is awaited, so the handler's
-        // own finally runs and its scope is released.
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // own finally runs and its scope is released. A stopping host stops it too, which ends the stream: Kestrel waits out
+        // open requests as it stops, and a stream never finishes on its own.
         var stopping = http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, stopping);
         var channel = System.Threading.Channels.Channel.CreateBounded<SseItem<string>>(16);
         var pump = Task.Run(async () =>
         {

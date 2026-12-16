@@ -3,9 +3,13 @@ using System.Text.Json;
 using Levee.AspNetCore;
 using Levee.Generated;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Levee.Tests;
 
@@ -357,6 +361,33 @@ public sealed class HttpTests : IAsyncDisposable
         var rest = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("completed", rest, StringComparison.Ordinal);
+    }
+
+    /// <summary>Kestrel waits out its open requests as it stops: an open stream that didn't end then would hold the whole grace period.</summary>
+    [Fact]
+    public async Task An_open_stream_ends_as_the_host_stops_so_it_stops_at_once()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(10));
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, TestAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapLeveeOperations(_ => new Member("ada", "acme"));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()) };
+        using var response = await http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("event: keepalive", await reader.ReadLineAsync(TestContext.Current.CancellationToken));
+
+        // Far short of the grace period, so only a stream that ended can let it stop in time.
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain("completed", await reader.ReadToEndAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]

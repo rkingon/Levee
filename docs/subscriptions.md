@@ -176,7 +176,8 @@ following from its first item. A reader that already shows what is (a web's page
 it ([Live pages](web.md#live-pages)); a reader that doesn't know it skips it, as it does a keepalive.
 
 `completed` tells a subscription that's done from a connection that closed, which ends the same way otherwise: it's sent
-after the handler's last item, never for a failure, nor while the host stops, whose watches end as it disposes them.
+after the handler's last item, never for a failure, nor as the host stops, which ends every open stream then, so its
+server's drain isn't held for the whole shutdown timeout.
 `LeveeClient` ends the enumeration there; a live page's stream closes for good on it rather than open again
 ([Live pages](web.md#live-pages)).
 
