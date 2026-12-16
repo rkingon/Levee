@@ -87,22 +87,28 @@ public sealed partial class InventoryTests
             var (start, end) = Job(text, lane.Job);
             Assert.True(start < open && close < end, $"{Workflow}'s tests {lane.Job} block isn't in its job, {lane.Job}.");
             expected = WithBlock(expected, $"tests {lane.Job}", Inventory.Steps(lane, tests));
+            if (lane.Shards is { } shards)
+            {
+                var (matrix, _) = Block(text, $"shards {lane.Job}");
+                Assert.True(start < matrix && matrix < end, $"{Workflow}'s shards {lane.Job} block isn't in its job, {lane.Job}.");
+                expected = WithBlock(expected, $"shards {lane.Job}", Inventory.Matrix(shards));
+            }
         }
-        var (shards, _) = Block(text, "shards integration");
-        var (integration, after) = Job(text, "integration");
-        Assert.True(integration < shards && shards < after, $"{Workflow}'s shards integration block isn't in its job, integration.");
-        expected = WithBlock(expected, "shards integration", Inventory.Matrix(Inventory.IntegrationShards));
         var outside = Inventory.Lanes.Aggregate(text, (t, l) => WithBlock(t, $"tests {l.Job}", "")).Split('\n').Where(l => !l.TrimStart().StartsWith('#'));
         Assert.DoesNotContain(outside, l => l.Contains("dotnet test ", StringComparison.Ordinal));
         Repo.Holds(Workflow, expected);
     }
 
     [Fact]
-    public void No_integration_shard_names_what_another_does()
+    public void No_shard_names_what_another_of_its_lane_does()
     {
-        var named = Inventory.IntegrationShards.SelectMany(s => s.Tests.Select(t => (Shard: s.Name, Test: t))).ToList();
-
-        Assert.All(named, a => Assert.DoesNotContain(named, b => a != b && b.Test.StartsWith(a.Test.Contains('.', StringComparison.Ordinal) ? a.Test : $"{a.Test}.", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains(Inventory.Lanes, l => l.Shards is not null);
+        Assert.All(Inventory.Lanes.Where(l => l.Shards is not null), lane =>
+        {
+            var named = lane.Shards!.SelectMany(s => s.Tests.Select(t => (Shard: s.Name, Test: t))).ToList();
+            Assert.All(named, a => Assert.DoesNotContain(named, b => a != b && b.Test.StartsWith(a.Test.Contains('.', StringComparison.Ordinal) ? a.Test : $"{a.Test}.", StringComparison.OrdinalIgnoreCase)));
+            Assert.DoesNotContain(lane.Shards!, s => s.Name == "the rest");
+        });
     }
 
     [Fact]
