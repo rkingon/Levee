@@ -94,8 +94,11 @@ Postgres itself (`listen:`), as [an app behind a pooler](deploying.md#behind-a-p
 - **`sustained`:** writes for `--duration` (10 minutes), three in ten of them a job enqueued with the write, with Oxbow's
   workers (100, its default) running them. Every ten seconds: latency, the audit's rows and size, the queue by state, dead rows and
   autovacuum on the notes, the audit and the queue. It runs a job end to end first, and measures nothing if that fails.
-- **`hot`:** one tenant takes `--hot-share` (0.9) of the traffic on a few notes and one team, run beside the same mix spread
-  evenly, so the other tenants' latency is read against what it was without it. The app role's `lock_timeout`
+- **`hot`:** `--hot-share` (0.9) of the workers keep to one tenant's few notes and one team, the rest to the other
+  tenants, run beside the same mix spread evenly, so the other tenants' latency is read against what it was without it. A
+  worker keeps to its tenant, so the share splits the workers, not the calls: the hot tenant's share of the calls is however
+  fast it answers, and the report gives each group's workers, tenants and completed calls. A split that leaves either group
+  without a worker is refused. The app role's `lock_timeout`
   (`--lock-timeout`, 2s) bounds every wait; waits are sampled from `pg_locks`.
 - **`signin`:** bursts (`--bursts`, 50, 200, 1,000) against an identity provider composed in process: a native app's
   guests started at the token endpoint, each refreshed, a tenant's server's client credentials, and people signing in for
@@ -153,13 +156,15 @@ cells ran while the machine was busiest.
 **`sustained`:** 32 writers for 5 minutes over 100 tenants, Oxbow's 100 workers on the default queue: 883 `notes.create`
 and 378 `notes.create_later` a second; `notes.create`'s p99 was 70 ms in the first 10 seconds and 62 ms in the last,
 `notes.create_later`'s 51 and 47 ms. The queue kept up: at most
-55 jobs waiting at a sample, 118,151 run (the warmup's among them), none failed, none left once the writes stopped. From
+55 jobs waiting at a sample, 118,151 run (the warmup's among them), none remained failed at the drain, none left once the
+writes stopped. From
 the warmup to the drain, the audit grew by 96,000 rows (about 53 MiB) a minute; autovacuum ran on the queue's table about once a minute, its dead rows between 100 and 50,000 and
 back. An earlier run of 10 minutes with 4 workers didn't keep up: a queue fetches at most once in 100 ms
 (`FetchCooldown`), so 4 workers run about 40 jobs a second, and 266,107 were still waiting when it ended.
 
-**`hot`:** 64 workers over 20 tenants for 45 seconds, `lock_timeout` 2s. Hot, 58 of the 64 workers were on one tenant's 8
-notes and one team, 6 across the other 19.
+**`hot`:** 64 workers over 20 tenants for 45 seconds, `lock_timeout` 2s. Spread, the workers were split across all 20
+tenants, three or four each. Hot, 58 of the 64 workers kept to one tenant's 8 notes and one team, and 6 to six of the
+other 19, one each: the share is of the workers, and each group's calls are its ok/s below.
 
 | Traffic | Operation | ok/s | p99 | Refused `store.stale` |
 |---|---|---:|---:|---:|
