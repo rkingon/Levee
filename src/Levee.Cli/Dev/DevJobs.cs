@@ -98,6 +98,21 @@ internal static partial class DevJobs
             row.RescueRequestedAt, row.FinalizedAt, LinkedCall(row.Metadata),
             attempts ? [.. row.Errors.OrderBy(e => e.Attempt).ThenBy(e => e.At).Select(Attempt)] : null);
 
+    /// <summary>
+    /// <paramref name="job"/>, each attempt Levee ended as a bug named by the type its operation threw, as the attempt's own
+    /// record in <paramref name="traces"/> says, where the process that caught it read it: never from the error's text,
+    /// which a process writes, nor from another call (a send it made that failed otherwise). The record is the one its worker
+    /// made for that attempt of that job in <paramref name="queue"/>: a trace id can be absent, or shared by attempts, and a
+    /// job's id is one queue's while the ring holds every run's, so neither alone joins anything. Where the ring holds two
+    /// records for it, neither is taken. An attempt with none keeps what its row says.
+    /// </summary>
+    public static DevJob Thrown(DevJob job, string queue, DevRing<DevTrace> traces) => job.Attempts is not { } attempts ? job : job with
+    {
+        Attempts = [.. attempts.Select(a => a is { Code: LeveeErrors.Internal }
+            && traces.Newest(2, t => t is { Kind: DevCallKind.Job } && t.Job == new DevJobRun(queue, job.Id, a.Attempt)) is [{ Outcome.Thrown: { } thrown }]
+                ? a with { Exception = thrown } : a)],
+    };
+
     private static DevJobAttempt Attempt(AttemptError error)
     {
         var read = JobFailures.Read(error.Error);
@@ -191,11 +206,13 @@ internal static partial class DevJobs
             (int)StuckAfter.TotalSeconds, truncated);
     }
 
-    /// <summary>Why a running job's rescue wasn't requested: the attempt the caller saw is no longer the one running, or it was heard from lately.</summary>
-    public static string RunningRefusal(long id, DateTimeOffset? seen, JobRow row)
+    /// <summary>Why a rescue wasn't requested: the job isn't running, the attempt asked after is no longer the one running, or it was heard from lately.</summary>
+    public static string RunningRefusal(long id, DateTimeOffset asked, JobRow row)
     {
         var job = id.ToString(CultureInfo.InvariantCulture);
-        return row.AttemptedAt != seen
+        return row.State != JobState.Running
+            ? $"Job {job} is {Of(row.State).ToString().ToLowerInvariant()} now, no longer running the attempt asked after, so nothing was done. Fix: dotnet levee dev jobs {job} reads it again; retry it from there if it's to run again."
+            : row.AttemptedAt != asked
             ? $"Job {job} started a new attempt since the one asked after, so no rescue was requested for it. Fix: dotnet levee dev jobs {job} reads it again; retry it once it's stuck."
             : $"Job {job} is running and was heard from (its attempt starting or a heartbeat) within {StuckAfter.TotalMinutes.ToString(CultureInfo.InvariantCulture)} minutes, "
               + "so it isn't stuck and no rescue was requested. Fix: retry it once dotnet levee dev jobs --stuck lists it; a Worker stopped while a run honors its token hands that run back as it stops.";
@@ -208,11 +225,14 @@ internal sealed class DevQueueRefused(int status, string message) : Exception(me
     public int Status { get; } = status;
 }
 
+/// <summary>An open queue: Oxbow's client, and which queue it reads (<see cref="JobQueue.Of"/>), so a trace's job is taken for one of its own alone.</summary>
+internal sealed record DevOpenQueue(IOxbowClient Client, string Name);
+
 /// <summary>The queue a jobs route reads: Oxbow's client, as the jobs role, on the checkout's database.</summary>
 internal interface IDevQueue
 {
-    /// <summary>Oxbow's client, or <see cref="DevQueueRefused"/> saying why there's none.</summary>
-    Task<IOxbowClient> OpenAsync(CancellationToken ct);
+    /// <summary>Oxbow's client and the queue it reads, or <see cref="DevQueueRefused"/> saying why there's none.</summary>
+    Task<DevOpenQueue> OpenAsync(CancellationToken ct);
 
     /// <summary>What a failed connection says: the next request checks where the queue is again.</summary>
     void Forget();
@@ -223,7 +243,7 @@ internal interface IDevQueue
 /// checkout (its labels checked, its port read from docker as it is now, never from what a launch says), the role held
 /// to the worker's grants and nothing more before a row is read.
 /// </summary>
-internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker docker) : IDevQueue, IAsyncDisposable
+internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker docker, Func<string, NpgsqlDataSource>? sources = null) : IDevQueue, IAsyncDisposable
 {
     // A port docker reported stays believed this long, so a UI's polling doesn't ask docker on every request.
     private static readonly TimeSpan PortKept = TimeSpan.FromSeconds(10);
@@ -232,17 +252,20 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
 
     // Every provider built stays until the collector stops: a request still reading through a replaced one keeps its data source.
     private readonly List<ServiceProvider> _built = [];
-    private (string Role, int Port, IOxbowClient Client)? _open;
+    private (string Role, int Port, DevOpenQueue Queue)? _open;
     private (int Port, DateTimeOffset At)? _port;
 
-    public async Task<IOxbowClient> OpenAsync(CancellationToken ct)
+    /// <summary>The providers kept, each a client handed out.</summary>
+    internal int Kept => _built.Count;
+
+    public async Task<DevOpenQueue> OpenAsync(CancellationToken ct)
     {
         var roles = run.JobsRoles();
         if (roles.Count == 0)
         {
             throw new DevQueueRefused(StatusCodes.Status404NotFound,
                 "No dotnet levee dev running for this checkout made a database with jobs, so there's no queue to read. "
-                + "Fix: run dotnet levee dev with the Host that runs jobs, given dev's database (no --no-database, no Postgres:Host of its own).");
+                + "Fix: run dotnet levee dev with the Host that runs jobs, given dev's database (no --no-database, no server of its own).");
         }
         if (roles is not [var role])
         {
@@ -257,9 +280,20 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
             var port = await PortAsync(names, ct);
             if (_open is { } open && open.Role == role && open.Port == port)
             {
-                return open.Client;
+                return open.Queue;
             }
-            var source = NpgsqlDataSource.Create(DevDatabase.Connection(names, port, role));
+            var connection = DevDatabase.Connection(names, port, role);
+            var source = (sources ?? NpgsqlDataSource.Create)(connection);
+            try
+            {
+                await VerifyAsync(source, role, ct);
+            }
+            catch
+            {
+                // Refused or unreached, it was never handed out: a UI polling a refused queue would otherwise pile up pools.
+                await source.DisposeAsync();
+                throw;
+            }
             var services = new ServiceCollection().AddLogging().AddSingleton(source);
             services.AddOxbow(o =>
             {
@@ -268,10 +302,9 @@ internal sealed class DevQueues(string root, DevRun run, DevDatabase.IDocker doc
             });
             var provider = services.BuildServiceProvider();
             _built.Add(provider);
-            await VerifyAsync(source, role, ct);
-            var client = provider.GetRequiredService<IOxbowClient>();
-            _open = (role, port, client);
-            return client;
+            var queue = new DevOpenQueue(provider.GetRequiredService<IOxbowClient>(), JobQueue.Of(connection));
+            _open = (role, port, queue);
+            return queue;
         }
         finally
         {
@@ -370,44 +403,50 @@ internal static class DevJobsRoutes
 {
     public static void Map(IEndpointRouteBuilder routes, DevCollector collector)
     {
-        routes.MapGet("/jobs", (string? state, int? last, CancellationToken ct) => AnswerAsync(collector, async client =>
+        routes.MapGet("/jobs", (string? state, int? last, CancellationToken ct) => AnswerAsync(collector, async queue =>
         {
             var asked = DevJobs.Asked(state);
-            return Results.Json(await DevJobs.ListAsync(client, asked, Math.Clamp(last ?? 50, 1, 1000), DateTimeOffset.UtcNow, ct), DevJson.Served);
+            return Results.Json(await DevJobs.ListAsync(queue.Client, asked, Math.Clamp(last ?? 50, 1, 1000), DateTimeOffset.UtcNow, ct), DevJson.Served);
         }, ct));
-        routes.MapGet("/jobs/{id:long}", (long id, CancellationToken ct) => AnswerAsync(collector, async client =>
-            await client.GetAsync(id, ct) is { } row ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served) : Missing(id), ct));
+        routes.MapGet("/jobs/{id:long}", (long id, CancellationToken ct) => AnswerAsync(collector, async queue =>
+            await queue.Client.GetAsync(id, ct) is { } row ? Results.Json(Shown(collector, queue, row), DevJson.Served) : Missing(id), ct));
         // Not bearer-only: the UI retries from a browser, held to the collector's origin and its session's antiforgery header.
-        routes.MapPost("/jobs/{id:long}/retry", (long id, string? attemptedAt, CancellationToken ct) => AnswerAsync(collector, async client =>
+        routes.MapPost("/jobs/{id:long}/retry", (long id, string? attemptedAt, CancellationToken ct) => AnswerAsync(collector, async queue =>
         {
-            var asked = Seen(attemptedAt);
+            // An attempt named is a rescue of that attempt and nothing else: retried, a job that finished since would run again.
+            if (Seen(attemptedAt) is { } asked)
+            {
+                return Rescued(collector, queue, id, asked, await queue.Client.RequestRescueAsync(id, asked, DevJobs.StuckAfter, ct));
+            }
             JobRow? row;
             try
             {
-                row = await client.RetryAsync(id, ct);
+                row = await queue.Client.RetryAsync(id, ct);
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
             {
                 return Refused(StatusCodes.Status409Conflict,
                     $"Job {id.ToString(CultureInfo.InvariantCulture)} wasn't retried: a live job holds the unique key it would take back. Fix: let that one finish, or cancel it, first.");
             }
-            // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt the caller saw.
-            DateTimeOffset? seen = null;
-            if (row is { State: JobState.Running, AttemptedAt: { } running })
-            {
-                seen = asked ?? running;
-                row = await client.RequestRescueAsync(id, seen.Value, DevJobs.StuckAfter, ct);
-            }
-            // What Oxbow answered decides it: the job can have started, moved on, or gone since it was last read.
-            return row is null ? Missing(id)
-                : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == seen
-                    ? Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
-                : row.State == JobState.Running ? Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, seen, row))
-                : Results.Json(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), DevJson.Served);
+            // Oxbow's retry leaves a running job alone; a stuck one is its rescuer's, asked for the attempt running now.
+            return row is { State: JobState.Running, AttemptedAt: { } running }
+                ? Rescued(collector, queue, id, running, await queue.Client.RequestRescueAsync(id, running, DevJobs.StuckAfter, ct))
+                : row is null ? Missing(id)
+                : Results.Json(Shown(collector, queue, row), DevJson.Served);
         }, ct));
     }
 
-    private static async Task<IResult> AnswerAsync(DevCollector collector, Func<IOxbowClient, Task<IResult>> answer, CancellationToken ct)
+    /// <summary>What Oxbow answered a rescue decides it: the job can have started again, moved on, or gone since it was read.</summary>
+    private static IResult Rescued(DevCollector collector, DevOpenQueue queue, long id, DateTimeOffset asked, JobRow? row) =>
+        row is null ? Missing(id)
+        : row is { State: JobState.Running, RescueRequestedAt: not null } && row.AttemptedAt == asked
+            ? Results.Json(Shown(collector, queue, row), DevJson.Served, statusCode: StatusCodes.Status202Accepted)
+        : Refused(StatusCodes.Status409Conflict, DevJobs.RunningRefusal(id, asked, row));
+
+    private static DevJob Shown(DevCollector collector, DevOpenQueue queue, JobRow row) =>
+        DevJobs.Thrown(DevJobs.Shown(row, DateTimeOffset.UtcNow, attempts: true), queue.Name, collector.Traces);
+
+    private static async Task<IResult> AnswerAsync(DevCollector collector, Func<DevOpenQueue, Task<IResult>> answer, CancellationToken ct)
     {
         try
         {

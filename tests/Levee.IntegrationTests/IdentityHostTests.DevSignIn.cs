@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Web;
+using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
@@ -10,9 +11,11 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 
 namespace Levee.IntegrationTests;
 
@@ -63,22 +66,33 @@ public sealed partial class IdentityHostTests
                 return Task.CompletedTask;
             };
         });
-        // Registered after the scheme, as an app's own post-configuration would be: the stand-in is still the last word.
-        services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth");
         also?.Invoke(services);
     };
 
     /// <summary>Where the dev provider's page is unless the Host moves it (<c>o.Paths.DevSignIn</c>).</summary>
     private const string PickerPath = "/dev/sign-in";
 
+    /// <param name="before">What the app registers before sign-in's, beside the Sample's context.</param>
     private Task<Microsoft.AspNetCore.Builder.WebApplication> DevHostAsync(Database db, Action<IServiceCollection> services, Action<SignInMethods>? methods = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<Microsoft.AspNetCore.Builder.WebApplication>? map = null, string? pathBase = null,
-        Action<LeveeIdentityOptions>? identity = null) =>
+        Action<LeveeIdentityOptions>? identity = null, Action<IServiceCollection>? before = null) =>
         HostAsync(db, methods ?? (m => m.Passwords().ExternalLogins()), identity: o =>
         {
             o.Variables = Handed;
             identity?.Invoke(o);
-        }, services: services, environment: "Development", settings: settings, map: map, pathBase: pathBase);
+        }, services: services, environment: "Development", settings: settings, map: map, pathBase: pathBase, context: before is null ? null : s =>
+        {
+            s.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            s.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
+            before(s);
+        });
+
+    private static Action<IServiceCollection> GoogleOfTheApps(AppSaw saw, Action<IServiceCollection>? after = null) => services =>
+    {
+        services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+        services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("app-client", "app-secret"));
+        after?.Invoke(services);
+    };
 
     /// <summary>The picker's handle a challenge's redirect names, or fails.</summary>
     private static string Picker(HttpResponseMessage challenged, string root = "", string path = PickerPath)
@@ -90,12 +104,31 @@ public sealed partial class IdentityHostTests
         return location;
     }
 
-    private static async Task<HttpResponseMessage> PickAsync(HttpClient http, string picker, string origin = "https://localhost", params (string Key, string Value)[] fields)
+    /// <summary>The picker's page, as the browser the challenge redirected there shows it: once, since each showing asks the collector.</summary>
+    private static async Task<string> ShownAsync(HttpClient http, string picker)
+    {
+        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
+        return await TextAsync(page);
+    }
+
+    /// <summary>As a browser submits the form <paramref name="shown"/> holds: with its token, and Origin null, the page sending no referrer.</summary>
+    private static Task<HttpResponseMessage> PickAsync(HttpClient http, string picker, string shown, string? origin = "null", params (string Key, string Value)[] fields) =>
+        PostPickAsync(http, picker, origin, [(DevSignInPages.FormField, FormTokenOf(shown) ?? throw new InvalidOperationException($"No form token on the page: {shown}")), .. fields]);
+
+    private static async Task<HttpResponseMessage> PostPickAsync(HttpClient http, string picker, string? origin, params (string Key, string Value)[] fields)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, picker.TrimStart('/')) { Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))) };
-        request.Headers.Add("Origin", origin);
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
         return await http.SendAsync(request, Ct);
     }
+
+    private static string? FormTokenOf(string page) => FormToken().Match(page) is { Success: true } m ? m.Groups[1].Value : null;
+
+    [GeneratedRegex("<input type=hidden name=form value=\"([^\"]+)\">")]
+    private static partial Regex FormToken();
 
     /// <summary>Through the callback the picker sent the browser to, then the page the external sign-in lands on.</summary>
     private static async Task<HttpResponseMessage> CalledBackFromPickerAsync(HttpClient http, HttpResponseMessage picked, string callback)
@@ -127,7 +160,7 @@ public sealed partial class IdentityHostTests
         var picker = Picker(challenged);
         using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
         var shown = await TextAsync(page);
-        using var picked = await PickAsync(http, picker, fields: [("email", "Ada@Example.com"), ("name", "Ada Lovelace"), ("claims", "hd=example.com")]);
+        using var picked = await PickAsync(http, picker, shown, fields: [("email", "Ada@Example.com"), ("name", "Ada Lovelace"), ("claims", "hd=example.com")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-google");
         using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
@@ -152,7 +185,8 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var collector = new ArmedCollector { Armed = new DevSignInArm("grace@example.com", "Google", null, null) };
-        await using var app = await DevHostAsync(db, Google(collector));
+        var logs = new Logs();
+        await using var app = await DevHostAsync(db, Google(collector, also: s => s.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(logs)));
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
@@ -162,14 +196,17 @@ public sealed partial class IdentityHostTests
         using var again = Client(app);
         using var challengedAgain = await PostAsync(again, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var pickerAgain = Picker(challengedAgain);
-        using var offered = await again.GetAsync(pickerAgain.TrimStart('/'), Ct);
-        using var picked = await PickAsync(again, pickerAgain, fields: [("pick", "0")]);
+        var offered = await ShownAsync(again, pickerAgain);
+        using var picked = await PickAsync(again, pickerAgain, offered, fields: [("pick", "0")]);
         using var signedIn = await CalledBackFromPickerAsync(again, picked, "https://localhost/signin-google");
 
         Assert.Null(collector.Armed);
         Assert.NotNull(await LoginHolderAsync(app, "Google", "grace@example.com"));
-        Assert.Contains("grace@example.com", await TextAsync(offered), StringComparison.Ordinal);
+        Assert.Contains("grace@example.com", offered, StringComparison.Ordinal);
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
+        // Who signed in is the collector's and the page's to show, never the Host's log.
+        Assert.Equal(2, logs.Entries.Count(e => e.Message == "Signed in with Google, through Levee's dev provider."));
+        Assert.DoesNotContain(logs.Entries, e => e.Message.StartsWith("Signed in with", StringComparison.Ordinal) && e.Message.Contains("grace", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -183,16 +220,30 @@ public sealed partial class IdentityHostTests
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var picker = Picker(challenged);
         using var elsewhere = await stranger.GetAsync(picker.TrimStart('/'), Ct);
-        using var crossOrigin = await PickAsync(http, picker, "https://evil.example", ("email", "ada@example.com"));
-        using var nobody = await PickAsync(http, picker, fields: [("email", "")]);
-        using var reserved = await PickAsync(http, picker, fields: [("email", "ada@example.com"), ("claims", "sub=someone-else")]);
-        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
-        using var again = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        var shown = await ShownAsync(http, picker);
+        using var crossOrigin = await PickAsync(http, picker, shown, "https://evil.example", ("email", "ada@example.com"));
+        // Same-site, so the binding cookie would ride it: only the origin and the token tell it from the page's own.
+        using var sameSite = await PickAsync(http, picker, shown, "http://localhost:5999", ("email", "ada@example.com"));
+        using var untokened = await PostPickAsync(http, picker, "null", ("email", "ada@example.com"));
+        using var noOrigin = await PostPickAsync(http, picker, null, ("email", "ada@example.com"));
+        using var otherChallenge = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var otherPicker = Picker(otherChallenge);
+        using var anotherPages = await PickAsync(http, picker, await ShownAsync(http, otherPicker), "null", ("email", "ada@example.com"));
+        using var nobody = await PickAsync(http, picker, shown, fields: [("email", "")]);
+        var problem = await TextAsync(nobody);
+        using var reserved = await PickAsync(http, picker, shown, fields: [("email", "ada@example.com"), ("claims", "sub=someone-else")]);
+        // Corrected on the form the refusal sent back, as a person would.
+        using var picked = await PickAsync(http, picker, problem, fields: [("email", "ada@example.com")]);
+        using var again = await PostPickAsync(http, picker, "null", (DevSignInPages.FormField, FormTokenOf(shown)!), ("email", "ada@example.com"));
 
         Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, crossOrigin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, sameSite.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, untokened.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noOrigin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, anotherPages.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, nobody.StatusCode);
-        Assert.Contains("Name who signs in", await TextAsync(nobody), StringComparison.Ordinal);
+        Assert.Contains("Name who signs in", problem, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, reserved.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, picked.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
@@ -247,7 +298,8 @@ public sealed partial class IdentityHostTests
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "acme-sso"), ("ReturnUrl", "/"));
-        using var picked = await PickAsync(http, Picker(challenged), fields: [("subject", "00u-kim"), ("email", "kim@acme.test"), ("claims", "groups=admins\ngroups=staff")]);
+        var picker = Picker(challenged);
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("subject", "00u-kim"), ("email", "kim@acme.test"), ("claims", "groups=admins\ngroups=staff")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-acme-sso");
 
         Assert.NotNull(said);
@@ -279,17 +331,56 @@ public sealed partial class IdentityHostTests
 
         using var challenged = await ChallengeAsync(http, name);
         var picker = Picker(challenged);
-        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
-        using var picked = await PickAsync(http, picker, fields: [("email", "kim@tenant.test")]);
+        var page = await ShownAsync(http, picker);
+        using var picked = await PickAsync(http, picker, page, fields: [("email", "kim@tenant.test")]);
         using var asked = await CalledBackFromPickerAsync(http, picked, $"https://localhost/signin-external/{name}");
         using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
-        Assert.Contains(provider.Authority, await TextAsync(page), StringComparison.Ordinal);
+        Assert.Contains(provider.Authority, page, StringComparison.Ordinal);
         Assert.Equal("/", made.Headers.Location?.ToString());
         Assert.Equal(provider.Authority, await BoundAsync(db, name));
         Assert.NotNull(await LoginHolderAsync(app, name, "kim@tenant.test"));
         Assert.DoesNotContain(ProviderNet.Reached, r => r.StartsWith(provider.Authority, StringComparison.Ordinal));
         Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task An_apps_own_authentication_service_and_options_factories_still_answer_under_dev_as_registered_and_its_scheme_is_stood_in()
+    {
+        var db = await DatabaseAsync();
+        var saw = new AppSaw();
+        await using (var app = await DevHostAsync(db, GoogleOfTheApps(saw), before: services =>
+        {
+            services.AddSingleton(saw);
+            services.AddSingleton<IAuthenticationService, AppAuthentication>();
+            services.AddTransient(typeof(Microsoft.Extensions.Options.IOptionsFactory<>), typeof(AppOptionsFactory<>));
+            services.AddTransient<Microsoft.Extensions.Options.IOptionsFactory<GoogleOptions>, GoogleOptionsFactory>();
+        }))
+        {
+            using var http = Client(app);
+
+            using var first = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            using var second = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+
+            Picker(first);
+            Picker(second);
+            Assert.Equal((2, 1, 0), (saw.Challenges, saw.Made, saw.Disposed));
+            Assert.True(saw.Built.ContainsKey(typeof(AuthenticationOptions)));
+            Assert.True(saw.ClosedGoogle);
+        }
+        Assert.Equal(1, saw.Disposed);
+    }
+
+    [Fact]
+    public async Task An_apps_post_configuration_after_sign_in_that_points_a_stood_in_scheme_back_at_its_provider_refuses_the_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, Google(new ArmedCollector(), also: services =>
+            services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"))));
+
+        Assert.Contains("Levee's dev provider stands in for Google, and the GoogleOptions its handler is handed don't reach it alone", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: let the app's IOptionsFactory<GoogleOptions> run every IPostConfigureOptions<GoogleOptions>", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -317,7 +408,8 @@ public sealed partial class IdentityHostTests
         using var http = Client(app);
 
         using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
-        using var picked = await PickAsync(http, Picker(challenged, "/auth"), fields: [("email", "ada@example.com")]);
+        var picker = Picker(challenged, "/auth");
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("email", "ada@example.com")]);
 
         Assert.Equal("https://localhost/auth/signin-google", picked.Headers.Location!.GetLeftPart(UriPartial.Path));
     }
@@ -331,7 +423,7 @@ public sealed partial class IdentityHostTests
 
         using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var picker = Picker(challenged, "/auth", "/local/who");
-        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        using var picked = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("email", "ada@example.com")]);
         using var levees = await http.GetAsync("auth" + PickerPath + "/anything", Ct);
 
         Assert.Contains($"path={picker}", string.Join(';', challenged.Headers.GetValues("Set-Cookie")), StringComparison.OrdinalIgnoreCase);
@@ -428,5 +520,77 @@ public sealed class DevSignInJudgments
     {
         Assert.Equal(("ada@example.com", "Ada@Example.com"), (DevIdentity.Of("Ada@Example.com").Subject, DevIdentity.Of("Ada@Example.com").Email));
         Assert.Equal(("00u-kim", null), (DevIdentity.Of("00u-kim").Subject, DevIdentity.Of("00u-kim").Email));
+    }
+}
+
+/// <summary>What an app's own authentication service and options factories were asked for.</summary>
+internal sealed class AppSaw
+{
+    public int Challenges;
+
+    public int Made;
+
+    public int Disposed;
+
+    public bool ClosedGoogle;
+
+    public System.Collections.Concurrent.ConcurrentDictionary<Type, bool> Built { get; } = new();
+}
+
+/// <summary>An app's own authentication service, one for the process: each call made by the framework's, from the request's services.</summary>
+internal sealed class AppAuthentication : IAuthenticationService, IDisposable
+{
+    private readonly AppSaw _saw;
+
+    public AppAuthentication(AppSaw saw)
+    {
+        _saw = saw;
+        Interlocked.Increment(ref saw.Made);
+    }
+
+    private static AuthenticationService Framework(HttpContext context) => new(context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>(),
+        context.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>(), context.RequestServices.GetRequiredService<IClaimsTransformation>(),
+        context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>());
+
+    public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => Framework(context).AuthenticateAsync(context, scheme);
+
+    public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    {
+        Interlocked.Increment(ref _saw.Challenges);
+        return Framework(context).ChallengeAsync(context, scheme, properties);
+    }
+
+    public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Framework(context).ForbidAsync(context, scheme, properties);
+
+    public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+        Framework(context).SignInAsync(context, scheme, principal, properties);
+
+    public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Framework(context).SignOutAsync(context, scheme, properties);
+
+    public void Dispose() => Interlocked.Increment(ref _saw.Disposed);
+}
+
+internal sealed class AppOptionsFactory<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
+    IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<TOptions>> setups, IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<TOptions>> posts,
+    IEnumerable<Microsoft.Extensions.Options.IValidateOptions<TOptions>> validations, AppSaw saw)
+    : Microsoft.Extensions.Options.OptionsFactory<TOptions>(setups, posts, validations)
+    where TOptions : class
+{
+    protected override TOptions CreateInstance(string name)
+    {
+        saw.Built[typeof(TOptions)] = true;
+        return base.CreateInstance(name);
+    }
+}
+
+/// <summary>An app's factory for Google's options alone: registered closed, it answers for them over any open one.</summary>
+internal sealed class GoogleOptionsFactory(IEnumerable<Microsoft.Extensions.Options.IConfigureOptions<GoogleOptions>> setups,
+    IEnumerable<Microsoft.Extensions.Options.IPostConfigureOptions<GoogleOptions>> posts, IEnumerable<Microsoft.Extensions.Options.IValidateOptions<GoogleOptions>> validations,
+    AppSaw saw) : Microsoft.Extensions.Options.OptionsFactory<GoogleOptions>(setups, posts, validations)
+{
+    protected override GoogleOptions CreateInstance(string name)
+    {
+        saw.ClosedGoogle = true;
+        return base.CreateInstance(name);
     }
 }

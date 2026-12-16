@@ -707,7 +707,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0} is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. "
-        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);",
+        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); "
+        + "where a webhook's delivery for a connection a scope or a parent owns sends it, that caller is the connection, which only Levee makes in production and a test makes with "
+        + "InboundCallers.InScope(\"<your-source>\", \"public.<your_table>\", <yourConnection>, <yourScope>) (InboundCallers.UnderParent for a parent's), "
+        + "and one bound to the platform runs as the system its policy grants: a test posting the delivery to its route proves the route, not what this answers",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUnasserted = Rule(
@@ -1073,7 +1076,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor DevUndeclared = Rule(
         "LEVEE205", "A provider declares what it uses in dev",
-        "{0} ([Provider(\"{1}\")]) {2}, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
+        "{0} ([Provider(\"{1}\")]) {2}: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
         + "Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action; "
         + "[Provider(\"{1}\", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; "
         + "Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; "

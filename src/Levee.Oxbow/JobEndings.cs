@@ -518,6 +518,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             Dispatcher.Credit(principal, caller.Credential);
             Dispatcher.RecordAs(principal, caller.Kind);
             caller.Bound?.Hold(principal);
+            // The attempt runs as whoever it's restored as, on every path to its end: a discard sent after is a call of its own.
+            DevCapture.Current?.As(principal);
             return (principal, false);
         }
         catch (Exception e) when (Passing(e) && !ct.IsCancellationRequested)

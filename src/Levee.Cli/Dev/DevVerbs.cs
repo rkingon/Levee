@@ -104,6 +104,9 @@ internal static partial class DevVerbs
             send.Text ?? Unmarked(send.Html),
         }.Where(l => !string.IsNullOrWhiteSpace(l)));
 
+    /// <summary>How long a replay's answer is waited for: past the collector's own deadline on the Host, so its answer, whatever it says, comes first.</summary>
+    internal static readonly TimeSpan ReplayWait = DevInbound.Deadline + TimeSpan.FromSeconds(15);
+
     /// <summary>Replays a vendor's webhook through a Host's route (<see cref="DevInbound"/>), the payload read from a file.</summary>
     public static async Task<int> InboundAsync(Args args, string directory, TextWriter output, CancellationToken ct)
     {
@@ -115,9 +118,11 @@ internal static partial class DevVerbs
             throw new CliException($"--file {file} isn't a file. Fix: --file <your-payload.json>, the body as the vendor sends it.");
         }
         var headers = args.Options("header").Select(Header).ToList();
-        using var client = DevClient.Open(directory);
+        using var client = DevClient.Open(directory, ReplayWait);
         var json = await client.PostAsync("/inbound/replay",
-            new DevInbound.Replay(args.Option("host"), route, Convert.ToBase64String(await File.ReadAllBytesAsync(path, ct)), headers.Count > 0 ? headers : null), ct);
+            new DevInbound.Replay(args.Option("host"), route, Convert.ToBase64String(await File.ReadAllBytesAsync(path, ct)), headers.Count > 0 ? headers : null), ct,
+            lost: $"The collector took the replay and its answer didn't come within {ReplayWait.TotalSeconds:0} seconds: the Host may have taken the delivery. "
+                + "Fix: look for its call, dotnet levee dev trace, before replaying it again.");
         if (args.Flag("json"))
         {
             await output.WriteLineAsync(Dev.Indented(json));
@@ -152,13 +157,19 @@ internal static partial class DevVerbs
     [System.Text.RegularExpressions.GeneratedRegex("\\s+")]
     private static partial System.Text.RegularExpressions.Regex Spaces();
 
-    /// <summary>A launch URL for a browser, opened where there's one to open it in, and said either way.</summary>
-    public static async Task<int> UiAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    /// <summary>A launch URL for a browser, opened where there's one to open it in (unless <c>--no-browser</c>), and said either way.</summary>
+    /// <param name="open">Opens a URL in the system's browser.</param>
+    public static async Task<int> UiAsync(Args args, string directory, TextWriter output, CancellationToken ct, Action<string, TextWriter>? open = null)
     {
         using var client = DevClient.Open(directory);
         var url = JsonDocument.Parse(await client.PostAsync("/launch", null, ct)).RootElement.GetProperty("url").GetString()!;
+        if (args.Flag("no-browser"))
+        {
+            await output.WriteLineAsync($"Open {url} in your browser (good once, for a minute).");
+            return 0;
+        }
         await output.WriteLineAsync($"Opening {url} (good once, for a minute).");
-        Open(url, output);
+        (open ?? Open)(url, output);
         return 0;
     }
 
@@ -166,7 +177,7 @@ internal static partial class DevVerbs
     /// Arms the collector with who the next sign-in through a Host's dev provider is, then opens the web's sign-in: the
     /// person still chooses the scheme on the provider's sign-in page, and its dev page answers at once as the one armed.
     /// </summary>
-    public static async Task<int> SignInAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    public static async Task<int> SignInAsync(Args args, string directory, TextWriter output, CancellationToken ct, Action<string, TextWriter>? open = null)
     {
         var who = args.Option("as") is { Length: > 0 } given ? given.Trim()
             : throw new CliException("dotnet levee dev signin needs who signs in. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.");
@@ -182,27 +193,26 @@ internal static partial class DevVerbs
         {
             throw new CliException($"--path {path} isn't a path of the web's. Fix: --path /<your-sign-in-path>, as the web's o.Paths.SignIn names it.");
         }
-        var bound = args.Option("client") ?? ClientOf(web.Project);
+        var bound = Bound(args.Option("client"), web.Name, web.Project, who);
         var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,
             new DevSignInArm(who, args.Option("scheme"), args.Option("tenant"), bound), ct)).RootElement;
         var until = armed.GetProperty("expires").GetDateTimeOffset().ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
         var url = web.Url.TrimEnd('/') + path;
         var through = args.Option("scheme") is { } scheme ? $"with {scheme}"
             : args.Option("tenant") is { } tenant ? $"with a scheme of {tenant}'s" : "with any scheme";
-        await output.WriteLineAsync($"The next sign-in {through} signs in as {who}, without the dev provider's page, until {until}, once.");
-        if (bound is null && web.Others)
-        {
-            await output.WriteLineAsync($"It isn't held to {web.Name}: no --client, and its appsettings name no Identity:ClientId, so another web's sign-in "
-                + $"could take it first. Fix: dotnet levee dev signin {web.Name} --as {who} --client <your-web-client-id>.");
-        }
-        await output.WriteLineAsync($"Opening {web.Name}'s sign-in at {url}: choose the scheme there. A browser already signed in to {web.Name}, "
+        await output.WriteLineAsync($"The next sign-in {through} to {web.Name} ({bound}) signs in as {who}, without the dev provider's page, until {until}, once.");
+        var browser = !args.Flag("no-browser");
+        await output.WriteLineAsync($"{(browser ? "Opening" : "Open")} {web.Name}'s sign-in at {url}: choose the scheme there. A browser already signed in to {web.Name}, "
             + "or to its identity provider, goes straight back as whoever it is: sign out first.");
-        Open(url, output);
+        if (browser)
+        {
+            (open ?? Open)(url, output);
+        }
         return 0;
     }
 
-    /// <summary>The web named, as the run lists it (the only one, when none is named), and whether the run has others.</summary>
-    internal static (string Name, string Url, string Project, bool Others) Web(JsonElement run, string? named)
+    /// <summary>The web named, as the run lists it (the only one, when none is named).</summary>
+    internal static (string Name, string Url, string Project) Web(JsonElement run, string? named)
     {
         var webs = run.GetProperty("launches").EnumerateArray().SelectMany(l => l.GetProperty("runnables").EnumerateArray())
             .Where(r => r.GetProperty("web").GetBoolean())
@@ -215,9 +225,18 @@ internal static partial class DevVerbs
             ? webs.Count == 1 ? webs[0] : throw new CliException($"dotnet levee dev signin takes the web to sign in to, and dev runs {listed}. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.")
             : webs.FirstOrDefault(w => string.Equals(w.Name, named, StringComparison.OrdinalIgnoreCase)) is { Name: not null } match ? match
             : throw new CliException($"dotnet levee dev runs no web {named}: it runs {listed}. Fix: name one of those, or run dotnet levee dev with {named} in it.");
-        return found.Url is { } url ? (found.Name, url, found.Project, webs.Count > 1)
+        return found.Url is { } url ? (found.Name, url, found.Project)
             : throw new CliException($"{found.Name} isn't listening yet, so there's no sign-in to open. Fix: wait for dotnet levee dev to list where it is, then this again.");
     }
+
+    /// <summary>
+    /// The client an arm is held to, before anything is armed: <c>--client</c>, else the one the web's settings name. An arm
+    /// held to no client would be taken by whichever web signs in first, so where neither names one nothing is armed.
+    /// </summary>
+    internal static string Bound(string? given, string web, string project, string who) =>
+        given ?? ClientOf(project)
+        ?? throw new CliException($"An arm is held to {web}'s client, and its appsettings name no Identity:ClientId (one in user secrets or the environment isn't "
+            + $"read here), so nothing was armed. Fix: dotnet levee dev signin {web} --as {who} --client <your-web-client-id>.");
 
     /// <summary>
     /// The client a web signs in as, as its own settings name it (<c>Identity:ClientId</c>, its Development file's first):

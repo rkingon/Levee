@@ -13,14 +13,17 @@ namespace Levee.Cli.Tests;
 public sealed class DevSignInTests : IAsyncLifetime
 {
     private readonly string _root = Directory.CreateTempSubdirectory("levee-signin-").FullName;
+    private readonly DevRun _run;
     private DevCollector _collector = null!;
     private HttpClient _http = null!;
+
+    public DevSignInTests() => _run = new DevRun(_root);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public async ValueTask InitializeAsync()
     {
-        _collector = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
+        _collector = await DevCollector.StartAsync(_root, _run, Ct);
         _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = _collector.Url };
     }
 
@@ -33,10 +36,8 @@ public sealed class DevSignInTests : IAsyncLifetime
 
     private async Task<HttpResponseMessage> PostAsync(string path, object body, bool bearer = true, string? origin = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'))
-        {
-            Content = new StringContent(JsonSerializer.Serialize(body, DevJson.Wire), Encoding.UTF8, "application/json"),
-        };
+        // The CLI's own writer: an arm the route reads is one dotnet levee dev signin can send.
+        using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/')) { Content = DevClient.JsonContent(body) };
         if (bearer)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
@@ -48,7 +49,7 @@ public sealed class DevSignInTests : IAsyncLifetime
         return await _http.SendAsync(request, Ct);
     }
 
-    private async Task<string?> TakenAsync(string scheme, string? partition = null, string? client = null)
+    private async Task<string?> TakenAsync(string scheme, string? partition = null, string? client = "site")
     {
         using var taken = await PostAsync(DevShapes.SignInTake, new DevSignInTake(scheme, partition, client));
         return taken.StatusCode == HttpStatusCode.OK ? JsonNode.Parse(await taken.Content.ReadAsStringAsync(Ct))!["as"]!.GetValue<string>() : null;
@@ -57,7 +58,7 @@ public sealed class DevSignInTests : IAsyncLifetime
     [Fact]
     public async Task An_armed_identity_is_taken_once_by_the_first_ask_it_fits()
     {
-        using var armed = await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", "google", null, null));
+        using var armed = await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", "google", null, "site"));
 
         Assert.Equal(HttpStatusCode.OK, armed.StatusCode);
         Assert.Null(await TakenAsync("acme-sso"));
@@ -79,12 +80,12 @@ public sealed class DevSignInTests : IAsyncLifetime
     [Fact]
     public async Task The_latest_arm_replaces_the_one_before_and_one_disarmed_is_taken_by_none()
     {
-        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
-        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("grace@example.com", null, null, null)))
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, "site")))
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("grace@example.com", null, null, "site")))
         {
             Assert.Equal("grace@example.com", await TakenAsync("google"));
         }
-        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, "site")))
         {
             using var request = new HttpRequestMessage(HttpMethod.Delete, DevShapes.SignInArm.TrimStart('/'));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
@@ -99,7 +100,7 @@ public sealed class DevSignInTests : IAsyncLifetime
     {
         var time = new Shifted();
         var arming = new DevSignInArming(time);
-        arming.Arm(new DevSignInArm("ada@example.com", null, null, null));
+        arming.Arm(new DevSignInArm("ada@example.com", null, null, "site"));
 
         time.Shift = DevSignInArming.Lifetime + TimeSpan.FromSeconds(1);
 
@@ -121,9 +122,29 @@ public sealed class DevSignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_arm_held_to_no_client_is_refused_and_the_cli_arms_none_it_cant_hold_to_one()
+    {
+        using var unheld = await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null));
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(_collector.Url.ToString(), _collector.BrowserOrigin, _collector.Token, DevProcess.Current));
+        // Its client in user secrets or the environment, which the CLI can't read: no appsettings names it.
+        _run.Add(new DevLaunch("l1", DevProcess.Current, [new DevRunnable("Site", Path.Combine(_root, "Site", "Site.csproj"), Web: true, Listens: true, SignsIn: false,
+            Development: true, Url: "http://localhost:5101")]));
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevVerbs.SignInAsync(Args.Parse(["signin", "--as", "ada@example.com", "--no-browser"]), _root,
+            TextWriter.Null, Ct, (_, _) => { }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, unheld.StatusCode);
+        Assert.Contains("so nothing was armed. Fix: dotnet levee dev signin Site --as ada@example.com --client <your-web-client-id>.", refused.Message, StringComparison.Ordinal);
+        using var armed = new HttpRequestMessage(HttpMethod.Get, DevShapes.SignInArm.TrimStart('/'));
+        armed.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.SendAsync(armed, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_take_from_a_browsers_session_is_refused_and_takes_nothing()
     {
-        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null)))
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, "site")))
         {
         }
         var launch = new Uri(JsonNode.Parse(await (await PostAsync("/launch", new { })).Content.ReadAsStringAsync(Ct))!["url"]!.GetValue<string>());
@@ -143,6 +164,34 @@ public sealed class DevSignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task No_browser_prints_the_ui_and_sign_in_urls_and_opens_neither_which_are_opened_otherwise()
+    {
+        List<string> opened = [];
+        void Open(string url, TextWriter _) => opened.Add(url);
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(_collector.Url.ToString(), _collector.BrowserOrigin, _collector.Token, DevProcess.Current));
+        _run.Add(new DevLaunch("l1", DevProcess.Current, [new DevRunnable("Site", Path.Combine(_root, "Site", "Site.csproj"), Web: true, Listens: true, SignsIn: false,
+            Development: true, Url: "http://localhost:5101")]));
+        Directory.CreateDirectory(Path.Combine(_root, "Site"));
+        File.WriteAllText(Path.Combine(_root, "Site", "appsettings.json"), """{"Identity":{"ClientId":"site"}}""");
+        using var ui = new StringWriter();
+        using var signIn = new StringWriter();
+
+        await DevVerbs.UiAsync(Args.Parse(["ui", "--no-browser"]), _root, ui, Ct, Open);
+        await DevVerbs.SignInAsync(Args.Parse(["signin", "--as", "ada@example.com", "--no-browser"]), _root, signIn, Ct, Open);
+        var unopened = opened.Count;
+        await DevVerbs.UiAsync(Args.Parse(["ui"]), _root, TextWriter.Null, Ct, Open);
+        await DevVerbs.SignInAsync(Args.Parse(["signin", "--as", "grace@example.com", "--client", "site"]), _root, TextWriter.Null, Ct, Open);
+
+        Assert.StartsWith($"Open {_collector.BrowserOrigin}/launch/", ui.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Open Site's sign-in at http://localhost:5101/sign-in:", signIn.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, unopened);
+        Assert.Equal(2, opened.Count);
+        Assert.StartsWith($"{_collector.BrowserOrigin}/launch/", opened[0], StringComparison.Ordinal);
+        Assert.Equal("http://localhost:5101/sign-in", opened[1]);
+    }
+
+    [Fact]
     public void The_web_is_the_one_named_or_the_only_one_and_a_name_it_doesnt_run_lists_those_it_does()
     {
         var run = JsonDocument.Parse("""
@@ -153,8 +202,8 @@ public sealed class DevSignInTests : IAsyncLifetime
             """).RootElement;
         var alone = JsonDocument.Parse("""{"launches":[{"runnables":[{"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101"}]}]}""").RootElement;
 
-        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", true), DevVerbs.Web(run, "site"));
-        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", false), DevVerbs.Web(alone, null));
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj"), DevVerbs.Web(run, "site"));
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj"), DevVerbs.Web(alone, null));
         Assert.Contains("runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, null)).Message, StringComparison.Ordinal);
         Assert.Contains("runs no web Api: it runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Api")).Message, StringComparison.Ordinal);
         Assert.Contains("Admin isn't listening yet", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Admin")).Message, StringComparison.Ordinal);

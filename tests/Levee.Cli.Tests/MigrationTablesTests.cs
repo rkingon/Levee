@@ -213,6 +213,18 @@ public sealed class MigrationTablesTests : IDisposable
         Assert.Equal(table, MigrationTables.CreatedBySql(sql));
 
     [Fact]
+    public void A_builder_kept_in_a_local_proves_nothing_its_copy_does()
+    {
+        // The drop goes through the copy, which the reader doesn't follow: notes may be gone, so nothing of it is known.
+        var notes = Assert.Single(Read(Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""",
+            """var builder = migrationBuilder; builder.DropTable(name: "notes");"""));
+
+        Assert.Equal(Evidence.Unknown<IsolationView>("001_M1 keeps its MigrationBuilder in a local, a field or another slot, and the reader follows no copy of it"),
+            notes.Isolation);
+        Assert.False(notes.Feed.Known);
+    }
+
+    [Fact]
     public void An_apps_own_helper_given_the_builder_may_install_anything()
     {
         var notes = Assert.Single(Read(Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""", "Helpers.Install(migrationBuilder);"));

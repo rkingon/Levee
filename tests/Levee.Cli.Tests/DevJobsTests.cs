@@ -339,6 +339,20 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_rescue_asked_for_an_attempt_that_finished_before_it_came_runs_nothing_again_and_says_so()
+    {
+        var attempted = Now.AddMinutes(-10);
+        _queue.Client.Rows.Add(Row(4, JobState.Completed, attempted: attempted));
+
+        var response = await Send(Request(HttpMethod.Post, $"/jobs/4/retry?attemptedAt={Uri.EscapeDataString(attempted.ToString("O", System.Globalization.CultureInfo.InvariantCulture))}"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("is completed now", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(0, _queue.Client.Retries);
+        Assert.Equal(JobState.Completed, _queue.Client.Rows.Single().State);
+    }
+
+    [Fact]
     public async Task A_stuck_job_gone_before_its_rescue_is_asked_for_is_not_found()
     {
         _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
@@ -348,15 +362,15 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_rescue_answered_with_the_job_moved_on_shows_it_as_oxbow_left_it()
+    public async Task A_rescue_answered_with_the_job_moved_on_is_refused_naming_where_it_went()
     {
         _queue.Client.Rows.Add(Row(4, JobState.Running, attempted: Now.AddMinutes(-10)));
         _queue.Client.Rescued = _ => Row(4, JobState.Completed);
 
         var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry"));
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("completed", JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["state"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("is completed now", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -493,6 +507,42 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_queue_that_cant_be_verified_keeps_nothing_it_opened_for_it()
+    {
+        var run = new DevRun(_root);
+        run.Add(new DevLaunch("one", DevProcess.Current, [], JobsRole: "jobs"));
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var cancelling = false;
+        List<NpgsqlDataSource> made = [];
+        // The container is the checkout's, but nothing answers at its port: every poll fails verifying, or is cancelled doing it.
+        await using var queues = new DevQueues(_root, run, new NoDocker(Inspected(DevDatabase.For(_root))), connection =>
+        {
+            if (cancelling)
+            {
+                cancelled.Cancel();
+            }
+            var source = NpgsqlDataSource.Create(connection);
+            made.Add(source);
+            return source;
+        });
+
+        for (var poll = 0; poll < 3; poll++)
+        {
+            await Assert.ThrowsAnyAsync<NpgsqlException>(() => queues.OpenAsync(Ct));
+            queues.Forget();
+        }
+        cancelling = true;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queues.OpenAsync(cancelled.Token));
+
+        Assert.Equal(0, queues.Kept);
+        Assert.Equal(4, made.Count);
+        foreach (var source in made)
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => source.OpenConnectionAsync(Ct).AsTask());
+        }
+    }
+
+    [Fact]
     public void The_jobs_roles_are_the_live_launches_and_a_launch_that_ended_names_none()
     {
         var run = new DevRun(_root);
@@ -593,6 +643,49 @@ public sealed class DevJobsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_attempt_levee_ended_as_a_bug_names_what_threw_as_its_own_trace_records_it_never_as_its_error_text_says()
+    {
+        var (first, shared) = (new string('a', 32), new string('b', 32));
+        _queue.Client.Rows.Add(Row(9, JobState.Retryable, errors:
+        [
+            new(Now.AddMinutes(-3), 1, $"OperationUnavailableException: internal (trace {first})", null),
+            // Its record says none, though another attempt of the same trace threw: a shared trace joins nothing.
+            new(Now.AddMinutes(-2), 2, $"JobRetryException: internal (trace {shared})", null),
+            // No record of it in this queue (another run's database has a job 9 too): the row's word stands, and a process's
+            // own exception can say anything, never taken for what threw.
+            new(Now.AddMinutes(-1), 3, $"JobRetryException: internal (trace {shared}) thrown System.Secret", null),
+            // Two records of it: neither is guessed between.
+            new(Now.AddMinutes(-1), 4, "JobRetryException: internal", null),
+        ]));
+        // Recorded with no listener running: no trace id, still the attempt's own.
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 1), null, Bug("System.ArgumentOutOfRangeException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 2), shared, Bug(null)));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 8, 2), shared, Bug("System.TimeoutException")));
+        _collector.Traces.Add(Trace(null, shared, Bug("System.InvalidOperationException"), DevCallKind.Operation));
+        _collector.Traces.Add(Trace(new("127.0.0.1:5432/other", 9, 3), null, Bug("System.FormatException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 4), null, Bug("System.NotSupportedException")));
+        _collector.Traces.Add(Trace(new(FakeQueue.Queue, 9, 4), null, Bug("System.KeyNotFoundException")));
+
+        var (code, output, _) = await Cli("9");
+
+        Assert.Equal(0, code);
+        Assert.Contains($"threw System.ArgumentOutOfRangeException: internal (trace {first})", output, StringComparison.Ordinal);
+        Assert.Contains($"threw JobRetryException: internal (trace {shared})", output, StringComparison.Ordinal);
+        foreach (var never in new[] { "System.Secret", "System.TimeoutException", "System.InvalidOperationException", "System.FormatException", "System.NotSupportedException", "System.KeyNotFoundException" })
+        {
+            Assert.DoesNotContain(never, output, StringComparison.Ordinal);
+        }
+    }
+
+    private static DevOutcome Bug(string? thrown) => new(DevStatus.Failed, LeveeErrors.Internal, null, null, null, thrown);
+
+    private static DevTrace Trace(DevJobRun? job, string? trace, DevOutcome outcome, DevCallKind kind = DevCallKind.Job) =>
+        new(Guid.NewGuid().ToString("N"), trace, null, null, "notes.create", kind, "job", new DevPrincipal("ada", DevPrincipalKind.Member, "acme"), Now, 1, [], [], [], outcome)
+        {
+            Job = job,
+        };
+
+    [Fact]
     public async Task Dev_jobs_retry_says_what_oxbow_left_the_job_as()
     {
         _queue.Client.Rows.Add(Row(6, JobState.Discarded));
@@ -679,11 +772,13 @@ public sealed class DevJobsTests : IAsyncLifetime
 
     private sealed class FakeQueue : IDevQueue
     {
+        public const string Queue = "127.0.0.1:5432/app";
+
         public FakeClient Client { get; } = new();
 
         public int Forgotten { get; private set; }
 
-        public Task<IOxbowClient> OpenAsync(CancellationToken ct) => Task.FromResult<IOxbowClient>(Client);
+        public Task<DevOpenQueue> OpenAsync(CancellationToken ct) => Task.FromResult(new DevOpenQueue(Client, Queue));
 
         public void Forget() => Forgotten++;
     }

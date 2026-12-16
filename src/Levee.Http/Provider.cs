@@ -45,7 +45,7 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// only the wire differs. Never anywhere else: outside Development every provider reaches its vendor.
 /// </summary>
 [Brief("What a provider uses in development (no if (IsDevelopment()) in a handler)",
-    Shape = "[Provider(\"name\")] with a stand-in, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, one member per action; or [Provider(\"name\", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = \"<why>\". Per run: dotnet levee dev --real|--off|--record <provider>, --scenario <provider>=<name>.",
+    Shape = "[Provider(\"name\")] with a stand-in, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, one member per action but a delivery ([Delivers], captured, never stood in); or [Provider(\"name\", Dev = DevUses.Sandbox)], Local, Off, Drop (every action Unit), Real with Because = \"<why>\". Per run: dotnet levee dev --real|--off|--record <provider>, --scenario <provider>=<name>.",
     Index = "`[StandIn(typeof(YourApi))]` implementing the generated `IYourApiStandIn`, or `[Provider(..., Dev = DevUses.X)]`",
     Doc = "docs/providers.md#In development")]
 public enum DevUses
@@ -78,8 +78,9 @@ public enum DevUses
 
 /// <summary>
 /// On the class that answers for <see cref="Provider"/>'s vendor in Development: it implements the interface Levee generates
-/// beside the provider (<c>I&lt;YourApi&gt;StandIn</c>), one member per action, so an action without an answer doesn't build.
-/// Each answer goes back through the provider's pipeline as the vendor's would. Registered by its project's generated
+/// beside the provider (<c>I&lt;YourApi&gt;StandIn</c>), one member per action but a delivery (<see cref="DeliversAttribute"/>,
+/// captured instead), so an action without an answer doesn't build. Each answer goes back through the provider's pipeline
+/// as the vendor's would. Registered by its project's generated
 /// registration; named by <see cref="Scenario"/>, an alternative a run chooses (<c>dotnet levee dev --scenario &lt;provider&gt;=&lt;name&gt;</c>).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]

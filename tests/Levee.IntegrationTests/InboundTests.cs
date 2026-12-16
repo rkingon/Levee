@@ -71,6 +71,17 @@ internal sealed class NoteSource(Dispatcher dispatcher) : IInboundSource<Inbound
     private static Result<Unit> Ended<T>(Result<T> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
 }
 
+/// <summary>A source whose vendor signs with a private key: no scheme dev signs a replay with is one its verifier accepts.</summary>
+internal sealed class PrivateKeyNoteSource : IInboundSource<InboundNote>
+{
+    public string? EventId(InboundEnvelope envelope) => envelope.Header("webhook-id");
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => false;
+
+    public Task<Result<Unit>> DeliverAsync(InboundNote note, InboundDelivery delivery, InboundSender send, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
 /// <summary>The same note, its <c>Fail</c> nullable with no default: a payload that leaves it out doesn't read.</summary>
 public sealed record StrictNote(string Id, string Tenant, string Text, string? Fail);
 
@@ -313,7 +324,11 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
 
     public void Dispose() => _keys.Delete(recursive: true);
 
-    private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false, Logs? logs = null)
+    private const string DevToken = "run-token";
+
+    /// <param name="dev">Handed dev's collector, as <c>dotnet levee dev</c> hands a Host it runs in Development, with a private-key vendor's route too.</param>
+    private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false, Logs? logs = null,
+        bool dev = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -353,9 +368,18 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
             o.Connect = Connected;
         });
         builder.Services.AddLeveeInbound<StrictNoteSource, StrictNote>("strict-notes", o => o.Connect = Connected);
+        if (dev)
+        {
+            builder.Services.AddSingleton(new DevHandoff(new Uri("http://127.0.0.1:9/"), DevToken));
+            builder.Services.AddLeveeInbound<PrivateKeyNoteSource, InboundNote>("private-key-notes", o => o.Connect = Connected);
+        }
         var app = builder.Build();
         app.MapLeveeWebhook<NoteSource>("/webhooks/notes/{connection}");
         app.MapLeveeWebhook<StrictNoteSource>("/webhooks/strict-notes/{connection}");
+        if (dev)
+        {
+            app.MapLeveeWebhook<PrivateKeyNoteSource>("/webhooks/private-key-notes/{connection}");
+        }
         await app.StartAsync(Ct);
         return app;
     }
@@ -372,6 +396,16 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
     // As a Standard Webhooks vendor signs it: what an app's own test of its source posts.
     private static HttpRequestMessage Signed(string connection, byte[] key, string body, string? eventId = null, long? at = null) =>
         Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/notes/{connection}", key, body, eventId, at is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null);
+
+    // As dev's collector replays a payload for the route to sign: unsigned, carrying only the run's mark over it.
+    private static HttpRequestMessage Replay(string path, string body)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+        var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(bytes) };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.Add(DevReplay.Header, DevReplay.Mark(DevToken, DateTimeOffset.UtcNow, DevReplay.Nonce(), "localhost", path, fixture: false, bytes, []));
+        return request;
+    }
 
     private static string Note(Guid id, string tenant, string text = "from the vendor", string? fail = null) =>
         System.Text.Json.JsonSerializer.Serialize(new InboundNote(id.ToString(), tenant, text, fail), System.Text.Json.JsonSerializerOptions.Web);
@@ -411,6 +445,28 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal($"{connection}@{tenant}", await postgres.TextAsync("select subject from levee_audit where operation = 'notes.create' and input ->> 'id' = $1", id.ToString()));
         Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = 'evt_once'"));
         Assert.Equal("", await postgres.TextAsync("select coalesce(payload, '') from levee_inbound where event_key = 'evt_once'"));
+    }
+
+    [Fact]
+    public async Task A_replay_dev_marks_is_signed_with_its_routes_connection_and_verified_by_its_source_and_one_no_scheme_verifies_is_refused()
+    {
+        await using var app = await StartAsync(dev: true);
+        using var http = app.GetTestClient();
+        var (connection, tenant, _) = Connect();
+        var id = Guid.CreateVersion7();
+
+        using var replayed = await http.SendAsync(Replay($"/webhooks/notes/{connection}", Note(id, tenant)), Ct);
+        using var unsignable = await http.SendAsync(Replay($"/webhooks/private-key-notes/{connection}", Note(Guid.CreateVersion7(), tenant)), Ct);
+        using var nowhere = await http.SendAsync(Replay("/webhooks/notes/nobody", Note(Guid.CreateVersion7(), tenant)), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, replayed.StatusCode);
+        Assert.Equal("Standard Webhooks", replayed.Headers.GetValues(DevReplay.SignedAnswer).Single());
+        Assert.Equal("1", await Eventually(async () => await NotesAsync(id) == 1 ? "1" : ""));
+        Assert.Equal($"{connection}@{tenant}", await postgres.TextAsync("select subject from levee_audit where operation = 'notes.create' and input ->> 'id' = $1", id.ToString()));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, unsignable.StatusCode);
+        Assert.Contains("verifier accepts none of the schemes dotnet levee dev inbound signs with", await unsignable.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, nowhere.StatusCode);
+        Assert.Contains("has the keys its webhook is verified with", await nowhere.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]

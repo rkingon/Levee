@@ -89,11 +89,49 @@ public sealed class DevDatabaseTests : IDisposable
         var split = DevDatabase.Split([server, worker], [.. unset.Keys], None);
 
         Assert.Equal([worker], unset.Keys);
-        Assert.Equal("dotnet levee dev would give Worker the database it provisions, while Server (appsettings.Development.json) names a Postgres:Host of its own: "
+        Assert.Equal("dotnet levee dev would give Worker the database it provisions, while Server (Postgres:Host in appsettings.Development.json) names a server of its own: "
             + "the app's Hosts on different databases. Fix: give Worker the same Postgres settings in its project directory (its appsettings.json, "
             + "appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.", split);
         Assert.Null(DevDatabase.Split([server, worker], [], None));
         Assert.Null(DevDatabase.Split([worker, Host(name: "Other", listens: false)], [worker], None));
+    }
+
+    [Fact]
+    public void A_Host_whose_login_is_reached_at_its_own_host_or_port_keeps_its_database_as_LeveeDataSource_reads_it()
+    {
+        var pooled = Host(name: "Server", development: """{ "Postgres": { "Logins": { "app": { "Host": "pooler.internal" } } } }""");
+        // A number, as the Host's configuration reads any scalar.
+        var ported = Host(name: "Jobs", listens: false, development: """{ "Postgres": { "Logins": { "jobs": { "Port": 6432 } } } }""");
+        // A login of the app's own naming, which dev neither gives nor knows.
+        var inventory = Host(name: "Stock", listens: false, appsettings: """{ "Postgres:Logins:Inventory:Host": "inventory.internal" }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+
+        var unset = DevDatabase.Unset([pooled, ported, inventory, worker], jobs: true, None);
+
+        Assert.Equal([worker], unset.Keys);
+        var split = DevDatabase.Split([pooled, ported, inventory, worker], [.. unset.Keys], None);
+        Assert.Contains("Server (Postgres:Logins:app:Host in appsettings.Development.json) and Jobs (Postgres:Logins:jobs:Port in appsettings.Development.json) "
+            + "and Stock (Postgres:Logins:Inventory:Host in appsettings.json) name a server of their own", split, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_Hosts_settings_are_its_configurations_a_variable_in_any_case_and_a_blank_that_wins_over_the_value_beneath_it()
+    {
+        // The case a shell on a case-sensitive system gives it, which the Host's configuration reads in any case.
+        const string Billing = "POSTGRES__LOGINS__BILLING__HOST";
+        var billed = Host(name: "Billing", listens: false);
+        // Development's blank is what the Host reads, over appsettings.json's server: none of its own.
+        var blanked = Host(name: "Blank", listens: false, appsettings: """{ "Postgres": { "Host": "base-db" } }""", development: """{ "Postgres": { "Host": "" } }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? Shell(string name) => name == Billing ? "remote.test" : null;
+
+        string? None(string _) => null;
+
+        // Every Host dev starts inherits the shell's variables.
+        Assert.Empty(DevDatabase.Unset([billed, worker], jobs: false, Shell, inherited: [Billing]));
+        Assert.Equal("Postgres:Logins:BILLING:Host in the environment's Postgres__Logins__BILLING__Host", DevDatabase.Own(billed, Shell, inherited: [Billing]));
+        Assert.Equal([blanked, worker], DevDatabase.Unset([blanked, worker], jobs: false, None, inherited: []).Keys);
     }
 
     [Fact]
@@ -105,7 +143,7 @@ public sealed class DevDatabaseTests : IDisposable
         var worker = Host(name: "Worker", listens: false);
         string? None(string _) => null;
 
-        Assert.Contains("Server (appsettings.Staging.json)", DevDatabase.Split([staging, worker], [worker], None), StringComparison.Ordinal);
+        Assert.Contains("Server (Postgres:Host in appsettings.Staging.json)", DevDatabase.Split([staging, worker], [worker], None), StringComparison.Ordinal);
         Assert.Null(DevDatabase.Split([production, worker], [worker], None));
     }
 
@@ -196,6 +234,71 @@ public sealed class DevDatabaseTests : IDisposable
 
     /// <summary>A Host that signs people in with Levee.Identity, as its evaluated references say.</summary>
     private Dev.Runnable SigningHost(string? development = null, string name = "Api") => Host(development: development, name: name) with { SignsIn = true };
+
+    [Fact]
+    public void A_variable_the_Hosts_builder_reads_as_host_configuration_names_its_server_as_any_other_does()
+    {
+        const string Reports = "DOTNET_Postgres__Logins__reports__Host";
+        var worker = Host(name: "Worker", listens: false);
+        string? Shell(string name) => name == Reports ? "remote.sample" : null;
+
+        Assert.Equal("Postgres:Logins:reports:Host in the environment's DOTNET_Postgres__Logins__reports__Host", DevDatabase.Own(worker, Shell, inherited: [Reports]));
+        Assert.Empty(DevDatabase.Unset([worker], jobs: false, Shell, inherited: [Reports]));
+    }
+
+    [Fact]
+    public void A_Hosts_environment_file_is_the_one_its_environment_names_spelled_as_its_given()
+    {
+        var worker = Host(name: "Worker", listens: false);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(worker.Project)!, "appsettings.development.json"), """{ "Postgres": { "Host": "db.internal" } }""");
+        string? Shell(string name) => name == Dev.DotnetEnvironment ? "development" : null;
+
+        Assert.Equal("Postgres:Host in appsettings.development.json", DevDatabase.Own(worker, Shell, inherited: []));
+        Assert.Empty(DevDatabase.Unset([worker], jobs: false, Shell, inherited: []));
+    }
+
+    [Fact]
+    public void A_launch_profiles_spelling_of_the_environment_is_the_one_its_settings_file_is_read_by_over_the_one_inherited()
+    {
+        var worker = Host(name: "Profiled", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "development" }""");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(worker.Project)!, "appsettings.development.json"), """{ "Postgres": { "Host": "db.internal" } }""");
+        string? Shell(string name) => name == Dev.DotnetEnvironment ? "Development" : null;
+
+        Assert.True(Dev.EnvironmentOf(worker, Shell).Development);
+        Assert.Equal("Postgres:Host in appsettings.development.json", DevDatabase.Own(worker, Shell, inherited: []));
+    }
+
+    [Fact]
+    public void The_user_secrets_a_Hosts_build_names_are_read_where_its_project_doesnt_name_them()
+    {
+        var id = $"levee-dev-db-{Guid.NewGuid():N}";
+        var secrets = Microsoft.Extensions.Configuration.UserSecrets.PathHelper.GetSecretsPathFromSecretsId(id);
+        Directory.CreateDirectory(Path.GetDirectoryName(secrets)!);
+        try
+        {
+            File.WriteAllText(secrets, """{ "Postgres": { "Host": "secret.internal" } }""");
+            var host = Host(name: "Secret", listens: false) with { UserSecretsId = id };
+
+            Assert.Equal("Postgres:Host in its user secrets", DevDatabase.Own(host, _ => null, inherited: []));
+            Assert.Null(DevDatabase.Own(host with { UserSecretsId = null }, _ => null, inherited: []));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(secrets)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_Hosts_user_secrets_id_and_assembly_name_are_the_ones_its_build_evaluates_wherever_theyre_set()
+    {
+        var host = Host(name: "Imported", listens: false);
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), "<Project><PropertyGroup><UserSecretsId>acme-desk-imported</UserSecretsId><AssemblyName>Acme.Desk.Imported</AssemblyName></PropertyGroup></Project>");
+
+        var evaluated = await DevDatabase.EvaluatedAsync([host, Host(name: "Site") with { Web = true }], Ct);
+
+        Assert.Equal(["acme-desk-imported", null], evaluated.Select(h => h.UserSecretsId));
+        Assert.Equal(["Acme.Desk.Imported", null], evaluated.Select(h => h.AssemblyName));
+    }
 
     [Fact]
     public void A_Host_signing_people_in_is_given_sign_ins_role_as_it_names_it_and_the_others_none()

@@ -16,6 +16,8 @@
     <Compile Include="../Shared/AccessLines.cs" Link="AccessLines.cs" />
     <Compile Include="../Shared/SecretHolding.cs" Link="SecretHolding.cs" />
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
+    <Compile Include="../Shared/StandInRule.cs" Link="StandInRule.cs" />
+    <Compile Include="../Shared/TestRoles.cs" Link="TestRoles.cs" />
     <Compile Include="../Shared/Uncacheable.cs" Link="Uncacheable.cs" />
     <Compile Include="../Shared/ParentLevel.cs" Link="ParentLevel.cs" />
     <Compile Include="../Shared/JoinFit.cs" Link="JoinFit.cs" />

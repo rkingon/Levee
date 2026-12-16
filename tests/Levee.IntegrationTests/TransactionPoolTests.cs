@@ -97,14 +97,25 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     }
 
     private IHost Build(IConfiguration settings, Microsoft.Extensions.Hosting.Internal.HostingEnvironment environment, Func<IServiceProvider, NpgsqlDataSource>? listen = null,
-        Action<LeveeDataSourceOptions>? app = null, Action<IServiceCollection>? more = null, Func<IServiceProvider, NpgsqlDataSource>? drain = null)
+        Action<LeveeDataSourceOptions>? app = null, Action<IServiceCollection>? more = null, Func<IServiceProvider, NpgsqlDataSource>? drain = null,
+        string? context = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment.EnvironmentName });
         // Development validates every service as it builds, and this assembly's handlers need what these Hosts never compose.
         builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions()));
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(settings, environment, "app", app));
-        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) =>
+        {
+            if (context is null)
+            {
+                o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>());
+            }
+            else
+            {
+                o.UseNpgsql(context);
+            }
+        });
         builder.Services.AddLeveeOperations(builder.Configuration, o =>
         {
             if (drain is not null)
@@ -157,6 +168,19 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         Assert.Contains("Signals are listened for on SampleDbContext's own connection, the app login's, which Postgres:Logins:app:PoolMode declares a pooler in transaction mode",
             refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: listen on a login reached at Postgres itself, the same database: AddLeveePostgres<SampleDbContext>(listen: _ => LeveeDataSource.Create(",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_context_on_a_connection_string_taking_a_held_transaction_pools_route_is_refused_as_a_listener_handed_it_would_be()
+    {
+        var settings = Settings(postgres, AppPooled);
+        var route = new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = "app", Password = "app" }.ConnectionString;
+        using var host = Build(settings, Development, more: services => services.AddLeveeOxbow(null, o => o.PollOnly = true).AddLeveeJobs(), context: route);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("Signals are listened for on SampleDbContext's own connection, the app login's, which Postgres:Logins:app:PoolMode declares a pooler in transaction mode",
             refused.Message, StringComparison.Ordinal);
     }
 

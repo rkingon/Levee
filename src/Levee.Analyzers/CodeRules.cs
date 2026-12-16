@@ -147,6 +147,12 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     private static bool IsLevee(INamedTypeSymbol? type, string name) =>
         type is not null && type.Name == name && type.ContainingNamespace?.ToDisplayString() == "Levee";
 
+    /// <summary>The registration Levee generates on a provider's stand-in interface (<c>I&lt;YourApi&gt;StandIn.AddStandIn</c>), a way to <c>StandInRegistry.Add</c>.</summary>
+    private static bool GeneratedStandInRegistration(IMethodSymbol method) =>
+        method is { Name: "AddStandIn", IsStatic: true, ContainingType.TypeKind: TypeKind.Interface }
+        && method.ContainingType.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute"
+            && a.ConstructorArguments.FirstOrDefault().Value as string == "Levee");
+
     private static bool Derives(INamedTypeSymbol? type, string name)
     {
         for (var t = type; t is not null; t = t.BaseType)
@@ -209,7 +215,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SettingsByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
-        if (method.ContainingType.ToDisplayString() == "Levee.Http.StandInRegistry")
+        if (method.ContainingType.ToDisplayString() == "Levee.Http.StandInRegistry" || GeneratedStandInRegistration(method))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.StandInByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;

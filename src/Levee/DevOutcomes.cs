@@ -6,8 +6,9 @@ namespace Levee;
 /// <summary>
 /// How a call ended, as its dev trace says it: ok, refused (any failure a caller is answered that isn't a bug or the store's
 /// unavailability) or failed; who refused it; and, for a bug that was one of Levee's own checks, which check and its fix.
-/// A failure's own message may be anyone's words (a handler's, a policy's, a JSON reader's about the input), so the only one
-/// it carries is a bug's, which the dispatcher writes.
+/// A failure's own message may be anyone's words (a handler's, a policy's, a JSON reader's about the input, a remote's problem,
+/// an internal failure a handler forwarded with words of its own), so the only one it carries is that of a bug this call
+/// threw, which the dispatcher wrote as it caught it.
 /// </summary>
 internal static class DevOutcomes
 {
@@ -19,13 +20,13 @@ internal static class DevOutcomes
             return new DevOutcome(DevStatus.Ok, null, null, null, null);
         }
         var status = error.Kind is ErrorKind.Internal or ErrorKind.Unavailable ? DevStatus.Failed : DevStatus.Refused;
-        if (error.Kind != ErrorKind.Internal)
+        if (error.Kind != ErrorKind.Internal || threw is null)
         {
             return new DevOutcome(status, code, rule, null, null);
         }
-        // The dispatcher's own words, the trace to quote and no more: the one message a trace carries.
-        var check = threw is null ? null : DevChecks.Find(threw);
-        return new DevOutcome(status, code, check?.Rule ?? rule, check?.Fix, error.Message);
+        var check = DevChecks.Find(threw);
+        return new DevOutcome(status, code, check?.Rule ?? rule, check?.Fix, error.Message,
+            threw.GetType().FullName is { Length: <= DevShapes.TypeName } thrown ? thrown : null);
     }
 }
 

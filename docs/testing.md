@@ -113,7 +113,7 @@ public sealed class PipelineFixture : IAsyncLifetime
         Host = _app.WithWebHostBuilder(host =>
         {
             host.UseSetting("AcmeChat:Gateway", Chat.Url.ToString());
-            // The vendor's mail, whose wire the tests read, where Development's settings choose the outbox.
+            // The vendor's mail, whose wire the tests read, whatever a developer's environment chooses.
             host.UseSetting("Providers:Mail", "acme");
             host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
@@ -161,6 +161,14 @@ public sealed class PipelineFixture : IAsyncLifetime
 
 ```
 <!-- end-snippet -->
+
+The fixture sets what a deployment's environment would, since no committed file holds it: the database's settings
+(`_postgres.Settings`), each secret an adapter's settings ask for, and what each external sign-in scheme's handler asks for
+(`Google:ClientId` and `Google:ClientSecret` for `.AddGoogle(...)`). The Host runs as Development but not under
+`dotnet levee dev`, so no dev provider stands in for the scheme, and its handler checks its options as each request
+reaches it: Google's with either left empty answers every request 500, a route that never signs anyone in among them. A
+placeholder is enough, since nothing reaches the provider unless a test follows its challenge:
+`host.UseSetting("Google:ClientId", "test-client").UseSetting("Google:ClientSecret", "test-secret")`.
 
 A test class takes the fixture by its constructor, makes a principal in a tenant of its own, and sends operations as it. The docs' app holds
 its `Member` to one tenant by its token (`new Member("ada", tenant)`), and its policy refuses another tenant's

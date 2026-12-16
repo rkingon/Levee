@@ -124,7 +124,7 @@ public sealed class ArchDiffTests
         var vendor = adapters.Vendors[0] with
         {
             Actions = [new("rates.find", "reads"), new("rates.quote", "once")],
-            DevChoice = Evidence.Of(new DevChoice("real", "the sandbox has no rates"), "[Provider]"),
+            DevChoice = Evidence.Of(new DevChoice(DevUse.Real, "the sandbox has no rates"), "[Provider]"),
         };
 
         var diff = Diff(Base with { Roles = [adapters with { Vendors = [vendor] }, .. Base.Roles.Skip(1)] });

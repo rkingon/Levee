@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A merge queue's run is the full one main gets.
+  merge_group:
   # A full run of any branch, for a release branch's pull request that wants the suites its paths skipped.
   workflow_dispatch:
 

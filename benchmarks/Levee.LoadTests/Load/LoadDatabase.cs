@@ -68,7 +68,7 @@ internal sealed class LoadDatabase : IAsyncDisposable
             }
             await Execute(held, $"drop database if exists {Name} with (force)", ct);
             await Execute(held, $"create database {Name}", ct);
-            await Execute(held, $"comment on database {Name} is '{Marker}'", ct);
+            await Execute(held, $"comment on database {Name} is '{Marker.Replace("'", "''", StringComparison.Ordinal)}'", ct);
         }
         catch
         {
@@ -205,11 +205,11 @@ internal sealed class LoadDatabase : IAsyncDisposable
                 Pooling = false,
             };
             var builder = new NpgsqlDataSourceBuilder(console.ConnectionString);
-            // The console answers SHOW and little else: no type loading.
+            // The console speaks only the simple protocol, so nothing is queried: it reports its version on connecting.
             builder.ConfigureTypeLoading(t => t.EnableTypeLoading(false));
             await using var source = builder.Build();
             await using var connection = await source.OpenConnectionAsync(ct);
-            return (await Scalar(connection, "SHOW VERSION", ct))?.ToString();
+            return connection.PostgresParameters.GetValueOrDefault("server_version");
         }
         catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
         {

@@ -20,15 +20,20 @@ Levee.DevCallKind
 Levee.DevCallKind.Inbound
 Levee.DevCapture
 Levee.DevCapture.As(Levee.Principal)
-Levee.DevCapture.EndRun(Levee.DevOutcome)
+Levee.DevCapture.EndRun(Levee.DevRunEnding, string)
 Levee.DevCapture.Enter(Levee.DevCapture)
+Levee.DevCapture.Of(string, string)
 Levee.DevCapture.On
-Levee.DevCapture.Run(Levee.DevSink, Levee.DevCallKind, string, string, Levee.Principal, string, System.DateTimeOffset, string, string)
+Levee.DevCapture.Run(Levee.DevSink, Levee.DevCallKind, string, string, Levee.Principal, string, System.DateTimeOffset, string, Levee.DevJobRun)
+Levee.DevCapture.Settled(Levee.DevOutcome)
 Levee.DevInboundChecks
 Levee.DevInboundChecks.NoConnection
 Levee.DevInboundChecks.Unsigned
 Levee.DevOutcome
-Levee.DevOutcome.DevOutcome(Levee.DevStatus, string, string, string, string)
+Levee.DevOutcome.DevOutcome(Levee.DevStatus, string, string, string, string, string)
+Levee.DevRunEnding
+Levee.DevRunEnding.Completed
+Levee.DevRunEnding.Failed
 Levee.DevSigned
 Levee.DevSigned.By(Levee.InboundEnvelope, string)
 Levee.DevSigned.Refused(string)

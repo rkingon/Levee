@@ -610,7 +610,7 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
     : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
@@ -622,7 +622,7 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Operation, process: false, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken, dev, traced),
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
@@ -728,7 +728,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
                 job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
                 job.Args.Bound, job.Args.Holder, job.Attempt,
@@ -747,7 +747,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     private const string Kept = "levee_process_sealed.kept";
 
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.TracedAsync(dispatcher, job.Metadata, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
+        Run.TracedAsync(dispatcher, jobs, job.Metadata, job.Id, job.Attempt, job.Args.Process, process: true, job.Args.Scope, (dev, traced) =>
             Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
                 job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
                 job.Args.Bound, job.Args.Holder, job.Attempt,
@@ -839,20 +839,22 @@ internal static partial class Run
     /// <summary>
     /// A job's or a process's attempt, under a dev capture one call of its own: from the worker's first look at it to what Oxbow
     /// is told, a cancel's translation included, linked to the call that enqueued it. Who it runs as is told once it's restored,
-    /// so an envelope that can't be restored is recorded too. An operation's attempt that dispatches is that call's record.
+    /// so an envelope that can't be restored is recorded too. The call an operation's attempt dispatches is recorded into it.
     /// </summary>
+    /// <param name="jobs">The queue's data source, which names the queue the job is in.</param>
+    /// <param name="id">The job's id, and <paramref name="attempt"/> this attempt's number: what its row's errors are recorded under.</param>
     /// <param name="name">The operation's name, or a process's as its job stores it (<paramref name="process"/>), read only under a capture.</param>
-    internal static async Task TracedAsync(Dispatcher dispatcher, JsonElement metadata, string name, bool process, string? scope,
-        Func<DevAttempt?, DevCapture?, Task> run, CancellationToken ct)
+    internal static async Task TracedAsync(Dispatcher dispatcher, NpgsqlDataSource jobs, JsonElement metadata, long id, int attempt, string name, bool process,
+        string? scope, Func<DevAttempt?, DevCapture?, Task> run, CancellationToken ct)
     {
-        var dev = DevAttempts.Of(dispatcher, metadata);
-        var traced = dev is null ? null : DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
-            principal: null, scope, DateTimeOffset.UtcNow, dev.LinkedCall, dev.CallId);
-        if (dev is null || traced is null)
+        var traced = DevCapture.On ? DevCapture.Run(dispatcher.Dev, DevCallKind.Job, process ? DevAttempts.ProcessName(name) : name, process ? "process" : "job",
+            principal: null, scope, DateTimeOffset.UtcNow, JobCall.Read(metadata), new DevJobRun(JobQueue.Of(jobs.ConnectionString), id, attempt)) : null;
+        if (traced is null)
         {
             await run(null, null);
             return;
         }
+        var dev = new DevAttempt(traced);
         Exception? ending = null;
         try
         {
@@ -868,18 +870,8 @@ internal static partial class Run
         }
         finally
         {
-            if (dev.Dispatched)
-            {
-                traced.Invalidate();
-            }
-            else
-            {
-                // A cancel taking effect (its mark read, before the run or once its token stopped it) or the worker's token
-                // stopping it (a shutdown): failed with code cancelled, as a dispatched call its token stops ends. A snooze is ok.
-                traced.EndRun((ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)
-                    ? new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null)
-                    : DevAttempts.Outcome(ending, dev.Code));
-            }
+            traced.EndRun(DevAttempts.Ending(ending, (ending is JobSnoozeException && dev.Cancelled) || (ending is OperationCanceledException && ct.IsCancellationRequested)),
+                dev.Code);
         }
     }
 

@@ -354,13 +354,15 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
         {
             request.Headers.Remove(field);
         }
-        await call.Request.PlaceAsync(request, call.Now, ct);
         HttpResponseMessage response;
         // Development's answer in place of the transport, past every hold above, so the pipeline runs as it does for the vendor.
         // Begun before the admission that leaves: a recorded request's reservation is had first, and the send starts at once.
+        // Before the credential is placed, so nothing that fails in it leaves the credential on the request.
         await using var developing = dev is { } d && d.Answers(call.Provider) ? await d.BeginAsync(call, request, ct) : null;
         try
         {
+            // Inside what takes it off again: a placement that fails part way (a signed body's buffering cancelled) leaves nothing.
+            await call.Request.PlaceAsync(request, call.Now, ct);
             // Held again with what went on only now: a credential's header can't name another site on the tenant's host.
             if (!call.Request.HostHeld(request))
             {
@@ -398,6 +400,7 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
         {
             call.Request.Unplace(request);
         }
+        attempt.WireAnswered(response.StatusCode);
         if (developing is not null)
         {
             try
@@ -411,7 +414,6 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
                 throw;
             }
         }
-        attempt.WireAnswered(response.StatusCode);
         try
         {
             await call.OpenAsync(response, ct);

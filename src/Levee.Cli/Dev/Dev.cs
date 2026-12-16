@@ -26,17 +26,20 @@ internal static partial class Dev
     /// its stores connect as a role of their own, and a web's authority is its URL.</param>
     /// <param name="Drains">A Host composing Levee's events module, as <see cref="DevDatabase.SigningAsync"/> reads it: its drains
     /// connect as a role of their own.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, bool Drains = false);
+    /// <param name="UserSecretsId">The user secrets its build names, as <see cref="DevDatabase.EvaluatedAsync(IReadOnlyList{Runnable}, CancellationToken)"/> reads it; null where it names none.</param>
+    /// <param name="AssemblyName">Its assembly's name as its build names it (its project's file name unless it says otherwise): a Host's alone; null where unread.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, bool Drains = false,
+        string? UserSecretsId = null, string? AssemblyName = null);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         // Its real path, as check's: Razor names a component by its path from the project, and the two disagree through a link (macOS's /tmp and /var).
         var root = DevDatabase.Root(workingDirectory);
-        var all = await DevDatabase.SigningAsync(Find(root), ct);
+        var all = await DevDatabase.EvaluatedAsync(await DevDatabase.SigningAsync(Find(root), ct), ct);
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
         NoProfileHandoff(chosen);
-        var providers = Providers(args, chosen, Environment.GetEnvironmentVariable);
+        var providers = Providers(args);
         var ports = Origins(DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder),
             args.Flag("named-origins"));
         DevPorts.Remember(root, ports, chosen);
@@ -108,6 +111,8 @@ internal static partial class Dev
                 return built.Code;
             }
         }
+        // As built: what a Host declares is what its compiled assemblies say, never its source's text.
+        await HoldToDeclaredAsync(providers, chosen, Environment.GetEnvironmentVariable, stop.Token);
         var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         string? jobsRole = null;
         if (database is not null && roles is not null)
@@ -137,7 +142,7 @@ internal static partial class Dev
         }
         else if (database is not null)
         {
-            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
+            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a server of its own.");
             if (legacy is not null)
             {
                 output.WriteLine($"  {legacy}");
@@ -177,8 +182,10 @@ internal static partial class Dev
     internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
     {
         var profile = DevDatabase.LaunchVariables(runnable.Project);
+        // The launch profile's first, as dotnet watch sets it over what the Host inherits: of two that differ only in case, its
+        // spelling is the one the Host reads its environment's settings file by.
         string[] Given(string variable) =>
-            [.. new[] { inherited(variable), profile.GetValueOrDefault(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            [.. new[] { profile.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
         var dotnet = Given(DotnetEnvironment);
         var aspNetCore = Given(AspNetCoreEnvironment);
         if (runnable.Listens)
@@ -443,7 +450,7 @@ internal static partial class Dev
 
     internal static ProcessStartInfo Start(IReadOnlyList<string> command, string directory)
     {
-        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1));
+        var start = Child.Unhanded(OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1)));
         start.WorkingDirectory = directory;
         foreach (var (key, value) in PackageManager.Variables)
         {
@@ -476,7 +483,7 @@ internal static partial class Dev
     {
         try
         {
-            using var node = Process.Start(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+            using var node = Process.Start(Child.Unhanded(new ProcessStartInfo("node", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false }))!;
             var answer = node.StandardOutput.ReadToEnd();
             return node.WaitForExit(TimeSpan.FromSeconds(30)) && node.ExitCode == 0 ? answer : null;
         }

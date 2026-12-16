@@ -29,6 +29,15 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// <summary>What its typed client declares it uses in Development (<see cref="ProviderAttribute.Dev"/>); 0 where it declares nothing.</summary>
     public DevUses Dev { get; init; }
 
+    /// <summary>Declared in a project that ships: its assembly's role, as generated, isn't a test's (a test's providers are its own fakes').</summary>
+    public bool Ships { get; init; }
+
+    /// <summary>Whether every action is a declared delivery (dev-inbox's <c>[Delivers]</c>), which its capture answers in Development.</summary>
+    public bool AllDelivered { get; init; }
+
+    /// <summary>Whether it must have the stand-in its project declares, as the build holds it (LEVEE205).</summary>
+    public bool NeedsStandIn => StandInRule.NeedsStandIn(Ships, (int)Dev, AllDelivered);
+
     /// <summary>The provider a token endpoint's registration is had for: its token is answered in Development as that provider is.</summary>
     public string? Owner { get; init; }
 
@@ -42,8 +51,20 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}'s [Provider] names no provider.");
         }
+        // Held as the build holds it (LEVEE205): a value none of the six names would otherwise reach the vendor in Development.
+        if (!StandInRule.Declarable((int)declared.Dev))
+        {
+            throw new InvalidOperationException(
+                $"{typeof(TClient).Name}'s [Provider(\"{declared.Name}\")] declares (DevUses){(int)declared.Dev}, which isn't one of the six ways. "
+                + $"Fix: [Provider(\"{declared.Name}\", Dev = DevUses.Sandbox)] (StandIn, Local, Off, Drop, or Real with Because = \"<why>\"), or leave Dev unset for the stand-in beside it.");
+        }
         ProviderActions<TClient>.Check();
-        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name), WireOf(declared.Naming)) { Dev = declared.Dev };
+        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name), WireOf(declared.Naming))
+        {
+            Dev = declared.Dev,
+            Ships = typeof(TClient).Assembly.GetCustomAttribute<LeveeRoleAttribute>() is { Role: var role } && !TestRoles.Includes(role),
+            AllDelivered = ProviderActionSet.AllDelivered(typeof(TClient)),
+        };
     }
 
     /// <summary>
@@ -398,10 +419,8 @@ internal static class ProviderActions<TClient>
 
     private static Dictionary<string, ProviderAction> Declared()
     {
-        const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        var declared = typeof(TClient).GetMethods(all)
+        var declared = ProviderActionSet.Of(typeof(TClient))
             .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>(), Unrepeatable: m.IsDefined(typeof(UnrepeatableActionAttribute), inherit: false)))
-            .Where(d => d.Action is not null)
             .ToList();
         if (declared.FirstOrDefault(d => string.IsNullOrWhiteSpace(d.Action!.Name)) is { Method: { } unnamed })
         {

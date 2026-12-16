@@ -1166,6 +1166,8 @@ public sealed class MessageTests
     public void An_outcome_no_test_asserts_is_told_the_send_the_assertion_or_the_answer_that_tests_it()
     {
         Assert.Contains("var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);", Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
+        Assert.Contains("InboundCallers.InScope(\"<your-source>\", \"public.<your_table>\", <yourConnection>, <yourScope>) (InboundCallers.UnderParent for a parent's)",
+            Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
         Assert.Contains("Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
             Fix("LEVEE127", "asserts it by its kind and code"), StringComparison.Ordinal);
         Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",

@@ -12,6 +12,12 @@ namespace Levee.Cli;
 [JsonConverter(typeof(EvidenceJson))]
 internal sealed record Evidence<T>(bool Known, string Source, T? Value)
 {
+    /// <summary>What proves it, or why nothing does: a fact with neither isn't one, however it's made (a <c>with</c> too).</summary>
+    public string Source { get; init => field = Proved(value); } = Proved(Source);
+
+    private static string Proved(string source) =>
+        !string.IsNullOrWhiteSpace(source) ? source : throw new ArgumentException("a fact says what proves it, or why nothing does.", nameof(source));
+
     /// <summary>This, or <paramref name="later"/> where this is unknown and it's known: a known fact is never replaced.</summary>
     public Evidence<T> Or(Evidence<T> later) => Known || !later.Known ? this : later;
 }
@@ -59,9 +65,60 @@ internal sealed record VendorView(string Provider, IReadOnlyList<ActionView> Act
 /// <param name="Acts">What a repeat of it does at the vendor, as <c>[ProviderAction]</c> declares it (reads, idempotently, bykey, once).</param>
 internal sealed record ActionView(string Name, string Acts);
 
-/// <param name="Uses"><c>standin</c>, <c>sandbox</c>, <c>local</c>, <c>real</c>, <c>off</c> or <c>drop</c>.</param>
-/// <param name="Because">Why development reaches the real vendor: <c>real</c>'s alone.</param>
-internal sealed record DevChoice(string Uses, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Because);
+/// <summary>What a vendor's calls reach in development, as <c>Levee.Http.DevUses</c> names it; written lower-case.</summary>
+[JsonConverter(typeof(DevUseJson))]
+internal enum DevUse
+{
+    StandIn,
+    Sandbox,
+    Local,
+    Real,
+    Off,
+    Drop,
+
+    /// <summary>Not a <c>DevUses</c>: every action a delivery, captured into the dev inbox rather than answered by a stand-in.</summary>
+    Captured,
+}
+
+/// <summary>A dev choice as v1 writes it (<c>standin</c>, <c>sandbox</c>…), and nothing else read as one.</summary>
+internal sealed class DevUseJson : JsonConverter<DevUse>
+{
+    public static string Name(DevUse use) => use.ToString().ToLowerInvariant();
+
+    public override DevUse Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var written = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        foreach (var use in Enum.GetValues<DevUse>())
+        {
+            if (Name(use) == written)
+            {
+                return use;
+            }
+        }
+        throw new JsonException($"'{written}' isn't a dev choice: {string.Join(", ", Enum.GetValues<DevUse>().Select(Name))}.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, DevUse value, JsonSerializerOptions options) => writer.WriteStringValue(Name(value));
+}
+
+internal sealed record DevChoice
+{
+    /// <param name="because">Why development reaches the real vendor: <see cref="DevUse.Real"/>'s alone, since another's would read as one.</param>
+    public DevChoice(DevUse uses, string? because)
+    {
+        if (because is not null && uses != DevUse.Real)
+        {
+            throw new ArgumentException($"only real says why it's chosen, not {DevUseJson.Name(uses)}.", nameof(because));
+        }
+        Uses = uses;
+        Because = because;
+    }
+
+    public DevUse Uses { get; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Because { get; }
+}
 
 /// <param name="MappedBy">The Adapter assemblies whose context maps the module's model (<c>LeveeMapsModule</c>).</param>
 /// <param name="Source">What makes these assemblies the module's.</param>

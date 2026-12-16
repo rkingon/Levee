@@ -22,16 +22,18 @@ internal static class JobCall
 /// </summary>
 internal static class DevAttempts
 {
-    public static DevAttempt? Of(Dispatcher dispatcher, JsonElement metadata) =>
-        DevCapture.On && dispatcher.Dev is not null ? new DevAttempt(DevShapes.NewId(), JobCall.Read(metadata)) : null;
-
-    /// <summary>What a worker told Oxbow, as an attempt's outcome: a snooze is no failure; a cancel ends it refused; the rest failed.</summary>
-    public static DevOutcome Outcome(Exception? ending, string? code = null) => ending switch
+    /// <summary>
+    /// What a worker told Oxbow, read from how its run ended: <paramref name="stopped"/> where a cancel took effect (its mark
+    /// read, before the run or once its token stopped it) or the worker's token stopped it.
+    /// </summary>
+    public static DevRunEnding Ending(Exception? ending, bool stopped) => ending switch
     {
-        null or JobSnoozeException => new DevOutcome(DevStatus.Ok, null, null, null, null),
-        JobCancelException => new DevOutcome(DevStatus.Refused, code, null, null, null),
-        JobAttemptSupersededException or AttemptSuperseded => new DevOutcome(DevStatus.Failed, LeveeErrors.Cancelled, null, null, null),
-        _ => new DevOutcome(DevStatus.Failed, code, null, null, null),
+        _ when stopped => DevRunEnding.Stopped,
+        null => DevRunEnding.Completed,
+        JobSnoozeException => DevRunEnding.Snoozed,
+        JobCancelException => DevRunEnding.Ended,
+        JobAttemptSupersededException or AttemptSuperseded => DevRunEnding.Stopped,
+        _ => DevRunEnding.Failed,
     };
 
     /// <summary>A process's name as its job stores it (<c>Acme.Onboard, Acme</c>), read as its type's: <c>Onboard</c>.</summary>
