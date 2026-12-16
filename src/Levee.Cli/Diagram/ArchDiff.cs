@@ -32,7 +32,7 @@ internal sealed class ArchDiff
             ("Host", diff.Host(@base, head)),
             ("Operations", diff.Operations(@base, head)),
             ("Subscriptions", diff.Subscriptions(@base, head)),
-            ("Tables", diff.Tables(@base, head)),
+            ("Tables", [.. diff.Inventories(@base, head), .. diff.Tables(@base, head)]),
             ("Ports", diff.Ports(@base, head)),
             ("Vendors", diff.Vendors(@base, head)),
             ("Projects and references", diff.Projects(@base, head)),
@@ -124,6 +124,22 @@ internal sealed class ArchDiff
             Facts(changes, "policy", a.Policy, b.Policy);
             return changes;
         });
+
+    /// <summary>Each context's count of its tables: a list no longer proved (its tables left out of the model) is said, not read as tables dropped.</summary>
+    private List<string> Inventories(ArchModel @base, ArchModel head) => Keyed(@base.Inventories, head.Inventories, i => $"{i.Context}\n{i.Assembly}",
+        i => $"{Inventory(i)}: {Fact(i.Tables, Count)} tables",
+        Inventory,
+        (a, b) =>
+        {
+            var changes = new List<string>();
+            Fact(changes, "tables", a.Tables, b.Tables, Count);
+            return changes;
+        });
+
+    private static string Inventory(TableInventory inventory) =>
+        $"context {Code(inventory.Context.Length == 0 ? "(unnamed)" : inventory.Context)} (migrations in {Code(inventory.Assembly)})";
+
+    private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
     private List<string> Tables(ArchModel @base, ArchModel head) => Keyed(@base.Tables, head.Tables, t => $"{t.Context}\n{t.Name}\n{t.Assembly}",
         t => $"{Table(t)}: isolation {Isolation(t)}"

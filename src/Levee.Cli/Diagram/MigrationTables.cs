@@ -94,20 +94,20 @@ internal static partial class MigrationTables
     private sealed record Migration(string Id, string Context, TypeDefinitionHandle Type);
 
     /// <param name="graph">The assemblies the one at <paramref name="path"/> is read with: its Levee.EntityFrameworkCore names the installers' parameters.</param>
-    public static IReadOnlyList<TableNode> Read(string path, IReadOnlyList<string> graph) => Read(path, Installers.From(graph));
+    public static Tables Read(string path, IReadOnlyList<string> graph) => Read(path, Installers.From(graph));
 
-    internal static IReadOnlyList<TableNode> Read(string path, Installers installers)
+    internal static Tables Read(string path, Installers installers)
     {
         using var file = File.OpenRead(path);
         using var image = new PEReader(file);
         if (!image.HasMetadata)
         {
-            return [];
+            return new([], []);
         }
         var metadata = image.GetMetadataReader();
         if (!metadata.IsAssembly)
         {
-            return [];
+            return new([], []);
         }
         var assembly = metadata.GetString(metadata.GetAssemblyDefinition().Name);
         var migrations = new List<Migration>();
@@ -145,29 +145,49 @@ internal static partial class MigrationTables
             }
         }
         var tables = new List<TableNode>();
+        var inventories = new List<TableInventory>();
         foreach (var chain in migrations.GroupBy(m => m.Context, StringComparer.Ordinal))
         {
-            var context = new Context(chain.Key);
-            foreach (var migration in chain.OrderBy(m => m.Id, StringComparer.Ordinal))
+            var read = chain.OrderBy(m => m.Id, StringComparer.Ordinal).Select(m => (Migration: m, Body: Up(image, metadata, m))).ToList();
+            // Decided before any table is made or dropped: a call through a copy of the builder (or on one written over it) may
+            // make, drop or rename any table, and the reader follows no copy, so no list of the context's tables is proved.
+            if (read.FirstOrDefault(r => r.Body is { Escapes: true }) is { Body: not null } escaped)
             {
-                Apply(image, metadata, migration, context, installers);
+                inventories.Add(new(chain.Key, assembly, Evidence.Unknown<int>(
+                    $"{escaped.Migration.Id} keeps its MigrationBuilder in a local, a field or another slot, or writes over it, and the reader follows no copy of it")));
+                continue;
+            }
+            var context = new Context(chain.Key);
+            foreach (var (migration, body) in read)
+            {
+                if (body is not null)
+                {
+                    Apply(image, metadata, migration, body, context, installers);
+                }
             }
             tables.AddRange(context.Tables.Values.Select(t => new TableNode(t.Name, context.Name, assembly, t.Migration, t.Isolation, t.Declared, t.Child,
                 t.Parents, t.Feed, t.AppendOnly, Evidence.Unknown<IReadOnlyList<string>>("what writes a table isn't published: handlers write through the unit of work"))));
+            inventories.Add(new(chain.Key, assembly, Evidence.Of(context.Tables.Count, "every migration of it read, its builder never copied")));
         }
-        return [.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)];
+        return new([.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)],
+            [.. inventories.OrderBy(i => i.Context, StringComparer.Ordinal)]);
     }
 
-    private static void Apply(PEReader image, MetadataReader metadata, Migration migration, Context context, Installers installers)
+    /// <summary>What an assembly's migrations make: the tables proved, and each context's count of them, unknown where none is proved.</summary>
+    internal sealed record Tables(IReadOnlyList<TableNode> Nodes, IReadOnlyList<TableInventory> Inventories);
+
+    /// <summary>A migration's <c>Up(MigrationBuilder)</c> as compiled; null where it has none.</summary>
+    private static Body? Up(PEReader image, MetadataReader metadata, Migration migration)
     {
         var type = metadata.GetTypeDefinition(migration.Type);
         var up = type.GetMethods().FirstOrDefault(m => metadata.GetString(metadata.GetMethodDefinition(m).Name) == "Up"
             && metadata.GetMethodDefinition(m).DecodeSignature(Names.Instance, null).ParameterTypes is [Builder]);
-        if (up.IsNil)
-        {
-            return;
-        }
-        var body = Il.Read(image, metadata, up);
+        return up.IsNil ? null : Il.Read(image, metadata, up);
+    }
+
+    private static void Apply(PEReader image, MetadataReader metadata, Migration migration, Body body, Context context, Installers installers)
+    {
+        var type = metadata.GetTypeDefinition(migration.Type);
         var id = migration.Id;
         var branched = body.Linear ? null : $"{id}'s Up branches, so what it installs isn't proved to run";
         foreach (var call in body.Calls)
@@ -189,11 +209,6 @@ internal static partial class MigrationTables
             {
                 context.All($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
             }
-        }
-        // Calls through a copy of the builder aren't read as its own: whatever they made, dropped or changed, nothing here is proved.
-        if (body.Escapes)
-        {
-            context.All($"{id} keeps its MigrationBuilder in a local, a field or another slot, and the reader follows no copy of it");
         }
     }
 

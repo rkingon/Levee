@@ -28,7 +28,10 @@ internal sealed record DevProcess(int Pid, DateTimeOffset StartedAt)
 /// <param name="Development">dev runs it in Development, so a Host of them is handed the collector.</param>
 /// <param name="Url">Where a browser reaches it (its advertised URL), for one that listens.</param>
 /// <param name="Assembly">Its assembly's name as its build names it, a Host's: the name its model is asked for by.</param>
-internal sealed record DevRunnable(string Name, string Project, bool Web, bool Listens, bool SignsIn, bool Development, string? Url, string? Assembly = null);
+/// <param name="Client">A web's Identity:ClientId as dev composed its configuration when it started it (its environment, launch profile,
+/// user secrets and settings files): the client a sign-in armed for it is held to; null where none is read.</param>
+internal sealed record DevRunnable(string Name, string Project, bool Web, bool Listens, bool SignsIn, bool Development, string? Url, string? Assembly = null,
+    string? Client = null);
 
 /// <summary>One <c>dotnet levee dev</c> of the checkout and what it runs: the collector's own, or one that joined it.</summary>
 /// <param name="JobsRole">

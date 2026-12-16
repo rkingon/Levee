@@ -291,12 +291,12 @@ internal static partial class DevDatabase
         await Task.WhenAll(found.Select(async r => r.Web ? r : r with { SignsIn = await ReferencesIdentityAsync(r, ct) }));
 
     /// <summary>
-    /// Each Host with what its build names, as MSBuild evaluates it (its project, the app's Directory.Build.props, an import):
+    /// Each Host and web with what its build names, as MSBuild evaluates it (its project, the app's Directory.Build.props, an import):
     /// its user secrets (<see cref="Dev.Runnable.UserSecretsId"/>), the id the SDK compiles into its <c>UserSecretsIdAttribute</c>,
-    /// and its assembly's name (<see cref="Dev.Runnable.AssemblyName"/>), which a model is asked for by.
+    /// and its assembly's name (<see cref="Dev.Runnable.AssemblyName"/>), which a model is asked for by; a web's secrets, where its client may be.
     /// </summary>
     internal static async Task<IReadOnlyList<Dev.Runnable>> EvaluatedAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
-        await Task.WhenAll(found.Select(async r => r.Web ? r : await EvaluatedAsync(r, ct)));
+        await Task.WhenAll(found.Select(r => EvaluatedAsync(r, ct)));
 
     private static async Task<Dev.Runnable> EvaluatedAsync(Dev.Runnable host, CancellationToken ct)
     {

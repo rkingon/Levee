@@ -296,8 +296,8 @@ public sealed class DevDatabaseTests : IDisposable
 
         var evaluated = await DevDatabase.EvaluatedAsync([host, Host(name: "Site") with { Web = true }], Ct);
 
-        Assert.Equal(["acme-desk-imported", null], evaluated.Select(h => h.UserSecretsId));
-        Assert.Equal(["Acme.Desk.Imported", null], evaluated.Select(h => h.AssemblyName));
+        Assert.Equal(["acme-desk-imported", "acme-desk-imported"], evaluated.Select(h => h.UserSecretsId));
+        Assert.Equal(["Acme.Desk.Imported", "Acme.Desk.Imported"], evaluated.Select(h => h.AssemblyName));
     }
 
     [Fact]
