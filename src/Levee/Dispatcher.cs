@@ -83,8 +83,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
-    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
-    /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
+    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone and
+    /// holding none (one held, or reaching every holder, is refused), whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
     /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an
     /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs, and one after the
     /// claim was burned (<see cref="BurnOnceAsync"/>) is answered <see cref="OnceSent.Burned"/>. A write only.
@@ -659,6 +659,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (observed.Once is { } sentOnce && scoped.Value.Key != sentOnce.Partition)
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
+            }
+            // Its claim is read back and burned holding none (SentOnceStateAsync, BurnOnceAsync): one kept under a holder would read as never sent.
+            if (observed.Once is not null && (scoped.Value.Holder is not null || scoped.Value.EveryHolder))
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation,
+                    $"{descriptor.Name}, sent once, would hold {(scoped.Value.EveryHolder ? "every holder" : scoped.Value.Holder)}: a once-send runs in its partition holding none.");
             }
             if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null
                 || (observed.Whole && (scoped.Value.Holder is not null || scoped.Value.EveryHolder))))
