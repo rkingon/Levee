@@ -269,6 +269,59 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_declared_guid"), firm));
     }
 
+    /// <summary>
+    /// A table whose policy reads Levee's calls once a statement, as a later Tool may write it, keeps its grants where it does
+    /// today: a scope's in that scope, a partition's in the partition every subscope shares. Read once but loosened, none.
+    /// </summary>
+    [Fact]
+    public async Task A_table_read_once_a_statement_keeps_its_grant_where_its_isolation_says()
+    {
+        await TablesAsync();
+        await postgres.ExecuteAsync($"""
+            create table oauth_once_scope (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("oauth_once_scope", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_scope", ReadOnce.Owns("tenant", ReadOnce.Scope))}
+            create table oauth_once_partition (id uuid primary key, tenant uuid not null);
+            {LeveeSchema.PartitionIsolation("oauth_once_partition", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_partition", ReadOnce.Owns("tenant", ReadOnce.Partition))}
+            create table oauth_once_lookalike (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("oauth_once_lookalike", "tenant")}
+            {ReadOnce.Alter("levee_scope", "oauth_once_lookalike", $"{ReadOnce.Platform} or tenant = (select levee_scope())")}
+            """);
+        async Task<(string Home, bool Partitioned)> HomeAsync(string scope, string table)
+        {
+            await using var owner = new NpgsqlConnection(postgres.Owner);
+            await owner.OpenAsync(Ct);
+            await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, false)", owner) { Parameters = { new() { Value = scope } } })
+            {
+                await set.ExecuteNonQueryAsync(Ct);
+            }
+            await using var command = new NpgsqlCommand("select home, partitioned from levee_oauth_grant_home($1, 'public', $2)", owner)
+            {
+                Parameters = { new() { Value = scope }, new() { Value = table } },
+            };
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            await reader.ReadAsync(Ct);
+            return (reader.GetString(0), reader.GetBoolean(1));
+        }
+        try
+        {
+            var firm = Guid.CreateVersion7().ToString();
+            var (live, test) = (WorkScope.Partitioned(firm, "live"), WorkScope.Partitioned(firm, "test"));
+
+            Assert.Equal((live, false), await HomeAsync(live, "oauth_once_scope"));
+            Assert.Equal((firm, true), await HomeAsync(live, "oauth_once_partition"));
+            Assert.Equal((firm, true), await HomeAsync(test, "oauth_once_partition"));
+            Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_scope"), firm));
+            Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(live, NewKey(), table: "oauth_once_partition"), live));
+            Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_lookalike"), firm)).Refused);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("drop table oauth_once_scope, oauth_once_partition, oauth_once_lookalike;");
+        }
+    }
+
     [Fact]
     public async Task Tokens_reach_the_table_sealed()
     {

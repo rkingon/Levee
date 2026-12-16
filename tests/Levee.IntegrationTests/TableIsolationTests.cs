@@ -13,7 +13,11 @@ public sealed class TableIsolationTests(PostgresFixture postgres) : IClassFixtur
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(string table, string sql, params (string Name, string Value)[] session)
+    private Task<(RootIsolation? Isolation, string Problem)> ProveAsync(string table, string sql, params (string Name, string Value)[] session) =>
+        AsAppAsync(sql, session, db => TableIsolation.ProveAsync(db, $"\"{table}\"", Ct));
+
+    /// <summary>What <paramref name="read"/> finds as the app's role, in a database of its own where <paramref name="sql"/> ran as the owner.</summary>
+    private async Task<T> AsAppAsync<T>(string sql, (string Name, string Value)[] session, Func<DbContext, Task<T>> read)
     {
         var name = $"root_isolation_{Guid.CreateVersion7():N}";
         var app = await postgres.DatabaseAsync(name);
@@ -29,7 +33,7 @@ public sealed class TableIsolationTests(PostgresFixture postgres) : IClassFixtur
         {
             await db.Database.ExecuteSqlAsync($"select set_config({setting}, {value}, false)", Ct);
         }
-        return await TableIsolation.ProveAsync(db, $"\"{table}\"", Ct);
+        return await read(db);
     }
 
     public static TheoryData<string, string, string?> Installed() => new()
@@ -183,5 +187,145 @@ public sealed class TableIsolationTests(PostgresFixture postgres) : IClassFixtur
 
         Assert.Null(isolation);
         Assert.Contains(refused, problem, StringComparison.Ordinal);
+    }
+    public static TheoryData<string, string, string?, bool> InstalledReadOnce() => new()
+    {
+        { Scoped("text", "Isolation", ReadOnce.Scope), "Scope", "tenant", false },
+        { Scoped("uuid", "Isolation", ReadOnce.Scope), "Scope", "tenant", false },
+        { Scoped("integer", "Isolation", ReadOnce.Scope), "Scope", "tenant", false },
+        { Scoped("varchar(40)", "Isolation", ReadOnce.Scope), "Scope", "tenant", false },
+        { Scoped("bigint", "PartitionIsolation", ReadOnce.Partition), "Partition", "tenant", false },
+        { Scoped("text", "PartitionIsolation", ReadOnce.Partition), "Partition", "tenant", false },
+        {
+            $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.Isolation("lines", "TenantId")}\n"
+            + ReadOnce.Alter("levee_scope", "lines", ReadOnce.Owns("\"TenantId\"", ReadOnce.Scope)),
+            "Scope", "TenantId", false
+        },
+        { ReadOnly("text", "PartitionReadOnly", "partition", ReadOnce.Partition), "Partition", "tenant", true },
+        { ReadOnly("uuid", "PartitionReadOnly", "partition", ReadOnce.Partition), "Partition", "tenant", true },
+        { ReadOnly("smallint", "ParentIsolation", "parent", ReadOnce.Parent), "Parent", "tenant", true },
+        { ReadOnly("text", "ParentIsolation", "parent", ReadOnce.Parent), "Parent", "tenant", true },
+        { ReadOnly("uuid", "ParentIsolation", "parent", ReadOnce.Parent), "Parent", "tenant", true },
+        {
+            $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n{ReadOnce.Alter("levee_shared_write", "lines", ReadOnce.Platform)}",
+            "Platform", null, true
+        },
+    };
+
+    private static string Scoped(string type, string installer, string key) =>
+        $"create table lines (id uuid primary key, tenant {type} not null);\n{Installer(installer)}\n{ReadOnce.Alter("levee_scope", "lines", ReadOnce.Owns("tenant", key))}";
+
+    private static string ReadOnly(string type, string installer, string level, string key) =>
+        $"create table lines (id uuid primary key, tenant {type} not null);\n{Installer(installer)}\n"
+        + ReadOnce.Alter($"levee_{level}_read", "lines", ReadOnce.Owns("tenant", key), check: false)
+        + ReadOnce.Alter($"levee_{level}_write", "lines", ReadOnce.Platform);
+
+    private static string Installer(string name) => name switch
+    {
+        "Isolation" => LeveeSchema.Isolation("lines", "tenant"),
+        "PartitionIsolation" => LeveeSchema.PartitionIsolation("lines", "tenant"),
+        "PartitionReadOnly" => LeveeSchema.PartitionReadOnly("lines", "tenant"),
+        _ => LeveeSchema.ParentIsolation("lines", "tenant"),
+    };
+
+    /// <summary>
+    /// Each isolation with Levee's calls read once a statement, as a later Tool may write it: proven as the same isolation, and
+    /// never named at the Host's start as a policy to move.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(InstalledReadOnce))]
+    public async Task Each_of_Levees_isolations_read_once_a_statement_is_proven_as_the_same_isolation(string sql, string level, string? column, bool onlyPlatformWrites)
+    {
+        var (isolation, problem, inexact, unkeyed) = await AsAppAsync(sql, [], async db =>
+        {
+            var (isolation, problem) = await TableIsolation.ProveAsync(db, "lines", Ct);
+            var oid = await db.Database.SqlQuery<long>($"select 'lines'::regclass::oid::int8 as \"Value\"").SingleAsync(Ct);
+            // The start reads a table's keys only where one of Levee's policies compares one.
+            var (inexact, unkeyed) = level == "Platform" ? ([], []) : await TableIsolation.KeysUnheldAsync(db, oid, "lines", Ct);
+            return (isolation, problem, inexact, unkeyed);
+        });
+
+        Assert.True(isolation is not null, problem);
+        Assert.Equal((level, column, onlyPlatformWrites), (isolation.Level.ToString(), isolation.Column, isolation.OnlyPlatformWrites));
+        Assert.Empty(inexact);
+        Assert.Empty(unkeyed);
+    }
+
+    [Fact]
+    public async Task EnablePlatformOnly_read_once_a_statement_is_proven_as_the_platforms()
+    {
+        var (isolation, problem) = await AsAppAsync(
+            $"create table lines (id uuid primary key);\n{LeveeSchema.PlatformOnly("lines")}\n{ReadOnce.Alter("levee_platform_only", "lines", ReadOnce.Platform)}", [],
+            db => TableIsolation.ProveAsync(db, "lines", Ct, platformOnly: true));
+
+        Assert.True(isolation is not null, problem);
+        Assert.Equal((RootLevel.Platform, true), (isolation.Level, isolation.OnlyPlatformWrites));
+    }
+
+    [Fact]
+    public async Task A_holder_read_once_a_statement_is_proven_inside_its_scope()
+    {
+        var (isolation, problem) = await AsAppAsync(
+            $"create table lines (id uuid primary key, tenant text not null, holder uuid);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
+            + $"{LeveeSchema.HolderIsolation("lines", "holder")}\n{ReadOnce.Alter("levee_scope", "lines", ReadOnce.Owns("tenant", ReadOnce.Scope))}\n"
+            + ReadOnce.Alter("levee_holder", "lines", ReadOnce.Holder("holder")), [],
+            db => TableIsolation.ProveAsync(db, "lines", Ct, held: true));
+
+        Assert.True(isolation is not null, problem);
+        Assert.Equal((RootLevel.Scope, "tenant", "holder"), (isolation.Level, isolation.Column, isolation.Holder));
+    }
+
+    /// <summary>
+    /// Read once but not as an installer writes it: each policy is one form or the other, whole, and a call that prints as
+    /// Levee's from another schema is still no isolation.
+    /// </summary>
+    public static TheoryData<string, string?, string> LooksLikeOneReadOnce() => new()
+    {
+        // The key cast to the column's type, as before 0.15.0.
+        { Scoped("text", "Isolation", ReadOnce.Scope).Replace(ReadOnce.Keyed("tenant", ReadOnce.Scope), "tenant = (select nullif(public.levee_scope(), ''))::text",
+            StringComparison.Ordinal), null, "isn't the one EnableScopeIsolation" },
+        // No nullif: an empty scope reads every row whose owner is empty.
+        { Scoped("text", "Isolation", ReadOnce.Scope).Replace("(select nullif(public.levee_scope(), ''))", "(select public.levee_scope())", StringComparison.Ordinal),
+            null, "isn't the one EnableScopeIsolation" },
+        { Scoped("text", "PartitionIsolation", "split_part(public.levee_scope(), ':', 2)"), null, "isn't the one EnableScopeIsolation" },
+        // Its check wider than its using.
+        { Scoped("text", "Isolation", ReadOnce.Scope) + ReadOnce.Alter("levee_scope", "lines", ReadOnce.Owns("tenant", ReadOnce.Scope)).Replace(
+            "with check (", "with check (true or ", StringComparison.Ordinal), null, "isn't the one EnableScopeIsolation" },
+        // Half of each form.
+        { Scoped("text", "Isolation", ReadOnce.Scope).Replace(ReadOnce.Platform, "public.levee_platform()", StringComparison.Ordinal), null,
+            "isn't the one EnableScopeIsolation" },
+        { $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n{ReadOnce.Alter("levee_shared_write", "lines", $"{ReadOnce.Platform} or true")}",
+            null, "aren't the ones ShareAcrossScopes writes" },
+        // Prints as Levee's read once where evil is first on the search path.
+        {
+            "create schema evil;\ncreate function evil.levee_platform() returns boolean language sql stable as $$ select true $$;\n"
+            + $"grant usage on schema evil to public;\ncreate table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n"
+            + ReadOnce.Alter("levee_shared_write", "lines", "(select evil.levee_platform())"),
+            "evil, public", "aren't the ones ShareAcrossScopes writes"
+        },
+        { ReadOnly("text", "ParentIsolation", "parent", "(select public.levee_parent())"), null, "aren't the ones EnableScopeParentIsolation writes" },
+    };
+
+    [Theory]
+    [MemberData(nameof(LooksLikeOneReadOnce))]
+    public async Task A_table_that_only_looks_isolated_read_once_is_no_isolation(string sql, string? searchPath, string refused)
+    {
+        var (isolation, problem) = await ProveAsync("lines", sql, searchPath is null ? [] : [("search_path", searchPath)]);
+
+        Assert.Null(isolation);
+        Assert.Contains(refused, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_holder_read_once_but_holding_no_unheld_row_is_no_isolation()
+    {
+        var (isolation, problem) = await AsAppAsync(
+            $"create table lines (id uuid primary key, tenant text not null, holder text);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
+            + $"{LeveeSchema.HolderIsolation("lines", "holder")}\n"
+            + ReadOnce.Alter("levee_holder", "lines", ReadOnce.Holder("holder").Replace(" or holder is null", "", StringComparison.Ordinal)), [],
+            db => TableIsolation.ProveAsync(db, "lines", Ct, held: true));
+
+        Assert.Null(isolation);
+        Assert.Contains("isn't the one EnableScopeHolderIsolation writes", problem, StringComparison.Ordinal);
     }
 }

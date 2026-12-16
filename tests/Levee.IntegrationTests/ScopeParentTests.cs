@@ -402,6 +402,15 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Contains("its policy levee_parent_write admits a write to more than the platform", await Problems(), StringComparison.Ordinal);
         await OwnerAsync(db.Owner, "alter policy levee_parent_write on projects using (levee_platform()) with check (levee_platform())");
         Assert.Equal("", await Problems());
+        // Read once a statement, as a later Tool may write it, and read by a session that quotes every identifier.
+        await OwnerAsync(db.Owner, ReadOnce.Alter("levee_parent_write", "projects", ReadOnce.Platform)
+            + ReadOnce.Alter("levee_parent_read", "projects", ReadOnce.Owns("organization_id", ReadOnce.Parent), check: false));
+        Assert.Equal("", await Problems());
+        Assert.Equal("", (string)(await OwnerScalarAsync(db.Owner,
+            "set quote_all_identifiers = on; select coalesce(string_agg(p, '; '), '') from levee_scope_parents_problems() p"))!);
+        await OwnerAsync(db.Owner, ReadOnce.Alter("levee_parent_write", "projects", $"{ReadOnce.Platform} or levee_scope() <> ''"));
+        Assert.Contains("its policy levee_parent_write admits a write to more than the platform", await Problems(), StringComparison.Ordinal);
+        await OwnerAsync(db.Owner, "alter policy levee_parent_write on projects using (levee_platform()) with check (levee_platform())");
 
         // A trigger that fires on a replica alone never fires in an ordinary session.
         await OwnerAsync(db.Owner, "alter table projects enable replica trigger levee_scope_parent_update");

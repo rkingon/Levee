@@ -85,7 +85,16 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
 
     [Theory]
     [MemberData(nameof(Spellings))]
-    public async Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows(string isolation, string type, string own, string alias)
+    public Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows(string isolation, string type, string own, string alias) =>
+        SpelledAsync(isolation, type, own, alias, readOnce: false);
+
+    /// <summary>The same policies with each call read once a statement, as a later Tool may write them: a key compared as exactly.</summary>
+    [Theory]
+    [MemberData(nameof(Spellings))]
+    public Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows_read_once_a_statement(string isolation, string type, string own, string alias) =>
+        SpelledAsync(isolation, type, own, alias, readOnce: true);
+
+    private async Task SpelledAsync(string isolation, string type, string own, string alias, bool readOnce)
     {
         var db = await DatabaseAsync();
         var install = isolation switch
@@ -94,6 +103,16 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
             "partition" => LeveeSchema.PartitionIsolation("owned", "owner"),
             _ => LeveeSchema.PartitionReadOnly("owned", "owner"),
         };
+        if (readOnce)
+        {
+            install += "\n" + (isolation switch
+            {
+                "scope" => ReadOnce.Alter("levee_scope", "owned", ReadOnce.Owns("owner", ReadOnce.Scope)),
+                "partition" => ReadOnce.Alter("levee_scope", "owned", ReadOnce.Owns("owner", ReadOnce.Partition)),
+                _ => ReadOnce.Alter("levee_partition_read", "owned", ReadOnce.Owns("owner", ReadOnce.Partition), check: false)
+                    + ReadOnce.Alter("levee_partition_write", "owned", ReadOnce.Platform),
+            });
+        }
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
             create table owned (id uuid primary key, owner {type} not null, name text not null);
             {install}
@@ -105,6 +124,7 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
 
         Assert.Equal(1L, (await AsAppAsync(db, Key(own), "select count(*) from owned")).Answer);
         Assert.Equal(0L, (await AsAppAsync(db, Key(alias), "select count(*) from owned")).Answer);
+        Assert.Equal(0L, (await AsAppAsync(db, "", "select count(*) from owned")).Answer);
         if (isolation != "read-only")
         {
             Assert.Equal(0, (await AsAppAsync(db, Key(alias), "update owned set name = 'taken'")).Answer);
