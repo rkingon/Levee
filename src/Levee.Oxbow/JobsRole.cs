@@ -314,18 +314,19 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
         {
             // The queue's insert policy holds a job to the caller the transaction runs as: for this insert alone, that's the
             // platform it's enqueued as; the operation's own caller is back before anything else runs in the transaction.
-            var was = await SettingsAsync(connection, transaction, "select current_setting($1, true), current_setting($2, true), current_setting($3, true)",
-                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting], context.CancellationToken);
-            await SettingsAsync(connection, transaction, "select set_config($1, $4, true), set_config($2, 'on', true), set_config($3, '', true)",
-                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, caller.Subject], context.CancellationToken);
+            var was = await SettingsAsync(connection, transaction, "select current_setting($1, true), current_setting($2, true), current_setting($3, true), current_setting($4, true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting], context.CancellationToken);
+            await SettingsAsync(connection, transaction, "select set_config($1, $5, true), set_config($2, 'on', true), set_config($3, '', true), set_config($4, '', true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, caller.Subject], context.CancellationToken);
             try
             {
                 return await InsertAsync(context, next);
             }
             finally
             {
-                await SettingsAsync(connection, transaction, "select set_config($1, $4, true), set_config($2, $5, true), set_config($3, $6, true)",
-                    [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, was[0] ?? "", was[1] ?? "", was[2] ?? ""], CancellationToken.None);
+                await SettingsAsync(connection, transaction, "select set_config($1, $5, true), set_config($2, $6, true), set_config($3, $7, true), set_config($4, $8, true)",
+                    [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, OxbowSql.CallerHolderSetting, was[0] ?? "", was[1] ?? "", was[2] ?? "",
+                        was[3] ?? ""], CancellationToken.None);
             }
         }
         return await InsertAsync(context, next);
@@ -410,10 +411,10 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
 
     private static JobCaller? Enqueuer(IJobArgs args) => args switch
     {
-        OperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false),
-        SealedOperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false),
-        ProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped),
-        SealedProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped),
+        OperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false, j.Holder),
+        SealedOperationJob j => new(j.Subject, j.System, j.Scope, Unscoped: false, j.Holder),
+        ProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped, j.Holder),
+        SealedProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped, j.Holder),
         _ => null,
     };
 }
@@ -421,14 +422,29 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
 /// <summary>The scope a job was authorized in, as its row keeps it (<see cref="OxbowSql.Target"/>), and what a cancel left there.</summary>
 internal static class JobTarget
 {
-    public static JsonObject Of(WorkScope scope) => new() { [OxbowSql.Target] = scope.LedgerKey };
+    public static JsonObject Of(WorkScope scope)
+    {
+        var target = new JsonObject { [OxbowSql.Target] = scope.LedgerKey, [OxbowSql.TargetHolder] = scope.Holder };
+        if (scope.EveryHolder)
+        {
+            target[OxbowSql.TargetHolders] = "any";
+        }
+        return target;
+    }
 
-    /// <summary>Null for a row that names none (queued before it was kept); anything but a key or no one's reads as the platform's.</summary>
+    /// <summary>
+    /// Null for a row that names none (queued before it was kept); anything but a key or no one's reads as the platform's. Its
+    /// holder as the row names it, none and no every-holder reach for a row from before holders were kept.
+    /// </summary>
     public static WorkScope? Read(JsonElement metadata) =>
         metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.Target, out var target)
-            ? target.ValueKind == JsonValueKind.String && target.GetString() is { } key
+            ? (target.ValueKind == JsonValueKind.String && target.GetString() is { } key
                 ? key.Length == 0 ? new WorkScope(null, ReadOnly: false) { Unscoped = true } : new WorkScope(key, ReadOnly: false)
-                : new WorkScope(null, ReadOnly: false)
+                : new WorkScope(null, ReadOnly: false)) with
+            {
+                Holder = metadata.TryGetProperty(OxbowSql.TargetHolder, out var holder) && holder.ValueKind == JsonValueKind.String ? holder.GetString() : null,
+                EveryHolder = metadata.TryGetProperty(OxbowSql.TargetHolders, out var holders) && holders.ValueKind == JsonValueKind.String && holders.GetString() == "any",
+            }
             : null;
 
     /// <summary>
@@ -445,10 +461,22 @@ internal static class JobTarget
     public static JobSnoozeException Unrun => new(TimeSpan.Zero);
 }
 
-/// <summary>Who enqueued a job, as its metadata names them: what the insert policy held to the transaction's caller.</summary>
-internal sealed record JobCaller(string Subject, bool System, string? Scope, bool Unscoped)
+/// <summary>
+/// Who enqueued a job, as its metadata names them: what the insert policy held to the transaction's caller. Its holder (an
+/// operation's job's enqueuer's, a process's where it was started) is named only where there is one, so a stamp holding none is
+/// what it was before holders.
+/// </summary>
+internal sealed record JobCaller(string Subject, bool System, string? Scope, bool Unscoped, string? Holder = null)
 {
-    public JsonObject ToNode() => new() { ["subject"] = Subject, ["system"] = System, ["scope"] = Scope, ["unscoped"] = Unscoped };
+    public JsonObject ToNode()
+    {
+        var node = new JsonObject { ["subject"] = Subject, ["system"] = System, ["scope"] = Scope, ["unscoped"] = Unscoped };
+        if (Holder is not null)
+        {
+            node["holder"] = Holder;
+        }
+        return node;
+    }
 
     /// <summary>
     /// Stamps a job queued before stamps with who its envelope names, as the jobs role, in <paramref name="table"/>, the job
@@ -471,7 +499,7 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
     /// Null when the job runs as whoever its row says enqueued it, or a row the app's role didn't write (the jobs role's, a
     /// periodic run's), which no policy named; else who the row says did.
     /// </summary>
-    public static string? Refusal(JsonElement metadata, string subject, bool system, string? scope, bool unscoped)
+    public static string? Refusal(JsonElement metadata, string subject, bool system, string? scope, bool unscoped, string? holder)
     {
         if (metadata.ValueKind != JsonValueKind.Object || !metadata.TryGetProperty(OxbowSql.EnqueuedBy, out var by))
         {
@@ -480,8 +508,9 @@ internal sealed record JobCaller(string Subject, bool System, string? Scope, boo
         static string? Text(JsonElement by, string name) => by.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         static bool Flag(JsonElement by, string name) => by.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
         var stored = by.ValueKind == JsonValueKind.Object
-            ? new JobCaller(Text(by, "subject") ?? "", Flag(by, "system"), Text(by, "scope"), Flag(by, "unscoped"))
+            ? new JobCaller(Text(by, "subject") ?? "", Flag(by, "system"), Text(by, "scope"), Flag(by, "unscoped"), Text(by, "holder"))
             : new JobCaller("", false, null, false);
-        return stored == new JobCaller(subject, system, scope, unscoped) ? null : $"{stored.Subject} (system: {stored.System}, scope: {stored.Scope ?? "none"})";
+        return stored == new JobCaller(subject, system, scope, unscoped, holder) ? null
+            : $"{stored.Subject} (system: {stored.System}, scope: {stored.Scope ?? "none"}{(stored.Holder is { } held ? $", holder: {held}" : "")})";
     }
 }

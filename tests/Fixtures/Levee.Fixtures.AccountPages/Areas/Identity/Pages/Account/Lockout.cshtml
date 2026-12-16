@@ -1,0 +1,18 @@
+@page
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+@{
+    Layout = null;
+}
+@functions {
+    public string Said { get; private set; } = "An app-owned lockout page.";
+
+    public void OnPost() => Said = "An app-owned lockout handler.";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Locked</title></head>
+<body data-app-razor-page>
+    <p>@Said</p>
+    <form method="post" action="@(Request.PathBase + Request.Path)" asp-antiforgery="true" id="own"><button type="submit">Ask</button></form>
+</body>
+</html>

@@ -32,7 +32,7 @@ public sealed class JobsSchemaTests
         await AsOwner(LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create() + "\n" + SampleDbContext.Sql + PostgresFixture.SampleHeld);
         // An upgrade runs again over what's there, then the grants: Levee's first, which reset the app's role, Oxbow's after.
         await AsOwner(LeveeSchema.Upgrade() + "\n" + LeveeJobsSchema.Upgrade());
-        await AsOwner($"begin;\n{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}\ncommit;");
+        await AsOwner($"begin;\n{PostgresFixture.Modules}\n{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}\ncommit;");
         var (app, jobs) = (new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString,
             new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString);
         var builder = Host.CreateApplicationBuilder();

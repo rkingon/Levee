@@ -127,6 +127,14 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
         PublishProcesses(source, processes, own, compilation);
         PublishDeclarers(source, compilation, role);
+        // What the generator registers whatever the settings say: an adapter a setting chooses needn't resolve where it isn't
+        // chosen, and its port's stand-in names the package if it's chosen without it.
+        var taken = Roles.IsTest(role) ? [] : LeveeModules.Taken(handlers.Select(h => h.Handler).Concat(processes.Select(p => p.Process)).Concat(helpers)
+            .Concat(grants).Concat(checks).Concat(adapters.GroupBy(a => a.Adapter, SymbolEqualityComparer.Default).Where(g => g.Any(a => Chosen(a) is null)).Select(g => g.First().Adapter)));
+        foreach (var (port, type) in taken)
+        {
+            source.AppendLine($"[assembly: global::Levee.LeveeTakes(typeof({port.ToDisplayString(Global)}), {Literal(type)})]");
+        }
         // A process's discard, declared on its input as a job's is on its operation: what its run is.
         foreach (var input in processes.Select(p => p.Input).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .Where(i => SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, compilation.Assembly)))
@@ -276,7 +284,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         if (role == Role.Composition || ((role is Role.Host or Role.Tool || Roles.ComposesTests(role)) && !composed && application))
         {
-            Compose(context, compilation, role, operations, handlers, adapters, registers ? registration : null, refusals, words);
+            Compose(context, compilation, role, operations, handlers, adapters, registers ? registration : null, refusals, words, taken);
             DuplicateProcesses(context, compilation, processes, ownOnly: false);
             DuplicateSections(context, compilation, settings);
             PortsOnSecrets(context, compilation, settings);
@@ -516,6 +524,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var unscoped = named.TryGetValue("Unscoped", out var un) && un is true;
         var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var joins = named.TryGetValue("Joins", out var jn) && jn is int join ? join : 0;
+        var everyHolder = named.TryGetValue("Holders", out var hd) && hd is 1;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -600,13 +609,18 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 : platform ? "across every scope" : "with no scope declared"));
         }
 
+        if (!@internal && type.AllInterfaces.Any(i => Known.Is(i, "IHeldOperation", 0)))
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.HolderFromInput, location, name, type.Name));
+        }
+
         if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1, namesParent && parentLevel && scopes == 1, joins == 1) is { } unfit)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
         }
 
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins };
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder };
     }
 
     /// <summary>
@@ -721,6 +735,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         bool ParentLevel, Location Location)
     {
         public int Joins { get; init; }
+
+        /// <summary>It declares <c>Holders = Holders.Any</c>.</summary>
+        public bool EveryHolder { get; init; }
     }
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>

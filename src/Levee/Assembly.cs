@@ -54,6 +54,19 @@ public sealed class LeveeRefusesAttribute(string code) : Attribute
 }
 
 /// <summary>
+/// Generated: one per type of the assembly taking a port a module of Levee's own provides (<paramref name="port"/>), by its
+/// name, for the composition root to refuse where it composes no module providing it (LEVEE235).
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeTakesAttribute(Type port, string type) : Attribute
+{
+    internal Type Port { get; } = port;
+
+    internal string Type { get; } = type;
+}
+
+/// <summary>
 /// Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type,
 /// nullability and default, at every depth, and whether a key's retry is answered what was kept), for
 /// <c>dotnet levee catalog</c> to read from the build without running it. The generator alone knows what the source

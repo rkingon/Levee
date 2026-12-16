@@ -67,8 +67,7 @@ internal static partial class NewApp
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
                   : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site     # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
-              dotnet levee db schema{jobs,-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
-              dotnet levee db leads              # the app's credential leads, as its Host declares them, which it doesn't start without
+              dotnet levee db schema{jobs,-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>){(choices.Shape.ApiAccess ? "\n  dotnet levee db leads              # the app's credential leads, as its Host declares them, which it doesn't start without" : "")}
               dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
             """);
         return 0;
@@ -421,6 +420,7 @@ internal static partial class NewApp
                     <!-- Levee's packages and tool move together. -->
                     <PackageVersion Include="Levee" Version="{{version}}" />
                     <PackageVersion Include="Levee.EntityFrameworkCore" Version="{{version}}" />
+                    <PackageVersion Include="Levee.ApiAccess" Version="{{version}}" />
                     <PackageVersion Include="Levee.Oxbow" Version="{{version}}" />
                     <PackageVersion Include="Levee.AspNetCore" Version="{{version}}" />
                     <PackageVersion Include="Levee.Mcp" Version="{{version}}" />
@@ -534,23 +534,6 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Contracts/{name}.Contracts.csproj"] = Project("Contracts"),
-            [$"src/{name}.Contracts/{Credentials(name)}.cs"] = $$"""
-                using Levee;
-
-                namespace {{name}}.Contracts;
-
-                /// <summary>
-                /// The prefixes of the credentials the app hands out (API keys, clients), what a client sees on each, declared once: the
-                /// Host composes with them, and the owner writes the same into the database, so they never differ. A lead the app moves
-                /// off stays retired behind the new one, new("next_", "prior_"), so what it issued keeps working.
-                /// </summary>
-                public static class {{Credentials(name)}}
-                {
-                    public static CredentialLeads Leads { get; } = {{Leads(name)}};
-                }
-
-                """,
-
             [$"src/{name}.Contracts/Health/Ping.cs"] = $$"""
                 using Levee;
 
@@ -582,7 +565,7 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Adapters/{name}.Adapters.csproj"] = Project("Adapter", references: [$"../{name}.Application/{name}.Application.csproj"],
-                packages: ["Levee.EntityFrameworkCore"], tools: ["Microsoft.EntityFrameworkCore.Design"]),
+                packages: ["Levee.EntityFrameworkCore", .. shape.ApiAccess ? ["Levee.ApiAccess"] : Array.Empty<string>()], tools: ["Microsoft.EntityFrameworkCore.Design"]),
             [$"src/{name}.Adapters/AppDbContext.cs"] = $$"""
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
@@ -655,6 +638,7 @@ internal static partial class NewApp
             [$"tests/{name}.PipelineTests/PipelineFixture.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
+                using Levee.Generated;
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
@@ -714,9 +698,8 @@ internal static partial class NewApp
                                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                                 await db.Database.MigrateAsync(ct);
                             },
-                            {{(shape.Tool ? "// The app's credential leads, as its Tool writes them after migrating: the declaration the Host composes with."
-                                : "// The app's credential leads, the declaration the Host composes with, as dev writes them until a migration of the\n            // app's does; then this goes, so a migration missing fails here as the Host's start would.")}}
-                            Sql = LeveeSchema.CredentialLeads({{Credentials(name)}}.Leads),{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            // The modules of Levee's own the app composes, as the owner's deploy step installs them.
+                            Modules = LeveeComposition.Modules,{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>
@@ -784,6 +767,25 @@ internal static partial class NewApp
 
                 """,
         };
+        if (shape.ApiAccess)
+        {
+                files[$"src/{name}.Contracts/{Credentials(name)}.cs"] = $$"""
+                    using Levee;
+
+                    namespace {{name}}.Contracts;
+
+                    /// <summary>
+                    /// The prefixes of the credentials the app hands out (API keys, clients), what a client sees on each, declared once: the
+                    /// Host composes with them, and the owner writes the same into the database, so they never differ. A lead the app moves
+                    /// off stays retired behind the new one, new("next_", "prior_"), so what it issued keeps working.
+                    /// </summary>
+                    public static class {{Credentials(name)}}
+                    {
+                        public static CredentialLeads Leads { get; } = {{Leads(name)}};
+                    }
+
+                    """;
+        }
         Processes(files, name, shape);
         if (packageSource is not null)
         {

@@ -389,7 +389,7 @@ public static partial class LeveeSignIn
                 // browser that keeps no cookie would refresh forever.
                 if (step is not null)
                 {
-                    await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(signOut: null, again),
+                    await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(signOut: null, again),
                         StatusCodes.Status200OK, linksAlone: true);
                     return;
                 }
@@ -404,7 +404,7 @@ public static partial class LeveeSignIn
             }
             http.Response.Cookies.Delete(stepCookie, new CookieOptions { Path = path });
         }
-        await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(PostTarget.To(http, signOut, back), @continue: null),
+        await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignOutPage, new SignOutState(PostTarget.To(http, signOut, back), @continue: null),
             StatusCodes.Status200OK);
     }
 
@@ -1112,7 +1112,7 @@ public static partial class LeveeSignIn
         var state = movedToAnother
             ? new SignInFailedState(refused, tryAgain: null, $"{http.Request.PathBase}{paths.SignIn}{back}", $"{http.Request.PathBase}{paths.SignOut}{back}", Trace(http))
             : new SignInFailedState(refused, again, finishSignIn: null, signOut: null, Trace(http));
-        return LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignInFailedPage, state,
+        return LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SignInFailedPage, state,
             refused ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway, linksAlone: true);
     }
 
@@ -1130,7 +1130,7 @@ public static partial class LeveeSignIn
         var state = await GuestMerge.OutstandingAsync(http)
             ? new SessionUnavailableState(tryAgain: null, $"{request.PathBase}{paths.SignIn}{returning}", $"{request.PathBase}{paths.SignOut}{returning}", Trace(http))
             : new SessionUnavailableState(HttpMethods.IsGet(request.Method) ? back : null, finishSignIn: null, signOut: null, Trace(http));
-        await LeveeWebPages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SessionUnavailablePage, state, StatusCodes.Status503ServiceUnavailable,
+        await LeveePages.RenderAsync(http, LeveeWebPages.Of(http.RequestServices).SessionUnavailablePage, state, StatusCodes.Status503ServiceUnavailable,
             linksAlone: true);
     }
 
@@ -1219,42 +1219,11 @@ public static partial class LeveeSignIn
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)),
         http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment());
 
-    /// <summary>A path of this web's: root-relative, never <c>//</c> or <c>/\\</c> (another host), no control character.</summary>
-    internal static bool IsLocal(string url) =>
-        url.Length > 0 && url[0] == '/' && (url.Length == 1 || url[1] is not ('/' or '\\')) && !url.Any(char.IsControl);
+    internal static bool IsLocal(string url) => ReturnAddress.IsLocal(url);
 
-    /// <summary><paramref name="returnUrl"/> where it's a path of this web's, under its path base (<see cref="Beneath"/>), else the web's root.</summary>
-    internal static string Local(string? returnUrl, HttpRequest request) => Beneath(returnUrl, request) ?? $"{request.PathBase}/";
+    internal static string Local(string? returnUrl, HttpRequest request) => MountedAddress.Local(returnUrl, request);
 
-    /// <summary>
-    /// <paramref name="url"/> (a return address, a <c>Referer</c>'s or htmx's <c>HX-Current-URL</c>'s path and query) where it's a
-    /// path of this web's, else null: under its path base on a segment's boundary, so one of the host's other apps
-    /// (<c>/other</c>, <c>/application</c> beside <c>/app</c>) is never this web's. A browser resolves a dot segment and reads \ as
-    /// / before it asks (<c>/app/../other</c> is <c>/other</c>), so neither is one. The mount is compared as the proxy forwarded
-    /// it, exactly, since the proxy's own match may be case-sensitive (<c>/App</c> may be another app), and the path goes on
-    /// written from what it decodes to, so a spelling the browser keeps (<c>/%61pp</c>) and a proxy matches literally can't
-    /// leave it; one that still decodes further (<c>%252e</c>) is refused.
-    /// </summary>
-    internal static string? Beneath(string? url, HttpRequest request)
-    {
-        if (url is not { Length: > 0 } || !IsLocal(url))
-        {
-            return null;
-        }
-        var end = url.IndexOfAny(['?', '#']);
-        var path = PathString.FromUriComponent(end < 0 ? url : url[..end]);
-        if (path.Value!.Contains('\\', StringComparison.Ordinal) || path.Value.Split('/').Any(s => s is "." or ".."))
-        {
-            return null;
-        }
-        if (!request.PathBase.HasValue)
-        {
-            return url;
-        }
-        return path.StartsWithSegments(request.PathBase, StringComparison.Ordinal) && !path.Value.Contains('%', StringComparison.Ordinal)
-            ? path.ToUriComponent() + (end < 0 ? "" : url[end..])
-            : null;
-    }
+    internal static string? Beneath(string? url, HttpRequest request) => MountedAddress.Beneath(url, request);
 }
 
 /// <summary>

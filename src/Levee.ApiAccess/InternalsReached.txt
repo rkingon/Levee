@@ -1,0 +1,63 @@
+# What Levee.ApiAccess binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.AmbientOperation
+Levee.AmbientOperation.Current
+Levee.ApiKeyText
+Levee.ApiKeyText.Make(string)
+Levee.ClientBinding
+Levee.ClientBinding.Of(string, string)
+Levee.ClientText
+Levee.ClientText.Make(string)
+Levee.CredentialLeadChecks
+Levee.CredentialLeadChecks.Undeclared
+Levee.CredentialLeads.ApiKey
+Levee.CredentialLeads.Declared()
+Levee.CredentialLeads.Keeping(Levee.CredentialLeads, Levee.CredentialLeads, System.Collections.Generic.IEnumerable<(string Kind, string Lead)>)
+Levee.CredentialLeads.Of(System.Collections.Generic.IEnumerable<(string Kind, string Lead, bool Current)>)
+Levee.CredentialLeads.RegisteredClient
+Levee.CredentialLeads.Same(Levee.CredentialLeads)
+Levee.CredentialLimits
+Levee.CredentialLimits.Issuable(System.Collections.Generic.IReadOnlyCollection<string>, Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, string)
+Levee.CurrentOperation
+Levee.CurrentOperation.Context
+Levee.IApiKeyStore
+Levee.IApiKeyStore.ResolveAsync(string, string, System.Threading.CancellationToken)
+Levee.IApiKeyStore.TouchAsync(System.Guid, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore
+Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.LeveeOptions.Leads
+Levee.OperationContext.DeclaresWrite
+Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationDescriptor.Cached
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StartupCheck.Format(params object[])
+Levee.StoredApiKey
+Levee.StoredApiKey.StoredApiKey(System.Guid, byte[], string, string[], System.DateTimeOffset?, string)
+Levee.StoredClient
+Levee.StoredClient.StoredClient(System.Guid, byte[], Levee.ClientBinding, string[], bool, bool, bool)
+Levee.WorkScope.EveryHolder
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.ApiAccessSchema
+Levee.EntityFrameworkCore.ApiAccessSchema.Installed
+Levee.EntityFrameworkCore.ApiAccessSchema.Name
+Levee.EntityFrameworkCore.ApiAccessSchema.Version
+Levee.EntityFrameworkCore.IModuleCheck
+Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.ISchemaModule
+Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.CredentialLeadFunctions(string)
+Levee.EntityFrameworkCore.LeveeSchema.InstalledModule.Schema
+Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
+Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.PostgresChecks
+Levee.EntityFrameworkCore.PostgresChecks.CredentialLeadsDiffer
+Levee.EntityFrameworkCore.PostgresChecks.CredentialLeadsUnlisted

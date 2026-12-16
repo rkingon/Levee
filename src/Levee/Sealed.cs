@@ -43,9 +43,10 @@ public sealed class Sealed<TCredential> : ISealed
 {
     internal Sealed(byte[] pending) => Pending = pending;
 
-    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root, string? heldTo, bool platform, bool withheld)
+    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root, string? heldTo, bool platform, bool withheld, string? holder)
     {
         Ciphertext = ciphertext;
+        Holder = holder;
         Slot = slot;
         LoadedBy = loadedBy;
         Root = root;
@@ -67,6 +68,8 @@ public sealed class Sealed<TCredential> : ISealed
 
     private string? HeldTo { get; }
 
+    private string? Holder { get; }
+
     private bool Platform { get; }
 
     private bool Withheld { get; }
@@ -85,15 +88,17 @@ public sealed class Sealed<TCredential> : ISealed
 
     string? ISealed.HeldTo => HeldTo;
 
+    string? ISealed.Holder => Holder;
+
     bool ISealed.Platform => Platform;
 
     bool ISealed.Withheld => Withheld;
 
     /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
-    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null, null, platform: false, withheld: false);
+    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null, null, platform: false, withheld: false, holder: null);
 
-    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld) =>
-        new Sealed<TCredential>(ciphertext, slot, loadedBy, root, heldTo, platform, withheld);
+    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld, string? holder) =>
+        new Sealed<TCredential>(ciphertext, slot, loadedBy, root, heldTo, platform, withheld, holder);
 
     public override string ToString() => $"[sealed {typeof(TCredential).Name}]";
 }
@@ -131,10 +136,13 @@ internal interface ISealed
     /// </summary>
     bool Withheld { get; }
 
-    /// <summary>What opens it: its slot's purposes, and the origin it's held to.</summary>
-    string[] Purposes => Slot!.PurposesHeldTo(HeldTo);
+    /// <summary>The holder of the row it was loaded from or saved to (<c>EnableScopeHolderIsolation</c>), which it's sealed under; null for none.</summary>
+    string? Holder { get; }
 
-    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld);
+    /// <summary>What opens it: its slot's purposes, the origin it's held to, and its row's holder.</summary>
+    string[] Purposes => Slot!.PurposesHeldTo(HeldTo, Holder);
+
+    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld, string? holder = null);
 }
 
 /// <summary>
@@ -149,8 +157,13 @@ internal sealed record SealedSlot(string Database, string Schema, string Table, 
     // Each its own purpose, never joined: a schema and a table with a dot in either would otherwise name another's.
     public string[] Purposes => [Purpose, Database, Schema, Table, Column, Key.ToString("D")];
 
-    /// <summary>Its purposes and, for a credential on a row with a tenant's endpoint, that endpoint's origin: a changed endpoint doesn't open it.</summary>
-    public string[] PurposesHeldTo(string? origin) => origin is null ? Purposes : [.. Purposes, $"origin:{origin}"];
+    /// <summary>
+    /// Its purposes and, for a credential on a row with a tenant's endpoint, that endpoint's origin: a changed endpoint doesn't open
+    /// it; and on a row with a holder, that holder (0.17.0), so only what holds the row opens it. A row with neither keeps its
+    /// purposes as they were before either was, and so every ciphertext sealed under them opens.
+    /// </summary>
+    public string[] PurposesHeldTo(string? origin, string? holder = null) =>
+        [.. Purposes, .. origin is null ? [] : new[] { $"origin:{origin}" }, .. holder is null ? [] : new[] { $"holder:{holder}" }];
 
     /// <summary>Whether <paramref name="other"/> is on the same row, whichever column.</summary>
     public bool SameRow(SealedSlot other) => Database == other.Database && Schema == other.Schema && Table == other.Table && Key == other.Key;
@@ -308,6 +321,19 @@ internal static class SealedOpen
         }
         return false;
     }
+}
+
+/// <summary>
+/// A credential on a held row (<c>EnableScopeHolderIsolation</c>) is its holder's: opened only by a call holding that holder, never
+/// by one reaching every holder's rows (<see cref="Holders.Any"/>), which lists, rotates and disconnects credentials and opens none.
+/// </summary>
+internal static class HeldOpen
+{
+    /// <summary>Why the running call may not open a credential from a row held by <paramref name="holder"/>; null where it may.</summary>
+    public static string? Refusal(WorkScope running, string? holder) =>
+        running.EveryHolder ? "it reaches every holder's rows (Holders = Holders.Any), which manages a credential and never sends with one"
+        : holder is not null && running.Holder != holder ? $"its row is held by {holder}, and it holds {running.Holder ?? "none"}"
+        : null;
 }
 
 /// <summary>

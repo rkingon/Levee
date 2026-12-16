@@ -43,6 +43,12 @@ public sealed record ProductEvent
     /// <summary>The scope it ran in; null at platform scope, in no scope, or before it had one.</summary>
     public string? Scope { get; init; }
 
+    /// <summary>
+    /// The holder it ran as inside its scope (<see cref="IHeldPrincipal"/>), opaque as the scope is: the app's own key
+    /// (<c>agent:42</c>). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
+    /// </summary>
+    public string? Holder { get; init; }
+
     /// <summary>The principal's subject: a surrogate id, never a person's name or address.</summary>
     public string? Subject { get; init; }
 
@@ -236,25 +242,6 @@ public sealed class DrainFilter
             && (_outcomes.Count == 0 || _outcomes.Any(o => EventFacts.Name(o) == product.Outcome))
             && (product.SubjectKind is null || !_without.Contains(product.SubjectKind))
             && _where.All(w => w(product)));
-
-    /// <summary>Why a selector names nothing that's ever an event, each with its fix; empty when every one does.</summary>
-    internal IEnumerable<string> Problems(string drain, OperationCatalog catalog)
-    {
-        foreach (var type in _types)
-        {
-            if (catalog.Find(type) is { } operation)
-            {
-                if (EventFacts.EventOf(operation) is null)
-                {
-                    yield return EventChecks.FilterIgnored.Format(drain, type.Name, operation.Name);
-                }
-            }
-            else if (!EventFacts.Declared(type))
-            {
-                yield return EventChecks.FilterNamesNoEvent.Format(drain, type.Name);
-            }
-        }
-    }
 }
 
 /// <summary>
@@ -493,8 +480,8 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
-    Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`",
+    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
+    Index = "`o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`",
     Doc = "docs/events.md#Product analytics")]
 public interface IEventDrain
 {
@@ -612,6 +599,17 @@ internal static class EventFacts
         null when operation.Internal && operation.ReadOnly => null,
         _ => operation.Name,
     };
+
+    /// <summary>
+    /// The operation's own event as a tenant's webhooks are sent it, or null where its declaration means no tenant ever is: an
+    /// internal or read-only one, or a write whose record is no one partition's whole scope (the platform's, no one's, a
+    /// parent's level) or reaches every holder's rows. What the audit's writer publishes and what a subscription may name.
+    /// </summary>
+    public static string? PublishedOf(OperationDescriptor operation) =>
+        operation.Internal || operation.ReadOnly || operation.Platform || operation.Unscoped || operation.Level != ScopeLevel.Partition
+            || operation.Holders == Holders.Any
+            ? null
+            : EventOf(operation);
 
     /// <summary>A declared event's name: its attribute's, or its type's.</summary>
     public static string EventOf(Type declared) =>
@@ -833,6 +831,7 @@ internal static class ObservedFacts
             At = at,
             Operation = caller?.Operation,
             Scope = caller?.Scope.Key,
+            Holder = HolderOf(caller?.Scope),
             Subject = caller?.Principal.Subject,
             SubjectKind = caller is null ? null : EventFacts.Name(Dispatcher.KindOf(caller.Principal)),
             Credential = EventFacts.Name(caller?.Credential),
@@ -864,6 +863,12 @@ internal static class ObservedFacts
             }
             : null;
 
+    /// <summary>
+    /// What its transaction held, as the audit keeps it of a write: the platform's own work for a holder holds its input's. A
+    /// call refused before it had a scope held nothing, whatever its credentials give it: a holder names no one outside its scope.
+    /// </summary>
+    private static string? HolderOf(WorkScope? scope) => scope is { EveryHolder: false } held ? held.Holder : null;
+
     private static ProductEvent Base(OperationDescriptor operation, string name, Principal? principal, CredentialKind? credential, WorkScope? scope, Entry entry,
         string? traceId, string? appVersion) => new()
         {
@@ -874,6 +879,7 @@ internal static class ObservedFacts
             At = default,
             Operation = operation.Name,
             Scope = scope?.Key,
+            Holder = HolderOf(scope),
             Subject = principal?.Subject,
             SubjectKind = principal is null ? null : EventFacts.Name(Dispatcher.KindOf(principal)),
             Credential = EventFacts.Name(credential),
@@ -883,58 +889,12 @@ internal static class ObservedFacts
         };
 }
 
-/// <summary>What a drain's registration is refused with as the app starts, each with its fix.</summary>
+/// <summary>What the pipeline refuses of an event a handler tracks, with its fix.</summary>
 internal static class EventChecks
 {
     private const string Area = "Product events";
 
-    public static readonly StartupCheck FilterIgnored = new(Area,
-        "The drain {0} takes On<{1}>(), but {2} is no product event: it's [ProductEvent(Ignore = true)], or an internal read that isn't marked "
-        + "[ProductEvent]. Fix: take it out of the drain's filter, or mark {1} [ProductEvent] without Ignore.");
-
-    public static readonly StartupCheck FilterNamesNoEvent = new(Area,
-        "The drain {0} takes On<{1}>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. "
-        + "Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {1}(...) in Contracts).");
-
-    public static readonly StartupCheck NoConnection = new(Area,
-        "The drain {0} has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => "
-        + "LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\"), the drain role's (Postgres:Logins:drain), a role of its "
-        + "own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).");
-
-    public static readonly StartupCheck TwoConnections = new(Area,
-        "The drain {0} is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep "
-        + "o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\")) and remove o.ConnectionString.");
-
-    public static readonly StartupCheck IntervalUnderASecond = new(Area,
-        "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");
-
-    public static readonly StartupCheck BatchUnderOne = new(Area,
-        "The drain {0} reads batches of {1}, so a read past its cursor finds nothing however much is waiting, and the drain takes that for caught up. "
-        + "Fix: set o.BatchSize to 1 or more (500 unless set).");
-
-    public static readonly StartupCheck NameTaken = new(Area,
-        "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
-
-    public static readonly RunTimeCheck NotRegisteredHere = new(Area,
-        "No drain named {0} is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the "
-        + "composition every process shares (AddLeveeEvents).");
-
     public static readonly RunTimeCheck TrackedNoEvent = new(Area,
         "{0} tracked a {1}, which isn't a product event, so nothing names it or redacts it. Fix: declare it a [ProductEvent] record in Contracts, "
         + "its members in the contract language: [ProductEvent] public sealed record {1}(...).");
-
-    public static readonly RunTimeCheck Unplaceable = new(Area,
-        "The drain {0} filters by type, and {1} is neither an operation in the catalog nor an event the app declares (renamed or removed), so "
-        + "its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or "
-        + "the event's [ProductEvent(\"...\")] name, while its records may still be drained; once it's back, run what {2} prints as the "
-        + "database's owner, and the drain's next run delivers it.");
-
-    public static readonly RunTimeCheck ReplayNotGranted = new(Area,
-        "The drain {0}'s role may not run levee_event_replay_take and levee_event_replay_settle, so what the owner asks of its rejected events "
-        + "again waits, and the rest is drained as before. Fix: as the database's owner, run what dotnet levee db drain <your-drain-role> prints "
-        + "(LeveeSchema.DrainGrants), after the schema's upgrade.");
-
-    public static readonly RunTimeCheck NoCursor = new(Area,
-        "The drain {0} has no cursor row in levee_event_cursor, though its run placed one: something removed it. Fix: leave the drains' cursors "
-        + "to their runs; to rewind one, update its row as the owner, never delete it.");
 }

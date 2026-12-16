@@ -24,23 +24,27 @@ internal sealed record OAuthConnectionRow(string Database, string Schema, string
 /// <summary>Which grant: the provider, and the connection's row. The scope is the operation's, never part of what's passed.</summary>
 internal sealed record OAuthGrantKey
 {
-    private OAuthGrantKey(string provider, OAuthConnectionRow row)
+    private OAuthGrantKey(string provider, OAuthConnectionRow row, string? holder)
     {
         Provider = provider;
         Row = row;
+        Holder = holder;
     }
 
     public string Provider { get; }
 
     public OAuthConnectionRow Row { get; }
 
+    /// <summary>The row's holder (<c>EnableScopeHolderIsolation</c>), which its tokens are sealed under; null for none.</summary>
+    public string? Holder { get; }
+
     public string Connection => Row.Kept;
 
-    public static OAuthGrantKey Of(string provider, OAuthConnectionRow row)
+    public static OAuthGrantKey Of(string provider, OAuthConnectionRow row, string? holder = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentNullException.ThrowIfNull(row);
-        return new(provider, row);
+        return new(provider, row, holder);
     }
 
     public override string ToString() => $"{Provider} {Connection}";
@@ -72,6 +76,34 @@ internal abstract record OAuthConsentBegun
 
     public OAuthConsentTurn? Turn => (this as Taken)?.Consent;
 }
+
+/// <summary>What a callback's finish of its attempt answered: taken and its code recorded, or why not.</summary>
+internal abstract record OAuthAttemptFinished
+{
+    private OAuthAttemptFinished()
+    {
+    }
+
+    public sealed record Taken(OAuthConsentBegun Begun) : OAuthAttemptFinished;
+
+    /// <summary>No longer waiting for the callback: ended, begun again, disconnected, changed hands, or finished by another.</summary>
+    public sealed record Gone : OAuthAttemptFinished;
+
+    /// <summary>
+    /// Held by another transaction still open (a later begin replacing it, or another callback finishing it), never waited for:
+    /// nothing is spent, and the same callback finishes it yet where that one rolls back.
+    /// </summary>
+    public sealed record Busy : OAuthAttemptFinished;
+}
+
+/// <summary>
+/// A consent begun, as the ledger keeps it: its own id, its state's digest, who began it, the client and redirect URI its
+/// authorization request named, when it ends, and its PKCE verifier sealed under all of them.
+/// </summary>
+internal sealed record OAuthAttempt(Guid Id, byte[] StateDigest, string Subject, string ClientId, string RedirectUri, DateTimeOffset Until, byte[] Verifier);
+
+/// <summary>The attempt a callback's state names, as its caller may finish it: its row, that row's holder, and what it was begun with.</summary>
+internal sealed record OAuthAttemptFound(OAuthConnectionRow Row, string? RowHolder, Guid Id, string ClientId, string RedirectUri, byte[] Verifier, DateTimeOffset Until);
 
 /// <summary>What a send asks the store as it has a grant's token.</summary>
 internal abstract record OAuthAsk
@@ -208,6 +240,21 @@ internal interface IOAuthGrantLedger
 
     /// <summary>The grant forgotten, in the operation's own transaction: committed, or rolled back, with its write.</summary>
     Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// A consent begun, in the operation's own transaction: the grant's one attempt waiting for its callback, in place of any
+    /// begun before. False where the row's grant was retired.
+    /// </summary>
+    Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct);
+
+    /// <summary>The attempt <paramref name="stateDigest"/> names, begun in the call's scope by <paramref name="subject"/> holding the call's holder, and not ended; null where there's none. Nothing consumed.</summary>
+    Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// Attempt <paramref name="attempt"/> taken, still waiting and the caller's, and its code recorded with a consent's turn, in
+    /// one commit beside the operation's; or why it wasn't taken.
+    /// </summary>
+    Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call, CancellationToken ct);
 }
 
 /// <summary>Seals and opens a grant's tokens under purposes: the app's Data Protection key ring, in the package that references it.</summary>
@@ -316,6 +363,74 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
         return ledger.BeginConsentAsync(key, SHA256.HashData(Encoding.UTF8.GetBytes(code)), call, ct);
     }
+
+    /// <summary>
+    /// A consent begun for <paramref name="key"/>'s grant, in the operation's transaction: its verifier sealed under everything
+    /// the attempt is bound to. False where the row's grant was retired.
+    /// </summary>
+    public Task<bool> BeginAttemptAsync(OAuthGrantKey key, Guid id, byte[] stateDigest, string clientId, string redirectUri, string verifier, DateTimeOffset until,
+        OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(key, call);
+        var subject = call.Principal.Subject;
+        var plain = Encoding.UTF8.GetBytes(verifier);
+        try
+        {
+            var sealedVerifier = seal.Seal(AttemptPurposes(key, scope, subject, call.Scope.Holder, clientId, redirectUri, id, stateDigest, until), plain);
+            return ledger.BeginAttemptAsync(key, new OAuthAttempt(id, stateDigest, subject, clientId, redirectUri, until, sealedVerifier), call, ct);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    /// <summary>
+    /// The caller's attempt that <paramref name="state"/> names at <paramref name="provider"/>, and its verifier opened: null where
+    /// none waits; a verifier that doesn't open answered as it didn't (the attempt left as it is).
+    /// </summary>
+    public async Task<(OAuthAttemptFound Found, string? Verifier, SealedOutcome Opened)?> ReadAttemptAsync(string provider, string state, OperationContext call, CancellationToken ct)
+    {
+        Scope(provider, call);
+        var subject = call.Principal.Subject;
+        var digest = StateDigest(state);
+        if (await ledger.ReadAttemptAsync(provider, digest, subject, call, ct) is not { } found)
+        {
+            return null;
+        }
+        var key = OAuthGrantKey.Of(provider, found.Row, found.RowHolder);
+        byte[]? plain = null;
+        try
+        {
+            plain = seal.Open(AttemptPurposes(key, call.Scope.Key ?? "", subject, call.Scope.Holder, found.ClientId, found.RedirectUri, found.Id, digest, found.Until), found.Verifier);
+            return (found, Encoding.UTF8.GetString(plain), SealedOutcome.Opened);
+        }
+        catch (CryptographicException e)
+        {
+            return (found, null, SealedOpen.Unreachable(e) ? SealedOutcome.Unreachable : SealedOutcome.Unreadable);
+        }
+        finally
+        {
+            if (plain is not null)
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        }
+    }
+
+    /// <summary>The caller's attempt taken and its code recorded spent with a consent's turn, in one commit; or why it wasn't taken.</summary>
+    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string code, OperationContext call, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        if (DisconnectedHere(call, Scope(key, call), key))
+        {
+            throw new InvalidOperationException(OAuthGrantChecks.ConsentAfterDisconnect.Format(call.Descriptor.Name, key.Provider));
+        }
+        return ledger.FinishAttemptAsync(key, attempt, call.Principal.Subject, SHA256.HashData(Encoding.UTF8.GetBytes(code)), call, ct);
+    }
+
+    /// <summary>A state as the ledger keeps it: its digest, so what's kept can't be sent back as a callback.</summary>
+    public static byte[] StateDigest(string state) => SHA256.HashData(Encoding.UTF8.GetBytes(state));
 
     /// <summary>The consent's tokens kept as its turn's generation: false when a newer consent or a disconnect came since.</summary>
     public Task<bool> EndConsentAsync(OAuthGrantKey key, OAuthConsentTurn turn, OAuthIssued issued, OperationContext call)
@@ -524,6 +639,22 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     [
         Purpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), home, key.Provider,
         generation.ToString(System.Globalization.CultureInfo.InvariantCulture), part == Part.Access ? "access" : "refresh",
+        // A held row's grant is its holder's: a grant on a row with none keeps the purposes it had before holders.
+        .. key.Holder is { } holder ? new[] { $"holder:{holder}" } : [],
+    ];
+
+    public const string AttemptPurpose = "Levee.OAuthAttempt.v1";
+
+    // An attempt's verifier opens only for the attempt as it was begun: its row and the row's holder, its scope, who began it
+    // holding which holder, and with which client and redirect URI, so a row of the attempt edited in place opens nothing.
+    internal static string[] AttemptPurposes(OAuthGrantKey key, string scope, string subject, string? callerHolder, string clientId, string redirectUri, Guid attempt,
+        byte[] stateDigest, DateTimeOffset until) =>
+    [
+        AttemptPurpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), scope, key.Provider, subject,
+        clientId, redirectUri, attempt.ToString("D"), Convert.ToHexString(stateDigest),
+        (until.UtcTicks / 10).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        .. key.Holder is { } holder ? new[] { $"holder:{holder}" } : [],
+        .. callerHolder is { } held ? new[] { $"caller-holder:{held}" } : [],
     ];
 
     internal enum Part
@@ -548,19 +679,24 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     private static string Scope(OAuthGrantKey key, OperationContext call)
     {
         ArgumentNullException.ThrowIfNull(key);
+        return Scope(key.Provider, call);
+    }
+
+    private static string Scope(string provider, OperationContext call)
+    {
         ArgumentNullException.ThrowIfNull(call);
         var name = call.Descriptor.Name;
         if (call.Scope.Parent is not null)
         {
-            throw new InvalidOperationException(OAuthGrantChecks.AtParentLevel.Format(name, key.Provider));
+            throw new InvalidOperationException(OAuthGrantChecks.AtParentLevel.Format(name, provider));
         }
         if (call.Scope.Platform)
         {
-            throw new InvalidOperationException(OAuthGrantChecks.Platform.Format(name, key.Provider));
+            throw new InvalidOperationException(OAuthGrantChecks.Platform.Format(name, provider));
         }
         if (call.Unit is null)
         {
-            throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(name, key.Provider));
+            throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(name, provider));
         }
         return call.Scope.Key ?? "";
     }
@@ -590,6 +726,11 @@ internal static class OAuthGrantChecks
     public static readonly StartupCheck GrantTwice = new(Area,
         "{0} keeps two OAuth grants, {1} and {2}, and a row's grant at a provider is one. Fix: one OAuthGrant on the connection, "
         + "public OAuthGrant Grant {{ get; private set; }}, consented to once for each provider that sends with it.");
+
+    public static readonly RunTimeCheck GrantHolderChanged = new(Area,
+        "{0}.{1}, an OAuth grant, was saved with its row given another holder ({2}), and its tokens are sealed under the holder that consented, "
+        + "so they'd open for no one. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), "
+        + "give the row its holder, and have that holder consent again.");
 
     public static readonly RunTimeCheck GrantLeftConnected = new(Area,
         "{0}.{1}, an OAuth grant, was {2} without being disconnected, so a node that loaded the connection before would still send "

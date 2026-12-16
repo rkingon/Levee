@@ -583,6 +583,36 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Dev_refuses_leads_the_Hosts_declare_where_they_compose_no_API_access_which_keeps_them()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var declared = App(tool: null) with { Jobs = false, Leads = new Levee.CredentialLeads { ApiKeys = new("acmek_") }, LeadsDeclared = true, Modules = [] };
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(declared, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Equal(DevDatabase.LeadsUncomposed, refused.Message);
+        Assert.Empty(owner.Ran);
+    }
+
+    [Fact]
+    public async Task Dev_finds_API_access_by_the_port_a_module_provides_never_by_its_name()
+    {
+        var leads = new Levee.CredentialLeads { ApiKeys = new("acmek_") };
+        var declared = App(tool: null) with { Jobs = false, Leads = leads, LeadsDeclared = true };
+        var provider = declared with { Modules = [new("keys_elsewhere", 0, [typeof(IApiKeys).FullName!])] };
+        var named = declared with { Modules = [new("api_access", 2, [])] };
+
+        var owner = new Owner(OwnerState.Empty);
+        await DevDatabase.ProvisionAsync(provider, Defaults, owner, Connection, "/app", (_, _, _) => Task.FromResult((0, "")), Ct);
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(named, Defaults, new Owner(OwnerState.Empty), Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, "public"), owner.Ran);
+        Assert.Equal(DevDatabase.LeadsUncomposed, refused.Message);
+    }
+
+    [Fact]
     public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);
@@ -758,20 +788,6 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void An_app_drains_when_a_project_of_its_solution_registers_a_drain()
-    {
-        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Composition/Acme.Desk.Composition.csproj" /></Solution>""");
-        var composition = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Composition")).FullName;
-        File.WriteAllText(Path.Combine(composition, "Acme.Desk.Composition.csproj"), "<Project><PropertyGroup><LeveeRole>Composition</LeveeRole></PropertyGroup></Project>");
-
-        Assert.False(DevDatabase.Read(_dir).Drains);
-
-        File.WriteAllText(Path.Combine(composition, "Drains.cs"), "static class Drains { static void Add(IOxbowBuilder o) => o.AddLeveeEvents(\"warehouse\", EventsFrom.Now, _ => null!); }");
-
-        Assert.True(DevDatabase.Read(_dir).Drains);
-    }
-
-    [Fact]
     public async Task A_Tool_that_grants_is_the_one_that_grants_and_dev_s_grant_steps_aside()
     {
         var owner = new Owner(OwnerState.Empty);
@@ -935,5 +951,86 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Null(none.Tool);
         Assert.StartsWith("The app's solution lists 2 Tool projects (Acme.Desk.Tool.csproj, Seed.csproj)", refused.Message, StringComparison.Ordinal);
         Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
+    }
+
+    private static readonly IReadOnlyList<DevDatabase.ComposedModule> Tally = [new("tally", 2, [])];
+
+    private static Task<(int, string)> Installs(Owner owner, int version)
+    {
+        owner.State = owner.State with { Modules = new Dictionary<string, int> { ["tally"] = version } };
+        return Task.FromResult((0, "Migrated."));
+    }
+
+    [Fact]
+    public async Task A_Levee_module_with_tables_is_the_Tools_to_install_refused_where_the_app_has_none()
+    {
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(tool: null) with { Modules = Tally }, Defaults, new Owner(OwnerState.Empty),
+            Connection, "/app", (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Equal(DevDatabase.ModulesUninstalled(Tally), refused.Message);
+        Assert.Contains("dotnet levee new --tool writes a Tool that does", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Tool whose source never spells LeveeSchema.Modules (an alias, a helper in a project it references) is run, and held by what it installed.</summary>
+    [Fact]
+    public async Task A_Tool_that_installs_the_modules_however_it_spells_it_runs_and_is_held_by_what_it_installed()
+    {
+        var tool = Directory.CreateDirectory(Path.Combine(_dir, "aliased", "src", "Acme.Desk.Tool")).FullName;
+        var root = Path.Combine(_dir, "aliased");
+        File.WriteAllText(Path.Combine(root, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Tool/Acme.Desk.Tool.csproj" /></Solution>""");
+        File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(tool, "Owner.cs"), "using Install = Levee.EntityFrameworkCore.LeveeSchema; internal static class Owner { public static string Sql => Install.Modules(LeveeComposition.Modules); }");
+        var owner = new Owner(OwnerState.Empty);
+        var ran = false;
+
+        var made = await DevDatabase.ProvisionAsync(DevDatabase.Read(root) with { Modules = Tally }, Defaults, owner, Connection, root,
+            (_, _, _) => { ran = true; return Installs(owner, 2); }, Ct);
+
+        Assert.True(ran);
+        Assert.Contains("Levee's module tally installed by its Tool", made.Did);
+    }
+
+    [Fact]
+    public async Task A_fresh_database_and_a_kept_one_take_the_modules_the_Tool_installs_and_are_granted_after()
+    {
+        var fresh = new Owner(OwnerState.Empty);
+        var kept = new Owner(OwnerState.Empty with { LeveeSchema = true, Modules = new Dictionary<string, int> { ["tally"] = 2 } });
+
+        var made = await DevDatabase.ProvisionAsync(App() with { Modules = Tally }, Defaults, fresh, Connection, "/app",
+            (_, _, _) => Installs(fresh, 2), Ct);
+        var again = await DevDatabase.ProvisionAsync(App() with { Modules = Tally }, Defaults, kept, Connection, "/app",
+            (_, _, _) => Installs(kept, 2), Ct);
+
+        Assert.Contains("Levee's module tally installed by its Tool", made.Did);
+        Assert.Contains("Levee's module tally installed by its Tool", again.Did);
+        // Levee's grants after the Tool, which give the runtime role each module's functions.
+        Assert.Contains(fresh.Ran, sql => sql.Contains("levee_module_function", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_Tool_that_leaves_a_module_missing_or_older_is_refused_after_it_runs_naming_each_version()
+    {
+        var fresh = new Owner(OwnerState.Empty);
+        var kept = new Owner(OwnerState.Empty with { LeveeSchema = true, Modules = new Dictionary<string, int> { ["tally"] = 1 } });
+
+        var missing = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { Modules = Tally }, Defaults, fresh,
+            Connection, "/app", (_, _, _) => Task.FromResult((0, "Migrated.")), Ct));
+        var older = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { Modules = Tally }, Defaults, kept,
+            Connection, "/app", (_, _, _) => Installs(kept, 1), Ct));
+
+        Assert.StartsWith("Acme.Desk.Tool ran, and Levee's module tally isn't installed at this release's version: tally missing, 2 composed.", missing.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Acme.Desk.Tool ran, and Levee's module tally isn't installed at this release's version: tally at 1, 2 composed.", older.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: run LeveeSchema.Modules(LeveeComposition.Modules)", older.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_module_without_tables_asks_nothing_of_the_Tool()
+    {
+        var owner = new Owner(OwnerState.Empty);
+
+        var provisioned = await DevDatabase.ProvisionAsync(App() with { Modules = [new("greeter", 0, [])] }, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "Migrated.")), Ct);
+
+        Assert.DoesNotContain(provisioned.Did, d => d.Contains("Levee's module", StringComparison.Ordinal));
     }
 }

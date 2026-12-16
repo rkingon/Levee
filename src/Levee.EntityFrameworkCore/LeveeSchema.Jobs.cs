@@ -48,6 +48,10 @@ public static partial class LeveeSchema
             alter table {{schema}}.{{JobEndTable}} add column if not exists guest boolean not null default false;
             -- The binding of the vendor's delivery that enqueued it (0.11.0), so a discard settled later is held where the delivery was.
             alter table {{schema}}.{{JobEndTable}} add column if not exists bound jsonb;
+            -- The holder its job was authorized holding, and its caller's (0.17.0), so a discard settled later holds them: null for none.
+            alter table {{schema}}.{{JobEndTable}} add column if not exists holder text;
+            alter table {{schema}}.{{JobEndTable}} add column if not exists caller_holder text;
+            alter table {{schema}}.{{JobEndTable}} add column if not exists every_holder boolean not null default false;
             -- No policy and no grant: the runtime role reaches it through the functions below alone; their owner reads it whole.
             alter table {{schema}}.{{JobEndTable}} enable row level security;
             revoke all on table {{schema}}.{{JobEndTable}} from public;
@@ -94,7 +98,8 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_job_end_caller(e {{schema}}.{{JobEndTable}}) returns boolean
               language sql stable set search_path = {{schema}}, pg_temp
               as $$ select e.subject = current_setting('levee.subject', true) and e.system = (coalesce(current_setting('levee.system', true), '') = 'on')
-                       and e.scope = {{schema}}.levee_scope() and e.platform = {{schema}}.levee_platform() $$;
+                       and e.scope = {{schema}}.levee_scope() and e.platform = {{schema}}.levee_platform()
+                       and coalesce(e.holder, '') = {{schema}}.levee_holder() $$;
             -- The transaction as Levee marked it: '{{OwnJobEnds}}' for its bookkeeping, or p_mark for one job's discard's unit. A
             -- platform operation's SQL is no part of either, whatever its scope.
             create or replace function {{schema}}.levee_job_end_guard(p_mark text) returns void
@@ -186,12 +191,13 @@ public static partial class LeveeSchema
                   raise exception 'Job %''s sends changed while its end was decided', p_job using errcode = '40001';
                 end if;
                 insert into {{schema}}.{{JobEndTable}} (job_table, job_id, state, scope, platform, subject, system, caller_scope, credential, ended, error_code,
-                  error_kind, attempts, may_have_reached, discard, discard_input, sealed, member, access, guest, bound)
+                  error_kind, attempts, may_have_reached, discard, discard_input, sealed, member, access, guest, bound, holder, caller_holder, every_holder)
                   values (p_jobs, p_job, 'pending_discard', {{schema}}.levee_scope(), {{schema}}.levee_platform(), current_setting('levee.subject', true),
                     coalesce(current_setting('levee.system', true), '') = 'on', p_caller_scope, p_credential, p_ended, p_code, p_kind, p_attempts, v_reached,
                     p_discard, p_input, p_sealed, coalesce(current_setting('levee.membered', true), '') = 'on',
                     nullif(coalesce(current_setting('levee.access', true), ''), '')::jsonb, coalesce(current_setting('levee.guest', true), '') = 'on',
-                    nullif(coalesce(current_setting('levee.job_bound', true), ''), '')::jsonb)
+                    nullif(coalesce(current_setting('levee.job_bound', true), ''), '')::jsonb, nullif({{schema}}.levee_holder(), ''),
+                    nullif(coalesce(current_setting('levee.caller_holder', true), ''), ''), {{schema}}.levee_holders_any())
                   on conflict do nothing;
                 return (select to_jsonb(e) from {{schema}}.{{JobEndTable}} e where e.job_table = p_jobs and e.job_id = p_job);
               end $$;

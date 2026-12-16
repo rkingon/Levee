@@ -9,9 +9,13 @@ namespace Examples.Composition;
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+// begin-snippet: held-client
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
 [SignedIn(Caller.Client)]
-internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
+// end-snippet
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal

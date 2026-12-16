@@ -49,18 +49,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>
     /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, CancellationToken)"/>, answered with the scope it ran in:
     /// what a read of Levee's own beside it (a scheme's sealed secret) is held to, never the operation's scope taken again.
-    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition.
+    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition; <paramref name="whole"/>,
+    /// and its whole scope, no holder inside it.
     /// </summary>
     internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct,
-        string? within = null) =>
-        (await SendTakingScopeAsync(operation, principal, ct, within)).Answer;
+        string? within = null, bool whole = false) =>
+        (await SendTakingScopeAsync(operation, principal, ct, within, whole)).Answer;
 
     /// <summary>
     /// As <see cref="SendScopedAsync"/>, and whether it took a scope at all: false where it was refused before, so a
     /// <see cref="LeveeErrors.ScopeMissing"/> is its own input's, never one a read its handler sent answered.
     /// </summary>
     internal async Task<(Result<(TResult Value, WorkScope Scope)> Answer, bool Scoped)> SendTakingScopeAsync<TResult>(IOperation<TResult> operation, Principal principal,
-        CancellationToken ct, string? within = null)
+        CancellationToken ct, string? within = null, bool whole = false)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
@@ -70,6 +71,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         observed.Within = within;
+        observed.Whole = whole;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
         if (!result.IsSuccess)
         {
@@ -81,8 +83,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
-    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
-    /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
+    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone and
+    /// holding none (one held, or reaching every holder, is refused), whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
     /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an
     /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs, and one after the
     /// claim was burned (<see cref="BurnOnceAsync"/>) is answered <see cref="OnceSent.Burned"/>. A write only.
@@ -327,7 +329,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         _ => Entry.App,
     };
 
-    /// <summary>Where observed product events go, when the app drains them (<c>AddLeveeEvents</c>); null when it doesn't.</summary>
+    /// <summary>Where observed product events go, where the app drains them (Levee.Events); null when it doesn't.</summary>
     internal ObservedEvents? Events { get; set; }
 
     /// <summary>Where what each call did goes under <c>dotnet levee dev</c>; null in every other Host, which then captures nothing.</summary>
@@ -494,7 +496,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return refused;
         }
         var confined = Confined.TryGetValue(caller, out var to);
-        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent))
+        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent || to.Holder != at.Holder
+                || to.EveryHolder != at.EveryHolder))
             ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} would be read outside the scope its process was started in.")
             : at;
     }
@@ -581,10 +584,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private static Result<WorkScope> ConfineToProcess(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to)
-            && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent)
+            && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent || scoped.Value.Holder != to.Holder
+                || scoped.Value.EveryHolder != to.EveryHolder)
             ? Error.Forbidden(LeveeErrors.ScopeViolation,
-                $"{descriptor.Name} would run {(scoped.Value.Key is { } key ? $"in {key}" : scoped.Value.Unscoped ? "in no one's scope" : "across every scope")}, "
-                + "outside the scope its process was started in.")
+                $"{descriptor.Name} would run {(scoped.Value.Key is { } key ? $"in {key}" : scoped.Value.Unscoped ? "in no one's scope" : "across every scope")}"
+                + $"{(scoped.Value.Holder is { } holder ? $" holding {holder}" : scoped.Value.EveryHolder ? " reaching every holder" : "")}, outside the scope (or the holder) its process was started in.")
             : scoped;
 
     /// <summary>
@@ -621,9 +625,17 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         Result<WorkScope> Scope()
         {
             var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
+            if (!scoped.IsSuccess || job is null)
+            {
+                return scoped;
+            }
+            var at = scoped.Value;
+            // A row that kept no holder (queued before 0.17, or before targets) was authorized holding none, reaching no one else's.
+            var (holder, every) = (job.Target?.Holder, job.Target?.EveryHolder == true);
             // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
-            return scoped.IsSuccess && job?.Target is { } target
-                && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped)
+            return job.Target is { } target && (at.Key != target.Key || at.Platform != target.Platform || at.Unscoped != target.Unscoped)
+                // A discard holds its job's holder, and reaches every holder only where its job did.
+                || at.Holder != holder || (job.Discarding ? at.EveryHolder && !every : at.EveryHolder != every)
                 ? Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
                     ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
                     : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.")
@@ -633,6 +645,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         if (!scoped.IsSuccess)
         {
             observed.Dev?.Step(DevStepName.Scope, DevCapture.Mark(), $"refused: {Telemetry.Bounded(scoped.Error.Code, descriptor, catalog)}");
+            // Refused for whom its caller holds: a read it's part of, whatever it does with the refusal, is answered for that holder alone.
+            if (scoped.Error.Code == LeveeErrors.HolderElsewhere)
+            {
+                observed.PartOf?.ReadsBeyondEveryPartition();
+            }
         }
         if (scoped.IsSuccess)
         {
@@ -643,7 +660,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
             }
-            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null))
+            // Its claim is read back and burned holding none (SentOnceStateAsync, BurnOnceAsync): one kept under a holder would read as never sent.
+            if (observed.Once is not null && (scoped.Value.Holder is not null || scoped.Value.EveryHolder))
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation,
+                    $"{descriptor.Name}, sent once, would hold {(scoped.Value.EveryHolder ? "every holder" : scoped.Value.Holder)}: a once-send runs in its partition holding none.");
+            }
+            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null
+                || (observed.Whole && (scoped.Value.Holder is not null || scoped.Value.EveryHolder))))
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
             }
@@ -771,7 +795,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// The call counted against its quota, or refused: past the limit, until the window ends; a read's count that can't be
     /// taken (it's apart from the read's transaction) as the operation declares.
     /// </summary>
-    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, IOperation operation, Principal principal, IUnitOfWork unit, CancellationToken ct)
+    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, IOperation operation, Principal principal, IUnitOfWork unit,
+        OperationContext context, IServiceProvider services, CancellationToken ct)
     {
         var value = quota.By == QuotaBy.Member ? Quotas.Digest(descriptor, operation) : null;
         // Refused, never counted under one shared "nothing": leaving the member out isn't a way past its count.
@@ -779,10 +804,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} is counted by its {quota.Member}, which wasn't sent.");
         }
+        // Read in the call's own transaction, outside what a read may let through uncounted: a limit that can't be read is no
+        // limit to count against.
+        var limit = services.GetService<IQuotaLimits>() is { } limits && await limits.LimitAsync(quota, context, ct) is { } decided ? decided : quota.Limit;
         TimeSpan? wait;
         try
         {
-            wait = await unit.TakeQuotaAsync(quota, principal.Subject, value, ct);
+            wait = await unit.TakeQuotaAsync(quota, limit, principal.Subject, value, ct);
         }
         // As a member that isn't sent: no way past the count, whatever a read declares.
         catch (NoParentToCountException)
@@ -802,7 +830,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         Telemetry.Quota(quota.Name, descriptor.Name, wait is null ? "counted" : "exceeded", log);
         return wait is { } until
-            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
+            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
             : null;
     }
 
@@ -934,7 +962,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (scope.ReadOnly && !turn.Charged && descriptor.Quota is { } readQuota)
             {
                 (turn.Charged, turn.CountedAt) = (true, target);
-                if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, ct) is { } spent)
+                if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, context, services.ServiceProvider, ct) is { } spent)
                 {
                     return spent;
                 }
@@ -1021,7 +1049,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
             }
             // A write's call counts in its own transaction, after every answer its key gives: a repeat isn't counted, and a rollback gives it back.
-            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, operation, principal, unit, ct) is { } exceeded)
+            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, operation, principal, unit, context, services.ServiceProvider, ct) is { } exceeded)
             {
                 return exceeded;
             }
@@ -1111,6 +1139,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,
                     Events = context.Tracked,
+                    Published = EventFacts.PublishedOf(descriptor),
                 });
             }
             else if (observed.Drained || KeepsResults)
@@ -1349,7 +1378,7 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 
     /// <summary>
     /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's
-    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran, the child and its place.
+    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran and holding whom, the child and its place.
     /// It holds a unit separator, which no caller's key may, so none can name it. Kept as long as the parent's is, sealed as
     /// its are, and never refused for its input: the place is the identity.
     /// </summary>
@@ -1361,8 +1390,11 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
             place = _sent[child.Name] = _sent.GetValueOrDefault(child.Name) + 1;
         }
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        foreach (var part in new[] { claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
-            child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+        // Its reach of holders only where it holds one or every one, so a child of a parent holding none keeps the key it had before holders.
+        string[] held = scope.Holder is { } holder ? ["holder", holder] : scope.EveryHolder ? ["every holder"] : [];
+        string[] parts = [claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
+            .. held, child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        foreach (var part in parts)
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(part);
             // Each part's length first, so no two splits of the same bytes hash alike.
@@ -1391,6 +1423,9 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
     WorkScope Scope)
 {
+    /// <summary>Where its opener held its holder (its scope's key, the holder); null where it held none.</summary>
+    public (string? Scope, string Holder)? Held { get; init; }
+
     /// <summary>Whether one of <see cref="Items"/> is where the handler starts following what changes, not an item.</summary>
     public static bool IsFollowing(JsonElement item) => item.ValueKind == JsonValueKind.Undefined;
 }

@@ -67,7 +67,7 @@ internal static partial class CatalogCommand
             await TableAsync(output, ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "EVENT", "SUMMARY"], [.. catalog.Operations.Select(o => new[]
             {
                 o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
-                CatalogNames.Of(o.Scope) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
+                CatalogNames.Of(o.Scope) + (o.Holders == Holders.Any ? ", every holder" : "") + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
                 o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
             })]);
         }
@@ -135,6 +135,7 @@ internal static partial class CatalogCommand
     /// <param name="Types">Every named type its input and result reach, by name.</param>
     /// <param name="Event">What its product events are called where it isn't its name, or that it's none; null, and not written, when it's its name.</param>
     /// <param name="Versioned">Held to the version its caller saw (<c>IVersionedOperation</c>), so a stale edit is refused; written only when it is.</param>
+    /// <param name="Holders">Whose held rows it reaches: <c>any</c>, every holder's in its scope; written only then, so a catalog without it reaches its own.</param>
     /// <param name="Assembly">The assembly declaring it, as the build read it; never written, so a catalog read back has none.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
@@ -143,6 +144,7 @@ internal static partial class CatalogCommand
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Join Joins = Join.None,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Holders Holders = Holders.Own,
         [property: JsonIgnore] string Assembly = "")
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
@@ -591,6 +593,7 @@ internal static partial class CatalogCommand
             EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"),
             named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None,
+            named.TryGetValue("Holders", out var h) && Convert.ToInt32(h, System.Globalization.CultureInfo.InvariantCulture) == (int)Holders.Any ? Holders.Any : Holders.Own,
             type.Assembly.GetName().Name!);
     }
 

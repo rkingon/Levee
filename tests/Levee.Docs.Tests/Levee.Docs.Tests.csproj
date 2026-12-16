@@ -1,22 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
     <LeveeRole>PipelineTest</LeveeRole>
     <LeveeSecondaryTests>true</LeveeSecondaryTests>
   </PropertyGroup>
   <!-- The reference pages are read from the code they describe: each test renders one and holds the committed page to it. -->
   <ItemGroup>
-    <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
-    <!-- The rules' pages are the analyzers' own descriptors. -->
-    <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
-    <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
-    <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
-    <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
-    <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
-    <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
-    <ProjectReference Include="../../src/Levee.S3/Levee.S3.csproj" />
-    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
-    <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
+    <!-- Every package, the tool and the analyzers among them: what isn't referenced has no assembly or XML docs to read. -->
+    <ProjectReference Include="../../src/*/*.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- The architecture page is the examples' build, drawn: built first, never referenced. -->
     <ProjectReference Include="../../docs/Examples/Examples.Host/Examples.Host.csproj" ReferenceOutputAssembly="false" />

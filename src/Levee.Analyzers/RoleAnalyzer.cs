@@ -27,13 +27,13 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private static readonly string[] UnitTestRefuses =
     [
         "Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.SqlClient", "Microsoft.Data.Sqlite", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb",
-        "System.Data.SQLite", "SQLitePCLRaw", "MySqlConnector", "MySql.Data", "Oracle.ManagedDataAccess", "MongoDB.Driver", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
+        "System.Data.SQLite", "SQLitePCLRaw", "MySqlConnector", "MySql.Data", "Oracle.ManagedDataAccess", "MongoDB.Driver", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Identity", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
         "Microsoft.AspNetCore.Mvc.Testing", .. Browsers,
     ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.NoRole, Descriptors.TestRoleSplit, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.TestingReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries, Descriptors.UnitTestReaches, Descriptors.PipelineTestBrowses);
+            Descriptors.ToolProcess, Descriptors.ModuleHostReference, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries, Descriptors.UnitTestReaches, Descriptors.PipelineTestBrowses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -110,6 +110,12 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Descriptors.RoleReference, Location.None, role, assembly.Name, theirs, Roles.MayReferenceOf(role)));
                 }
+                continue;
+            }
+            // A module's Host side is each Host's to serve; a Tool reaches only its owner verbs.
+            if (LeveeModules.HostOf(assembly) is { } module && role is not (Role.Host or Role.Tool) && !Roles.IsTest(role))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostReference, Location.None, role, assembly.Name, module));
                 continue;
             }
             if (assembly.Name == "Levee.Testing")
@@ -207,7 +213,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     // Named apart from a web's allowlist, so a web that references one is told what it reaches.
     private static readonly string[] DataAccess =
         ["Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb", "Dapper", "Oxbow",
-            "Levee.EntityFrameworkCore", "Levee.Oxbow"];
+            "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Identity", "Levee.Oxbow"];
 
     // The shared framework is a web's already, so its <LeveeAllowedReferences> is held only from the data, a vendor and the dispatcher.
     private static readonly string[] WebBarred = [.. DataAccess, "Levee.Http", "Levee.AspNetCore", "Levee.Mcp", "Levee.Testing"];
@@ -221,7 +227,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     /// Levee packages a web is written against.
     /// </summary>
     private static bool WebFramework(string name) =>
-        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "OpenTelemetry"
+        name is "Microsoft.AspNetCore" or "Microsoft.JSInterop" or "Microsoft.Net.Http.Headers" or "Levee.Client" or "Levee.Web" or "Levee.Pages" or "OpenTelemetry"
         || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.IdentityModel.", StringComparison.Ordinal)

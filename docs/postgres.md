@@ -238,7 +238,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -247,17 +247,26 @@ await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity
 
 <!-- snippet: tool-grants -->
 ```csharp
-// Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
-// neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
-// once printed.
+// The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
+// then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+// them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+// Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
 await using (var grant = await connection.BeginTransactionAsync(ct))
 {
-    await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+    await using var grants = new NpgsqlCommand($"""
+        {LeveeSchema.Modules(LeveeComposition.Modules)}
+        {LeveeSchema.Grants(app)}
+        {LeveeJobsSchema.Grants(app, jobs)}
+        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
 }
 ```
 <!-- end-snippet -->
+
+The modules of Levee's own the app composes are installed in the grants' transaction, before them, so each role is granted
+the functions its modules declare ([A module of Levee's own](modules.md#a-module-of-levees-own)).
 
 An app that signs people in with Levee.Identity names sign-in's role among them (`LeveeSchema.Roles(app, jobs, identity)`),
 and after Levee's grants sets up the store: its tables, migrated as the Levee release ships them, and that role's grants,
@@ -365,6 +374,96 @@ partitions' reads and the platform's writes, and the runtime role learns no pare
 ([the runtime role](#the-runtime-role)). **You decide:** what a parent is, the table naming each partition's and its
 columns, which tables are a parent's, and the platform operation that moves a partition.
 
+### A holder inside a scope
+
+Inside a project, its agents (a source, a destination, a connection) each hold rows and credentials of their own, which
+the project's other agents never reach. Each is a holder: an opaque key inside the scope (`agent:{id}`), never part of
+the scope's key, so the project's quotas, kept reads and partition rows stay the project's. The holder's table takes its
+scope's isolation first, then the holder's on the column naming each row's holder; a row with none is the project's,
+seen by every operation in it.
+
+<!-- snippet: holder-migration -->
+```csharp
+// Each agent's connections in its project: the project's scope first, then the holder inside it. A row with no holder is the project's.
+migrationBuilder.EnableScopeIsolation("agent_connections", "Project");
+migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
+```
+<!-- end-snippet -->
+
+The holder comes from the caller, as its scope can: an `IHeldPrincipal`, an `IScopedPrincipal` too, made where the app
+authenticates the agent's credential, or from a key Levee issued for it ([A key issued for a resource](sign-in.md#a-key-issued-for-a-resource)).
+It runs only in its own scope's key, or in no one's.
+
+<!-- snippet: held-principal -->
+```csharp
+// An app's agent, as the Host authenticates its credential: its project is its scope and the agent its holder there, so every
+// table held by holder shows it its own rows and the project's unheld ones, never a sibling agent's.
+internal sealed record AgentCaller(string Project, Guid Agent) : Principal($"agent/{Agent}"), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Project;
+
+    string IHeldPrincipal.Holder => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+The unit of work sets the holder beside the scope as its transaction opens, and the holder's policy reads it:
+
+- **A held row** is read and written only by an operation holding the same holder, compared exactly as every key is, or
+  by one reaching every holder.
+- **An operation with no holder** (a member's, the platform's) sees no held row: closed by default.
+- **Every holder's rows**, what an admin listing or rotating each agent's connections reads, is declared on the operation,
+  `[Operation(..., Holders = Holders.Any)]`; the catalog shows it, `dotnet levee diff` reports a change to it as
+  breaking, and a caller holding a holder is refused it, `scope.holder`.
+- **The platform's own work for one holder** names it in its input (`IHeldOperation.HolderKey`), sent by a
+  `SystemPrincipal` or a job it enqueued alone: any other caller is refused `scope.holder`, and the operation is internal
+  ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)).
+
+The policy is restrictive: it narrows what the scope's isolation admits and never widens it. A holder may write its own
+rows and the project's unheld ones, so it may also clear its own row's holder or take an unheld row as its own: neither
+reaches anything it couldn't read or change already. A module's table declares it on its mapping,
+`e.HasScopeHolderIsolation(c => c.Holder)` (a string or a Guid, nullable), installed by `EnableDeclaredIsolation`. The
+owner's work across scopes (`LeveeOwner.AcrossScopesAsync`) reaches every holder's rows. An aggregate whose root is held
+keeps its holder not null, its parts' key to it covering the holder.
+
+The holder goes wherever the scope goes ([the decision](decisions/a-holder-carried-wherever-the-scope-goes.md)):
+
+- **A `[Cached]` read** is kept under its holder (or every holder) beside its scope, a shared one too, so each agent's
+  answer is its own; a read whose nested read holds otherwise keeps nothing.
+- **An idempotency key** is claimed under its holder and its reach: one agent's answer is never replayed to another
+  sending the same key. A key claimed before holders holds none, and replays to its caller as before.
+- **The audit, a billed send's record and a once marker** carry the holder and whether the call reached every holder; the
+  app's role reads a held call's record as it reads that call's rows: its holder's own and the project's plain ones, every
+  holder's to an operation reaching them. A drain's role reads them all, and each product event carries its
+  call's `holder` ([Product events](events.md#two-sources)).
+- **A job** carries its enqueuer's holder (`JobPrincipal.Holder`), a process the holder it was started in; each runs
+  holding exactly that, its target and a process's steps compared by holder as by scope, and the queue's guard holds
+  its row to the transaction's holder ([Jobs](jobs.md#an-operation-as-a-job)).
+- **A sealed credential, an endpoint's path and an OAuth grant's tokens** on a held row are sealed under that row's holder:
+  only a call holding it opens one. An operation reaching every holder lists, rotates and disconnects them, and opens none;
+  an unheld row's keep the purposes they had before holders. A row given a holder in an operation has what it kept sealed
+  again under that holder in the same save; an OAuth grant is disconnected first and consented to again as the holder.
+  A long step's handover reads a held row as its process's holder.
+- **A vendor's delivery** to a held row runs as its holder: kept, deduped, polled and held over a socket per holder, its keys
+  opened only as that holder ([An agent's own connection](inbound.md#an-agents-own-connection)).
+- **A change signal** a held call raises still names no row: `levee_signals` is one channel every listener of the
+  database hears, so a key only its holder may see never travels on it.
+
+**Held:** Postgres's restrictive policy, whatever code reads or writes; the dispatcher refuses a held caller outside its
+own scope's key, at a parent's level, across every scope or reaching every holder, and an input's holder from anyone but
+the platform, `scope.holder`, before anything opens; a held table whose holder policy isn't Levee's, or that isn't over
+exactly one scope's or partition's isolation, or that its mapping declares held without the policy, stops the Host
+([Holder unheld](reference/startup-checks.md#holder-unheld)); sharing a held table fails its migration; setting the
+holder by hand fails the build ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)), and so does an
+input's holder on an operation a client can call
+([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)); a held table keeping a
+sealed credential, an endpoint or a grant its mapping doesn't declare held stops the Host; opening a held row's credential
+from another holder's call, or one reaching every holder, is refused before anything is sent
+([run-time checks](reference/run-time-checks.md#connections)); a job restored holding other than it
+was enqueued holding doesn't run. A policy installed by hand and later dropped is noticed only where the mapping declares it. **You decide:** what a holder is and its key's
+spelling, which tables are held and the column naming each row's, which operations reach every holder, and who may
+call them.
+
 ### The Tool, whole
 
 The docs' Tool is every step above, in its order, compiled with the rest; on Levee.Identity it opens
@@ -389,6 +488,8 @@ then what it reads, handed to the owner's work:
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// The drains' role only where the Hosts drain: their composition declares no drain without its login.
+var drain = builder.Configuration["Postgres:Logins:drain:Username"];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
@@ -398,13 +499,13 @@ var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: 
     ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
     : null;
 // A release task runs to its end, or fails the rollout with its exception.
-await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+await OwnerWork.RunAsync(owner, app, jobs, identity, drain, web, platform, args, CancellationToken.None);
 ```
 <!-- end-snippet -->
 
 What it reads: the server and the owner's login as every process reads its own (`Postgres:Host`, `Postgres:Database`,
 `Postgres:Logins:owner:Username` and `Password`, [TLS to Postgres](#tls-to-postgres)); the roles' names as the Hosts
-connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`); a web's URL (`Levee:Webs:<Web>`); and each client's
+connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`, and `drain` where the Hosts drain); a web's URL (`Levee:Webs:<Web>`); and each client's
 id and secret (`Identity:Web:ClientId` and `Secret`, `Identity:Platform:ClientId` and `Secret`). `dotnet levee dev` sets
 the server, the logins and the webs' URLs, and runs the Tool from its directory, so its own
 `appsettings.Development.json` gives it the clients ([Sign-in](sign-in.md#clients)); a deploy sets every one from its
@@ -428,13 +529,14 @@ public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-a
 /// <param name="app">The app's runtime role.</param>
 /// <param name="jobs">The role that works the queue.</param>
 /// <param name="identity">Sign-in's store's role.</param>
+/// <param name="drain">The drains' role, which reads every scope's audit; null where the Hosts declare no drain's login.</param>
 /// <param name="web">
 /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
 /// null where none is set.
 /// </param>
 /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
-public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
-    string[] args, CancellationToken ct)
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, string? drain, WebClient? web,
+    PlatformClient? platform, string[] args, CancellationToken ct)
 {
     // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
     if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
@@ -464,17 +566,23 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
 
     // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
     // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
     {
         await roles.ExecuteNonQueryAsync(ct);
     }
 
-    // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
-    // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
-    // once printed.
+    // The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
+    // then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+    // them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+    // Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
     await using (var grant = await connection.BeginTransactionAsync(ct))
     {
-        await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+        await using var grants = new NpgsqlCommand($"""
+            {LeveeSchema.Modules(LeveeComposition.Modules)}
+            {LeveeSchema.Grants(app)}
+            {LeveeJobsSchema.Grants(app, jobs)}
+            {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+            """, connection, grant);
         await grants.ExecuteNonQueryAsync(ct);
         await grant.CommitAsync(ct);
     }
@@ -678,7 +786,7 @@ database up one way:
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
   `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
-  app whose solution registers a drain (`AddLeveeEvents`), each Host `drain`, made and granted the drains' reads
+  app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host `drain`, made and granted the drains' reads
   (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
   naming a server of its own (its appsettings, user secrets, launch profile or the environment) keeps its database: a
   `Postgres:Host`, or a login's own `Host` or `Port` under `Postgres:Logins`, which the login is reached at over the server's,
@@ -1055,11 +1163,22 @@ granted, after Levee's grants:
 dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
 ```
 
+The role's name is the app's, the login its drains connect as (`Postgres:Logins:drain`), so making and granting it is the
+Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`), granted after
+Levee's grants in the same transaction ([the Tool, whole](#the-tool-whole) does both where the Hosts name the login). A
+module's install can't do it for the app: it can't name the role. A Host composing a drain asks, as the drain's role, for
+what this grants it, and doesn't start without it, naming the step; a pipeline test's database makes and grants it with the
+modules ([Testing](testing.md#what-the-database-holds)).
+
 It reads `levee_audit` and `levee_audit_aggregate`, every scope's, through a policy of its own (`levee_drain_<role>`, for
-select, to that role alone), keeps its place in `levee_event_cursor` and what it rejected for good in
-`levee_event_rejected`, and takes and settles what the owner asked of those again through `levee_event_replay_take` and
-`levee_event_replay_settle`, run as the owner, never reaching the owner's requests (`levee_event_replay`) itself
-([Replaying what a drain rejected](events.md#replaying-what-a-drain-rejected)). `DrainGrants` resets the role to exactly these, as `Grants` resets the runtime role, and refuses
+select, to that role alone), and holds what each module of Levee's own installed here declares for a drain, as it
+recorded it at its install (`levee_module_table`, `levee_module_function`). The events module's: its place in
+`levee_event_cursor` (select, insert, update), what it rejected for good in `levee_event_rejected` (select, insert), and
+what the owner asked of those again taken and settled through `levee_event_replay_take` and `levee_event_replay_settle`,
+run as the owner, never reaching the owner's requests (`levee_event_replay`) itself
+([Replaying what a drain rejected](events.md#replaying-what-a-drain-rejected)). `DrainGrants` resets the role to exactly
+these, and the allow-list it then holds the role to, through any grant, is read from the same records: an update of a
+rejection reached through PUBLIC, even a column's, refuses it. As `Grants` resets the runtime role, it refuses
 by name what no revoke takes back. So a reused role is granted it as a fresh one is, and reaches nothing else: none of
 the app's tables, no write to the audit. The grant refuses the runtime role and the jobs role. The runtime role's
 allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
@@ -1070,6 +1189,11 @@ snapshot it takes as it opens: what that snapshot holds committed and the last p
 one that took a lower id, is read by the next pass once it's committed, never skipped, and holds no drain back
 ([the cursor](events.md#the-cursor)). 0.11.0's upgrade adds the pass's columns to `levee_event_cursor`, and a trigger that
 refuses a worker from before 0.11.0 the cursor's update while a pass is open; the drain's existing grant covers them.
+
+From 0.17.0 the drains' tables are the events module's, kept as core made them, rows and all: the owner's deploy installs
+the module over them (`LeveeSchema.Modules`) before the grants, and a drain left in the middle of a pass carries on where it
+was. Until the module is installed, `DrainGrants` refuses a role that reaches them, before it changes anything, so a drain
+still working keeps its cursor; a role that never reached them is granted as usual.
 
 alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
 `events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record

@@ -18,7 +18,7 @@ public static class LeveeOwner
     internal static bool IsActive => Depth.Value is { Value: > 0 };
 
     /// <summary>
-    /// Holds <paramref name="transaction"/>, the owner's own, across every scope until it ends, as a platform operation's is.
+    /// Holds <paramref name="transaction"/>, the owner's own, across every scope and every holder's rows until it ends.
     /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
     /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
     /// </summary>
@@ -46,7 +46,7 @@ public static class LeveeOwner
         // decided, and a member of the owner's role may hold it without its rights (granted with neither inherit nor set).
         // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
         platform.CommandText = $"""
-            select set_config('levee.platform', 'on', true), current_user::text
+            select set_config('levee.platform', 'on', true), set_config('levee.holders', 'any', true), current_user::text
             from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
             where n.nspname = '{schema}' and c.relname = 'levee_audit' and c.relowner = (select oid from pg_catalog.pg_roles where rolname = current_user)
             """;
@@ -273,6 +273,11 @@ public static class LeveeOwner
         // Before any schema's leads are looked for: one whose first leads are written in a transaction still open has a table this
         // couldn't see, let alone lock. Before the id's reservation too, so two adopting several ids each never wait on the other's.
         await ScalarAsync(connection, transaction, $"select {LeveeSchema.CredentialLeadsLock}::text", ct);
+        // The row is API access's, installed by its module where the app composes it.
+        if (await ScalarAsync(connection, transaction, $"select to_regclass('{schema}.{LeveeSchema.RegisteredClientTable}')::text", ct) is null)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedUninstalled.Format(clientId, schema));
+        }
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
         // Every schema's leads, since their clients share one identity provider, hold still until this commits, as the owner's change
@@ -307,22 +312,24 @@ public static class LeveeOwner
         {
             throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
         }
-        var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
-        var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
-        // The provider's application at the id is only ever this row's own copy, made at its first token.
-        if (applications
-            && await ScalarAsync(connection, transaction, """select coalesce(a."Properties", '') from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
-                is { } properties
-            && !CopyOf(properties, id))
-        {
-            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
-        }
-        // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
+        // The identity provider's store, one per database whatever schema adopts, is sign-in's to read: it answers whether the id,
+        // or its tokens' subject lvs/<id>, is already the provider's. Asked apart from the call: a statement naming a function that
+        // isn't there fails whatever branch would call it. A store from before it answers (its owner's setup not run since) is refused.
         var subject = ClientText.AdoptedLead + clientId;
-        if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
-            || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
+        var held = $"{IdentitySchema.Name}.{IdentitySchema.ClientHeld}";
+        if (await ScalarAsync(connection, transaction, $"select to_regprocedure('{held}(text, uuid, text)')::text", ct) is not null)
         {
-            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+            switch (await ScalarAsync(connection, transaction, $"select {held}($1, $2, $3)", ct, clientId, id, subject))
+            {
+                case "application":
+                    throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
+                case "subject":
+                    throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+            }
+        }
+        else if (await ScalarAsync(connection, transaction, $"select to_regclass('{IdentitySchema.Name}.{IdentitySchema.UsersHistory}')::text", ct) is not null)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedStoreOlder.Format(clientId));
         }
         // This schema's own row is the insert's below to find, so a rerun keeps it.
         if (await RegisteredClientHolderAsync(transaction, clientId, besides: schema, ct) is { } other)
@@ -378,26 +385,6 @@ public static class LeveeOwner
             }
         }
         return null;
-    }
-
-    // An application with no properties (OpenIddict keeps none as null) is no copy, as one of another row's isn't.
-    private static bool CopyOf(string properties, Guid id)
-    {
-        if (properties.Length == 0)
-        {
-            return false;
-        }
-        try
-        {
-            using var json = System.Text.Json.JsonDocument.Parse(properties);
-            return json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && json.RootElement.TryGetProperty(ClientText.CopyProperty, out var row) && row.ValueKind == System.Text.Json.JsonValueKind.String
-                && Guid.TryParse(row.GetString(), out var copied) && copied == id;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return false;
-        }
     }
 
     private static async Task<string?> ScalarAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string sql,

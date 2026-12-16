@@ -6,7 +6,8 @@ namespace Levee.Tests;
 /// <summary>
 /// A write sent once in one partition alone (<see cref="Dispatcher.SendOnceAsync"/>, a guest's move): an operation that names
 /// another once it's read back from its wire is refused before its handler; its claim, burned, answers every send after it
-/// without running, and a write its handler sends, which would commit on its own, is refused.
+/// without running, and a write its handler sends, which would commit on its own, is refused; one held, or reaching every
+/// holder, is refused, since its claim is read back holding none.
 /// </summary>
 public sealed class SentOnceAloneTests
 {
@@ -58,6 +59,58 @@ public sealed class SentOnceAloneTests
         Assert.IsType<OnceSent.Failed>(sent);
         Assert.False(WanderingHandler.Ran.ContainsKey(sending.Tag));
         Assert.Equal(SentOnceState.Absent, await dispatcher.SentOnceStateAsync(Root, "acme", "alone-1", Ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_send_once_that_would_hold_a_holder_or_every_holder_is_refused_before_its_handler_and_claims_nothing(bool every)
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+        var tag = Guid.NewGuid().ToString("N");
+        IOperation<Unit> held = every ? new EveryHolderOnce(tag) : new HeldOnce(tag, "agent:7");
+        // The platform's own work, as sign-in's moves and provisionings are: the one caller that may name a holder.
+        var platform = new SystemPrincipal("sign-in");
+
+        var sent = await dispatcher.SendOnceAsync(held, platform, "acme", "held-1", Ct, alone: true);
+
+        Assert.Equal((ErrorKind.Forbidden, LeveeErrors.ScopeViolation), sent is OnceSent.Failed { Error: var error } ? (error.Kind, error.Code) : default);
+        Assert.False(WanderingHandler.Ran.ContainsKey(tag));
+        Assert.Equal(SentOnceState.Absent, await dispatcher.SentOnceStateAsync(platform, "acme", "held-1", Ct));
+    }
+}
+
+/// <summary>A write in <c>acme</c> for a holder its input names.</summary>
+[Operation("probe.held_once", "member", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record HeldOnce(string Tag, string Holder) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => "acme";
+
+    string? IHeldOperation.HolderKey => Holder;
+}
+
+/// <summary>A write in <c>acme</c> reaching every holder's rows.</summary>
+[Operation("probe.every_holder_once", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Holders = Holders.Any)]
+public sealed record EveryHolderOnce(string Tag) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => "acme";
+}
+
+internal sealed class HeldOnceHandler : IOperationHandler<HeldOnce, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeldOnce operation, OperationContext context, CancellationToken ct)
+    {
+        WanderingHandler.Ran[operation.Tag] = true;
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class EveryHolderOnceHandler : IOperationHandler<EveryHolderOnce, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(EveryHolderOnce operation, OperationContext context, CancellationToken ct)
+    {
+        WanderingHandler.Ran[operation.Tag] = true;
+        return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }
 

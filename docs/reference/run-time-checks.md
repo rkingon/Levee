@@ -177,6 +177,12 @@ A …'s credential was asked for by its key, but its table … isn't held by one
 … was handed …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
 ```
 
+### Opened by another holder
+
+```text wrap
+… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any.
+```
+
 ### Sealed credential moved
 
 ```text wrap
@@ -305,6 +311,12 @@ The inbound source … names its connection twice (Connect beside a root, or one
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Deliveries uncomposed
+
+```text wrap
+A vendor's deliveries were …, and the app doesn't compose Levee's inbound module, so there are none to reach. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ### Handed from tenant
 
 ```text wrap
@@ -357,6 +369,12 @@ The inbound sources … and … share a queue between one's socket holders and t
 
 ```text wrap
 The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
+### Holder unbound
+
+```text wrap
+The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
 ```
 
 ### Kept unrooted
@@ -464,7 +482,7 @@ The inbound source … polls or holds from …, but names no poll and no socket:
 ### Replay from read
 
 ```text wrap
-… replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
+… replays a vendor's delivery, but declares no write: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
 ```
 
 ### Root account not a property
@@ -536,13 +554,19 @@ The inbound source … (…) is registered twice, by name or by type: a delivery
 ### Unsealed
 
 ```text wrap
-The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ### Unsigned
 
 ```text wrap
 …'s verifier accepts none of the schemes dotnet levee dev inbound signs with (…); a vendor that signs with a private key (Ed25519) can't be signed for, its connection holding only the public key. Fix: replay a delivery the vendor signed, its headers as it sent them: dotnet levee dev inbound <your-route> --file <your-payload.json> --header "<Your-Signature-Header>: <its-value>".
+```
+
+### Webhook uncomposed
+
+```text wrap
+… is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ### Webhook unverified
@@ -601,6 +625,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 …, a job's discard, isn't one the contract wire writes, so it can't be recorded to send. Fix: give it the contract language's members only (LEVEE104).
 ```
 
+### Enqueued without write
+
+```text wrap
+… enqueues … and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue it from the handler of an operation that declares Effects.Write.
+```
+
 ### Forged enqueuer
 
 ```text wrap
@@ -623,6 +653,18 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 
 ```text wrap
 A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
+```
+
+### Holder unrestored
+
+```text wrap
+It was … holding … (IHeldPrincipal), and the app's IJobPrincipals restored it as …, holding …, so it isn't run: it would read another holder's rows, or not its own. Fix: in the app's IJobPrincipals, hand back a principal holding exactly job.Holder (the job itself, or <YourAgentPrincipal> with Holder = job.Holder), and one holding none where job.Holder is blank.
+```
+
+### Inserted without write
+
+```text wrap
+… inserts a job through Oxbow's client and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue it through IJobs from the handler of an operation that declares Effects.Write.
 ```
 
 ### Long step handed
@@ -709,6 +751,12 @@ Page … of … answered not done, with the cursor it was sent as its next: the 
 A process of … is started with a deadline, and a process's steps are operations of their own, each committed as it runs, so no one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, new JobOptions { Deadline = <yourDeadline> }, ct)), or check the time in a step.
 ```
 
+### Process from every holder
+
+```text wrap
+… starts the process …, and reaches every holder's rows (Holders = Holders.Any): a process is held step by step to the scope and the holder it's started in, and one reaching every holder has none. Fix: start it from an operation holding one holder or none (Holders.Own, the default), or enqueue each holder's work as a job of its own (IJobs.EnqueueAsync) for an operation naming it.
+```
+
 ### Secret input
 
 ```text wrap
@@ -742,7 +790,7 @@ IExternalEffects.… was called from …, …: a marker is settled by the platfo
 ### Started from read
 
 ```text wrap
-… declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.
+… declares no write, and a process is started with the write it follows, committed with it or not at all. Fix: start it from an operation that declares Effects.Write.
 ```
 
 ### Step held null
@@ -851,6 +899,44 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
 ```
 
+## Plans
+
+### Not composed
+
+```text wrap
+IPlans was asked …, and the app doesn't compose Levee.Plans, which keeps a tenant's plan, flags and settings. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
+```
+
+### Not declared
+
+```text wrap
+… isn't a […] record, so IPlans has nothing to read it by. Fix: […("…")] public sealed record …; in Contracts (LEVEE240).
+```
+
+### Outside partition
+
+```text wrap
+IPlans.… was called …, and it reads the operation's own partition. Fix: call it from an operation in a partition's scope (IScopedOperation), its handler or one of its admissions.
+```
+
+### Outside platform write
+
+```text wrap
+IPlans.… was called …, and what the platform decides for a tenant is written by the platform alone. Fix: call it from the handler of a platform write, [Operation("<your.operation>", "<your.access>", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)].
+```
+
+### Settings unread
+
+```text wrap
+The partition …'s … (…) as kept doesn't read as … now: …. Fix: set them again from a platform write, IPlans.SetSettingsAsync("…", <YourSettings>, ct), or keep … reading what it was written as.
+```
+
+### Stored plan undeclared
+
+```text wrap
+The partition … is on the plan …, which no [Plan] declares now, so what it allows is unknown. Fix: put it on a declared plan from a platform write, IPlans.SetPlanAsync("…", "<your.plan>", ct), or declare [Plan("…")] again.
+```
+
 ## Postgres
 
 ### Across scopes not owner
@@ -877,6 +963,18 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … hold
 LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
 ```
 
+### Client adopted store older
+
+```text wrap
+The client … wasn't adopted: the identity provider's store in this database is from before 0.17.0, which can't say whether the id, or the subject its tokens would name it by, is already the provider's. Fix: set the store up as this release ships it first, LeveeIdentitySetup.MigrateAsync(owner, ct) in the Tool, then adopt again.
+```
+
+### Client adopted uninstalled
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in …, where API access, which keeps registered clients, isn't installed. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before adopting.
+```
+
 ### Client unadoptable
 
 ```text wrap
@@ -901,6 +999,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Held keys not installed
+
+```text wrap
+… claimed an idempotency key holding …, and the schema … keeps no holder with its keys, so one holder's answer would be replayed to another sending the same key. Fix: run LeveeSchema.Upgrade as the owner (migrationBuilder.UpgradeLeveeSchema()), which keys each claim by its holder too (0.17.0).
+```
+
 ### Hold factories
 
 ```text wrap
@@ -917,6 +1021,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 
 ```text wrap
 … has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
+```
+
+### Holder column type
+
+```text wrap
+… declares its holder in …, stored as …: a holder is text, so its column holds a string, or a Guid as a uuid, null for a row no holder holds. Fix: HasScopeHolderIsolation(e => e.<YourHolderProperty>) on a string property (a typed id converted to one), or a Guid.
 ```
 
 ### Isolation untargeted
@@ -1008,7 +1118,7 @@ The drain … has no cursor row in levee_event_cursor, though its run placed one
 ### Not registered here
 
 ```text wrap
-No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the composition every process shares (AddLeveeEvents).
+No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: declare every drain in the composition every process shares (o.Events(e => e.Drain(...)) in AddLeveeOperations).
 ```
 
 ### Prefix not a folder
@@ -1186,7 +1296,13 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 ### From read
 
 ```text wrap
-… revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
+… revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
+```
+
+### Holders unserved
+
+```text wrap
+… asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; on another provider, register its own directory as IAddressHolders.
 ```
 
 ### Invitation by join
@@ -1240,12 +1356,6 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 ### List cached
 
 ```text wrap
-… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
-```
-
-### List cached
-
-```text wrap
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
@@ -1253,6 +1363,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 
 ```text wrap
 … listed registered clients from a [Cached] read, and a client's activation is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### List cached
+
+```text wrap
+… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
 ### Mine cached
@@ -1271,6 +1387,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 
 ```text wrap
 … asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
+```
+
+### Named parent not installed
+
+```text wrap
+… asked … to … the parent …, and …'s Levee schema doesn't hold Levee's invitations (the module isn't installed, or from before 0.12.0), or the runtime role isn't granted their functions (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### No address
@@ -1324,12 +1446,6 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 ### Outside handler
 
 ```text wrap
-IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
-```
-
-### Outside handler
-
-```text wrap
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
@@ -1337,6 +1453,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
+IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
 ```
 
 ### Outside partition
@@ -1423,6 +1545,24 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
 ```
 
+### Uncomposed
+
+```text wrap
+… asked … to …, and the app doesn't compose Levee's API access, which keeps its keys and clients. Fix: reference the Levee.ApiAccess package from the project that declares the app's context, <PackageReference Include="Levee.ApiAccess" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
+### Uncomposed
+
+```text wrap
+… …, and the app doesn't compose Levee's invitations, so there are none to reach. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
+### Uncomposed
+
+```text wrap
+… asked IStaff to …, and the app doesn't compose Levee.Identity, which keeps the platform's staff. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, declare o.Staff() where the app composes its operations, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ### Undeclared
 
 ```text wrap
@@ -1445,6 +1585,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 … granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
+```
+
+### Unserved
+
+```text wrap
+… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients(...)), referencing Levee.Identity.Host, never from a worker.
 ```
 
 ### Vouched in parent write
@@ -1472,7 +1618,7 @@ A guest's merge 0.14 decided isn't finished (…), and this release finishes non
 ### From read
 
 ```text wrap
-… was raised by …, which declares only reads: raising a signal is an effect. Fix: raise it from the operation that writes the change, which declares Effects.Write.
+… was raised by …, which declares no write: a signal says a write changed what it names. Fix: raise it from the operation that writes the change, which declares Effects.Write.
 ```
 
 ### Into another scope
@@ -1512,6 +1658,18 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 ```
 
 ## Testing
+
+### Drain role taken
+
+```text wrap
+The drains' role would be …, which LeveePostgresOptions.… names too, and a drain reads every scope's audit, which no other connection of the app's may. Fix: a role of its own for the drains, LeveePostgresOptions.DrainRole = "<yourDrainRole>".
+```
+
+### Inbound uncomposed
+
+```text wrap
+The inbound source … was driven by a test in a Host that doesn't compose Levee's inbound module, so nothing would poll or hold it. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it in the test's database with Modules = LeveeComposition.Modules on LeveePostgresOptions.
+```
 
 ### Jobs without guard
 
@@ -1635,6 +1793,24 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … reached …'s OAuth grant for a connection at a parent's level (Level = ScopeLevel.Parent), where no partition's grant is kept. Fix: send it from an operation in the connection's own partition.
+```
+
+### Authorize unregistered
+
+```text wrap
+…'s consent was begun, and its AuthorizationCodeClient names no authorization endpoint for Levee to send the user to. Fix: make the client with it, new AuthorizationCodeClient(<yourSettings>.AuthorizeUrl, <yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret, <yourSettings>.RedirectUrl).
+```
+
+### Begin before saved
+
+```text wrap
+…'s consent was begun for …'s OAuth grant before the connection was saved, so no row names it yet. Fix: load the connection and begin from the operation that does, or flush the one it made first, await <yourFlush>.FlushAsync(ct).
+```
+
+### Begin outside a write
+
+```text wrap
+…'s consent was begun …, and its attempt is written in the operation's own transaction. Fix: begin it from the operation that starts connecting (Effects.Write), return await <yourAuthorizationCode>.BeginAsync(<yourConnection>.Grant, ct) through the adapter's port.
 ```
 
 ### Billed at parent level
@@ -1863,6 +2039,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … was handed …'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its own (the consent's start), and consent and send from the operations that load it after it commits.
+```
+
+### Grant holder changed
+
+```text wrap
+….…, an OAuth grant, was saved with its row given another holder (…), and its tokens are sealed under the holder that consented, so they'd open for no one. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), give the row its holder, and have that holder consent again.
 ```
 
 ### Grant kept elsewhere
@@ -2175,6 +2357,44 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 …'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
+```
+
+## Webhooks
+
+### Webhook delivery unset
+
+```text wrap
+… asked IWebhooks to subscribe an endpoint, and the app declares no operation that delivers to one, so nothing recorded for it would be sent. Fix: o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).
+```
+
+### Webhook sent elsewhere
+
+```text wrap
+… asked IWebhooks to send a delivery, and only …, run by Levee's webhooks job for the delivery it was made for, sends one. Fix: send nothing from …; a tenant resends a delivery with IWebhooks.ReplayAsync(<yourDelivery>) from a write of its scope.
+```
+
+### Webhooks cached
+
+```text wrap
+… asked IWebhooks for … from a [Cached] read, and Levee's job changes them with no write of the tenant's, so a kept answer would outlive them. Fix: take [Cached] off the read.
+```
+
+### Webhooks outside handler
+
+```text wrap
+IWebhooks was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to the scope. Fix: ask it in the handler of the scope's operation, awaited before it returns.
+```
+
+### Webhooks outside scope
+
+```text wrap
+… asked IWebhooks to … …: a tenant's webhooks are its scope's. Fix: ….
+```
+
+### Webhooks uncomposed
+
+```text wrap
+… …, and the app doesn't compose Levee's webhooks. Fix: reference Levee.Webhooks from the Adapter project that declares the app's context (<PackageReference Include="Levee.Webhooks" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules), and declare its delivery, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))).
 ```
 
 ## Webs

@@ -36,10 +36,6 @@ public sealed class HeldSocketRegistrationTests
         Assert.Equal((typeof(IHookSocket), TimeSpan.FromHours(1), "hook-sockets"), (held.Options.Socket!.Port, held.Options.Socket.Term, held.Options.Socket.Queue));
         Assert.Equal((false, true), (held.Webhook, held.Options.Root!.Keyless));
         Assert.True(Assert.Single(beside.GetServices<InboundSource>()).Webhook);
-        // A quarter of the term, from a second to 30; a successor two looks before its end; a lease never past the term.
-        Assert.Equal(TimeSpan.FromSeconds(30), InboundSocketHolder.Supervision(held));
-        Assert.Equal(TimeSpan.FromMinutes(1), InboundSocketHolder.Lease(held));
-        Assert.Equal(TimeSpan.FromMinutes(62), InboundSocketHolder.Timeout(held));
     }
 
     [Fact]

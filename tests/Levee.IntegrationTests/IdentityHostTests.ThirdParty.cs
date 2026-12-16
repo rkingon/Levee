@@ -87,7 +87,8 @@ public sealed partial class IdentityHostTests
     private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
-        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null) =>
+        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null,
+        Action<LeveeIdentityOptions>? identity = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -102,6 +103,7 @@ public sealed partial class IdentityHostTests
                         clients?.Invoke(t);
                     }, localhost);
                 }
+                identity?.Invoke(o);
             },
             services: s =>
             {
@@ -810,7 +812,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task Consents_are_a_persons_own_revoked_only_by_their_write()
+    public async Task Consents_are_a_persons_own_revoked_only_by_their_declared_write()
     {
         var db = await DatabaseAsync();
         await using var app = await ThirdPartyHostAsync(db);
@@ -823,6 +825,9 @@ public sealed partial class IdentityHostTests
 
         // A read that would revoke is refused, and the consent holds.
         Assert.Equal(HttpStatusCode.InternalServerError, (await SendAsync(http, "identity.consents_revoke_in_read", new { id }, personal)).Status);
+        // So is one declaring only a vendor's effect, writable as it is.
+        Assert.Equal(ConsentChecks.FromRead.Format("identity.consents_revoke_outside"),
+            (await SendAsync(http, "identity.consents_revoke_outside", new { id }, personal)).Body.GetString());
         Assert.True((await RenewAsync(http, tokens)).TryGetProperty("access_token", out _));
         // Another person's consent isn't theirs to revoke.
         await UserAsync(app, "ivy@example.test", "Correct-horse-9");

@@ -57,7 +57,7 @@ public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixtu
 
         await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Grants("app"), Ct);
         var before = await MissingAsync(app);
-        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app")}", Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"{PostgresFixture.Upgraded()}\n{LeveeSchema.Grants("app")}", Ct);
         var after = await MissingAsync(app);
 
         Assert.Contains("public's Levee schema is from before 0.9.0, which marks a job whose run may have reached a vendor", before, StringComparison.Ordinal);
@@ -77,7 +77,7 @@ public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixtu
         await OwnerSetup.ExecuteAsync(owner, $"alter table public.{LeveeSchema.JobEndTable} drop column bound", Ct);
 
         var before = await MissingAsync(app);
-        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app")}", Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"{PostgresFixture.Upgraded()}\n{LeveeSchema.Grants("app")}", Ct);
         var after = await MissingAsync(app);
 
         Assert.Contains("public's Levee schema is from before 0.11.0, which keeps the binding of the vendor's delivery that enqueued a job", before, StringComparison.Ordinal);
@@ -99,5 +99,21 @@ public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixtu
         await using var db = new Microsoft.EntityFrameworkCore.DbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder()
             .UseNpgsql(app).Options);
         return await JobEndChecksAtStart.MissingAsync(db, ["probe.send_message"], Ct);
+    }
+
+    [Fact]
+    public async Task The_modules_installed_are_read_where_Levees_schema_records_them_and_none_where_it_doesnt()
+    {
+        var name = $"modules_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(owner, "insert into public.levee_module (name, version) values ('tally', 2)", Ct);
+
+        var recorded = await OwnerSetup.StateAsync(owner, "public", Ct);
+        await OwnerSetup.ExecuteAsync(owner, "drop table public.levee_module_function; drop table public.levee_module_table; drop table public.levee_module cascade;", Ct);
+        var before = await OwnerSetup.StateAsync(owner, "public", Ct);
+
+        Assert.Equal(2, recorded.Modules!["tally"]);
+        Assert.Empty(before.Modules!);
     }
 }

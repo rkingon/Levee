@@ -162,10 +162,10 @@ internal static partial class NewApp
             files[$"src/{name}.Tool/Program.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
+                using Levee.Generated;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.Hosting;
-                using {{name}}.Adapters;
-                using {{name}}.Contracts;
+                using {{name}}.Adapters;{{(shape.ApiAccess ? $"\nusing {name}.Contracts;" : "")}}
 
                 // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
                 // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
@@ -177,12 +177,21 @@ internal static partial class NewApp
                 {
                     await db.Database.MigrateAsync();
                 }
-                // The prefixes of the credentials the app hands out, from the declaration the Host composes with, every run: moving a
-                // lead is an edit there alone, and the Host doesn't start where the database's differ.
+                // The modules of Levee's own the app composes, every run, after its migrations and before its roles' grants: each
+                // installed the first time and brought up to its package's release after. None composed, nothing to run.
+                if (LeveeSchema.Modules(LeveeComposition.Modules) is { Length: > 0 } modules)
+                {
+                    await using var install = owner.CreateCommand(modules);
+                    await install.ExecuteNonQueryAsync();
+                }{{(shape.ApiAccess ? $$"""
+
+                // The prefixes of the credentials the app hands out, kept by API access, from the declaration the Host composes with,
+                // every run: moving a lead is an edit there alone, and the Host doesn't start where the database's differ.
                 await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Credentials(name)}}.Leads)))
                 {
                     await leads.ExecuteNonQueryAsync();
                 }
+                """ : "")}}
                 Console.WriteLine("Migrated.");
 
                 """;
@@ -212,10 +221,12 @@ internal static partial class NewApp
             $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
-            "// words it grants, the first the top one, which no change leaves a tenant without. The prefixes of the credentials it",
-            $"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
-            $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
-            $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));",
+            "// words it grants, the first the top one, which no change leaves a tenant without." + (shape.ApiAccess ? " The prefixes of the credentials it" : ""),
+            .. shape.ApiAccess
+                ? (string[])[$"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
+                   $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
+                   $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));"]
+                : (string[])[$"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));"],
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",

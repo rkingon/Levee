@@ -9,9 +9,10 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new <YourSendInvitation>(...))).",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...))), with the Levee.Invitations package referenced where the app's context is.",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
+[ProvidedByModule("Levee.Invitations")]
 public interface IInvitations
 {
     /// <summary>
@@ -52,7 +53,7 @@ public interface IInvitations
     /// Invites <paramref name="address"/> to <paramref name="parent"/> as <paramref name="role"/> until <paramref name="expiresAt"/>:
     /// from a platform write, never one sent from inside another operation, refused as <see cref="InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>
     /// refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it
-    /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>ParentInvitations</c>, its
+    /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>DeliverToParents</c>, its
     /// inviter the platform's caller.
     /// </summary>
     Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
@@ -100,7 +101,7 @@ public enum InvitationState
 public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy)
 {
     /// <summary>
-    /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>ParentInvitations</c>, its
+    /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>DeliverToParents</c>, its
     /// <see cref="Partition"/> the parent's key.
     /// </summary>
     public ScopeLevel Level { get; init; }
@@ -183,124 +184,37 @@ internal static class VerifiedAddresses
     public static async Task<string[]> OfAsync(IServiceProvider services, Principal person, string operation, CancellationToken ct)
     {
         var provider = services.GetService<IVerifiedAddresses>()
-            ?? throw new InvalidOperationException(InvitationChecks.NoVerifiedAddresses.Format(operation));
+            ?? throw new InvalidOperationException(AddressChecks.NoVerifiedAddresses.Format(operation));
         var addresses = await provider.OfAsync(new VerifiedAddressRequest(person), ct);
         return [.. addresses.Select(a => Addresses.Canonical(a?.Address)).OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 }
 
-/// <summary>
-/// An invitation's delivery, held as the Host starts: the app's operation in the catalog and handled, internal and of no one's
-/// scope, the address it's made with carried to it and kept out of the audit, and jobs to enqueue it with.
-/// </summary>
-internal sealed class InvitationDeliveryAtStart : ILeveeStartCheck
+/// <summary>Levee.Invitations' port where the app doesn't compose it: every call refused with the reference that composes it.</summary>
+internal sealed class UncomposedInvitations(CurrentOperation current) : IInvitations
 {
-    public static InvitationDeliveryAtStart Instance { get; } = new();
+    public static readonly RunTimeCheck Uncomposed = new("Security",
+        "{0} {1}, and the app doesn't compose Levee's invitations, so there are none to reach. "
+        + "Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include=\"Levee.Invitations\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
 
-    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
-    {
-        List<string> problems = [];
-        var roles = (services.GetService(typeof(LeveeOptions)) as LeveeOptions)?.Roles;
-        foreach (var (delivery, declared) in new[] { (roles?.Delivery, "Invitations"), (roles?.ParentDelivery, "ParentInvitations") })
-        {
-            if (delivery is null)
-            {
-                continue;
-            }
-            var name = delivery.Operation.Name;
-            var descriptor = (services.GetService(typeof(OperationCatalog)) as OperationCatalog)?.Find(delivery.Operation);
-            var known = services.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as Microsoft.Extensions.DependencyInjection.IServiceProviderIsService;
-            if (descriptor is null || (known is not null && !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit)))))
-            {
-                problems.Add(InvitationChecks.DeliveryUnknown.Format(name, declared));
-            }
-            else if (!descriptor.Internal || !descriptor.Unscoped || descriptor.Platform)
-            {
-                problems.Add(InvitationChecks.DeliveryMisdeclared.Format(name, declared));
-            }
-            else if (Unmarked(delivery, declared == "ParentInvitations" ? ScopeLevel.Parent : ScopeLevel.Partition) is { } why)
-            {
-                problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why, declared));
-            }
-            if (services.GetService(typeof(IPlatformJobs)) is null)
-            {
-                problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Membership", name));
-            }
-        }
-        return Task.FromResult<IReadOnlyList<string>>(problems);
-    }
+    private string Who => current.Context?.Descriptor.Name ?? "An operation";
 
-    /// <summary>Why the operation made for an invitation doesn't carry its address to the handler, or keeps it in the audit; null when it holds.</summary>
-    internal static string? Unmarked(MembershipRoles.InvitationSender delivery, ScopeLevel level = ScopeLevel.Partition)
-    {
-        const string first = "first@example.test", second = "second@example.test";
-        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
-        if (made.GetType() != delivery.Operation)
-        {
-            return $"is made as {made.GetType().Name}, not the declared {delivery.Operation.Name}";
-        }
-        if (!System.Text.Json.JsonSerializer.Serialize(made, delivery.Operation, LeveeJson.Options).Contains(first, StringComparison.Ordinal))
-        {
-            return "is made without the invitation's address, so it would be sent to no one";
-        }
-        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
-        var redacted = LeveeJson.Redact(made, delivery.Operation);
-        return redacted.Contains(first, StringComparison.Ordinal) || redacted != LeveeJson.Redact(other, delivery.Operation)
-            ? "keeps the address in a member the audit records whole"
-            : null;
-    }
-}
+    private InvalidOperationException Refused(string what) => new(UncomposedInvitations.Uncomposed.Format(Who, $"asked IInvitations to {what}"));
 
-internal static class InvitationChecks
-{
-    private const string Area = "Security";
+    public Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
 
-    public static readonly StartupCheck DeliveryUnknown = new(Area,
-        "{0}, named by LeveeOptions.Membership's {1}, isn't an operation of the catalog with a handler, so no invitation is delivered. "
-        + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.");
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke an invitation");
 
-    public static readonly RunTimeCheck InvitationByJoin = new(Area,
-        "{0} joins its caller by an invitation (Joins = Join.Invited) and asked IInvitations to {1}: the accepting write joins and does nothing else. "
-        + "Fix: {1} from a member's own write, whose role there grants it.");
+    public Task<IReadOnlyList<Invitation>> ListAsync(CancellationToken ct) => throw Refused("list invitations");
 
-    public static readonly StartupCheck DeliveryMisdeclared = new(Area,
-        "{0}, named by LeveeOptions.Membership's {1}, isn't declared as an invitation's delivery is sent. "
-        + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
-        + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
+    public Task<IReadOnlyList<PendingInvitation>> MineAsync(CancellationToken ct) => throw Refused("list its own invitations");
 
-    public static readonly StartupCheck DeliveryUnmarked = new(Area,
-        "{0}, named by LeveeOptions.Membership's {2}, {1}. "
-        + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.");
+    public Task<bool> DeclineAsync(Guid id, CancellationToken ct) => throw Refused("decline an invitation");
 
-    public static readonly StartupCheck DeliveryWithoutJobs = new(Area,
-        "{0} declares {1} to deliver each invitation, and no jobs are registered to enqueue it with the invitation. "
-        + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take Invitations(...) out and let invitees find theirs (IInvitations.MineAsync).");
+    public Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
 
-    public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
-        "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
-        + "Fix: invite in the handler of the partition's write, awaited before it returns.");
+    public Task<bool> RevokeAsync(string parent, Guid id, CancellationToken ct) => throw Refused("revoke an invitation");
 
-    public static readonly RunTimeCheck InvitationOutsidePartition = new(Area,
-        "{0} asked IInvitations to {1} {2}: an invitation is a partition's or, at its level, a parent's. Fix: {3}.");
-
-    public static readonly RunTimeCheck InvitationNotThePersons = new(Area,
-        "{0} asked IInvitations to {1} as {2}{3}: a person's own invitations are read and declined by them, before they're in the partition. "
-        + "Fix: send it as the member the Host made from the token (LeveeSignIn.Principal), from an operation declared [Operation(..., Unscoped = true{4})].");
-
-    public static readonly RunTimeCheck InvitationsCached = new(Area,
-        "{0} asked IInvitations for {1} from a [Cached] read, and an invitation expires with no write, so a kept answer would outlive it. "
-        + "Fix: take [Cached] off the read.");
-
-    public static readonly RunTimeCheck InvitedRoleUndeclared = new(Area,
-        "{0} invited as the role '{1}', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing. "
-        + "Fix: invite as one of the declared roles ({2}).");
-
-    public static readonly RunTimeCheck InvitedUntilPast = new(Area,
-        "{0} invited until {1}, which isn't after the operation's time, so no one could accept it. "
-        + "Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).");
-
-    public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
-        "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
-        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, "
-        + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
+    public Task<IReadOnlyList<Invitation>> ListAsync(string parent, CancellationToken ct) => throw Refused("list invitations");
 }

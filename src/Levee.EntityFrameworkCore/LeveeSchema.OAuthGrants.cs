@@ -17,6 +17,12 @@ public static partial class LeveeSchema
     /// </summary>
     internal const string OAuthRetiredTable = "levee_oauth_grant_retired";
 
+    /// <summary>
+    /// Each grant's consent begun and waiting for its callback (0.17): one per provider and connection, the latest begun, its
+    /// PKCE verifier sealed and its state kept as a digest.
+    /// </summary>
+    internal const string OAuthAttemptTable = "levee_oauth_attempt";
+
     /// <summary>The trigger on every table that maps an <see cref="OAuthGrant"/>, which retires the grant its row no longer names.</summary>
     internal const string GrantRetireTrigger = "levee_oauth_grant_retire";
 
@@ -73,6 +79,28 @@ public static partial class LeveeSchema
               at timestamptz not null default now(),
               primary key (provider, digest)
             );
+            create table if not exists {{schema}}.{{OAuthAttemptTable}} (
+              provider text not null,
+              connection text not null,
+              schema_name text not null,
+              table_name text not null,
+              row_key uuid not null,
+              grant_id uuid not null,
+              row_holder text,
+              consent bigint not null,
+              id uuid not null,
+              scope text not null,
+              digest bytea not null check (octet_length(digest) = 32),
+              subject text not null,
+              holder text not null,
+              client_id text not null,
+              redirect_uri text not null,
+              verifier bytea not null,
+              until timestamptz not null,
+              primary key (provider, connection)
+            );
+            create unique index if not exists levee_oauth_attempt_digest on {{schema}}.{{OAuthAttemptTable}} (provider, digest);
+            revoke all on table {{schema}}.{{OAuthAttemptTable}} from public;
             revoke all on table {{schema}}.{{OAuthGrantTable}} from public;
             revoke all on table {{schema}}.{{OAuthCodeTable}} from public;
             revoke all on table {{schema}}.{{OAuthRetiredTable}} from public;
@@ -110,8 +138,8 @@ public static partial class LeveeSchema
                 end if;
                 return p_scope;
               end $$;
-            -- How the row's table is isolated, proven from its policy as Levee's installers write it (InboundRootIsolation's proof):
-            -- forced row-level security, one policy alone, levee_scope, for every command, permissive, to public, depending on
+            -- How the row's table is isolated, proven from its policy as Levee's installers write it (TableIsolation's proof):
+            -- forced row-level security, one policy alone (and Levee's restrictive holder policy), levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
             -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column. Never as a caller says:
             -- true where every subscope of a partition shares the table's rows.
@@ -131,7 +159,13 @@ public static partial class LeveeSchema
                   where p.polrelid = v_relation and p.polname = 'levee_scope' and p.polcmd = '*' and p.polpermissive and p.polroles = '{0}'::oid[]
                     and c.relrowsecurity and c.relforcerowsecurity
                     and pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) = pg_catalog.pg_get_expr(p.polqual, p.polrelid)
-                    and not exists (select 1 from pg_catalog.pg_policy o where o.polrelid = p.polrelid and o.oid <> p.oid)
+                    -- Beside it, Levee's holder policy alone (0.17.0): restrictive, so it only narrows what the scope's admits.
+                    and not exists (select 1 from pg_catalog.pg_policy o where o.polrelid = p.polrelid and o.oid <> p.oid
+                      and not (o.polname = 'levee_holder' and not o.polpermissive and o.polcmd = '*'
+                        and array(select distinct d.refobjid from pg_catalog.pg_depend d
+                              where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = o.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
+                          = array(select f from unnest(array[to_regprocedure('{{schema}}.levee_holder()')::oid,
+                              to_regprocedure('{{schema}}.levee_holders_any()')::oid]) f order by 1)))
                     and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
                       and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid)))
                     and array(select distinct d.refobjid from pg_catalog.pg_depend d
@@ -224,38 +258,49 @@ public static partial class LeveeSchema
                     access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,
                     updated_at = clock_timestamp()
                   where r.connection = v_connection;
+                -- Only tidied: an attempt begun before this retirement can't finish (its grant's consent moved on), so none is waited for.
+                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x where x.connection = v_connection for update skip locked);
                 return null;
               end $$;
             -- The code recorded and a consent's turn taken, in one commit, with the home its tokens are sealed under: no turn when
             -- the code was recorded before, in any scope.
+            -- The code recorded and a turn taken on the grant already held, for a consent begun by the app or by its attempt.
+            create or replace function {{schema}}.levee_oauth_consent_turn(p_home text, p_partitioned boolean, p_provider text, p_connection text, p_digest bytea)
+              returns table (turn bigint, home text) language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_turn bigint;
+              declare g {{schema}}.{{OAuthGrantTable}};
+              begin
+                -- The grant held before the code is recorded: every writer takes the grant, then an attempt, then a code.
+                g := {{schema}}.levee_oauth_grant_held(p_home, p_partitioned, p_provider, p_connection, true);
+                insert into {{schema}}.{{OAuthCodeTable}} (provider, digest, scope, connection, at)
+                  values (p_provider, p_digest, p_home, p_connection, clock_timestamp())
+                  on conflict do nothing;
+                if not found then
+                  return query select null::bigint, p_home;
+                  return;
+                end if;
+                -- Retired: the code stays spent, and no turn is taken; no home tells it from a code delivered before.
+                if {{schema}}.levee_oauth_grant_gone(p_connection) then
+                  return query select null::bigint, null::text;
+                  return;
+                end if;
+                update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, pending = r.consent + 1, updated_at = clock_timestamp()
+                  where r.provider = p_provider and r.connection = p_connection
+                  returning r.pending into v_turn;
+                return query select v_turn, p_home;
+              end $$;
             create or replace function {{schema}}.levee_oauth_consent_begin(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_digest bytea)
               returns table (turn bigint, home text) language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_home text;
               declare v_partitioned boolean;
-              declare v_connection text := format('%s.%s/%s/%s', p_schema, p_table, p_key, p_grant);
-              declare v_turn bigint;
-              declare g {{schema}}.{{OAuthGrantTable}};
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
-                insert into {{schema}}.{{OAuthCodeTable}} (provider, digest, scope, connection, at)
-                  values (p_provider, p_digest, v_home, v_connection, clock_timestamp())
-                  on conflict do nothing;
-                if not found then
-                  return query select null::bigint, v_home;
-                  return;
-                end if;
-                g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
-                -- Retired: the code stays spent, and no turn is taken; no home tells it from a code delivered before.
-                if {{schema}}.levee_oauth_grant_gone(v_connection) then
-                  return query select null::bigint, null::text;
-                  return;
-                end if;
-                update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, pending = r.consent + 1, updated_at = clock_timestamp()
-                  where r.provider = p_provider and r.connection = v_connection
-                  returning r.pending into v_turn;
-                return query select v_turn, v_home;
+                return query select t.turn, t.home
+                  from {{schema}}.levee_oauth_consent_turn(v_home, v_partitioned, p_provider, format('%s.%s/%s/%s', p_schema, p_table, p_key, p_grant), p_digest) t;
               end $$;
             -- A consent's tokens, kept as generation p_turn while that turn is the one pending; acknowledged, and not written again,
             -- once it was. Any refresh claimed under the grant before is let go: its end writes nothing. An access token's end is
@@ -406,6 +451,9 @@ public static partial class LeveeSchema
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
+                -- Only tidied: an attempt begun before this disconnect can't finish (the consent below moves on), so none is waited for.
+                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x where x.provider = p_provider and x.connection = v_connection for update skip locked);
                 -- Retired stays retired: a disconnect never makes a grant its row no longer names consentable again.
                 if {{schema}}.levee_oauth_grant_gone(v_connection) then
                   return;
@@ -415,17 +463,106 @@ public static partial class LeveeSchema
                     updated_at = clock_timestamp()
                   where r.provider = p_provider and r.connection = v_connection;
               end $$;
+            -- A consent begun, in the operation's own transaction, the grant never held: kept as the one attempt waiting for the
+            -- grant's callback, in place of any begun before; false where the row's grant was retired.
+            create or replace function {{schema}}.levee_oauth_attempt_begin(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
+              p_row_holder text, p_id uuid, p_digest bytea, p_subject text, p_client_id text, p_redirect_uri text, p_verifier bytea, p_until timestamptz)
+              returns boolean language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_home text;
+              declare v_partitioned boolean;
+              declare v_connection text := format('%s.%s/%s/%s', p_schema, p_table, p_key, p_grant);
+              begin
+                select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
+                -- Read, never held: a begin's transaction is the operation's, and a send later in it takes the grant beside.
+                if exists (select 1 from {{schema}}.{{OAuthGrantTable}} r where r.provider = p_provider and r.connection = v_connection
+                           and (r.scope is distinct from v_home or r.partitioned is distinct from v_partitioned)) then
+                  raise exception 'A connection''s OAuth grant is kept under the scope its row was first kept in, not %', v_home
+                    using errcode = '{{GrantElsewhereState}}';
+                end if;
+                if {{schema}}.levee_oauth_grant_gone(v_connection) then
+                  return false;
+                end if;
+                -- The grant's consent as it stands now: a disconnect, or another consent, committed after this read ends the attempt.
+                insert into {{schema}}.{{OAuthAttemptTable}} (provider, connection, schema_name, table_name, row_key, grant_id, row_holder, consent, id, scope, digest,
+                    subject, holder, client_id, redirect_uri, verifier, until)
+                  values (p_provider, v_connection, p_schema, p_table, p_key, p_grant, p_row_holder,
+                    coalesce((select r.consent from {{schema}}.{{OAuthGrantTable}} r where r.provider = p_provider and r.connection = v_connection), 0),
+                    p_id, p_scope, p_digest, p_subject,
+                    coalesce(current_setting('levee.holder', true), ''), p_client_id, p_redirect_uri, p_verifier, p_until)
+                  on conflict (provider, connection) do update set row_holder = excluded.row_holder, consent = excluded.consent, id = excluded.id, scope = excluded.scope, digest = excluded.digest, subject = excluded.subject,
+                    holder = excluded.holder, client_id = excluded.client_id, redirect_uri = excluded.redirect_uri, verifier = excluded.verifier, until = excluded.until;
+                return true;
+              end $$;
+            -- The attempt a callback's state names, as its caller may finish it: begun in the transaction's own scope, by
+            -- p_subject, holding the transaction's holder, and not ended. Nothing consumed; no row where none is.
+            create or replace function {{schema}}.levee_oauth_attempt_read(p_scope text, p_provider text, p_digest bytea, p_subject text)
+              returns table (database text, schema_name text, table_name text, row_key uuid, grant_id uuid, row_holder text, id uuid, client_id text,
+                redirect_uri text, verifier bytea, until timestamptz)
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_scope text := {{schema}}.levee_oauth_grant_scope(p_scope);
+              begin
+                return query select current_database()::text, a.schema_name, a.table_name, a.row_key, a.grant_id, a.row_holder, a.id, a.client_id,
+                    a.redirect_uri, a.verifier, a.until
+                  from {{schema}}.{{OAuthAttemptTable}} a
+                  where a.provider = p_provider and a.digest = p_digest and a.scope = v_scope and a.subject = p_subject
+                    and a.holder = coalesce(current_setting('levee.holder', true), '') and a.until > clock_timestamp();
+              end $$;
+            -- A callback's attempt finished, with the grant held: still the one waiting (p_id), the caller's, not ended, so taken;
+            -- then its code recorded and a turn taken, in the one commit, so a disconnect is before it (no attempt) or fences its
+            -- turn. No turn and a home: the attempt wasn't there to take, or its code was delivered before; no home: retired. Busy:
+            -- another transaction holds it, so nothing was taken and the same callback may come again.
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea)') is not null
+                  and pg_catalog.pg_get_function_result(to_regprocedure('{{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea)')) not like '%busy%' then
+                drop function {{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea);
+              end if;
+            end $levee$;
+            create or replace function {{schema}}.levee_oauth_attempt_finish(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
+              p_id uuid, p_until timestamptz, p_subject text, p_digest bytea)
+              returns table (turn bigint, home text, taken boolean, busy boolean) language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_home text;
+              declare v_partitioned boolean;
+              declare v_connection text := format('%s.%s/%s/%s', p_schema, p_table, p_key, p_grant);
+              declare g {{schema}}.{{OAuthGrantTable}};
+              begin
+                select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
+                g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
+                -- Never waited for under the grant: one a begin is replacing, its transaction open, is busy, not ended, since it stands
+                -- again where that begin rolls back.
+                begin
+                  delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                    (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x
+                     where x.provider = p_provider and x.connection = v_connection and x.id = p_id and x.until = p_until and x.scope = p_scope
+                       and x.subject = p_subject and x.holder = coalesce(current_setting('levee.holder', true), '') and x.until > clock_timestamp()
+                       and x.consent = g.consent
+                     for update nowait);
+                exception when lock_not_available then
+                  return query select null::bigint, v_home, false, true;
+                  return;
+                end;
+                if not found then
+                  return query select null::bigint, v_home, false, false;
+                  return;
+                end if;
+                return query select t.turn, t.home, true, false from {{schema}}.levee_oauth_consent_turn(v_home, v_partitioned, p_provider, v_connection, p_digest) t;
+              end $$;
+            revoke all on function {{schema}}.levee_oauth_consent_turn(text, boolean, text, text, bytea) from public;
             revoke all on function {{schema}}.levee_oauth_grant_scope(text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_kind(text, text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_home(text, text, text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_held(text, boolean, text, text, boolean) from public;
             revoke all on function {{schema}}.levee_oauth_grant_gone(text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_retire() from public;
-            {{string.Join("\n", OAuthGrantFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
+            {{string.Join("\n", OAuthGrantFunctions(schema).Concat(OAuthAttemptFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
                 execute format('grant execute on function {{string.Join(", ", OAuthGrantFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", OAuthAttemptFunctions(schema))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -438,5 +575,13 @@ public static partial class LeveeSchema
         $"{schema}.levee_oauth_consent_begin(text, text, text, text, uuid, uuid, bytea)",
         $"{schema}.levee_oauth_consent_end(text, text, text, text, uuid, uuid, bigint, bytea, interval, bytea)",
         $"{schema}.levee_oauth_disconnect(text, text, text, text, uuid, uuid)",
+    ];
+
+    /// <summary>What the runtime role begins and finishes a consent's attempt through (0.17): nothing else of its table.</summary>
+    internal static string[] OAuthAttemptFunctions(string schema) =>
+    [
+        $"{schema}.levee_oauth_attempt_begin(text, text, text, text, uuid, uuid, text, uuid, bytea, text, text, text, bytea, timestamptz)",
+        $"{schema}.levee_oauth_attempt_read(text, text, bytea, text)",
+        $"{schema}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea)",
     ];
 }

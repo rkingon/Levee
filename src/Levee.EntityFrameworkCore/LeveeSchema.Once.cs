@@ -36,6 +36,18 @@ public static partial class LeveeSchema
               job_id bigint,
               constraint {{OnceTable}}_effect unique nulls not distinct (scope, effect, key)
             );
+            -- The holder whose effect it marks (0.17.0), part of its key: one holder's landed effect is never another's. A marker
+            -- from before holds none, as the run that made it did.
+            alter table {{schema}}.{{OnceTable}} add column if not exists holder text not null default '';
+            alter table {{schema}}.{{OnceTable}} add column if not exists every_holder boolean not null default coalesce(current_setting('levee.holders', true), '') = 'any';
+            do $levee$
+            begin
+              if not exists (select 1 from pg_catalog.pg_constraint c join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+                             where c.conrelid = '{{schema}}.{{OnceTable}}'::regclass and c.conname = '{{OnceTable}}_effect' and a.attname = 'every_holder') then
+                alter table {{schema}}.{{OnceTable}} drop constraint if exists {{OnceTable}}_effect,
+                  add constraint {{OnceTable}}_effect unique nulls not distinct (scope, holder, every_holder, effect, key);
+              end if;
+            end $levee$;
             create index if not exists {{OnceTable}}_expires_at on {{schema}}.{{OnceTable}} (expires_at) where expires_at is not null;
             create index if not exists {{OnceTable}}_job on {{schema}}.{{OnceTable}} (job_table, job_id) where job_id is not null;
             create index if not exists {{OnceTable}}_pending on {{schema}}.{{OnceTable}} (at, id) where state = 'pending';
@@ -65,6 +77,7 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_scope text := {{schema}}.levee_billed_send_scope();
+              declare v_holder text := {{schema}}.levee_holder();
               declare v_now timestamptz := clock_timestamp();
               declare v_claim uuid := gen_random_uuid();
               declare m {{schema}}.{{OnceTable}};
@@ -74,15 +87,15 @@ public static partial class LeveeSchema
                 end if;
                 -- Again only where the marker went between the insert and its read (swept).
                 loop
-                  insert into {{schema}}.{{OnceTable}} (id, scope, effect, key, state, connection, origin, claim, claimed_until, at, job_table, job_id)
-                    values (gen_random_uuid(), v_scope, p_effect, p_key, 'pending', p_connection, p_origin, v_claim, v_now + p_lease, v_now, p_job_table, p_job)
+                  insert into {{schema}}.{{OnceTable}} (id, scope, holder, every_holder, effect, key, state, connection, origin, claim, claimed_until, at, job_table, job_id)
+                    values (gen_random_uuid(), v_scope, v_holder, {{schema}}.levee_holders_any(), p_effect, p_key, 'pending', p_connection, p_origin, v_claim, v_now + p_lease, v_now, p_job_table, p_job)
                     on conflict on constraint {{OnceTable}}_effect do nothing
                     returning * into m;
                   if found then
                     return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
                   end if;
                   select * into m from {{schema}}.{{OnceTable}} o
-                    where o.scope is not distinct from v_scope and o.effect = p_effect and o.key = p_key for update;
+                    where o.scope is not distinct from v_scope and o.holder = v_holder and o.every_holder = {{schema}}.levee_holders_any() and o.effect = p_effect and o.key = p_key for update;
                   exit when found;
                 end loop;
                 if m.state = 'landed' then
@@ -110,7 +123,7 @@ public static partial class LeveeSchema
                 update {{schema}}.{{OnceTable}} set handed_at = clock_timestamp(), claimed_until = greatest(claimed_until, clock_timestamp() + p_lease),
                   resend_after = greatest(resend_after, clock_timestamp() + p_wait), turn = turn + 1
                   where id = p_id and claim = p_claim and state = 'pending' and claimed_until > clock_timestamp()
-                    and scope is not distinct from {{schema}}.levee_billed_send_scope();
+                    and scope is not distinct from {{schema}}.levee_billed_send_scope() and holder = {{schema}}.levee_holder() and every_holder = {{schema}}.levee_holders_any();
                 return found;
               end $$;
             -- A marker found to reconcile, claimed once its read said absent: only as it was found, held by no run, and past the
@@ -125,7 +138,7 @@ public static partial class LeveeSchema
                   job_table = p_job_table, job_id = p_job, turn = turn + 1
                   where id = p_id and turn = p_turn and state = 'pending' and (claimed_until is null or claimed_until <= clock_timestamp())
                     and (resend_after is null or resend_after <= clock_timestamp())
-                    and scope is not distinct from {{schema}}.levee_billed_send_scope();
+                    and scope is not distinct from {{schema}}.levee_billed_send_scope() and holder = {{schema}}.levee_holder() and every_holder = {{schema}}.levee_holders_any();
                 return case when found then v_claim end;
               end $$;
             -- The marker's end under its claim, its claim let go; with none, a marker no run holds, found landed by its read.
@@ -139,7 +152,7 @@ public static partial class LeveeSchema
                 update {{schema}}.{{OnceTable}} set state = p_state, claim = null, claimed_until = null, turn = turn + 1,
                   ended_at = case when p_state = 'pending' then null else clock_timestamp() end,
                   expires_at = case when p_state = 'pending' then null else clock_timestamp() + interval '{{OnceKept}}' end
-                  where id = p_id and state = 'pending' and scope is not distinct from {{schema}}.levee_billed_send_scope()
+                  where id = p_id and state = 'pending' and scope is not distinct from {{schema}}.levee_billed_send_scope() and holder = {{schema}}.levee_holder() and every_holder = {{schema}}.levee_holders_any()
                     and (claim = p_claim or (p_claim is null and (claimed_until is null or claimed_until <= clock_timestamp())));
                 return found;
               end $$;

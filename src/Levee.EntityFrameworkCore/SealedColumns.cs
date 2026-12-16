@@ -71,6 +71,22 @@ internal static class SealedColumns
     public static IReadOnlyList<IProperty> GrantsOf(IEntityType type) =>
         Grants.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsGrant(p.ClrType))]);
 
+    private static readonly ConditionalWeakTable<IReadOnlyEntityType, StrongBox<IProperty?>> Holders = [];
+
+    /// <summary>The property the entity declares its row's holder in (<c>HasScopeHolderIsolation</c>): what its credentials are sealed under.</summary>
+    public static IProperty? HolderOf(IEntityType type) =>
+        Holders.GetValue(type, t => new(t.FindAnnotation(DeclaredHolders.Annotation)?.Value is string name ? ((IEntityType)t).FindProperty(name) : null)).Value;
+
+    /// <summary>A holder as its column stores it, read as text, compared exactly: through the property's converter first; null for none.</summary>
+    public static string? HolderText(IProperty property, object? value) =>
+        (value is null ? null : property.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value) switch
+        {
+            null => null,
+            Guid id => id.ToString("D"),
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            var stored => stored.ToString(),
+        };
+
     /// <summary>Whether the entity keeps anything under its row: a credential, an endpoint's path, or an OAuth grant.</summary>
     public static bool Keeps(IEntityType type) => Of(type).Count > 0 || EndpointsOf(type).Count > 0 || GrantsOf(type).Count > 0;
 
@@ -160,7 +176,8 @@ internal static class SealedColumns
             {
                 continue;
             }
-            var origin = SealEndpoint(entry, sealing);
+            var (holder, taken) = HolderAsSaved(entry);
+            var origin = SealEndpoint(entry, sealing, holder, taken);
             foreach (var column in Of(entry.Metadata))
             {
                 var property = entry.Property(column);
@@ -176,9 +193,14 @@ internal static class SealedColumns
                 if (value.Pending is { } pending)
                 {
                     var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
-                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.PurposesHeldTo(origin)).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType,
-                        origin, platform: false, withheld: false);
+                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.PurposesHeldTo(origin, holder)).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType,
+                        origin, platform: false, withheld: false, holder);
                     SealedHere.Remember(sealing.Work, slot);
+                }
+                else if (taken && value.Slot == slot && sealing.Protection is { } ring
+                    && Rewrapped(ring, slot.PurposesHeldTo(origin), slot.PurposesHeldTo(origin, holder), value.Ciphertext!) is { } rewrapped)
+                {
+                    property.CurrentValue = value.Bind(rewrapped, slot, sealing.Work, entry.Metadata.ClrType, origin, platform: false, withheld: false, holder);
                 }
                 else if (value.Slot is not { } from)
                 {
@@ -188,6 +210,47 @@ internal static class SealedColumns
                 {
                     throw new RepeatedBugException(SealedChecks.SealedCredentialMoved.Format(entry.Metadata.ClrType.Name, column.Name, value.Credential.Name));
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The holder a held row is saved with, and whether this save takes it from none (an unheld row given a holder): what it seals
+    /// under, and whether what it keeps sealed holding none becomes that holder's.
+    /// </summary>
+    private static (string? Holder, bool Taken) HolderAsSaved(EntityEntry entry)
+    {
+        if (HolderOf(entry.Metadata) is not { } column)
+        {
+            return (null, false);
+        }
+        var property = entry.Property(column);
+        var holder = HolderText(column, property.CurrentValue);
+        return (holder, holder is not null && entry.State == EntityState.Modified && HolderText(column, property.OriginalValue) is null);
+    }
+
+    /// <summary>
+    /// What a row that holding none kept sealed, sealed again under the holder that takes it: a credential sealed holding none is the
+    /// scope's, and taken with its row it's that holder's alone, so a later holder of the row never opens it. One that doesn't open
+    /// holding none (sealed under a holder that gave the row up) is left as it is, opening for no one.
+    /// </summary>
+    private static byte[]? Rewrapped(Microsoft.AspNetCore.DataProtection.IDataProtectionProvider ring, string[] unheld, string[] held, byte[] ciphertext)
+    {
+        byte[]? plain = null;
+        try
+        {
+            plain = ring.CreateProtector(unheld).Unprotect(ciphertext);
+            return ring.CreateProtector(held).Protect(plain);
+        }
+        catch (System.Security.Cryptography.CryptographicException e) when (!SealedOpen.Unreachable(e))
+        {
+            return null;
+        }
+        finally
+        {
+            if (plain is not null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain);
             }
         }
     }
@@ -219,6 +282,15 @@ internal static class SealedColumns
         {
             return;
         }
+        // Its tokens are sealed under its row's holder: given another, the grant is consented to again as that holder, never carried.
+        if (entry.State == EntityState.Modified && HolderOf(entry.Metadata) is { } held && entry.Property(held) is var holderProperty
+            && HolderText(held, holderProperty.OriginalValue) != HolderText(held, holderProperty.CurrentValue) && value.Slot is not null
+            && !(sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } changed
+                && OAuthGrants.DisconnectedIn(changed, new OAuthConnectionRow(value.Slot.Database, value.Slot.Schema, value.Slot.Table, value.Slot.Key, value.Id),
+                    sealing.GrantProviders)))
+        {
+            throw new RepeatedBugException(OAuthGrantChecks.GrantHolderChanged.Format(name, column.Name, held.Name));
+        }
         if (sealing is null)
         {
             throw new RepeatedBugException(SealedChecks.SealedOutsideAUnit.Format(name, column.Name));
@@ -226,7 +298,8 @@ internal static class SealedColumns
         var slot = SlotOf(entry.Metadata, column, entry.Property(entry.Metadata.FindPrimaryKey()!.Properties[0].Name).CurrentValue, sealing);
         if (value.Slot is null)
         {
-            property.CurrentValue = value.Bind(slot, sealing.Work, entry.Metadata.ClrType);
+            // Set on the entity itself: the comparer holds the bound grant equal to the one it binds, so EF would write nothing.
+            Set(column, entry.Entity, value.Bind(slot, sealing.Work, entry.Metadata.ClrType, HolderAsSaved(entry).Holder));
             SealedHere.Remember(sealing.Work, slot);
         }
         else if (value.Slot != slot)
@@ -239,7 +312,7 @@ internal static class SealedColumns
     /// The entity's endpoint, its path and query sealed for its row and its origin where it's new, as its save begins: the
     /// origin its row's credentials are held to, or null for a row with none.
     /// </summary>
-    private static string? SealEndpoint(EntityEntry entry, SealedUnit? sealing)
+    private static string? SealEndpoint(EntityEntry entry, SealedUnit? sealing, string? holder, bool taken)
     {
         if (EndpointsOf(entry.Metadata) is not [var column] || entry.Property(column) is not { CurrentValue: TenantEndpoint value } property)
         {
@@ -253,9 +326,14 @@ internal static class SealedColumns
         if (value.Pending is { } pending)
         {
             var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
-            property.CurrentValue = value.Sealed(protection.CreateProtector(value.Purposes(slot)).Protect(System.Text.Encoding.UTF8.GetBytes(pending)), slot, sealing.Work,
-                entry.Metadata.ClrType);
+            property.CurrentValue = value.Sealed(protection.CreateProtector(value.Purposes(slot, holder)).Protect(System.Text.Encoding.UTF8.GetBytes(pending)), slot, sealing.Work,
+                entry.Metadata.ClrType, holder);
             SealedHere.Remember(sealing.Work, slot);
+        }
+        else if (taken && value.Slot == slot && value.Ciphertext is { } ciphertext && sealing.Protection is { } ring
+            && Rewrapped(ring, value.Purposes(slot, holder: null), value.Purposes(slot, holder), ciphertext) is { } rewrapped)
+        {
+            property.CurrentValue = value.Sealed(rewrapped, slot, sealing.Work, entry.Metadata.ClrType, holder);
         }
         else if (value.Slot is not { } from)
         {
@@ -279,22 +357,23 @@ internal static class SealedColumns
             return;
         }
         var key = data.GetPropertyValue(type.FindPrimaryKey()!.Properties[0]);
+        var holder = HolderOf(type) is { } held ? HolderText(held, data.GetPropertyValue(held)) : null;
         string? origin = null;
         if (EndpointsOf(type) is [var endpoint] && data.GetPropertyValue(endpoint) is TenantEndpoint read)
         {
             origin = read.Origin;
-            Set(endpoint, entity, read.Bind(SlotOf(type, endpoint, key, sealing), sealing.Work, type.ClrType));
+            Set(endpoint, entity, read.Bind(SlotOf(type, endpoint, key, sealing), sealing.Work, type.ClrType, holder));
         }
         if (GrantsOf(type) is [var grant] && data.GetPropertyValue(grant) is OAuthGrant { } loaded)
         {
-            Set(grant, entity, loaded.Bind(SlotOf(type, grant, key, sealing), sealing.Work, type.ClrType));
+            Set(grant, entity, loaded.Bind(SlotOf(type, grant, key, sealing), sealing.Work, type.ClrType, holder));
         }
         foreach (var column in Of(type))
         {
             if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } sealedOne)
             {
                 Set(column, entity, sealedOne.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType, origin,
-                    sealing.Platform.Contains((type, column)), sealing.Withheld.Contains((type, column))));
+                    sealing.Platform.Contains((type, column)), sealing.Withheld.Contains((type, column)), holder));
             }
         }
     }

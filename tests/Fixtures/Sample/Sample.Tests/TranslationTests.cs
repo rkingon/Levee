@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using Levee;
 using Levee.Generated;
 using Levee.Testing;
@@ -35,9 +36,13 @@ public sealed class TranslationTests : IAsyncDisposable
             ["Lingo:Calls:RetryDelay"] = "00:00:00",
         }).Build();
         var services = new ServiceCollection().AddLogging();
-        for (var root = 0; root < roots; root++)
+        services.AddLeveeOperations(configuration);
+        // Another root's registration of the same adapters: the composition runs once, its modules composed once, and each
+        // project's generated registration may run again.
+        var registration = typeof(Sample.Adapters.SampleDbContext).Assembly.GetCustomAttribute<LeveeRegistrationAttribute>()!.Registration;
+        for (var root = 1; root < roots; root++)
         {
-            services.AddLeveeOperations(configuration);
+            registration.GetMethod("Register", [typeof(IServiceCollection), typeof(IConfiguration)])!.Invoke(null, [services, configuration]);
         }
         var lingo = services.AddLeveeVendorWire("lingo");
         return (services.BuildServiceProvider(), lingo);

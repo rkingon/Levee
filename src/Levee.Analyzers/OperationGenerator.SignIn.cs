@@ -16,6 +16,8 @@ public sealed partial class OperationGenerator
     private const string AccessClaim = "levee_access";
     private const string ClientClaim = "levee_client";
     private const string ParentClaim = "levee_parent";
+    private const string HolderClaim = "levee_holder";
+    private const string HeldContract = "Levee.IHeldPrincipal";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
     private const string Delegated = "Levee.IDelegatePrincipal";
 
@@ -25,7 +27,7 @@ public sealed partial class OperationGenerator
     /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is and those
     /// it mustn't be, and its shape, its visibility <c>{1}</c>. A credential's kinds carry the access words it was issued, in the
     /// record's own positional Access; a guest is no credential's, so it carries none. A kind someone signs into (a person, staff,
-    /// a guest) may take the sign-in's session id too.
+    /// a guest) may take the sign-in's session id too; a client, the holder a key was issued for.
     /// </summary>
     private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape)[] Callers =
     [
@@ -46,6 +48,14 @@ public sealed partial class OperationGenerator
             ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated], false,
             "{1} sealed record {0}(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;"),
     ];
+
+    /// <summary>A client's record taking the holder its key was issued for: an <c>IHeldPrincipal</c> too, as the dispatcher reads it.</summary>
+    private const string HeldClientShape =
+        "{1} sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;";
+
+    /// <summary>Whether <paramref name="caller"/>'s record may take the holder a key was issued for: a client's alone.</summary>
+    private static bool Holds((int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape) caller) =>
+        caller.Kind == 1;
 
     /// <summary>
     /// LEVEE044, and the mapping from a token's claims to the app's principal records marked <c>[SignedIn]</c>:
@@ -85,7 +95,7 @@ public sealed partial class OperationGenerator
             }
             return;
         }
-        var mapped = new List<(INamedTypeSymbol Type, int Kind, bool Session)>();
+        var mapped = new List<(INamedTypeSymbol Type, int Kind, bool Session, bool Held)>();
         foreach (var group in marked.GroupBy(m => m.Kind))
         {
             if (Callers.FirstOrDefault(c => c.Kind == group.Key) is not { Name: not null } caller)
@@ -105,12 +115,12 @@ public sealed partial class OperationGenerator
             var (only, _, at) = all[0];
             if (Unfit(only, caller, compilation) is { } why)
             {
-                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name,
+                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, HeldForm(only, caller) ? HeldClientShape : caller.Shape, only.Name,
                     // Composition exposes only its registration (LEVEE014); the Host's are public for its tests, which see none of its internals.
                     role == Role.Composition ? "internal" : "public"));
                 continue;
             }
-            mapped.Add((only, group.Key, caller.Session && Constructor(only, [.. caller.Parameters, "SessionId"])));
+            mapped.Add((only, group.Key, caller.Session && Constructor(only, [.. caller.Parameters, "SessionId"]), Holds(caller) && Constructor(only, [.. caller.Parameters, "Holder"])));
         }
         if (mapped.Count == 0)
         {
@@ -143,13 +153,14 @@ public sealed partial class OperationGenerator
             .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
             .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
             .AppendLine("            {");
-        foreach (var (type, kind, session) in mapped.OrderBy(m => m.Kind))
+        foreach (var (type, kind, session, holds) in mapped.OrderBy(m => m.Kind))
         {
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Select(p => p switch
+            var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Concat(holds ? ["Holder"] : []).Select(p => p switch
             {
-                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "ParentKey" => "ParentKey: parent", "SessionId" => "SessionId: session", _ => "Access: access",
+                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "ParentKey" => "ParentKey: parent", "SessionId" => "SessionId: session",
+                "Holder" => "Holder: holder", _ => "Access: access",
             }));
             // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
             var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
@@ -163,6 +174,9 @@ public sealed partial class OperationGenerator
                 held += $" && Single(user, \"{ClientClaim}\") is {{ }} client";
             }
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
+            // Only a key issued for a holder names one, and only a client's record that takes it is made from one: any other is no one's,
+            // never a caller its key's holder no longer holds.
+            held += holds ? " && Holder(user) is { } holder" : $" && !user.HasClaim(c => c.Type == \"{HolderClaim}\")";
             // A token from before the provider issued one has none: no one's for a record that takes it, until its next refresh.
             held += session ? $" && Single(user, \"{SessionClaim}\") is {{ }} session" : "";
             source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
@@ -184,6 +198,10 @@ public sealed partial class OperationGenerator
             .AppendLine("                : global::System.Collections.Immutable.ImmutableSortedSet.Create(global::System.StringComparer.Ordinal, words);")
             .AppendLine("        }")
             .AppendLine()
+            .AppendLine("        // A key's holder: none where it names none, one named once and not blank, and anything else no one's.")
+            .AppendLine("        private static string? Holder(global::System.Security.Claims.ClaimsPrincipal user) =>")
+            .AppendLine($"            user.HasClaim(c => c.Type == \"{HolderClaim}\") ? Single(user, \"{HolderClaim}\") : \"\";")
+            .AppendLine()
             .AppendLine("        private static bool Several(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
             .AppendLine("            global::System.Linq.Enumerable.Count(user.FindAll(type)) > 1;")
             .AppendLine("    }")
@@ -198,6 +216,10 @@ public sealed partial class OperationGenerator
     /// </summary>
     internal static bool Fits(INamedTypeSymbol type, int kind, Compilation compilation) =>
         Unfit(type, Callers.First(c => c.Kind == kind), compilation, held: !type.DeclaringSyntaxReferences.IsEmpty) is null;
+
+    /// <summary>Whether a client's record is, or means to be, held: it takes a holder, or is an <c>IHeldPrincipal</c>.</summary>
+    private static bool HeldForm(INamedTypeSymbol type, (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape) caller) =>
+        Holds(caller) && (Constructor(type, [.. caller.Parameters, "Holder"]) || type.AllInterfaces.Any(a => a.ToDisplayString() == HeldContract));
 
     /// <summary>A record of <paramref name="kind"/>'s shape, unmarked: <c>{visibility} sealed record {name}(...) : Principal(Subject), ...;</c></summary>
     internal static string ShapeOf(int kind, string name, string visibility) => string.Format(CultureInfo.InvariantCulture, Callers.First(c => c.Kind == kind).Shape, name, visibility);
@@ -221,15 +243,25 @@ public sealed partial class OperationGenerator
                 ? $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach"
                 : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
-        if (!Constructor(type, caller.Parameters) && !(caller.Session && Constructor(type, [.. caller.Parameters, "SessionId"])))
+        var heldForm = Holds(caller) && Constructor(type, [.. caller.Parameters, "Holder"]);
+        if (!Constructor(type, caller.Parameters) && !(caller.Session && Constructor(type, [.. caller.Parameters, "SessionId"])) && !heldForm)
         {
-            return $"it has no constructor taking {Taking(caller.Parameters, caller.Session)}";
+            return $"it has no constructor taking {Taking(caller.Parameters, caller.Session ? "SessionId" : Holds(caller) ? "Holder" : null)}";
+        }
+        // The holder a key was issued for is the record's own positional Holder: computed, or on a kind no key names one for, it could
+        // hold the caller to a holder no key was issued for.
+        var isHeld = type.AllInterfaces.Any(a => a.ToDisplayString() == HeldContract);
+        if (isHeld != heldForm)
+        {
+            return !Holds(caller) ? "it's an IHeldPrincipal, and only a key's client is issued for a holder"
+                : isHeld ? "it's an IHeldPrincipal with no constructor taking the holder, so its holder isn't the one its key was issued for"
+                : "it takes a Holder and isn't an IHeldPrincipal, so the dispatcher wouldn't hold its caller to the holder its key was issued for";
         }
         if (caller.Name == "Staff" && !Operator(type, compilation))
         {
             return "its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did";
         }
-        return held ? Held(type, caller.Parameters) : null;
+        return held ? Held(type, heldForm ? [.. caller.Parameters, "Holder"] : caller.Parameters) : null;
     }
 
     // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
@@ -238,14 +270,13 @@ public sealed partial class OperationGenerator
             && c.Parameters.Length == parameters.Length
             && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
 
-    private static string Taking(string[] parameters, bool session)
+    private static string Taking(string[] parameters, string? optional)
     {
         string Of(string[] names) => names.Length == 1 ? "the subject alone"
             : string.Join(", ", names.Take(names.Length - 1).Select(Said)) + " and " + Said(names[names.Length - 1]);
-        string Said(string name) => name switch { "Subject" => "the subject", "ScopeKey" => "the scope key", "Client" => "the client", "ParentKey" => "the parent key", "SessionId" => "the session id", _ => "the access words" };
+        string Said(string name) => name switch { "Subject" => "the subject", "ScopeKey" => "the scope key", "Client" => "the client", "ParentKey" => "the parent key", "SessionId" => "the session id", "Holder" => "the holder", _ => "the access words" };
         string Typed(string[] names) => "(" + string.Join(", ", names.Select(n => (n == "Access" ? "IReadOnlySet<string> " : "string ") + n)) + ")";
-        string[] with = [.. parameters, "SessionId"];
-        return $"{Of(parameters)}, {Typed(parameters)}" + (session ? $", or {Of(with)}, {Typed(with)}" : "");
+        return $"{Of(parameters)}, {Typed(parameters)}" + (optional is null ? "" : $", or {Of([.. parameters, optional])}, {Typed([.. parameters, optional])}");
     }
 
     /// <summary>
@@ -292,11 +323,12 @@ public sealed partial class OperationGenerator
         foreach (var (name, contract, what) in new[]
         {
             ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
-            ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"),
+            ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"), ("Holder", HeldContract, "another holder"),
         })
         {
-            // The database holds a parent's client to the parent its interface answers, so that's the token's, always.
-            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey") && !parameters.Contains("Client")))
+            // The database holds a parent's client to the parent its interface answers, so that's the token's, always; a held client's
+            // scope is where its holder is, so that's the key's too.
+            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder")))
             {
                 continue;
             }

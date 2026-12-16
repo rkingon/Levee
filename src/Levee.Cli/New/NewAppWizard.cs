@@ -1,7 +1,7 @@
 namespace Levee.Cli;
 
 /// <summary>What the app is made of beyond its name.</summary>
-internal sealed record NewAppShape(bool Http = true, bool Mcp = false, bool Jobs = true, bool Composition = false, bool Tool = false)
+internal sealed record NewAppShape(bool Http = true, bool Mcp = false, bool Jobs = true, bool Composition = false, bool Tool = false, bool ApiAccess = false)
 {
     public string Surface => (Http, Mcp) switch
     {
@@ -21,7 +21,7 @@ internal sealed record NewAppShape(bool Http = true, bool Mcp = false, bool Jobs
 
 /// <summary>Each of <c>new</c>'s choices, null where neither a flag nor an answer gave it.</summary>
 internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, bool? Composition, bool? Tool, string? Output, string? PackageSource, bool? Build,
-    IReadOnlyList<string>? Webs = null)
+    IReadOnlyList<string>? Webs = null, bool? ApiAccess = null)
 {
     /// <summary>The webs' names, checked as generate web checks one, each named once.</summary>
     public static IReadOnlyList<string> CheckWebs(IReadOnlyList<string> webs)
@@ -66,20 +66,22 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
             args.Option("output"),
             Feed(args.Option("package-source"), workingDirectory),
             args.Flag("no-build") ? false : null,
-            args.Options("web") is { Count: > 0 } webs ? CheckWebs(webs) : null);
+            args.Options("web") is { Count: > 0 } webs ? CheckWebs(webs) : null,
+            args.Flag("api-access") ? true : null);
     }
 
     /// <summary>Every choice not made, its default; the name has none.</summary>
     public NewAppChoices WithDefaults() => new(
         Name ?? throw new CliException("Missing the app's name. Fix: dotnet levee new <Name> (Acme.Billing), or run it in a terminal to be asked."),
-        Surface ?? "http", Jobs ?? true, Composition ?? false, Tool ?? false, Output, PackageSource, Build ?? true, Webs ?? []);
+        Surface ?? "http", Jobs ?? true, Composition ?? false, Tool ?? false, Output, PackageSource, Build ?? true, Webs ?? [], ApiAccess ?? false);
 
     public NewAppShape Shape
     {
         get
         {
             var (http, mcp) = NewAppShape.ParseSurface(Surface ?? "http");
-            return new(http, mcp, Jobs ?? true, Composition ?? false, Tool ?? false);
+            // API access's tables are installed by the owner's Tool, every deploy: an app composing it has one.
+            return new(http, mcp, Jobs ?? true, Composition ?? false, Tool == true || ApiAccess == true, ApiAccess ?? false);
         }
     }
 
@@ -119,6 +121,10 @@ internal sealed record NewAppChoices(string? Name, string? Surface, bool? Jobs, 
         if (Tool == true)
         {
             parts.Add("--tool");
+        }
+        if (ApiAccess == true)
+        {
+            parts.Add("--api-access");
         }
         parts.AddRange((Webs ?? []).Select(w => $"--web {w}"));
         if (Output is not null)
@@ -167,7 +173,8 @@ internal static class NewAppWizard
             "--surface", "http", a => a is "http" or "mcp" or "both" ? a : null, "http, mcp or both");
         var jobs = given.Jobs ?? YesNo(input, output, "Jobs on Oxbow, committed with the operation that enqueues them?", "--jobs | --no-jobs", true);
         var composition = given.Composition ?? YesNo(input, output, "A Composition project, the registration every Host shares?", "--composition", false);
-        var tool = given.Tool ?? YesNo(input, output, "A Tool project, the process that migrates as the database's owner?", "--tool", false);
+        var apiAccess = given.ApiAccess ?? YesNo(input, output, "API access, the API keys and OAuth clients a tenant issues (Levee.ApiAccess, installed by a Tool)?", "--api-access", false);
+        var tool = given.Tool ?? (apiAccess ? true : YesNo(input, output, "A Tool project, the process that migrates as the database's owner?", "--tool", false));
         var webs = given.Webs ?? Webs(Ask(input, output, "Webs it serves, each a process of pages (Site, Admin), or none", "--web", "none",
             a => Webs(a) is not null ? a : null, "none, or PascalCase names, as Site, Admin"))!;
         var where = given.Output ?? Ask(input, output, "Where", "--output", $".{Path.DirectorySeparatorChar}{name}",
@@ -179,7 +186,7 @@ internal static class NewAppWizard
         var defaultOutput = Path.GetFullPath(name, workingDirectory);
         var chosen = new NewAppChoices(name, surface, jobs, composition, tool,
             Path.GetFullPath(where, workingDirectory) == defaultOutput ? null : where,
-            source == "none" ? null : NewAppChoices.Feed(source, workingDirectory), build, webs);
+            source == "none" ? null : NewAppChoices.Feed(source, workingDirectory), build, webs, apiAccess);
         output.WriteLine();
         output.WriteLine("The same, without the questions:");
         output.WriteLine($"  {chosen.Command()}");

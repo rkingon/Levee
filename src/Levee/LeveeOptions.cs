@@ -1,5 +1,9 @@
 namespace Levee;
 
+[ModuleOptions("Events", "Levee.Events")]
+[ModuleOptions("Invitations", "Levee.Invitations")]
+[ModuleOptions("Staff", "Levee.Identity")]
+[ModuleOptions("Webhooks", "Levee.Webhooks")]
 public sealed class LeveeOptions
 {
     /// <summary>
@@ -43,6 +47,29 @@ public sealed class LeveeOptions
     /// </summary>
     public string? AppVersion { get; set; } = EventFacts.EntryVersion();
 
+    private readonly Dictionary<Type, LeveeModuleOptions> _modules = [];
+
+    /// <summary>A Levee module's options, made the first time its extension or its registration asks.</summary>
+    internal T Module<T>()
+        where T : LeveeModuleOptions, new()
+    {
+        if (!_modules.TryGetValue(typeof(T), out var options))
+        {
+            _modules[typeof(T)] = options = new T();
+        }
+        return (T)options;
+    }
+
+    /// <summary>Every module's options the app configured, or a module asked for.</summary>
+    internal IEnumerable<LeveeModuleOptions> Modules => _modules.Values;
+
+    /// <summary>
+    /// The platform's jobs a write at a parent's level may enqueue, each sent by the one principal a module declares it with:
+    /// the module's own work that write announces (an invitation's email), which commits with it. Any other job from there is
+    /// refused, since nothing keeps a parent with a job.
+    /// </summary>
+    internal List<ParentWriteJob> ParentWriteJobs { get; } = [];
+
     /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
     internal MembershipRoles Roles { get; } = new();
 
@@ -57,19 +84,6 @@ public sealed class LeveeOptions
         roles(Roles);
         return this;
     }
-
-    /// <summary>
-    /// Declares that Levee keeps the platform's staff (<see cref="IStaff"/>): granted by address or email domain in the
-    /// platform's write, matched as each person signs in through Levee.Identity, and held as each staff token is used. The
-    /// Host's start checks that the database holds them.
-    /// </summary>
-    public LeveeOptions Staff()
-    {
-        StaffDeclared = true;
-        return this;
-    }
-
-    internal bool StaffDeclared { get; private set; }
 
     /// <summary>
     /// The leads the credentials the app hands out are written with (an API key's, a registered client's, a third party's client's),
@@ -95,3 +109,6 @@ public sealed class LeveeOptions
     /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
     public LeveePaths Paths { get; } = new();
 }
+
+/// <summary>A platform job a write at a parent's level may enqueue: <paramref name="Operation"/>, sent as <paramref name="Sender"/> alone.</summary>
+internal sealed record ParentWriteJob(SystemPrincipal Sender, Type Operation);

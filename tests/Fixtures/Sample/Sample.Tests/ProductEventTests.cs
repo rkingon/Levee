@@ -25,8 +25,10 @@ public sealed class EventsDatabase : IAsyncLifetime
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Shared = true,
             Sql = SampleSchema.Sql,
+            // The modules of Levee's own the Sample composes, as its owner's deploy step installs them: the events module's
+            // among them, so the drains' role is made and granted too.
+            Modules = LeveeComposition.Modules,
             Jobs = true,
-            DrainRole = "drain",
         });
 
     public async ValueTask DisposeAsync() => await Postgres.DisposeAsync();
@@ -56,16 +58,15 @@ public sealed class ProductEventTests(EventsDatabase database) : IClassFixture<E
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(database.Postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(_directory), d =>
+        {
+            d.ConnectionString = database.Postgres.Drain;
+            d.Interval = TimeSpan.FromSeconds(1);
+            d.ObservedFlush = TimeSpan.FromMilliseconds(100);
+        })));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(database.Postgres.Jobs!), o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 })
-            .AddLeveeJobs()
-            .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(_directory), o =>
-            {
-                o.ConnectionString = database.Postgres.Drain;
-                o.Interval = TimeSpan.FromSeconds(1);
-                o.ObservedFlush = TimeSpan.FromMilliseconds(100);
-            });
+            .AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }

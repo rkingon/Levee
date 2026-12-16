@@ -422,13 +422,19 @@ The inbound source … holds its connections open from …, whose table … is i
 ### Not installed
 
 ```text wrap
-The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, after the app's migrations, install Levee's modules, LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
 ### Root column unmapped
 
 ```text wrap
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
+```
+
+### Root held in partition
+
+```text wrap
+The inbound source … connects from …, whose table … is isolated by partition and held by holder in …: a held row's delivery runs as its holder, which acts only in its own scope's key, so it could write in none of the partition's subscopes it's bound to. Fix: hold a holder's connections in a table isolated by scope, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") then EnableScopeHolderIsolation("<your_table>", "<YourHolderColumn>"), or leave a partition's root unheld.
 ```
 
 ### Root key not uuid
@@ -461,10 +467,16 @@ The inbound sources … connect from an aggregate root, but no store of Levee's 
 The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
 ```
 
+### Uncomposed
+
+```text wrap
+The inbound sources … are registered, and the app doesn't compose Levee's inbound module, so nothing would keep, poll or process their deliveries. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ### Unsealed at start
 
 ```text wrap
-The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...) (Oxbow.DataProtection, which Levee.Inbound brings), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ## Jobs
@@ -589,6 +601,38 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
 ```
 
+## Modules
+
+### Composed twice
+
+```text wrap
+AddLeveeOperations ran twice on one Host's services, so Levee's modules would be composed twice, each time with other options. Fix: call AddLeveeOperations once, where the app composes; a test's own operations go through AddLeveeTestOperations.
+```
+
+### Cycle
+
+```text wrap
+Levee's modules … each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.
+```
+
+### Options uncomposed
+
+```text wrap
+… configures Levee's module …, which the app doesn't compose, so nothing would read it. Fix: reference … from the project that declares the app's context, or take the call that configures it out of AddLeveeOperations.
+```
+
+### Twice
+
+```text wrap
+… each declare Levee's module …, and a module is composed once. Fix: reference one of them, every Levee package at the same release.
+```
+
+### Unrequired
+
+```text wrap
+Levee's module … needs Levee's module …, which the app doesn't compose. Fix: reference …'s package beside …'s, from the project that declares the app's context.
+```
+
 ## Operations
 
 ### Disagree
@@ -625,6 +669,62 @@ AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a m
 
 ```text wrap
 … is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Parent only where it runs in a partition's scope or at its parent's level, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
+```
+
+## Plans
+
+### Defaults
+
+```text wrap
+The app declares plans, and … the Default, the plan of every partition the platform set none for. Fix: [Plan("<your.plan>", Default = true)] on exactly one.
+```
+
+### Gated outside
+
+```text wrap
+… is [Gated(typeof(…))], but …, and a flag is on or off for a partition. Fix: gate an operation that runs in a partition's scope (IScopedOperation), or take [Gated] off and decide it in the platform's own policy.
+```
+
+### Limit unfit
+
+```text wrap
+The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <YourLimit>)] for a quota an operation declares [Quota("<your.quota>", By = QuotaBy.Scope, ...)], once per plan, at least 1.
+```
+
+### No flag
+
+```text wrap
+…'s … names …, which isn't a [Flag] record, so nothing turns it on. Fix: [Flag("<your.flag>")] public sealed record …; in Contracts.
+```
+
+### Settings unmade
+
+```text wrap
+… is a tenant's settings, but …. Fix: default every member, public sealed record …(<YourType> <YourMember> = <YourDefault>), and keep a secret in a sealed credential, never a tenant's settings.
+```
+
+### Twice
+
+```text wrap
+… are each […("…")], and a name is what one of them is kept by. Fix: give each a name of its own.
+```
+
+### Uncomposed
+
+```text wrap
+… declares …, and the app doesn't compose Levee.Plans, which keeps it: …. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
+```
+
+### Unisolated
+
+```text wrap
+… isn't held as Levee.Plans installs it: …. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, which puts its isolation back.
+```
+
+### Unnamed
+
+```text wrap
+…'s […("…")] isn't lowercase and dotted, and it's what the platform sets it by. Fix: […("<your.name>")], named once and never renamed.
 ```
 
 ## Postgres
@@ -677,12 +777,6 @@ AddLeveeOperations' o.Paths.… answers …, and … is mapped there too, on a m
 The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run, and the same into a pipeline test's database, LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads, "…"), which a fixture from before 0.15.0 doesn't write; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
 ```
 
-### Credential leads not installed
-
-```text wrap
-…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
-```
-
 ### Credential leads unlisted
 
 ```text wrap
@@ -701,10 +795,10 @@ The Host declares the credential leads …, and …'s database lists …, so a c
 A feed's table isn't held as Levee holds it, so an insert could carry an old transaction and sit behind a cursor for good: …. Fix: EnableFeed("<your_table>", "<YourKey>") in the migration that adds the table's levee_txid, after the column: it makes the triggers.
 ```
 
-### Handed over clients not installed
+### Holder unheld
 
 ```text wrap
-…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+A table the app's role reaches is held by holder otherwise than Levee holds it: …. A holder's policy narrows its scope's isolation, so it's held only over exactly one scope's or partition's policy, and only as Levee's installer writes it. Fix: in a migration, the table's scope (migrationBuilder.EnableScopeIsolation or EnableScopePartitionIsolation) and no other policy, then migrationBuilder.EnableScopeHolderIsolation("<your_table>", "<YourHolderColumn>"); for a table its mapping declares held (HasScopeHolderIsolation), migrationBuilder.EnableDeclaredIsolation(TargetModel).
 ```
 
 ### Internal service provider
@@ -729,6 +823,30 @@ Levee's isolation on what the app's role reaches doesn't compare its key exactly
 
 ```text wrap
 …'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
+### Leads uncomposed
+
+```text wrap
+The Host declares credential leads (…) and the app doesn't compose API access, whose tables keep them, so the database holds none of them. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, <PackageReference Include="Levee.ApiAccess" />, or take o.CredentialLeads(...) out of AddLeveeOperations.
+```
+
+### Module not installed
+
+```text wrap
+The app composes Levee's module …, and …'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. Fix: as the schema's owner, after the app's migrations, run LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Module older
+
+```text wrap
+Levee's module … in …'s schema is version …, and the package the app runs is version …, so what it adds isn't there and the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Modules(LeveeComposition.Modules) of this release after the app's migrations (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Module ungranted
+
+```text wrap
+The runtime role isn't granted … of Levee's module …, so the app doesn't start. Fix: as the schema's owner, run the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants) after LeveeSchema.Modules.
 ```
 
 ### No connection
@@ -813,12 +931,6 @@ Row-level security doesn't bind the role the app connects as: …, so every tena
 
 ```text wrap
 … is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
-```
-
-### Staff not installed
-
-```text wrap
-AddLeveeOperations declares staff (o.Staff()), and …'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Transaction interceptor
@@ -931,16 +1043,52 @@ The drain … runs every …, and Oxbow schedules at most once a second. Fix: se
 A drain named … is registered already: each drain's cursor is its name's. Fix: name each drain apart.
 ```
 
+### Narrowed
+
+```text wrap
+The drain … connects as …, and a restrictive policy applies to it on the audit (…): it narrows every read of the drain's, so the drain would pass events it can't see and never deliver them. Fix: as the owner, drop the policy, or name only the roles it's meant for, alter policy <yourPolicy> on <yourTable> to <yourRoles>, never … nor PUBLIC.
+```
+
 ### No connection
 
 ```text wrap
 The drain … has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain"), the drain role's (Postgres:Logins:drain), a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
 ```
 
+### Not its own
+
+```text wrap
+The drain … connects as …, …, and a drain reads every scope's audit, which no other connection of the app's may: DrainGrants refuses that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted LeveeSchema.DrainGrants("<yourDrainRole>") after Levee's grants; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
+### Source unmade
+
+```text wrap
+The drain …'s data source can't be made, so it couldn't place its cursor or read the audit: … Fix: set the drain's login (Postgres:Logins:drain, read by LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) as that says; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
 ### Two connections
 
 ```text wrap
 The drain … is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) and remove o.ConnectionString.
+```
+
+### Ungranted
+
+```text wrap
+The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., "…"), and run LeveeSchema.DrainGrants("…", "…") after LeveeSchema.Grants(<yourAppRole>) on every deploy (dotnet levee db drain … prints it), on the database the drain connects to; the role is one of its own, never the app's runtime role or the jobs role, which DrainGrants refuses; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+```
+
+### Uninstalled
+
+```text wrap
+The drain … reads Levee's schema …, where … isn't there, so it couldn't place its cursor or read the audit; no grant makes it. Fix: point the drain at the schema Levee's modules are installed in (o.Schema on its DrainOptions, "public" unless set), or, as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then LeveeSchema.DrainGrants for the drain's role.
+```
+
+### Unreached
+
+```text wrap
+The drain … couldn't connect to the database as its role: … Fix: set the drain's login (Postgres:Logins:drain) to the drains' role, made by the owner's deploy with the app's roles; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ## Security
@@ -984,25 +1132,31 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Membership's …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Invitations' …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Delivery unknown
 
 ```text wrap
-…, named by LeveeOptions.Membership's …, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
+…, named by LeveeOptions.Invitations' …, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
 ```
 
 ### Delivery unmarked
 
 ```text wrap
-…, named by LeveeOptions.Membership's …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+…, named by LeveeOptions.Invitations' …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+```
+
+### Delivery unqueued
+
+```text wrap
+…, named by LeveeOptions.Invitations' …, is enqueued as a job with each invitation, and Levee's jobs refuse it: … Fix: declare what a repeat of it does, Idempotency.Idempotent (sent again, it sends nothing twice) or Idempotency.Conflicts (sent again, it's refused), an IOperation<Unit> that answers once.
 ```
 
 ### Delivery without jobs
 
 ```text wrap
-… declares … to deliver each invitation, and no jobs are registered to enqueue it with the invitation. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take Invitations(...) out and let invitees find theirs (IInvitations.MineAsync).
+… declares … to deliver each invitation, and no jobs are registered to enqueue it with the invitation. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take …(...) out and let invitees find theirs (IInvitations.MineAsync).
 ```
 
 ### External without scheme
@@ -1250,6 +1404,12 @@ AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the sa
 AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
 ```
 
+### Uncomposed
+
+```text wrap
+AddLeveeIdentity activates Levee.Identity's Host side, and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ## Subscriptions
 
 ### Pool under two
@@ -1270,6 +1430,18 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 
 ```text wrap
 … by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no application name is set, so Data Protection tells this app apart by its directory, …: a node deployed to another directory reads no grant. Fix: name the app, the same on every node and never changed once grants are kept: services.AddDataProtection().SetApplicationName("<your-app>").
+```
+
+### Authorize cleartext
+
+```text wrap
+…'s authorization endpoint is …, and a consent's state and the user's sign-in at the vendor go through it: it's an absolute https address with no fragment, its query naming none of response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method. Fix: set the setting the AuthorizationCodeClient's authorization endpoint is read from to the vendor's, https://<your-vendor>/<your-authorize-path>.
+```
+
+### Callback shared
+
+```text wrap
+… and … name the same redirect URI path, …, so a consent's callback couldn't be told which provider's it is. Fix: give each provider a callback of its own, https://<your-app>/<your-provider>/callback, and map each with MapLeveeConsent.
 ```
 
 ### Clients of both kinds
@@ -1480,6 +1652,62 @@ The run chooses the scenario '…' for …, and … declares …. Fix: dotnet le
 
 ```text wrap
 The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
+```
+
+## Webhooks
+
+### Webhook delivery misdeclared
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
+```
+
+### Webhook delivery undeclared
+
+```text wrap
+The app composes what takes IWebhooks (…), and declares no operation that delivers a webhook, so the first endpoint subscribed would be refused as it runs. Fix: where the app composes, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), [Operation("<your.name>", "<your-access>", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record <YourDeliverWebhook>(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Scope; }, its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).
+```
+
+### Webhook delivery unknown
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, isn't an operation of the catalog with a handler, so no delivery is sent. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record …(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation, and its handler in Application.
+```
+
+### Webhook delivery unmade
+
+```text wrap
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: make it from the delivery alone, w.Deliver(d => new …(d.Delivery, d.Scope)), naming no holder.
+```
+
+### Webhook jobs missing
+
+```text wrap
+… delivers each webhook, and no jobs are registered for Levee's job to send them with, so nothing recorded would be sent. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), in every process that composes the app, a process working a queue among them.
+```
+
+### Webhook key ring missing
+
+```text wrap
+Levee's webhooks seal each endpoint's path and its signing secrets, and no Data Protection key ring is registered. Fix: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo<YourStore>(...), the key ring every process shares.
+```
+
+### Webhook key ring that doesnt seal
+
+```text wrap
+Levee's webhooks seal each endpoint's path and its signing secrets, and the Data Protection key ring doesn't seal: …. Fix: configure the key ring every process shares so it protects and unprotects (its store reachable, its keys readable).
+```
+
+### Webhook tables reached
+
+```text wrap
+The app's role holds … on …, which Levee's webhooks reach through their functions alone. Fix: revoke all on … from the app's role.
+```
+
+### Webhooks untriggered
+
+```text wrap
+The audit doesn't record webhooks' deliveries in …: its trigger is missing, disabled, or not as the module makes it (a replica's alone, another function, another event, a condition, deferred), so committed writes would send nothing. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner, and never disable the trigger levee_webhook_record on levee_audit.
 ```
 
 ## Webs

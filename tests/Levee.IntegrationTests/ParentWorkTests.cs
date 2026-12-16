@@ -295,7 +295,7 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
 
         Assert.Equal(LeveeErrors.UndeclaredWrite, write?.Code);
         Assert.Equal(LeveeErrors.ParentElsewhere, enqueue?.Code);
-        Assert.Contains("declares only reads", signal?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("declares no write", signal?.Message ?? "", StringComparison.Ordinal);
         Assert.Contains("runs at its caller's parent's level", billed?.Message ?? "", StringComparison.Ordinal);
         Assert.Contains("in no partition", claim?.Message ?? "", StringComparison.Ordinal);
         Assert.Empty(_wire.Sent);
@@ -327,6 +327,22 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(LeveeErrors.ParentElsewhere, across.Error?.Code);
         Assert.Contains("which isn't held to a parent", member.Error?.Message ?? "", StringComparison.Ordinal);
         Assert.Equal(0L, await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job"));
+        Assert.Equal("", await ClaimsAsync(db));
+    }
+
+    [Fact]
+    public async Task A_projects_operation_declaring_only_a_vendors_effect_claims_and_signals_nothing()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        async Task<Error?> Tries(string what) => (await dispatcher.SendAsync(new ProbeProjectOutside(Rocket, what), Webhook(Acme), Ct)).Error;
+
+        var claim = await Tries("claim");
+        var signal = await Tries("signal");
+
+        Assert.Equal(PartitionClaimChecks.ClaimedOutsidePartition.Format("probe.project_outside", "conversation:outside", "without declaring a write"), claim?.Message);
+        Assert.Equal(SignalChecks.FromRead.Format("texts.changed", "probe.project_outside"), signal?.Message);
         Assert.Equal("", await ClaimsAsync(db));
     }
 
@@ -449,7 +465,7 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         var before = await StartAsync();
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var after = await StartAsync();
 
         Assert.Contains("probe.parent_sees, probe.parent_tries, probe.text_route, sign_in.admit_org_client run at the caller's parent's level (Level = ScopeLevel.Parent), and public's Levee schema can't hold",

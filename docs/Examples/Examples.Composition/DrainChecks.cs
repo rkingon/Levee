@@ -13,7 +13,7 @@ internal sealed class S3DrainAtStart(IServiceProviderIsService composed) : IStar
         Task.FromResult<IReadOnlyList<StartProblem>>(composed.IsService(typeof(IAmazonS3)) ? [] :
         [
             new StartProblem("The workflows drain sends to S3 (Events:S3:Bucket is set), and no IAmazonS3 is composed, so its first drain would fail.",
-                "services.AddEventStorage(configuration) in the Composition, beside AddDrains."),
+                "services.AddEventStorage(configuration) in the Composition, beside its drains."),
         ]);
 }
 // end-snippet

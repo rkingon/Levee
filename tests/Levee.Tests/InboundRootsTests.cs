@@ -31,25 +31,8 @@ public sealed class InboundRootsTests
         Assert.Equal(["lines", "others"], one.Options.Roots.Select(r => r.Name));
         Assert.True(one.Webhook);
         Assert.Equal((typeof(HookLine), (InboundRoot?)null), (one.WebhookRoot(null)?.Type, one.WebhookRoot("others")));
-        Assert.Equal(typeof(OtherLine), one.PolledRoot("others")?.Type);
-        Assert.Null(one.PolledRoot(null));
         Assert.Null(two.WebhookRoot(null));
         Assert.Equal(typeof(OtherLine), two.WebhookRoot("others")?.Type);
-    }
-
-    [Fact]
-    public async Task A_source_over_several_roots_with_no_store_to_read_them_doesnt_start()
-    {
-        var services = new ServiceCollection().AddLeveeInbound<HookSource, Hook>("hooks", o =>
-        {
-            o.ConnectFrom<HookLine, HookKey>("lines", [l => l.KeyA], k => k.Secret);
-            o.PollFrom<OtherLine>("others", where: null);
-            o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
-        }).BuildServiceProvider();
-
-        var problems = await InboundAtStart.Instance.ProblemsAsync(services, TestContext.Current.CancellationToken);
-
-        Assert.Contains(problems, p => p.StartsWith("The inbound sources hooks (HookLine, OtherLine) connect from an aggregate root, but no store", StringComparison.Ordinal));
     }
 
     [Fact]

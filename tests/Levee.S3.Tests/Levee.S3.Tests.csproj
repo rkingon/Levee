@@ -1,10 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- A store served on Kestrel per test. -->
+    <LeveeTestLane>Build</LeveeTestLane>
+    <!-- A store served on Kestrel per test, and an app of its own draining into it through Levee's events module. -->
     <LeveeRole>PipelineTest</LeveeRole>
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.S3/Levee.S3.csproj" />
+    <!-- The one reference that composes the events module, as an app's context project writes it: S3 is a drain it sends to. -->
+    <ProjectReference Include="../../src/Levee.Events/Levee.Events.csproj" />
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- Kestrel, as the store a real S3 client is pointed at: no AWS, no container. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

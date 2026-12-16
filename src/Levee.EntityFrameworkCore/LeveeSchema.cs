@@ -1,3 +1,4 @@
+
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
@@ -75,18 +76,18 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, a quota's count by a member's keyed value, and the OAuth clients registered in each scope, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.12.0 the platform's grants of staff, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and the leads of the credentials the app hands out. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, and a quota's count by a member's keyed value, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and in 0.17.0 where Levee's modules are recorded, the holder inside a scope, and that holder kept with each idempotency key, once marker, audit record, billed send and job end. API keys (0.8.0), registered clients (0.10.0) and credential leads (0.15.0) are API access's, and the platform's grants of staff (0.12.0) sign-in's (Levee.Identity), each a module of Levee's own from 0.17.0: an installation from before keeps them, and the module's install takes them over; so are a vendor's deliveries (0.0.1-alpha.6.7 to 0.12.0), the inbound module's. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        // Membership first, since it defines levee_scope() as every later part reads it; parents before what reads a
-        // transaction's parent (idempotency keys, generations); the once markers before what a job's end reads of them. The leads'
-        // lock before all of it: a write of the leads in the same transaction takes it after this DDL locks the tables another
-        // schema's write of its leads, holding the lock, would scan.
-        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema);
+        // Membership first, since it defines levee_scope() as every later part reads it; parents and holders before what reads a
+        // transaction's parent or holder (idempotency keys, generations, the audit); the once markers before what a job's end reads of them. The leads'
+        // lock before all of it, as every owner's step takes it first (then the modules' lock, then DDL): a migration that goes on
+        // to write the leads, or install a module, never holds this DDL's locks while it waits for another schema's owner.
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ModuleRegistry(schema);
     }
 
     /// <summary>
@@ -179,6 +180,7 @@ public static partial class LeveeSchema
             alter table {schema}.{BilledSendTable} add column if not exists retry_of uuid;
             -- The origin of the tenant's endpoint it went to, never its path: null for every send from before, and any to a provider's own address.
             alter table {schema}.{BilledSendTable} add column if not exists origin text;
+            {HeldRecord(schema, BilledSendTable)}
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -235,7 +237,8 @@ public static partial class LeveeSchema
                 update {schema}.{BilledSendTable}
                   set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
                     ended_at = clock_timestamp()
-                  where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
+                  where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope()
+                    and coalesce(holder, '') = {schema}.levee_holder() and every_holder = {schema}.levee_holders_any();
                 return found;
               end $$;
             -- alpha.6's, alpha.6.1's and 0.9.0's writers, kept as ones that name no connection, no send retried or no endpoint's
@@ -305,13 +308,17 @@ public static partial class LeveeSchema
                 begin
                   -- Levee's own isolations give way, so a table shared before is one scope's after; one of the app's own refuses it.
                 {{DropLevees("v_table")}}
-                  select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
+                  select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table and p.polname <> '{{HolderPolicy}}';
                   if v_other is not null then
                     raise exception '% has policies of its own (%), which would read beside the scope''s', v_table, v_other
                       using hint = 'Drop them first: a table its mapping declares one scope''s has Levee''s policy alone.';
                   end if;
                 end $levee$;
                 """).AppendLine(Isolation(table, column, schema));
+        }
+        foreach (var (_, table, column, _) in DeclaredHolders.Of(model))
+        {
+            sql.AppendLine(HolderIsolation(table, column, schema));
         }
         return sql.ToString();
     }
@@ -327,7 +334,7 @@ public static partial class LeveeSchema
     /// <paramref name="column"/> owns the rows <paramref name="key"/> names: the column's own text compared with the key, byte
     /// for byte. Cast to the column's type, or compared under its collation, two spellings of one key ('01' and '1', a
     /// uuid's case or braces, text a case-insensitive collation takes as one) would reach the same rows. Postgres prints it
-    /// as <see cref="InboundRootIsolation"/> reads it back.
+    /// as <see cref="TableIsolation"/> reads it back.
     /// </summary>
     internal static string Keyed(string column, string key) =>
         $"({column})::text operator(pg_catalog.=) nullif({key}, '') collate pg_catalog.\"C\"";
@@ -354,10 +361,10 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
-    /// Refuses a key column of a type outside <see cref="KeyTypes"/>, then drops Levee's own policies on the table, so the
-    /// installer's policy takes their place in the same statement.
+    /// Refuses a key column of a type outside <see cref="KeyTypes"/>, then, where <paramref name="drop"/>, drops Levee's own
+    /// policies on the table, so the installer's policy takes their place in the same statement.
     /// </summary>
-    private static string KeyColumnHeld(string relation, string column)
+    private static string KeyColumnHeld(string relation, string column, bool drop = true)
     {
         var literal = relation.Replace("'", "''", StringComparison.Ordinal);
         return $"""
@@ -380,7 +387,7 @@ public static partial class LeveeSchema
                     case when v_number then 'bigint' else 'text' end,
                     case when v_number then ' where every value is a whole number in its range (text, one spelling per owner, otherwise)' else ' in one spelling per owner' end);
               end if;
-            {DropLevees("v_table")}
+            {(drop ? DropLevees("v_table") : "")}
             end $levee$;
             """;
     }
@@ -473,7 +480,15 @@ public static partial class LeveeSchema
     {
         Identifier(schema, nameof(schema));
         table = Relation(table, nameof(table));
+        var literal = table.Replace("'", "''", StringComparison.Ordinal);
         return $"""
+            do $levee$
+            begin
+              if exists (select 1 from pg_catalog.pg_policy p where p.polrelid = '{literal}'::regclass and p.polname = '{HolderPolicy}') then
+                raise exception '% is held by holder ({HolderPolicy}), and a holder is inside a scope: shared, its unheld rows would be every scope''s', '{literal}'::regclass
+                  using hint = 'Fix: keep it under its scope''s isolation, or drop policy {HolderPolicy} on it first.';
+              end if;
+            end $levee$;
             alter table {table} enable row level security;
             alter table {table} force row level security;
             create policy levee_shared_read on {table} for select using (true);

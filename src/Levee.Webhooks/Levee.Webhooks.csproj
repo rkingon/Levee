@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <Description>$(LeveeTagline) Outbound webhooks, a module of Levee's own: a tenant's endpoints subscribed to the catalog's events, each delivery recorded in the write's own transaction and sent after it commits, signed as Standard Webhooks.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Levee.Http/Levee.Http.csproj" />
+    <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Levee.Tests" />
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <InternalsVisibleTo Include="Levee.Docs.Tests" />
+  </ItemGroup>
+</Project>

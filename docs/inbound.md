@@ -108,18 +108,32 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 ```
 <!-- end-snippet -->
 
+The inbox is a module of Levee's own: `Levee.Inbound`, referenced from the Adapter project that declares the app's context
+([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)) and installed by the owner's
+`LeveeSchema.Modules(LeveeComposition.Modules)`, after the migrations and before the grants
+([A module of Levee's own](modules.md#a-module-of-levees-own)); its webhook route is its Host side, `Levee.Inbound.Host`,
+referenced by each Host that maps one (below). A Host with a source and no module doesn't start.
+
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
-sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
-kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
-package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes (1.2.0), and `.AddArgsEncryption(...)` on
-`AddLeveeOxbow(...).AddLeveeJobs()` ([Operations](operations.md#you-write) shows it whole), over the key ring every node
-shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
+sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). Beside the module, what
+a source takes, each the app's for its reason:
+
+1. **The source, in a Projection.** It reads a vendor's wire and writes only through the pipeline (`send.WriteAsync`), so
+   it sees Contracts alone, never the app's data or adapters ([Roles](shape.md#roles)); an app with no Projection yet adds
+   one, as for [a public API](clients.md#a-public-api).
+2. **Its registration, in the Composition** (`AddLeveeInbound`, below), which references that Projection, and its route
+   in each Host that maps it (`MapLeveeWebhook<TSource>`): which processes accept and process deliveries is the app's.
+3. **Oxbow's args protector, `.AddArgsEncryption(...)` on `AddLeveeOxbow(...).AddLeveeJobs()`**, over the key ring every node
+   shares ([Deploying](deploying.md#every-replica)): what a source accepts is kept sealed ([Sealed](#sealed)), and only
+   the app knows where its key ring lives and how it's protected ([Operations](operations.md#you-write) shows it whole).
+   `Levee.Inbound` brings `Oxbow.DataProtection` at the version of Oxbow it takes, so the app pins nothing for it. Without
+   the protector, the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
-<!-- Directory.Packages.props: the version of Oxbow that Levee.Oxbow takes -->
-<PackageVersion Include="Oxbow.DataProtection" Version="1.2.0" />
-<!-- the Composition project (the Host, where there's none) -->
-<PackageReference Include="Oxbow.DataProtection" />
+<!-- the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.Inbound" />
+<!-- each Host that maps a webhook -->
+<PackageReference Include="Levee.Inbound.Host" />
 ```
 
 <!-- snippet: inbound-registration -->
@@ -144,8 +158,11 @@ app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answ
 **Held:** the route reads the body once under its cap, verifies it with the connection's keys, keeps it with its
 processing and answers 2xx only once that commits, never 4xx for the payload's shape; the inbox is Levee's table, reached
 only through its functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a Host with a source and
-no args protector doesn't start ([startup checks](reference/startup-checks.md#inbound)). **You decide:** how a delivery is
-verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's path.
+no args protector, or without the inbound module, doesn't start ([startup checks](reference/startup-checks.md#inbound)).
+**You decide:** how a delivery is verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's
+path, apart from the operations' `POST {name}` and any route of the app's that takes the same requests: a route with
+`{connection}` is left to routing, never compared as the Host starts
+([one check for every route Levee maps](decisions/one-check-for-every-route-levee-maps.md)).
 
 ## From a connection
 
@@ -233,9 +250,10 @@ ends, `where`, the key's text, and the access policy granting `ConnectionInScope
 
 ### How Levee reads the root
 
-As a delivery is accepted, and again as it's processed, Levee reads the root in a read-only transaction of its own, as the
-platform, one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
-own isolation" before it's found. In that transaction it:
+As a delivery is accepted, and again as it's processed, Levee reads the root in read-only transactions of its own, as the
+platform, each one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
+own isolation" before it's found. An unheld root is read in one; a held one in three as it's accepted (whether its table is
+held, the read that finds the row, the one that opens its keys), each its own snapshot. In them it:
 
 - **finds the row** by its key, through the model's own query of its entity (its query filters, then the app's `where`,
   if any), as listing the roots does;
@@ -246,7 +264,8 @@ own isolation" before it's found. In that transaction it:
   subscope's, and `EnableScopePartitionReadOnly` the same, the row written by the platform alone; `EnableScopeParentIsolation` `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated
   any other way doesn't start;
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
-  the model makes of it;
+  the model makes of it; and, where the table is held by holder, the row's holder the same way
+  ([An agent's own connection](#an-agents-own-connection));
 - **makes the caller:** a `ConnectionInScope` (its scope the partition, for a partition's root) or a `ConnectionUnderParent` (each naming the source and the row, sealed,
   so nothing outside Levee makes or derives one), or, for a root every scope shares, a `SystemPrincipal` named the same
   way. The app's access policy grants it by its source. Each is no one's account, so its writes are recorded as the
@@ -257,8 +276,10 @@ own isolation" before it's found. In that transaction it:
   their bytes to the source's `Verify`, which is trusted with them as a provider's own handlers are with what's on the
   wire; Levee clears its buffers once `Verify` returns.
 
-The namespace is the row and its owner (`public.tenant_connections/3f6c…@scope:acme`): the same through a rotation, another
-once the root's owner changes.
+The namespace is the row and its owner (`public.tenant_connections/3f6c…@scope:acme`), and its holder where it has one
+(`public.agent_connections/3f6c…@holder:8f629dcb…@scope:acme`, the holder named by its SHA-256, since the namespace keys the
+inbox's indexes, which a long holder would overflow; the receipt keeps the holder itself): the same through a rotation, another
+once the root's owner or holder changes.
 
 ### What a vendor is answered
 
@@ -625,6 +646,41 @@ source with several that take webhooks, or a root it doesn't have, stops the app
 ([run-time checks](reference/run-time-checks.md#inbound)). **You decide:** each
 root's name, the route each takes webhooks on, and how the hook tells them apart (`InboundDelivery.Root`).
 
+### An agent's own connection
+
+Inside a project, an app's agents (a source, a destination) may each hold their own vendor account: the root's table is held
+by holder over its scope's isolation ([A holder inside a scope](postgres.md#a-holder-inside-a-scope)), each row naming its agent.
+Nothing changes in the source's registration: `ConnectFrom`, `PollFrom` and `HoldFrom` read such a root as any other, and its
+key is sealed as the agent's own row's, connected by the agent itself or by an operation reaching every holder.
+
+<!-- snippet: holder-migration -->
+```csharp
+// Each agent's connections in its project: the project's scope first, then the holder inside it. A row with no holder is the project's.
+migrationBuilder.EnableScopeIsolation("agent_connections", "Project");
+migrationBuilder.EnableScopeHolderIsolation("agent_connections", "Holder");
+```
+<!-- end-snippet -->
+
+- **Its caller holds the row's holder:** a `ConnectionInScope` whose `Holder` is the row's, an `IHeldPrincipal`, so what the
+  hook sends runs as that agent in the project, sees its own rows and the project's unheld ones, never a sibling agent's; a job
+  it enqueues runs holding it, and the access policy grants it by its `Source` as ever. A row with no holder is the project's,
+  its caller holding none.
+- **Each agent's deliveries are its own:** the same event id sent to two agents' connections is two deliveries; a poll keeps a
+  cursor, a held socket a claim, per agent; a child polled per root is polled only where its holder is its root's.
+- **Its keys are opened only as its agent:** the row is found in a read reaching every holder, which opens nothing, then read
+  again and its keys opened holding only the row's holder. A row given to another agent between the two is no connection.
+- **Listed and replayed by its agent:** `IInboundDeliveries` shows a held delivery to its holder, or an operation reaching every
+  holder, alone.
+- **Moved to another agent,** a row is another connection: what its last agent's connection kept and hadn't processed is refused
+  `inbound.binding_changed`, and its key is sealed again under its new agent as the row is saved. **Given back** to an agent it
+  had before, it's that agent's connection again: what it kept then and hadn't processed is processed, and an event id it saw is
+  a duplicate. A different vendor account for that agent is a new row, with a key of its own, never the old row given back.
+
+Holding an existing root's table by holder is a deploy of its own: once every Host runs a release that binds held roots, run
+the migration, then restart every Host, which proves each root's table as it starts. A root's table isolated by partition
+isn't held by holder: a holder acts in its own scope's key alone, so it couldn't write in the partition's subscopes, and the
+Host doesn't start.
+
 ### Moved, and from settings
 
 Moving a root moves its vendor account and whoever holds its keys: a delivery signed with them after the move is the new
@@ -634,7 +690,10 @@ processed under the old owner, posted again after the move, is another delivery 
 
 A key the app's settings hold, not a connection's, stays `o.Connect`'s: read from its `[Settings]` record, made into
 its `InboundConnection` where the app composes. Switching a source from `Connect` to `ConnectFrom` changes its
-deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first.
+deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first. One whose
+connection the settings named by a Guid is read as a root's row whose namespace no root begins with, which Levee can't tell
+from a root a Host from before hasn't configured yet: it's tried again as a rolling deploy's would be, and ends
+`inbound.attempts_spent`.
 
 ## Signed with Ed25519
 
@@ -940,7 +999,7 @@ pending.
 ## Sealed
 
 A delivery's payload, what it decided and what its writes answered are sealed by Oxbow's args protector
-(`AddArgsEncryption`, from the `Oxbow.DataProtection` package), over the key ring every node that accepts or processes
+(`AddArgsEncryption`, from `Oxbow.DataProtection`, which `Levee.Inbound` brings), over the key ring every node that accepts or processes
 deliveries shares. A Host with a source and
 no protector doesn't start.
 
@@ -990,9 +1049,10 @@ internal sealed class ReplayTextHandler(IInboundDeliveries deliveries) : IOperat
 <!-- end-snippet -->
 
 A replay answers `Replayed`, `NotFound` (none this operation may reach), `Unfinished` (still processing), `Processed`,
-or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's refused: a replay queues the delivery again.
+or `Expired` (its payload gone, past `ReplayFor`). Replayed from an operation declaring no write (a read, or one declaring `Effects.External` alone), it's refused: a replay
+queues the delivery again.
 
-**Held:** deliveries read or replayed outside a handler, or replayed from a read, are refused
+**Held:** deliveries read or replayed outside a handler, or replayed from an operation declaring no write, are refused
 ([run-time checks](reference/run-time-checks.md#inbound)); an operation reaches only the deliveries of its own scope, or
 its partition's, never a payload. **You decide:** the operations that list and replay, who may send them (a platform
 operator, for a parent's deliveries), and what the app shows of each.
@@ -1613,7 +1673,7 @@ in a transaction that can't hold the claim.
 
 - **The database:** the inbox is Levee's table, reached only through its functions. A job that processes a delivery is
   made by the inbox's accept alone, as its owner, so no caller queues processing of a delivery it didn't accept. A
-  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (a scope of its
+  delivery's write is held to its job's attempt and to the subject, scope and holder it was accepted under (a scope of its
   partition, for a partition's; no tenant's, as the system, for the platform's, until it's handed to one partition, and only
   that partition's after), so a superseded worker's
   write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
@@ -1632,15 +1692,15 @@ in a transaction that can't hold the claim.
   for one (two kinds of child are [two sources](#per-child)), with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
   aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
-  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector, over an inbox from before
+  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector or no inbound module, over an inbox from before
   0.0.1-alpha.6.9 (0.12.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
   parent, or with a root or a child its context doesn't map, a column it names unmapped, two roots of one source in one table,
-  an aggregate's part polled by a key other than its own root's, or a root's or a child's table not isolated as one of
-  Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
+  an aggregate's part polled by a key other than its own root's, a root's or a child's table not isolated as one of
+  Levee's installers isolates one, or held by holder over a partition's isolation, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
   a source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped.
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
-  bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
+  bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, a caller holding a holder its connection doesn't bind, deliveries read or replayed outside a handler, a replay from an operation declaring no write,
   and a send for a delivery (from its hook or its poll, a handler, a stream's item, or a job or a process it enqueued or started) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice

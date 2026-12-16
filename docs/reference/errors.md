@@ -16,6 +16,7 @@ jobs and `LeveeClient` try it again.
 | `effect.in_flight` | Unavailable | 503 | yes | Another run holds the effect's key: try again. |
 | `effect.may_have_acted` | Conflict | 409 | no | May have acted, unseen: a discard or an operator settles it. |
 | `effects.undeclared` | Forbidden | 403 | no | A write in a read-only unit of work: the contract or the handler is wrong. |
+| `flag.off` | Forbidden | 403 | no | The operation is behind a flag (`GatedAttribute`) that's off for the partition it runs in: its plan doesn't turn it on, or the platform turned it off there. |
 | `idempotency.invalid_key` | Validation | 400 | no | A key that isn't one (empty, over 255 characters, a control character), or any from an anonymous caller: a key is a signed-in caller's. |
 | `idempotency.mismatch` | Conflict | 409 | no | The key was sent before with other input: a key names one request. |
 | `idempotency.replayed` | Conflict | 409 | no | The key's request was done already, its result not kept: it carries a secret, shown once. |
@@ -35,6 +36,7 @@ jobs and `LeveeClient` try it again.
 | `platform.unreachable` | Unavailable | 503 | yes | A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again. |
 | `provider.consent_required` | Forbidden | 403 | no | The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again. |
 | `provider.consent_superseded` | Conflict | 409 | no | A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's. |
+| `provider.consent_unknown` | NotFound | 404 | no | No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again. |
 | `provider.credential_refused` | Forbidden | 403 | no | A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential. |
 | `provider.credential_unavailable` | Unavailable | 503 | yes | The key ring's store (or its KMS) didn't answer for the sealed credential's key: nothing was sent; try again once it answers. |
 | `provider.credential_unreadable` | Forbidden | 403 | no | The sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send needs: nothing was sent; nothing helps until the tenant enters it again. |
@@ -46,6 +48,7 @@ jobs and `LeveeClient` try it again.
 | `quota.exceeded` | Unavailable | 429 | yes | The operation's `QuotaAttribute` is spent this window: try again after `RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
 | `scope.guest` | Forbidden | 403 | no | An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants. |
+| `scope.holder` | Forbidden | 403 | no | A holder where none may be: a caller held to one (`IHeldPrincipal`) outside its own scope's key or reaching every holder (`Any`), an input naming one (`IHeldOperation`) sent by anyone but the platform, or named outside a partition; or a stream's caller now holding another. Nothing was read. |
 | `scope.last_owner` | Conflict | 409 | no | It would leave no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, revoking them included, or a lesser role granted where no one holds it yet. Nothing was written. |
 | `scope.member` | Forbidden | 403 | no | An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
@@ -61,6 +64,7 @@ jobs and `LeveeClient` try it again.
 | `store.stale` | Conflict | 409 | no | An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store unreachable, or timed out: try again. |
 | `unauthenticated` | Unauthenticated | 401 | no | No credentials, or ones the platform doesn't accept. |
+| `webhooks.event_unknown` | Validation | 400 | no | An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed. |
 
 ## A web's own
 

@@ -27,6 +27,7 @@ internal static class DevTool
         };
         var all = await DevDatabase.EvaluatedAsync(await DevDatabase.SigningAsync(Dev.Find(root), ct), ct);
         Dev.OneKeyPerName(all);
+        app = app with { Drains = all.Any(r => r.Drains) };
         var given = DevDatabase.Unset(all, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (given.Count == 0)
         {

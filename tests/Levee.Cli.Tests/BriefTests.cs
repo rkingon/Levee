@@ -22,7 +22,10 @@ public sealed class BriefTests
         ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
         ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
         ["Levee.IDelegatePrincipal"] = "Levee.IConsents",
+        ["Levee.IHeldOperation"] = "Levee.IHeldPrincipal",
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
+        ["Levee.IPlans"] = "Levee.PlanAttribute",
+        ["Levee.GatedAttribute"] = "Levee.FlagAttribute",
         ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
         ["Levee.Identity.IGuestAttestation"] = "Levee.Identity.LeveeIdentitySetup",
         ["Levee.Http.StandInAttribute"] = "Levee.Http.DevUses",
@@ -40,6 +43,7 @@ public sealed class BriefTests
         ["Levee.LeveeHandlesAttribute"] = Generated,
         ["Levee.LeveeAdaptsAttribute"] = Generated,
         ["Levee.LeveeRefusesAttribute"] = Generated,
+        ["Levee.LeveeTakesAttribute"] = Generated,
         ["Levee.LeveeMapsAttribute"] = Generated,
         ["Levee.LeveeSentAttribute"] = Generated,
         ["Levee.LeveeAssertedAttribute"] = Generated,
@@ -53,6 +57,10 @@ public sealed class BriefTests
         ["Levee.LeveeCredentialAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
+        ["Levee.LeveeComposedModuleAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.LeveeComposesModuleAttribute"] = Generated,
+        ["Levee.LeveeModuleHostAttribute"] = "Written by Levee's own packages, each declaring the module whose Host side it is; a Host references one, and writing it is LEVEE020's to refuse.",
+        ["Levee.LeveeModuleAttribute"] = "Written by Levee's own packages, each declaring the module it holds; an app composes one by referencing it, and writing it is LEVEE020's to refuse.",
     };
 
     private static readonly IReadOnlyList<Brief.PublicType> Types = Brief.Types();
@@ -528,6 +536,24 @@ public sealed class BriefTests
         var shipped = Path.Combine(AppContext.BaseDirectory, "brief", "Levee.dll");
 
         Assert.Equal(File.ReadAllBytes(typeof(Levee.IOperation).Assembly.Location), File.ReadAllBytes(shipped));
+    }
+
+    /// <summary>The packed tool briefs from every library Levee packs, read here from the csprojs rather than from the build that chose them.</summary>
+    [Fact]
+    public async Task The_packed_tool_carries_every_library_package_and_nothing_else()
+    {
+        var (feed, version) = await LeveePackages.PackedAsync(TimeSpan.FromMinutes(4), TestContext.Current.CancellationToken);
+        var libraries = Directory.GetDirectories(Path.Combine(Repo, "src"))
+            .Select(d => Path.Combine(d, Path.GetFileName(d) + ".csproj"))
+            .Where(File.Exists)
+            .Select(p => (Name: Path.GetFileNameWithoutExtension(p), Text: File.ReadAllText(p)))
+            .Where(p => p.Text.Contains("<IsPackable>true</IsPackable>", StringComparison.Ordinal) && !p.Text.Contains("<PackAsTool>true</PackAsTool>", StringComparison.Ordinal))
+            .Select(p => p.Name + ".dll");
+
+        using var tool = System.IO.Compression.ZipFile.OpenRead(Path.Combine(feed, $"Levee.Cli.{version}.nupkg"));
+        var briefed = tool.Entries.Where(e => Regex.IsMatch(e.FullName, "^tools/[^/]+/any/brief/[^/]+\\.dll$")).Select(e => e.Name);
+
+        Assert.Equal(libraries.Order(StringComparer.Ordinal), briefed.Order(StringComparer.Ordinal));
     }
 
     /// <summary>Every package's public types: its Shipped and Unshipped type lines, less what its Unshipped records removing.</summary>

@@ -448,6 +448,33 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
         Assert.Contains(weak, p => p.Contains("hidden.rows (levee_scope)", StringComparison.Ordinal));
     }
 
+    /// <summary>A held table the role reaches through a view alone, in a schema it can't name: its holder's policy proven by what the view reads.</summary>
+    [Fact]
+    public async Task A_held_table_reached_only_through_a_view_in_a_schema_the_role_cant_name_is_proven()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create schema hidden;
+            create table hidden.rows (id uuid primary key, tenant text not null, holder text);
+            {LeveeSchema.Isolation("hidden.rows", "tenant")}
+            {LeveeSchema.HolderIsolation("hidden.rows", "holder")}
+            revoke all on schema hidden from app;
+            create view hidden_rows with (security_invoker = true) as select * from hidden.rows;
+            grant select on hidden_rows to app;
+            """);
+
+        var held = await ProblemsAsync(db);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, """
+            drop policy levee_holder on hidden.rows;
+            create policy levee_holder on hidden.rows as restrictive for all using (holder is null or holder = nullif(levee_holder(), ''))
+              with check (holder is null or holder = nullif(levee_holder(), ''));
+            """);
+        var weak = await ProblemsAsync(db);
+
+        Assert.DoesNotContain(held, p => p.Contains("hidden.rows", StringComparison.Ordinal));
+        Assert.Contains(weak, p => p.Contains("hidden.rows (its levee_holder policy isn't the one EnableScopeHolderIsolation writes)", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// A partition's parent mapped under another spelling than its table's, beside a route of the partition and one of a
     /// partition gone: the upgrade, run twice in a session a member's settings linger in, maps it again and keeps the route

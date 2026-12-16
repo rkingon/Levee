@@ -99,6 +99,12 @@ internal enum DevPrincipalKind
     Staff,
     Platform,
     Anonymous,
+
+    /// <summary>A server's client or a key bound to a scope (<c>Caller.Client</c>, <c>Caller.ParentClient</c>): no person.</summary>
+    Client,
+
+    /// <summary>A third-party client acting for the member who consented to it.</summary>
+    Delegate,
 }
 
 internal enum DevStepName
@@ -177,7 +183,15 @@ internal sealed record DevTrace(
 /// <param name="Attempt">Which attempt of it, as Oxbow numbers them (from 1) and its row's errors record them.</param>
 internal sealed record DevJobRun(string Queue, long Id, int Attempt);
 
-internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);
+internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope)
+{
+    /// <summary>
+    /// The holder inside <c>Scope</c> the call was held to (an agent, a source), as the app's opaque key names it, else the one
+    /// its caller holds; absent for a call of the whole scope. Not a constructor member, so a record from a Host without it reads.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Holder { get; init; }
+}
 
 /// <summary>A step of a call; a <see cref="DevStepName.Provider"/> step carries the provider call it made, every other none.</summary>
 internal sealed record DevStep(DevStepName Name, DateTimeOffset At, double DurationMs, string? Detail, DevProviderCall? Call);

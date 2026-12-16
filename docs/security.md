@@ -81,6 +81,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
+            ("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
             // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
@@ -888,7 +889,7 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
 `scope.role` where the role doesn't grant the access), and row-level security reads that pin; a change never leaves a
 partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
-change from a read, or `MineAsync` from a cached read, throws ([run-time
+change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
 checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
 (`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
 
@@ -950,7 +951,10 @@ a slug), who may found by the policy, and what the founding write writes.
 ### An invitation by address
 
 An owner invites someone by their email address or phone number, never by a subject they can't know, and the person who
-verified that address accepts it, becoming a member with its role in the tenant's write:
+verified that address accepts it, becoming a member with its role in the tenant's write. Invitations are a module of Levee's
+own: the app composes them by referencing the `Levee.Invitations` package from the Adapter project that declares its
+context, and its Tool installs them with `LeveeSchema.Modules(LeveeComposition.Modules)`
+([A module of Levee's own](modules.md#a-module-of-levees-own)):
 
 <!-- snippet: invitation-contract -->
 ```csharp
@@ -1025,9 +1029,10 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
 - **The invitee's own.** Before they're in the tenant, a person lists the invitations to their verified addresses
   (`MineAsync`, from an unscoped read) and declines one (`DeclineAsync`, an unscoped write). The tenant lists its own
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
-- **Its email is the app's.** `o.Membership(m => m.....Invitations(invite => new <YourSendInvitation>(...)))` names the
+- **Its email is the app's.** `o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...)))` names the
   app's internal, unscoped operation, its address `[property: Personal]` and its send id made there, of the invitation and
-  its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation
+  its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation (so one a job
+  can't run, `Idempotency.None` or a stream, refuses the start, from either option)
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
   (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
@@ -1069,7 +1074,8 @@ accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 **Held:** an invitation grants no more than its inviter holds (`access.beyond_issuer`), and is accepted only for one of
 the caller's verified addresses (`scope.uninvited` otherwise), as the accepting write opens; its email is a job enqueued
 with the invitation, so it's sent only if it commits, and an email operation whose address isn't `[Personal]` refuses the
-start ([startup checks](reference/startup-checks.md#delivery-unmarked)). **You decide:** the role and expiry each
+start ([startup checks](reference/startup-checks.md#delivery-unmarked)); an accepting write composed without Levee.Invitations
+fails the build ([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)). **You decide:** the role and expiry each
 invitation carries, the email operation and its send id, and the policy's arm for its sender.
 
 ### Verified addresses
@@ -1301,8 +1307,9 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Invited at its level.** An invitation made at the organization's level is to the organization; the invitee accepts it
   with their own write there, `Joins = Join.Invited` on an `IParentScopedOperation`, which joins and does nothing more (an
   accepting write that grants or invites fails, at a tenant's level too). `MineAsync` lists invitations to both, each with
-  its `Level`. Its email is the app's, declared apart, `o.Membership(m => m....ParentInvitations(invite => new
-  <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization.
+  its `Level`. Its email is the app's, declared apart, `o.Invitations(i => i.DeliverToParents(invite => new
+  <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization. It's the one job a write
+  at the organization's level may enqueue, and only as the invitations' own sender.
 - **Its own, apart from a tenant's.** `MineAsync` lists the caller's organizations beside their tenants, each with its
   `Level` (`ScopeLevel.Parent`), so an organization and a tenant with the same key are told apart; a project reached
   through an organization is listed once, as the organization.
@@ -1318,7 +1325,7 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 there ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)); the database pins its
 caller to their membership of the organization (`scope.member`, `scope.role`), and no change leaves it without its top
 role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
-level, and the organization's invitation email (`ParentInvitations`).
+level, and the organization's invitation email (`DeliverToParents`).
 
 ### The platform administers an organization
 
@@ -1361,7 +1368,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 
 - **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
   turn per organization, the same `scope.last_owner` (a grant or revoke never takes the last owner, its revoke included; an
-  organization with none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
+  organization with none may be granted its owner), the same invitation refreshed by address and delivered through `DeliverToParents`, its
   inviter the platform's caller.
 - **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
   `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused
@@ -1373,7 +1380,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
   founding of one whose owner has a subject already.
-- **The platform's alone.** Naming an organization from any other operation, or changing one from a read, is refused as a bug,
+- **The platform's alone.** Naming an organization from any other operation, or changing one from an operation declaring no write, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
   its transaction. For the same reason, a write that changed an organization this way sends no other write until it commits.
@@ -1383,11 +1390,12 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   release's grants have since reset, each call is refused with the fix, upgrade then grants. Nothing an app declares tells the
   Host it names an organization, so it's asked on each call, not at start.
 
-**Held:** naming an organization from anything but a platform operation's handler, or changing one from a read, is
+**Held:** naming an organization from anything but a platform operation's handler, or changing one from an operation
+declaring no write, is
 refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a caller limited to access words grants
 and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
-client is registered for, and the email `ParentInvitations` delivers.
+client is registered for, and the email `DeliverToParents` delivers.
 
 ## What holds it
 

@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
@@ -107,12 +109,54 @@ public sealed partial class SnippetTests
         {
             throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built in {configuration}: build the solution in {configuration} first.");
         }
-        // Less the Host parts a Host maps: a wrong shape shows one thing wrong, and a part it doesn't map would be another (LEVEE196).
+        // Less the Host parts a Host maps, and the Host sides of Levee's modules it activates or maps: a wrong shape shows one thing
+        // wrong, and a part or a Host side it doesn't map or activate would be another (LEVEE196).
+        var references = File.ReadAllLines(written).Where(l => l.Length > 0).ToList();
         var parts = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
             .Where(p => role == "Host" && File.ReadAllText(p).Contains("<LeveeRole>HostPart</LeveeRole>", StringComparison.Ordinal))
             .Select(p => Path.GetFileNameWithoutExtension(p) + ".dll")
             .ToHashSet(StringComparer.Ordinal);
-        return [.. File.ReadAllLines(written).Where(l => l.Length > 0 && !parts.Contains(Path.GetFileName(l))).Select(p => MetadataReference.CreateFromFile(p))];
+        var hosts = role == "Host" ? ModuleHosts(references).ToHashSet(StringComparer.Ordinal) : [];
+        return [.. references.Where(l => !parts.Contains(Path.GetFileName(l)) && !hosts.Contains(l)).Select(p => MetadataReference.CreateFromFile(p))];
+    }
+
+    /// <summary>The references that are a module's Host side: each declares <c>[assembly: LeveeModuleHost]</c>, read from its metadata.</summary>
+    internal static IEnumerable<string> ModuleHosts(IEnumerable<string> references) => references.Where(path =>
+    {
+        using var pe = new PEReader(File.OpenRead(path));
+        if (!pe.HasMetadata || pe.GetMetadataReader() is not { IsAssembly: true } metadata)
+        {
+            return false;
+        }
+        return metadata.GetAssemblyDefinition().GetCustomAttributes().Select(metadata.GetCustomAttribute).Any(a =>
+            a.Constructor.Kind == HandleKind.MemberReference
+            && metadata.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
+            && metadata.GetTypeReference((TypeReferenceHandle)parent) is var type
+            && metadata.GetString(type.Namespace) == "Levee" && metadata.GetString(type.Name) == nameof(LeveeModuleHostAttribute));
+    });
+
+    [Fact]
+    public async Task A_Host_side_is_told_by_its_attribute_not_by_its_name()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-hosts-").FullName;
+        try
+        {
+            async Task<string> Emit(string name, string source)
+            {
+                var path = Path.Combine(dir, name + ".dll");
+                var emitted = (await Probe.CompileAsync("", source, name, GeneratorTests.Levee)).Compilation.Emit(path);
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+                return path;
+            }
+            var marked = await Emit("Acme.Fourth", """[assembly: Levee.LeveeModuleHost("fourth")]""");
+            var named = await Emit("Acme.Unmarked.Host", "public sealed class Unmarked;");
+
+            Assert.Equal([marked], ModuleHosts([marked, named, typeof(IOperation).Assembly.Location]));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     private static string Repo()

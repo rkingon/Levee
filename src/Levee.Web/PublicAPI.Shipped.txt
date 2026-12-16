@@ -357,10 +357,6 @@ Levee.Web.DevelopmentSignInState.Fields.get -> System.Collections.Generic.IReadO
 Levee.Web.DevelopmentSignInState.SignIn.get -> Levee.Web.PostTarget!
 Levee.Web.DevelopmentSignInState.SignOut.get -> Levee.Web.PostTarget?
 Levee.Web.DevelopmentSignInState.SignedInAs.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
-Levee.Web.LeveePage<TState>
-Levee.Web.LeveePage<TState>.LeveePage() -> void
-Levee.Web.LeveePage<TState>.State.get -> TState!
-Levee.Web.LeveePage<TState>.State.set -> void
 Levee.Web.LeveeWebOptions.Pages.get -> Levee.Web.LeveeWebPages!
 Levee.Web.LeveeWebOptions.Paths.get -> Levee.Web.LeveeWebPaths!
 Levee.Web.LeveeWebPages
@@ -383,15 +379,6 @@ Levee.Web.LeveeWebPaths.SignIn.get -> string!
 Levee.Web.LeveeWebPaths.SignIn.set -> void
 Levee.Web.LeveeWebPaths.SignOut.get -> string!
 Levee.Web.LeveeWebPaths.SignOut.set -> void
-Levee.Web.PostForm
-Levee.Web.PostForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
-Levee.Web.PostForm.AdditionalAttributes.set -> void
-Levee.Web.PostForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
-Levee.Web.PostForm.ChildContent.set -> void
-Levee.Web.PostForm.PostForm() -> void
-Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
-Levee.Web.PostForm.To.set -> void
-Levee.Web.PostTarget
 Levee.Web.SessionUnavailableState
 Levee.Web.SessionUnavailableState.FinishSignIn.get -> string?
 Levee.Web.SessionUnavailableState.SignOut.get -> string?
@@ -406,3 +393,8 @@ Levee.Web.SignInFailedState.TryAgain.get -> string?
 Levee.Web.SignOutState
 Levee.Web.SignOutState.Continue.get -> string?
 Levee.Web.SignOutState.SignOut.get -> Levee.Web.PostTarget?
+Levee.Web.LeveeConsent
+Levee.Web.LeveeConsentEndpointRouteBuilderExtensions
+static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
+static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void

@@ -80,7 +80,31 @@ public sealed partial class ReleaseUpgradeTests
         }
     }
 
+    [DbContext(typeof(PendingRotationDb))]
+    [Migration(AppInstalled)]
+    private sealed class PendingRotationInstall : Install;
+
+    /// <summary>A rotation of 0.16's, still pending when the packages move to 0.17: EF runs it before the release's own.</summary>
+    [DbContext(typeof(PendingRotationDb))]
+    [Migration("20261214000000_RotateKeys")]
+    private sealed class PendingRotation : Migration
+    {
+        protected override void Up(MigrationBuilder migrationBuilder) =>
+            migrationBuilder.Sql(LeveeSchema.CredentialLeads(RotatedLeads));
+    }
+
+    [DbContext(typeof(PendingRotationDb))]
+    [Migration("20261216000000_Levee017")]
+    private sealed class Levee017 : Migration
+    {
+        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.UpgradeLeveeSchema();
+    }
+
+    private static readonly CredentialLeads RotatedLeads = new() { RegisteredClients = new("acme_"), ApiKeys = new("acmenk_", "acmek_") };
+
     private sealed class KeptLeadsDb(DbContextOptions<KeptLeadsDb> options) : DbContext(options);
+
+    private sealed class PendingRotationDb(DbContextOptions<PendingRotationDb> options) : DbContext(options);
 
     private sealed class DroppedLeadsDb(DbContextOptions<DroppedLeadsDb> options) : DbContext(options);
 
@@ -134,6 +158,37 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("api_key:acmek_:true api_key:lvk_:false registered_client:acme_:true registered_client:lvs_:false", await OwnerScalarAsync(owner, Leads));
         Assert.Equal("lvk_", await OwnerScalarAsync(owner, "select lead from levee_api_key"));
         Assert.Equal(0L, await OwnerScalarAsync(owner, "select count(*) from pg_class where relname like 'script\\_%'"));
+    }
+
+    /// <summary>
+    /// A 0.16.0 installation holding a key under acmek_, whose app's rotation to acmenk_ was still pending when its packages moved
+    /// to 0.17: its migrations, the rotation before the upgrade, apply, and the owner's deploy step after them installs API access
+    /// over the leads it wrote, which the app's role reads as written.
+    /// </summary>
+    [Fact]
+    public async Task A_rotation_of_0_16_0_still_pending_applies_before_the_upgrade_and_the_modules_step_keeps_its_leads()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.16.0");
+        var owner = await InstalledAsync("pending",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, $"""
+            insert into levee_credential_lead (kind, lead, issued) values ('registered_client', 'acme_', true), ('api_key', 'acmek_', true);
+            insert into levee_api_key (id, prefix, hash, scope_key, access, issued_by, lead)
+              values (gen_random_uuid(), 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['integration'], 'ada', 'acmek_');
+            create table "__EFMigrationsHistory" ("MigrationId" character varying(150) primary key, "ProductVersion" character varying(32) not null);
+            insert into "__EFMigrationsHistory" values ('{AppInstalled}', '10.0.0');
+            """);
+
+        await OwnerAsync(owner, Script<PendingRotationDb>(o => new(o)));
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + LeveeSchema.CredentialLeads(RotatedLeads) + "\n" + PostgresFixture.Grants);
+
+        Assert.Equal(3L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
+        Assert.Equal(ApiAccessSchema.Installed.Version, await OwnerScalarAsync(owner, $"select version from levee_module where name = '{ApiAccessSchema.Installed.Name}'"));
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        Assert.Equal("api_key:acmek_:false api_key:acmenk_:true registered_client:acme_:true",
+            await OwnerScalarAsync(app, "select string_agg(kind || ':' || lead || ':' || issued, ' ' order by kind, lead) from levee_credential_leads()"));
+        Assert.Equal(0L, await OwnerScalarAsync(app, "select count(*) from levee_credential_leads_unlisted()"));
     }
 
     private const string Leads = "select string_agg(kind || ':' || lead || ':' || issued, ' ' order by kind, lead) from levee_credential_lead";

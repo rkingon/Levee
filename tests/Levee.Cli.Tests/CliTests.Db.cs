@@ -108,6 +108,8 @@ public sealed partial class CliTests
             {
                 "spaced" => "The credential lead 'acme _'",
                 "conditional" or "spaced-directive" or "conditional-named" => "declares its credential leads on a condition",
+                // None declared at all: the app composes no API access, whose leads these are.
+                "historic" or "tested" => "declares no credential leads, so there are none to write",
                 _ => "declares no credential leads dev can read",
             }, refused.Error, StringComparison.Ordinal);
         }
@@ -226,7 +228,8 @@ public sealed partial class CliTests
         // The drains' own role: the audit, every scope's, through a policy of its own, and nothing of the app's.
         var drain = (await Run(_dir, "db", "drain", "levee_drain")).Output;
         Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true)", drain, StringComparison.Ordinal);
-        Assert.Contains("grant select, insert, update on public.levee_event_cursor to levee_drain", drain, StringComparison.Ordinal);
+        // Each module's tables as it declared them when installed, its records read where the grants run.
+        Assert.Contains("from public.levee_module_table t where t.role = 'drain'", drain, StringComparison.Ordinal);
         // Reset to exactly that, as the runtime role's grants are.
         Assert.Contains("revoke all on %s from levee_drain", drain, StringComparison.Ordinal);
         // EF's names, case kept.
@@ -288,9 +291,10 @@ public sealed partial class CliTests
         var every = (await Run(_dir, "db", "replay", "ware'house")).Output;
         var named = (await Run(_dir, "db", "replay", "warehouse", "--event", "a1", "--event", "b'2:1", "--schema", "levee")).Output;
 
+        // Run inside the owner's block as a literal of its own, so each quote is doubled again.
         Assert.Contains("insert into public.levee_event_replay (drain, event_id)", every, StringComparison.Ordinal);
-        Assert.Contains("where drain = 'ware''house'\n", every.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-        Assert.Contains("from levee.levee_event_rejected where drain = 'warehouse' and event_id = any (array['a1', 'b''2:1'])", named, StringComparison.Ordinal);
+        Assert.Contains("where drain = ''ware''''house''\n", every.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("from levee.levee_event_rejected where drain = ''warehouse'' and event_id = any (array[''a1'', ''b''''2:1''])", named, StringComparison.Ordinal);
     }
 
     [Theory]

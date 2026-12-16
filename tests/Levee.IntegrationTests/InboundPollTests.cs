@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
+using Levee.Inbound;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -319,7 +320,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
             """);
 
         var refused = await Record.ExceptionAsync(() => StartAsync(db));
-        await OwnerAsync(db.Owner, $"{LeveeSchema.Upgrade()}\n{PostgresFixture.Grants}");
+        await OwnerAsync(db.Owner, $"{LeveeSchema.Upgrade()}\n{PostgresFixture.Modules}\n{PostgresFixture.Grants}");
         await using var host = await StartAsync(db);
 
         Assert.Contains("public's inbox is from before 0.9.0", refused?.Message, StringComparison.Ordinal);
@@ -756,7 +757,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
             StringComparison.Ordinal);
 
         await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
-        await OwnerAsync(db.Owner, PostgresFixture.Grants);
+        await OwnerAsync(db.Owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await using var host = await StartAsync(db, keyless: true);
         var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
         VendorIn(line, "t1", "u1");
@@ -797,7 +798,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Contains("is from before 0.12.0, which keeps a cursor per child of a connection", refused.Message, StringComparison.Ordinal);
 
         await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
-        await OwnerAsync(db.Owner, PostgresFixture.Grants);
+        await OwnerAsync(db.Owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var child = await AsRuntimeAsync("select (levee_inbound_poll_claim('modes', $1, 'n1', 'c1', interval '5 minutes') ->> 'claim')", ns);
         var kept = await AsRuntimeAsync("""
             select levee_inbound_poll_accept('public.oxbow_job'::regclass, 'modes', $1, $2::uuid, null, 'next', '[]'::jsonb, 'c1', 'connection/c1', 't1', null, null,

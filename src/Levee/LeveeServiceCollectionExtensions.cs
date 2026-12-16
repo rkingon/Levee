@@ -13,10 +13,55 @@ public static class LeveeServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
-        RequestSpans.Listen();
-        StartedChecks.Register(services);
         var options = new LeveeOptions();
         configure?.Invoke(options);
+        // A composition of no module: options configured for one are for a module nothing composes.
+        Uncomposed(options, []);
+        return Add(services, catalog, options);
+    }
+
+    /// <summary>
+    /// As <see cref="AddLevee(IServiceCollection, OperationCatalog, Action{LeveeOptions}?)"/>, with the Levee modules the root
+    /// composes, each registered once after the app's options: the generated <c>AddLeveeOperations</c>'s, never the app's (LEVEE020).
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static IServiceCollection AddLeveeComposition(this IServiceCollection services, OperationCatalog catalog, Action<LeveeOptions>? configure,
+        Microsoft.Extensions.Configuration.IConfiguration? configuration, IReadOnlyList<LeveeModule> modules)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(modules);
+        // Its options and its catalog would be another call's: what a module registered would read neither.
+        if (services.Any(d => d.ServiceType == typeof(ComposedModules)))
+        {
+            throw new InvalidOperationException(ModuleChecks.ComposedTwice.Format());
+        }
+        var options = new LeveeOptions();
+        configure?.Invoke(options);
+        var composed = new ComposedModules(modules);
+        Uncomposed(options, composed.All);
+        Add(services, catalog, options);
+        services.AddSingleton(composed);
+        foreach (var module in composed.All)
+        {
+            module.Register(services, configuration, options);
+        }
+        ModuleRendezvous.Composed(services, composed);
+        return services;
+    }
+
+    private static void Uncomposed(LeveeOptions options, IReadOnlyList<LeveeModule> composed)
+    {
+        if (options.Modules.FirstOrDefault(o => composed.All(m => m.Name != o.Module)) is { } configured)
+        {
+            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
+        }
+    }
+
+    private static IServiceCollection Add(IServiceCollection services, OperationCatalog catalog, LeveeOptions options)
+    {
+        RequestSpans.Listen();
+        StartedChecks.Register(services);
         // Checked here: a detached teller has no caller to throw to.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CredentialOpeningTimeout, TimeSpan.Zero, nameof(LeveeOptions.CredentialOpeningTimeout));
         services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals, [.. catalog.AccessWords]));
@@ -31,7 +76,10 @@ public static class LeveeServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         // Every port's setting and settings record before the first operation, however the process began: a host's start checks
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
-        services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
+        // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
+        services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
+                .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>()?.Provides<IPlans>() == true))
+                .ToList() is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true,
@@ -42,6 +90,10 @@ public static class LeveeServiceCollectionExtensions
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();
         services.TryAddScoped<ICallerAddresses, CallerAddresses>();
+        services.TryAddScoped<IPlans, UncomposedPlans>();
+        // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
+        services.TryAddScoped<IConsents, UnservedConsents>();
+        services.TryAddScoped<IAddressHolders, UnservedAddressHolders>();
         return services;
     }
 

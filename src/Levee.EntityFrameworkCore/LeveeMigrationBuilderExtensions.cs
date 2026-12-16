@@ -45,7 +45,8 @@ public static class LeveeMigrationBuilderExtensions
     /// <summary>
     /// Every table the migration's own target model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>,
     /// a module's mapping or the app's): row-level security on its declared column, as <see cref="EnableScopeIsolation(MigrationBuilder, string, string, string)"/>
-    /// writes it, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
+    /// writes it, its policy replaced where it had one; then each table it declares held by holder
+    /// (<see cref="LeveeIsolationExtensions.HasScopeHolderIsolation"/>), as <see cref="EnableScopeHolderIsolation"/> writes it. Read from the model EF wrote beside the migration, so a migration
     /// replayed later installs what was declared when it was written. <c>migrationBuilder.EnableDeclaredIsolation(TargetModel)</c>,
     /// in the migration that adds such a table or changes its declaration.
     /// </summary>
@@ -73,6 +74,17 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.HolderIsolation"/>: <paramref name="table"/>'s rows held by the holder its <paramref name="column"/>
+    /// names (an agent's, a source's) inside the scope its own isolation holds it to, run after that isolation.
+    /// </summary>
+    public static MigrationBuilder EnableScopeHolderIsolation(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.HolderIsolation(table, column, schema));
         return migrationBuilder;
     }
 

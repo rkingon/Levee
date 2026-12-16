@@ -211,9 +211,7 @@ public sealed class DevDeliveryTests : IDisposable
     [Fact]
     public void An_operation_sign_in_or_membership_sends_is_code_bearing()
     {
-        var levee = new LeveeOptions().Membership(m => m.Invitations(i => new SpentQuota(i.Address, TimeSpan.Zero)));
-        using var services = new ServiceCollection().AddSingleton(levee).BuildServiceProvider();
-        var codes = new CodeBearingOperations([new CodeBearingOperation(typeof(BoxedChoice))], services);
+        var codes = new CodeBearingOperations([new CodeBearingOperation(typeof(BoxedChoice)), new CodeBearingOperation(typeof(SpentQuota))]);
 
         Assert.True(codes.Bears(typeof(BoxedChoice)));
         Assert.True(codes.Bears(typeof(SpentQuota)));

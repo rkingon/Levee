@@ -90,6 +90,19 @@ internal sealed class InviteByAddressHandler(IInvitations invitations) : IOperat
     }
 }
 
+/// <summary>A partition's operation declaring only a vendor's effect that invites: writable, and declaring no write.</summary>
+[Operation("joining.invite_outside", "member.admin", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record InviteOutside(string Workspace, [property: Personal] string Address) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class InviteOutsideHandler(IInvitations invitations) : IOperationHandler<InviteOutside, string>
+{
+    public Task<Result<string>> HandleAsync(InviteOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Address, "reader", context.Now.AddDays(7), ct));
+}
+
 [Operation("joining.revoke_invitation", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeInvitation(string Workspace, Guid Id) : IOperation<bool>, IScopedOperation
 {
@@ -132,6 +145,16 @@ internal sealed class DeclineInvitationHandler(IInvitations invitations) : IOper
         await invitations.DeclineAsync(operation.Id, ct);
 }
 
+/// <summary>The person's own operation declaring only a vendor's effect that declines: writable, and declaring no write.</summary>
+[Operation("joining.decline_outside", "member.mine", Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record DeclineOutside(Guid Id) : IOperation<string>;
+
+internal sealed class DeclineOutsideHandler(IInvitations invitations) : IOperationHandler<DeclineOutside, string>
+{
+    public Task<Result<string>> HandleAsync(DeclineOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => invitations.DeclineAsync(operation.Id, ct));
+}
+
 /// <summary>Accepting the invitation to a workspace: the person joins as it opens, then reads what's there as a member.</summary>
 [Operation("joining.accept", "member.join", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptInvitation(string Workspace) : IOperation<MemberSeen>, IScopedOperation
@@ -157,5 +180,43 @@ internal sealed class SendInvitationHandler : IOperationHandler<SendInvitation, 
     {
         Sent.Enqueue((operation, context.Principal.Subject, context.Principal.Kind));
         return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>An organization's invitation's email, the app's own and apart from a partition's: what the vendor was handed, kept here.</summary>
+[Operation("joining.send_org_invitation", "member.deliver", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendOrgInvitation(Guid Invitation, [property: Personal] string To, string Organization, string Role, string InvitedBy) : IOperation<Unit>;
+
+internal sealed class SendOrgInvitationHandler : IOperationHandler<SendOrgInvitation, Unit>
+{
+    public static ConcurrentQueue<(SendOrgInvitation Sent, string By, SubjectKind Kind)> Sent { get; } = new();
+
+    public Task<Result<Unit>> HandleAsync(SendOrgInvitation operation, OperationContext context, CancellationToken ct)
+    {
+        Sent.Enqueue((operation, context.Principal.Subject, context.Principal.Kind));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>
+/// A write at an organization's level enqueuing a platform job by hand: the organization's delivery as a sender only equal to
+/// the invitations' own, or a partition's delivery as their own sender.
+/// </summary>
+[Operation("org_probe.org_hand_send", "org.admin", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record HandSendAtOrg(string Organization, bool Forged) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+internal sealed class HandSendAtOrgHandler(IPlatformJobs jobs) : IOperationHandler<HandSendAtOrg, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(HandSendAtOrg operation, OperationContext context, CancellationToken ct)
+    {
+        var enqueued = operation.Forged
+            ? await jobs.EnqueueAsAsync(new SystemPrincipal(InvitationSender.Subject),
+                new SendOrgInvitation(Guid.NewGuid(), "forged@example.test", operation.Organization, "owner", "ada"), null, ct)
+            : await jobs.EnqueueAsAsync(InvitationSender.Principal,
+                new SendInvitation(Guid.NewGuid(), "partition@example.test", operation.Organization, "owner", "ada"), null, ct);
+        return enqueued.IsSuccess ? Unit.Value : enqueued.Error;
     }
 }

@@ -155,11 +155,23 @@ public sealed class GenerateWebTests : IDisposable
                 o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
             });
             """, Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        foreach (var page in new[] { "SignOut", "SignInFailed", "SessionUnavailable", "DevelopmentSignIn" })
+        // A page of links alone renders the layout Plain, as the docs' pages do.
+        foreach (var (page, shell) in new[] { ("SignOut", "<Shell Plain=\"@(State.Continue is not null)\">"), ("SignInFailed", "<Shell Plain=\"true\">"),
+            ("SessionUnavailable", "<Shell Plain=\"true\">"), ("DevelopmentSignIn", "<Shell>") })
         {
             var component = Read("src", "Acme.Billing.Site", "Components", $"{page}.razor");
-            Assert.StartsWith($"@inherits LeveePage<{page}State>\n<Shell>", component, StringComparison.Ordinal);
+            Assert.StartsWith($"@inherits LeveePage<{page}State>\n{shell}", component, StringComparison.Ordinal);
         }
+        // A page the docs write (a consent's refusal among them) pasted into this web: each attribute it gives the layout is
+        // one of the layout's parameters, or every render of it fails as it runs (Blazor matches them only then).
+        var parameters = System.Text.RegularExpressions.Regex.Matches(Read("src", "Acme.Billing.Site", "Components", "Shell.razor"),
+            @"\[Parameter\] public [^ ]+ (\w+) \{").Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        var given = Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs"), "*.md")
+            .SelectMany(doc => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(doc), @"<Shell\b([^>]*)>")
+                .SelectMany(m => System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, @"\s([\w-]+)\s*=\s*""").Select(a => (Doc: Path.GetFileName(doc), a.Groups[1].Value))))
+            .ToList();
+        Assert.Contains(given, g => g is ("connections.md", "Plain"));
+        Assert.All(given, g => Assert.True(parameters.Contains(g.Value), $"{g.Doc} gives <Shell> {g.Value}, which the scaffold's Shell doesn't declare."));
         Assert.Contains("<a href=\"@State.TryAgain\" data-no-prefetch", Read("src", "Acme.Billing.Site", "Components", "SignInFailed.razor"), StringComparison.Ordinal);
         Assert.DoesNotContain(Directory.EnumerateFiles(App, "*", SearchOption.AllDirectories), f => !f.Contains("node_modules", StringComparison.Ordinal)
             && File.ReadAllText(f).Contains("_levee", StringComparison.Ordinal));
@@ -408,14 +420,14 @@ public sealed class GenerateWebTests : IDisposable
     public void The_elements_prefix_is_the_apps_first_name(string app, string prefix) => Assert.Equal(prefix, GenerateWeb.Prefix(app));
 
     [Fact]
-    public async Task A_web_generated_for_a_host_that_signs_in_with_levee_identity_signs_in_through_it_everywhere()
+    public async Task A_web_generated_for_a_host_that_serves_levee_identitys_host_side_signs_in_through_it_everywhere()
     {
         Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
         var host = Path.Combine(App, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj");
         var csproj = File.ReadAllText(host);
         Assert.Contains("<PackageReference Include=\"Levee.AspNetCore\" />", csproj, StringComparison.Ordinal);
         File.WriteAllText(host, csproj.Replace("<PackageReference Include=\"Levee.AspNetCore\" />",
-            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />", StringComparison.Ordinal));
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity.Host\" />", StringComparison.Ordinal));
 
         var (code, _, error) = await Run(App, "generate", "web", "Portal");
         var (publicCode, _, _) = await Run(App, "generate", "web", "Docs", "--public");
@@ -436,7 +448,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("        web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n", tests, StringComparison.Ordinal);
         Assert.Contains("await LeveeWebSession.CookieAsync(_web.Services, \"the-callers-token\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))", tests, StringComparison.Ordinal);
         Assert.DoesNotContain("/sign-in", tests, StringComparison.Ordinal);
-        // The web written before the Host took Levee.Identity keeps Development's stand-in; a public one signs no one in.
+        // The web written before the Host took sign-in's Host side keeps Development's stand-in; a public one signs no one in.
         Assert.Contains("AddLeveeDevelopmentSignIn", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", Read("src", "Acme.Billing.Docs", "Program.cs"), StringComparison.Ordinal);
     }

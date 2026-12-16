@@ -11,6 +11,16 @@ internal static class JobChecks
         "A guest (IGuestPrincipal) {0} it, and the app's IJobPrincipals restored it as {1}, which isn't held to the guest's own partition, so it isn't run. "
         + "Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.");
 
+    public static readonly RunTimeCheck ProcessFromEveryHolder = new(Area,
+        "{1} starts the process {0}, and reaches every holder's rows (Holders = Holders.Any): a process is held step by step to the scope and "
+        + "the holder it's started in, and one reaching every holder has none. Fix: start it from an operation holding one holder or none "
+        + "(Holders.Own, the default), or enqueue each holder's work as a job of its own (IJobs.EnqueueAsync) for an operation naming it.");
+
+    public static readonly RunTimeCheck HolderUnrestored = new(Area,
+        "It was {0} holding {2} (IHeldPrincipal), and the app's IJobPrincipals restored it as {1}, holding {3}, so it isn't run: it would read "
+        + "another holder's rows, or not its own. Fix: in the app's IJobPrincipals, hand back a principal holding exactly job.Holder (the job "
+        + "itself, or <YourAgentPrincipal> with Holder = job.Holder), and one holding none where job.Holder is blank.");
+
     public static readonly RunTimeCheck MemberUnrestored = new(Area,
         "A member (IMemberPrincipal) {0} it, and the app's IJobPrincipals restored them as {1}, which no membership holds, so it isn't run. "
         + "Fix: in the app's IJobPrincipals, restore one whose job.Member is set as its member principal, job.Member ? new <YourMember>(job.Subject) : <YourOtherRestore>, so its run is held to their membership as it is now.");
@@ -46,7 +56,16 @@ internal static class JobChecks
         + "(ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.");
 
     public static readonly RunTimeCheck StartedFromRead = new(Area,
-        "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
+        "{0} declares no write, and a process is started with the write it follows, committed with it or not at all. Fix: start it from an "
+        + "operation that declares Effects.Write.");
+
+    public static readonly RunTimeCheck EnqueuedWithoutWrite = new(Area,
+        "{0} enqueues {1} and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue "
+        + "it from the handler of an operation that declares Effects.Write.");
+
+    public static readonly RunTimeCheck InsertedWithoutWrite = new(Area,
+        "{0} inserts a job through Oxbow's client and declares no write, and a job is queued with the write it follows, committed with it or "
+        + "not at all. Fix: enqueue it through IJobs from the handler of an operation that declares Effects.Write.");
 
     public static readonly RunTimeCheck CancelledWithoutWrite = new(Area,
         "{0} cancels job {1} and declares no write, and a cancel commits with the write that makes the job pointless. Fix: cancel it "

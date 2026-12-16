@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.Builder;
@@ -21,12 +22,18 @@ public sealed class UiEventTests(OwnPostgresFixture postgres) : IClassFixture<Ow
 
     private static readonly ProductEventUi Page = new("/notes/{id}", "save", "note[text]", "Acme.Site");
 
-    private static void Compose(IHostApplicationBuilder builder, string connection)
+    private static void Compose(IHostApplicationBuilder builder, string connection, Action<EventsOptions>? drains = null)
     {
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            if (drains is not null)
+            {
+                o.Events(drains);
+            }
+        });
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
     }
@@ -35,9 +42,8 @@ public sealed class UiEventTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     private static IHost Drainer(string connection, string drainConnection, string jobs, string name, EventsFrom from, IEventDrain drain)
     {
         var builder = Host.CreateApplicationBuilder();
-        Compose(builder, connection);
-        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs)).AddLeveeJobs()
-            .AddLeveeEvents(name, from, _ => drain, o => o.ConnectionString = drainConnection);
+        Compose(builder, connection, e => e.Drain(name, from, _ => drain, d => d.ConnectionString = drainConnection));
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs)).AddLeveeJobs();
         return builder.Build();
     }
 
@@ -149,7 +155,7 @@ public sealed class UiEventTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         await RunAsync(drainer, name);
         var stored = await Text("select pg_relation_filenode('public.levee_audit')::text");
 
-        await Run(owner, LeveeSchema.Upgrade() + LeveeSchema.Grants("app") + LeveeSchema.DrainGrants("drain"));
+        await Run(owner, PostgresFixture.Upgraded() + LeveeSchema.Grants("app") + LeveeSchema.DrainGrants("drain"));
 
         Assert.Equal(stored, await Text("select pg_relation_filenode('public.levee_audit')::text"));
         await Write("probe.after", Page);

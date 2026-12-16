@@ -14,6 +14,18 @@ public sealed record Key(string Subject, string Tenant) : Principal(Subject), IS
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
+/// <summary>An app's agent inside a tenant: its credentials carry the scope and its holder there.</summary>
+public sealed record Agent(string Subject, string Tenant, string Holder) : Principal(Subject), IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Tenant;
+}
+
+/// <summary>A holder whose credentials carry a blank scope: inside none.</summary>
+public sealed record Unbound(string Subject, string Holder) : Principal(Subject), IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => "";
+}
+
 /// <summary>A caller whose own scope can change while a call of theirs runs, granted wherever it is.</summary>
 public sealed record Moving(string Subject) : Principal(Subject), IScopedPrincipal
 {
@@ -33,7 +45,7 @@ internal sealed class TestAccess : IAccessPolicy
         Member m when request.Scope.Key is { } key && key != m.Tenant => Error.Forbidden("access.tenant", "Not your tenant."),
         Member => null,
         Key k when request.Scope.Key == k.Tenant => null,
-        Moving => null,
+        Moving or Agent or Unbound => null,
         _ => Error.Forbidden("access.unknown", "Who?"),
     });
 }
@@ -67,6 +79,9 @@ internal sealed class Store
 
     /// <summary>Every quota count taken.</summary>
     public int Counted;
+
+    /// <summary>The limit each count was taken against, in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<int> Limits { get; } = new();
 
     /// <summary>What a quota's take answers: the wait until its window ends, as one spent; null where it's counted.</summary>
     public TimeSpan? QuotaSpent { get; set; }
@@ -186,13 +201,14 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         return Task.CompletedTask;
     }
 
-    public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
+    public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, int limit, string subject, byte[]? value, CancellationToken ct)
     {
         if (store.QuotaDown)
         {
             throw new StoreRefusal(LeveeErrors.StoreUnavailable);
         }
         Interlocked.Increment(ref store.Counted);
+        store.Limits.Enqueue(limit);
         return Task.FromResult(store.QuotaSpent);
     }
 

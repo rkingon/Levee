@@ -391,10 +391,12 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
 
         var asTenant = await dispatcher.SendAsync(new SettleEffectAsTenant(tenant, marker), ada, Ct);
         var reading = await dispatcher.SendAsync(new SettleEffectReading(marker), system, Ct);
+        var outside = await dispatcher.SendAsync(new SettleEffectOutside(marker), system, Ct);
         var bySql = await Assert.ThrowsAsync<PostgresException>(() => settle.ExecuteScalarAsync(Ct));
 
         Assert.Equal(LeveeErrors.Internal, asTenant.Error?.Code);
         Assert.Equal(LeveeErrors.Internal, reading.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, outside.Error?.Code);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, bySql.SqlState);
         Assert.Equal("probe.remind|pending|-|true", await MarkerAsync(key));
     }

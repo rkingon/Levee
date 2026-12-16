@@ -1,6 +1,7 @@
 using Examples.Adapters;
 using Levee;
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Levee.Identity;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -23,13 +24,14 @@ public static class OwnerWork
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
     /// <param name="identity">Sign-in's store's role.</param>
+    /// <param name="drain">The drains' role, which reads every scope's audit; null where the Hosts declare no drain's login.</param>
     /// <param name="web">
     /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
     /// null where none is set.
     /// </param>
     /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
-    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
-        string[] args, CancellationToken ct)
+    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, string? drain, WebClient? web,
+        PlatformClient? platform, string[] args, CancellationToken ct)
     {
         // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
         if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
@@ -64,19 +66,25 @@ public static class OwnerWork
         // begin-snippet: tool-roles
         // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
         // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-        await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+        await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
         {
             await roles.ExecuteNonQueryAsync(ct);
         }
         // end-snippet
 
         // begin-snippet: tool-grants
-        // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
-        // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
-        // once printed.
+        // The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
+        // then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+        // them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+        // Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
         await using (var grant = await connection.BeginTransactionAsync(ct))
         {
-            await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+            await using var grants = new NpgsqlCommand($"""
+                {LeveeSchema.Modules(LeveeComposition.Modules)}
+                {LeveeSchema.Grants(app)}
+                {LeveeJobsSchema.Grants(app, jobs)}
+                {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+                """, connection, grant);
             await grants.ExecuteNonQueryAsync(ct);
             await grant.CommitAsync(ct);
         }

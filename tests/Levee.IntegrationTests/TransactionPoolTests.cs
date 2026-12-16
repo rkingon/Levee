@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -96,7 +97,8 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     }
 
     private IHost Build(IConfiguration settings, Microsoft.Extensions.Hosting.Internal.HostingEnvironment environment, Func<IServiceProvider, NpgsqlDataSource>? listen = null,
-        Action<LeveeDataSourceOptions>? app = null, Action<IServiceCollection>? more = null, string? context = null)
+        Action<LeveeDataSourceOptions>? app = null, Action<IServiceCollection>? more = null, Func<IServiceProvider, NpgsqlDataSource>? drain = null,
+        string? context = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment.EnvironmentName });
         // Development validates every service as it builds, and this assembly's handlers need what these Hosts never compose.
@@ -114,7 +116,13 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
                 o.UseNpgsql(context);
             }
         });
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            if (drain is not null)
+            {
+                o.Events(e => e.Drain($"d{Guid.CreateVersion7():N}", EventsFrom.Now, _ => new RecordingDrain(), d => d.DataSource = drain));
+            }
+        });
         if (listen is null)
         {
             builder.Services.AddLeveePostgres<SampleDbContext>();
@@ -327,19 +335,12 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     private (string, string?)[] JobsLogin(bool pooled) =>
         [("Postgres:Logins:jobs:Username", "jobs"), ("Postgres:Logins:jobs:Password", "jobs"), ("Postgres:Logins:jobs:PoolMode", pooled ? "Transaction" : null)];
 
-    private Action<IServiceCollection> Works(IConfiguration settings, bool pollOnly = false, string queue = "default",
-        Func<IServiceProvider, NpgsqlDataSource>? drain = null) => services =>
-    {
-        var oxbow = services.AddLeveeOxbow(_ => LeveeDataSource.Create(settings, Development, "jobs"), o =>
+    private Action<IServiceCollection> Works(IConfiguration settings, bool pollOnly = false, string queue = "default") => services =>
+        services.AddLeveeOxbow(_ => LeveeDataSource.Create(settings, Development, "jobs"), o =>
         {
             o.Queues[queue] = new QueueOptions { MaxWorkers = 1 };
             o.PollOnly = pollOnly;
         }).AddLeveeJobs();
-        if (drain is not null)
-        {
-            oxbow.AddLeveeEvents($"d{Guid.CreateVersion7():N}", EventsFrom.Now, _ => new RecordingDrain(), o => o.DataSource = drain);
-        }
-    };
 
     [Fact]
     public async Task Oxbow_working_the_queue_on_a_transaction_pool_is_refused_unless_it_polls_only()
@@ -372,8 +373,8 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     {
         var settings = Settings(postgres, [.. JobsLogin(pooled: false), ("Postgres:Logins:drain:PoolMode", "Transaction")]);
         Func<IServiceProvider, NpgsqlDataSource> drain = _ => LeveeDataSource.Create(settings, Development, "drain");
-        using var working = Build(settings, Development, more: Works(settings, drain: drain));
-        using var elsewhere = Build(settings, Development, more: Works(settings, queue: "mail", drain: drain));
+        using var working = Build(settings, Development, more: Works(settings), drain: drain);
+        using var elsewhere = Build(settings, Development, more: Works(settings, queue: "mail"), drain: drain);
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => working.StartAsync(Ct));
         await elsewhere.StartAsync(Ct);

@@ -176,6 +176,7 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         // A run-time check of Levee's: refused as internal, its message in the log.
         var inTenant = await dispatcher.SendAsync(new GrantStaffInTenant("acme", "eve@corp.test"), new Member("ada", "acme"), Ct);
+        var outside = await dispatcher.SendAsync(new GrantStaffOutside("mallory@corp.test"), Admin, Ct);
         var notADomain = await dispatcher.SendAsync(new GrantStaffDomain("corp"), Admin, Ct);
         await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
@@ -191,6 +192,9 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         });
 
         Assert.Equal(LeveeErrors.Internal, inTenant.Error?.Code);
+        Assert.Equal(StaffChecks.OutsidePlatform.Format("staff.grant_outside", "grant staff", "without declaring a write",
+            "grant and revoke staff in the platform's write (Platform = true, Effects = Effects.Write)"), outside.Value);
+        Assert.DoesNotContain((await dispatcher.SendAsync(new ListStaff(), Admin, Ct)).Value, g => g.To == "mallory@corp.test");
         Assert.Equal(LeveeErrors.InvalidInput, notADomain.Error?.Code);
         Assert.Equal(("42501", "42501"), (direct.SqlState, table.SqlState));
     }
@@ -215,7 +219,7 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
-    public async Task Staff_undeclared_are_refused_at_their_first_grant_and_declared_need_the_schema_that_keeps_them()
+    public async Task Staff_undeclared_are_refused_at_their_first_grant_and_a_Host_composing_them_needs_the_module_granted()
     {
         var (app, owner) = await DatabaseAsync();
         using (var undeclared = Build(app, declared: false))
@@ -229,11 +233,11 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         using (var ungranted = Build(app))
         {
             var unstarted = await Assert.ThrowsAsync<InvalidOperationException>(() => ungranted.StartAsync(Ct));
-            Assert.True(unstarted.Message.Contains("declares staff (o.Staff())", StringComparison.Ordinal), unstarted.Message);
+            Assert.Contains("isn't granted public.levee_staff_live(uuid, text) of Levee's module identity", unstarted.Message, StringComparison.Ordinal);
         }
         await OwnerAsync(owner, "drop function levee_staff_live(uuid, text)");
-        using var before = Build(app);
-        Assert.Contains("an installation from before 0.12.0", (await Assert.ThrowsAsync<InvalidOperationException>(() => before.StartAsync(Ct))).Message, StringComparison.Ordinal);
+        using var dropped = Build(app);
+        Assert.Contains("of Levee's module identity", (await Assert.ThrowsAsync<InvalidOperationException>(() => dropped.StartAsync(Ct))).Message, StringComparison.Ordinal);
     }
 
     private static string Unique(string name) => $"{name}-{Guid.NewGuid():N}";

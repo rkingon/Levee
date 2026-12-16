@@ -112,7 +112,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// value is keyed in the database, by a secret no Host holds, so every Host counts it alike. A read's count by parent is
     /// taken under the parent its own transaction reads as, pinned in the count's: none there is none here, never a fresh lookup.
     /// </summary>
-    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
+    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, int limit, string subject, byte[]? value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(quota);
         var pin = scope.ReadOnly && quota.By == QuotaBy.Parent ? await ParentAsync(ct) : null;
@@ -146,7 +146,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
                 command.Parameters.Add(new() { Value = subject });
                 break;
         }
-        command.Parameters.Add(new() { Value = quota.Limit });
+        command.Parameters.Add(new() { Value = limit });
         command.Parameters.Add(new() { Value = quota.WindowSeconds });
         object? wait;
         try
@@ -201,6 +201,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     // a handler never runs with a write whose key can't be kept.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Keeping = new();
 
+    // Installations whose keys are claimed by holder too (0.17.0), by model and target, once seen: checked before a held claim.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Holding = new();
+
     public async Task<IdempotencyClaim> ClaimAsync(IdempotencyKey key, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -209,6 +212,13 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             var keeps = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
                 $"select to_regprocedure('{Schema}.levee_idempotency_complete(text, text, text, text)') is not null as \"Value\"")).SingleAsync(ct);
             _ = keeps ? Keeping.TryAdd((db.Model, target), 0) : throw new InvalidOperationException(IdempotencyChecks.StepKeysNotInstalled.Format(Schema));
+        }
+        if ((scope.Holder is not null || scope.EveryHolder) && !Holding.ContainsKey((db.Model, target)))
+        {
+            var holds = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select exists (select 1 from pg_catalog.pg_attribute where attrelid = pg_catalog.to_regclass('{Schema}.levee_idempotency') and attname = 'every_holder' and not attisdropped) as \"Value\"")).SingleAsync(ct);
+            _ = holds ? Holding.TryAdd((db.Model, target), 0)
+                : throw new InvalidOperationException(IdempotencyChecks.HeldKeysNotInstalled.Format(key.Operation, scope.Holder ?? "every holder", Schema));
         }
         var answer = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"",

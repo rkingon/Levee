@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -49,26 +50,28 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains) => Build(works: true, drains);
+    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<DrainOptions>? More)[] drains) => Build(works: true, drains);
 
     /// <param name="works">Whether the Host works the queues; one that only serves requests has no jobs role (<c>AddLeveeOxbow(jobs: null)</c>).</param>
-    private IHost Build(bool works, params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains)
+    private IHost Build(bool works, params (string Name, EventsFrom From, IEventDrain Drain, Action<DrainOptions>? More)[] drains)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<SampleDbContext>();
-        var oxbow = builder.Services.AddLeveeOxbow(works ? postgres.JobsSource : null).AddLeveeJobs();
-        foreach (var (name, from, drain, more) in drains)
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e =>
         {
-            oxbow.AddLeveeEvents(name, from, _ => drain, o =>
+            foreach (var (name, from, drain, more) in drains)
             {
-                o.ConnectionString = postgres.Drain;
-                more?.Invoke(o);
-            });
-        }
+                e.Drain(name, from, _ => drain, d =>
+                {
+                    d.ConnectionString = postgres.Drain;
+                    more?.Invoke(d);
+                });
+            }
+        }));
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(works ? postgres.JobsSource : null).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }
@@ -142,14 +145,14 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 
         // The later write is delivered while the older transaction still runs; that one is read once it commits.
         Assert.Equal(["notes.create"], drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation));
-        Assert.False(Telemetry.Lag(name, NullLogger()).Held);
+        Assert.False(DrainLag.Of(name, NullLogger()).Held);
 
         await slow.CommitAsync(Ct);
         await RunAsync(host, name);
 
         var mine = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation).ToList();
         Assert.Equal(["notes.create", "probe.slow"], mine);
-        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
+        Assert.Equal(0, DrainLag.Of(name, NullLogger()).Seconds);
     }
 
     [Fact]
@@ -388,6 +391,33 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
     }
 
     [Fact]
+    public async Task A_held_calls_events_carry_its_holder_committed_and_observed_and_an_unheld_calls_carry_none()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (other, _) = NewTenant();
+        var agent = new TenantAgent($"agent-1@{tenant}", tenant, "agent:1");
+
+        Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "by the agent"), agent, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "by ada"), ada, Ct)).IsSuccess);
+        await dispatcher.SendAsync(new ListNotes(tenant), agent, Ct);
+        await dispatcher.SendAsync(new ListNotes(other), agent, Ct);
+        await RunAsync(host, name);
+        await ObserveAsync(host, name);
+
+        var written = drain.Events.Where(e => e.Source == "committed" && e.Scope == tenant).ToList();
+        Assert.Equal(["agent:1", "agent:1"], written.Where(e => e.Subject == agent.Subject).Select(e => e.Holder));
+        Assert.Equal([null, null], written.Where(e => e.Subject == ada.Subject).Select(e => e.Holder));
+        Assert.Equal("agent:1", Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Scope == tenant).Holder);
+        // Refused another tenant before it had a scope: a holder names no one outside its scope.
+        var refused = Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Subject == agent.Subject && e.Outcome == "refused");
+        Assert.Equal((null, null), (refused.Scope, refused.Holder));
+    }
+
+    [Fact]
     public async Task A_host_that_works_no_queue_drains_what_it_observes_and_leaves_what_committed_to_the_one_that_does()
     {
         var (reads, writes) = (new RecordingDrain(), new RecordingDrain());
@@ -447,7 +477,8 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         var stored = await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text");
 
         // A drain role is one installation's, as the runtime role is: this schema's has its own.
-        await postgres.ExecuteAsync($"create role {schema}_drain login password 'drain'; " + LeveeSchema.Upgrade(schema) + LeveeSchema.DrainGrants($"{schema}_drain", schema));
+        await postgres.ExecuteAsync($"create role {schema}_drain login password 'drain'; " + LeveeSchema.Upgrade(schema) + LeveeSchema.Modules(LeveeComposition.Modules, schema)
+            + LeveeSchema.DrainGrants($"{schema}_drain", schema));
 
         // History is immutable: the table isn't rewritten, and what was there keeps no transaction id.
         Assert.Equal(stored, await postgres.TextAsync($"select pg_relation_filenode('{schema}.levee_audit')::text"));
@@ -793,7 +824,7 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 
         await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
 
-        Assert.True(Telemetry.Lag(name, NullLogger()).Seconds > 0);
+        Assert.True(DrainLag.Of(name, NullLogger()).Seconds > 0);
     }
 
     [Fact]
@@ -1106,7 +1137,7 @@ public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
             """);
 
         Assert.Equal(0, await RunAsync(host, name));
-        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
+        Assert.Equal(0, DrainLag.Of(name, NullLogger()).Seconds);
     }
 
     [Fact]

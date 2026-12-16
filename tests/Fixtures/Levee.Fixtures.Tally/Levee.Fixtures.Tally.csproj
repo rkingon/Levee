@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A module of Levee's own, built as Levee's packages are: no role, the generator not run, Levee's internals reached by
+    InternalsVisibleTo. Composed by the one reference an app writes to it, it proves the module system against itself.
+  -->
+  <ItemGroup>
+    <ProjectReference Remove="$(MSBuildThisFileDirectory)../../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+    <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <InternalsVisibleTo Include="Levee.Modules.Tests" />
+  </ItemGroup>
+</Project>

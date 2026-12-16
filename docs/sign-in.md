@@ -15,6 +15,22 @@ and its operations run as they always did.
 
 ## You write
 
+Sign-in is a module of Levee's own ([A module of Levee's own](modules.md#a-module-of-levees-own)): `Levee.Identity`,
+referenced where the app's context is, keeps what every process composing the app needs (the platform's staff, where a
+supplied scheme's secret is sealed), and its Host side, `Levee.Identity.Host`, what only the Host that signs people in
+serves. The Adapter project that declares the app's context, which the Tool installs it through
+(`LeveeSchema.Modules(LeveeComposition.Modules)`, [A module of Levee's own](modules.md#a-module-of-levees-own)):
+
+```xml
+<PackageReference Include="Levee.Identity" />
+```
+
+and the Host, and the Tool for the store's setup (`LeveeIdentitySetup`, below), never a worker sharing the Composition:
+
+```xml
+<PackageReference Include="Levee.Identity.Host" />
+```
+
 The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 
 <!-- snippet: identity-host -->
@@ -53,7 +69,7 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
-`AddLeveeIdentity`, its options and its methods are Levee.Identity's, and `LeveeSignIn` there is generated, in the
+`AddLeveeIdentity`, its options and its methods are Levee.Identity.Host's (namespace `Levee.Identity`), and `LeveeSignIn` there is generated, in the
 namespace `Levee.Generated`, so the Host's `Program.cs` opens with `using Levee.Identity;` and `using Levee.Generated;`.
 That `LeveeSignIn` is the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
 `MapLeveeSignIn`), which has no `Principal`.
@@ -69,9 +85,11 @@ generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-reco
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
 [SignedIn(Caller.Client)]
-internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
@@ -226,7 +244,11 @@ one outside where the app composes
 owner setup outside a Tool ([LEVEE018](rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work)); a
 sign-in operation not in the catalog, not internal, unhandled or keeping its code where the audit reads it doesn't start
 ([startup checks](reference/startup-checks.md#security)); the identity role reaches the `identity` schema alone, and the
-app's role none of it. **You decide:** the methods declared on
+app's role none of it; the Host side is the Host's and its Tool's alone, activated and mapped where it's referenced
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may),
+[LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)), so sign-in's options are set in the Host, never a Composition
+or a Host part. **You decide:** the methods declared on
 `o.SignIn`, the operations that send a code and keep a guest's work, the clients the Tool registers and their secrets,
 and a tenant's providers and what their first sign-in makes ([below](#a-first-sign-in-the-app-provisions)).
 
@@ -260,7 +282,8 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
   role. `LeveeIdentitySetup.Grants` holds that role to the schema's tables, never their migrations' history and nothing of
   the app's, and Levee's grants never give the app's role the schema, so neither role reaches the other's tables. The
-  libraries' migrations ship in Levee.Identity, run by the Tool as the owner: upgrading Levee brings theirs.
+  libraries' migrations ship in Levee.Identity.Host, run by the Tool as the owner: upgrading Levee brings theirs. Levee's
+  core reads none of the store: what the owner's adoption of a registered client asks of it, the store answers itself.
 
 ## Sign-in methods
 
@@ -358,7 +381,9 @@ browser that made the change stays signed in, its cookie written again as the sa
 proved, its lifetime), the stamp alone new. A change whose cookie another browser outdated meanwhile changes nothing and
 shows its page again ("This page expired"); one whose sign-in it finds signed out in another tab is made, and writes no
 cookie. A sign-in or sign-out another tab makes while the change's answer is on its way is written over, as a sign-in's
-own answer would be. A page the app replaces is its own, handlers and all, and holds none of this.
+own answer would be. A page the app names (`o.Pages.Logins<T>()`, `o.Pages.Passkeys<T>()`, `o.Pages.Password<T>()`) posts
+to Levee's handlers and holds all of this; a Razor Page of the app's at the page's area path is its own, handlers and all,
+and holds none of it.
 
 ## External logins the app supplies
 
@@ -1125,7 +1150,8 @@ second.
 its sign-in merges it the same way.
 
 **The move is the app's claim.** `Guests(...)`'s operation is sent once under a claim of the move's own, committed in its own
-transaction and kept for good: that claim is the receipt. A refusal burns the claim, committing it for nothing, so the operation
+transaction and kept for good: that claim is the receipt. It runs in the partition holding none, as a provisioning does: one
+that would hold a holder, or every holder, is refused, since its claim is read back holding none. A refusal burns the claim, committing it for nothing, so the operation
 and its refusal are decided where it commits, whichever comes first, and every finisher (the merge, its retry, the sweep) reads
 the same answer, however long ago the move began: moved, refused, or not yet, sent again. Nothing is ever undone or left for an
 operator. Moved, the guest is marked merged with the move, then its tokens and its account go; refused, the guest is as it was.
@@ -1253,7 +1279,8 @@ sign-in's hint asks first.
 
 ## Staff granted by the platform
 
-An app whose staff are its own people declares that Levee keeps them, `o.Staff()` beside its membership
+An app whose staff are its own people composes sign-in's module, `Levee.Identity` ([You write](#you-write)), which keeps
+them, and declares that it does, `o.Staff()` beside its membership
 ([Operations](operations.md#you-write)), and grants staff in the platform's write, by an address or by every verified
 email at a domain:
 
@@ -1323,7 +1350,7 @@ nor a read that reaches it through others is ever kept (`[Cached]`). Undeclared,
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 
-**Held:** `IStaff` outside a handler or the platform's operations, changed from a read, undeclared, or listed by a
+**Held:** `IStaff` outside a handler or the platform's operations, changed from an operation declaring no write, undeclared, or listed by a
 `[Cached]` read throws ([run-time checks](reference/run-time-checks.md#security)); staff declared where the database
 keeps none doesn't start ([startup checks](reference/startup-checks.md#postgres)); a staff record that's a member or
 isn't an operator fails the build
@@ -1486,15 +1513,73 @@ encoded as `%2B`): the Login page prefills the code field of its kind, for a cod
 nothing else with it. No code is sent, no account looked up, no one signed in, and a hint that's no address, of a method
 not declared, or given twice is ignored ([the decision](decisions/a-sign-in-hinted-by-its-client.md)).
 
-An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
-a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
-declarations, and its handlers are the page's own, never Levee's: a Login of the app's can post its code forms to the
-Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has no password or passkey handler.
+### A page of the app's own
 
-These pages are the provider Host's defaults, not yet the app's components as a web's sign-in pages are
-([Webs](web.md#a-page-levees-sign-in-answers-with)): a Host that shows people its own replaces each at its path, as a
-Razor class library's page is replaced. In 0.17.0 each becomes a component the Host names where it composes sign-in,
-rendered in its own layout, Levee keeping the handlers ([its decision](decisions/an-identity-page-the-apps-own-component.md)).
+A page a person reads is the app's to render: it names a component of its own where the Host composes sign-in, and Levee
+renders it in that page's place, keeping the page's handlers, its route, its authorization and the headers it sends. Each
+inherits `LeveePage<TState>` (Levee.Pages, in the `Levee.Web` namespace a web's pages use): `LoginState`, `CodeState`,
+`RegisterState`, `PasskeysState`, `PasswordState`, `ExternalLoginState`, `LoginsState`, `LogoutState`, `LockoutState`,
+`AccessDeniedState`, `SignedOutState`, `ConsentState`, `ConsentsState`, `DeviceState` and `ProviderErrorState`. A state
+holds what the page says (Levee's sentences, the page's to show or say its own way) and each form as a `PostTarget`:
+`<PostForm To="...">` renders its action, its antiforgery token and the fields its handler reads back, around the inputs
+a person fills in, each named as the state's member says (`Address`, `Name`, `Password`, `Code`). A form is null where
+its method isn't declared. A passkey's form carries its ceremony's attributes and the field its credential is written to,
+and `<PasskeyScript />` anywhere on the page runs the ceremony.
+
+<!-- snippet: identity-pages -->
+```csharp
+// The pages the app renders itself, each its own component; the rest are Levee's plain ones.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+{
+    o.SignIn.EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}")).Passkeys();
+    o.Pages.Login<Components.SignIn>();
+});
+```
+<!-- end-snippet -->
+
+<!-- snippet: identity-sign-in-page -->
+```razor
+@* The provider's sign-in, in the app's own layout: Levee gives it each declared method's form, its action, its token and
+   what its handler reads back; the inputs a person fills in are the page's, by the names the state gives. *@
+@inherits LeveePage<LoginState>
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Sign in to Examples</title></head>
+<body>
+    <main>
+        <h1>Sign in to Examples</h1>
+        @if (State.Error is { } error)
+        {
+            <p role="alert">@error</p>
+        }
+        @if (State.Email is { } email)
+        {
+            <PostForm To="email">
+                <label for="email">Email</label>
+                <input id="email" name="Address" type="text" inputmode="email" autocomplete="email" value="@State.EmailHint" required />
+                <button type="submit">Email me a code</button>
+            </PostForm>
+        }
+        @if (State.Passkey is { } passkey)
+        {
+            <PostForm To="passkey"><button type="submit">Sign in with a passkey</button><p role="alert" aria-live="polite"></p></PostForm>
+            <PasskeyScript />
+        }
+        @foreach (var provider in State.External)
+        {
+            <PostForm To="provider.Form"><button type="submit">Continue with @provider.DisplayName</button></PostForm>
+        }
+    </main>
+</body>
+</html>
+```
+<!-- end-snippet -->
+
+A page the app doesn't name is Levee's plain one, and a layout of the app's at the layout's path restyles every one of
+those at once. Every page, the app's or Levee's, is sent with `Referrer-Policy: no-referrer`, and the app's never kept by
+a cache. A Razor Page of the app's at a page's area path (`Areas/Identity/Pages/Account/Login.cshtml`) is its own,
+handlers and all, never Levee's: one is removed when its page moves to `o.Pages`
+([the decision](decisions/sign-in-pages-are-the-apps-components.md)).
 
 ## The provider's sweep
 
@@ -1577,7 +1662,11 @@ app's `IJobPrincipals` restores.
 A tenant's integration that calls with a key rather than a token: issued in the scope's own write, bound to its scope key
 whole (mode and all), limited to the access words it's issued, answered once and kept as a SHA-256 hash, since a key is
 256 random bits and a fast hash is the right one. The table is Levee's (`levee_api_key`), reached by the app's role through
-Levee's functions alone. The contract is the app's, the issuing write's answer `[Secret]`:
+Levee's functions alone. Keys, [registered clients](#registered-clients) and [the leads they're written with](#your-credentials-prefix)
+are API access, [a module of Levee's own](modules.md#a-module-of-levees-own): composed by one reference from the Adapter
+project that declares the app's context, `<PackageReference Include="Levee.ApiAccess" />`, installed by the owner's
+`LeveeSchema.Modules`, its key scheme its Host side's, `<PackageReference Include="Levee.ApiAccess.Host" />` in the Host. The
+contract is the app's, the issuing write's answer `[Secret]`:
 
 <!-- snippet: security-marks -->
 ```csharp
@@ -1661,12 +1750,85 @@ the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Pr
 - **A stream** opened with a key is ended once the key no longer holds, as it's rechecked
   (`LeveeOptions.SubscriptionRecheck`).
 
-**Held:** `IApiKeys` outside a handler or a scope, changed from a read, or listed by a `[Cached]` read throws
+**Held:** `IApiKeys` outside a handler or a scope, changed from an operation declaring no write, or listed by a `[Cached]` read throws
 ([run-time checks](reference/run-time-checks.md#security)); the app's role reaches the key table through Levee's
 functions alone; the dispatcher holds a key's caller to its words and its scope key whatever the policy grants
 (`access.not_granted`, `scope.violation`), and a record that could widen them fails the build
 ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)).
 **You decide:** the write that issues a key and who may send it, the access words each is issued, and its expiry.
+
+### A key issued for a resource
+
+What lives inside a tenant and calls in as itself, a source with its own write key or the app's agent with its own, is a
+holder there ([a holder inside a scope](postgres.md#a-holder-inside-a-scope)), and its key is issued for it:
+`IApiKeys.IssueForAsync(id, holder, access, expiresAt)`, the holder the app's own name for it (`agent:{id}`,
+`source/{id}`), from the write that manages every holder's:
+
+<!-- snippet: resource-keys-contract -->
+```csharp
+// An agent's own key: issued by the write that manages every agent's, so its caller is the agent, never the member who issued it.
+[Operation("keys.issue_agent", "member", Summary = "Issues an API key for one of the tenant's agents.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts, Holders = Holders.Any)]
+public sealed record IssueAgentKey(Guid Id, string Tenant, Guid Agent) : IOperation<IssuedKey>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: resource-keys-handler -->
+```csharp
+internal sealed class IssueAgentKeyHandler(IApiKeys keys) : IOperationHandler<IssueAgentKey, IssuedKey>
+{
+    // Issued for the agent, a holder in the tenant: its caller holds it, so it reaches the agent's rows and credentials alone, and
+    // what it writes takes the agent from context.Scope.Holder, never its input.
+    public async Task<Result<IssuedKey>> HandleAsync(IssueAgentKey operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await keys.IssueForAsync(operation.Id, $"agent:{operation.Agent}", ["member"], expiresAt: null, ct);
+        return issued.IsSuccess ? new IssuedKey(issued.Value.Id, issued.Value.Key) : issued.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+Its caller is the scope's client holding that holder: the app's `[SignedIn(Caller.Client)]` record taking `string Holder`
+after its access words, an `IHeldPrincipal` too, made from the key's `levee_holder` claim; a key of the scope's own makes it
+holding none (`""`):
+
+<!-- snippet: held-client -->
+```csharp
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
+[SignedIn(Caller.Client)]
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
+```
+<!-- end-snippet -->
+
+- **The caller is the holder:** named by its key's public id, as any key is (two keys for one agent are two subjects of
+  one holder), and held to its scope key, its words and its holder. Postgres keeps it to its holder's rows and the tenant's
+  unheld ones, and everything the holder goes with (a kept read, an idempotency key, the audit, a job it enqueues, a
+  credential sealed on its row) is its own ([the holder carried](postgres.md#a-holder-inside-a-scope)). A handler takes the
+  holder where Levee carries it, `context.Scope.Holder`, never from its input; a row naming another, in a table held by
+  holder, is refused `scope.violation`.
+- **Issued by its manager, or itself:** a key for a holder comes from an operation reaching every holder's rows
+  (`Holders = Holders.Any`), whose policy says who manages the tenant's agents, or from the holder's own call, for itself;
+  any other is refused `scope.holder`. Its words are within its issuer's, as any key's (`access.beyond_issuer`).
+- **A holder's keys are its own:** a held call lists and revokes its own holder's keys alone, a call holding none the
+  tenant's own keys alone, and an operation reaching every holder all of them. A held call issues no key of the tenant's
+  own, or a sibling's, and registers no client (a client's token holds no holder): `scope.holder`.
+- **Opted into:** a client's record that doesn't take `Holder` makes no caller of a key issued for a holder, 401, never a
+  caller holding none; nor does any other kind's. A Host of a release before 0.17 resolves no such key either.
+
+**Held:** the dispatcher holds a held key's caller to its scope key, its words and its holder, and refuses it every holder's
+rows, `scope.holder`; Postgres holds its rows, and a key's issue, list and revoke, to its holder; a record that could hold the
+caller to another scope or holder fails the build
+([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)), and so does the app's
+SQL calling the key functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** what a
+holder is and its name, the write that issues its key and who may send it, and the words each is issued.
+
+**Not yet:** a registered client issued for a holder: its token is the identity provider's, which names none
+([the decision](decisions/a-key-issued-for-a-resource.md)).
 
 ## Registered clients
 
@@ -1841,7 +2003,8 @@ the platform's own client is never asked. `false` is the client's `unauthorized_
 one that can't answer is `temporarily_unavailable`. It's never `[Cached]`. What each call may do once a token is issued is
 the operations' `IAdmission`, as for any caller.
 
-**Held:** `IRegisteredClients` outside a handler, a scope or an organization's level, changed from a read, or listed by
+**Held:** `IRegisteredClients` outside a handler, a scope or an organization's level, changed from an operation declaring
+no write, or listed by
 a `[Cached]` read throws, and so does the Tool registering a client a row holds ([run-time
 checks](reference/run-time-checks.md#security)); a client's admission that writes, isn't in the client's scope or is
 `[Cached]` doesn't start ([startup checks](reference/startup-checks.md#security)); the app's role reaches the clients'
@@ -1986,8 +2149,8 @@ before it expires. Where the app decides who signs in ([above](#staff-and-who-si
 is the kind it decides for the device's client, asked as the person approves it and at each refresh; a guest approves no
 device. A decision that can't answer as they allow it denies nothing: the page says to try again, and the code stays
 pending. The page is Levee's, on the sign-in
-pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
-in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
+pages' one layout (`_LeveeIdentityLayout`), or the app's own (`o.Pages.Device<T>()`), as any of them
+([A page of the app's own](#a-page-of-the-apps-own)). Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
 the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
 person's, with what the device asked for (`offline_access`, for a refresh token), and their memberships decide the rest.
 A code answers once, and a person tries a few a minute: a code presented again after it's been answered revokes what it
@@ -2166,8 +2329,8 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   `t.DynamicRegistration()` lets a client register itself at `connect/register` (RFC 7591), off by default: anyone may
   then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
   `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
-- **The consent:** the member signs in as the app signs people in, and Levee's consent page (on `_LeveeIdentityLayout`)
-  names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
+- **The consent:** the member signs in as the app signs people in, and the consent page (Levee's, on
+  `_LeveeIdentityLayout`, or the app's own: `o.Pages.Consent<T>()`) names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
   `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
   each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
@@ -2185,7 +2348,7 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
   wasn't consented to is 403 `insufficient_scope`, naming the word.
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
-  unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write): its tokens are
+  unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write, `Effects.Write`): its tokens are
   refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
   the write commits, and a second one answers false: the write is idempotent. A member removed from the partition is
   refused there at once, and their consent goes as its refresh token is next presented.
@@ -2331,7 +2494,7 @@ use, so it refuses to start, naming both.
 
 ## In development
 
-`dotnet levee dev` makes the identity role for a Host that references Levee.Identity, as it makes the app's
+`dotnet levee dev` makes the identity role for a Host that references sign-in's Host side, `Levee.Identity.Host`, as it makes the app's
 (`Postgres:Logins:identity:Username` where a Host names one, `identity` where none does), gives the Host and the Tool its
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
 dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
@@ -2446,8 +2609,9 @@ Providers__Mail=outbox Outbox__Directory=obj/outbox dotnet run --project src/Acm
 `dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to Levee.Identity is these
 steps, in this order, each building and its tests passing:
 
-1. **The package:** `Levee.Identity` in `Directory.Packages.props`, at Levee's version, referenced by the Host, the Tool and
-   the tests.
+1. **The packages:** `Levee.Identity` and `Levee.Identity.Host` in `Directory.Packages.props`, at Levee's version; the
+   module referenced by the Adapter project that declares the app's context, the Host side by the Host, the Tool and the
+   tests.
 2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)); the scaffold's `Member` is
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
@@ -2492,7 +2656,7 @@ steps, in this order, each building and its tests passing:
    three, and the stand-in's sign-in test replaced by one signing in with `LeveeWebSession.CookieAsync`
    ([Webs](web.md#in-production), the steps under "Adding Levee.Identity to an app whose web already exists"). With
    `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the stand-in signs no one in to it.
-   A web `generate web` writes once the Host references Levee.Identity is written this way, its client's id and secret
+   A web `generate web` writes once the Host references Levee.Identity.Host is written this way, its client's id and secret
    still the app's to set.
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
@@ -2609,12 +2773,13 @@ private static CredentialLeads Leads { get; } = new CredentialLeads
 <!-- end-snippet -->
 
 `o.CredentialLeads(Leads)` beside `Membership`. That declaration is the one place the leads live. The owner writes the same
-into the database after migrating, before the grants run again; the database registers a client under them, and the Host
-doesn't start where its leads differ from what's written there.
+into the database API access keeps them in, after `LeveeSchema.Modules` installs it and before the grants run again; the
+database registers a client under them, and the Host doesn't start where its leads differ from what's written there, nor
+where it declares leads and doesn't compose API access.
 
-`levee new` declares them once, from the app's name (`acme_`, `acmec_`, `acmek_`): `AcmeCredentials.Leads` in the
+`levee new --api-access` declares them once, from the app's name (`acme_`, `acmec_`, `acmek_`): `AcmeCredentials.Leads` in the
 Contracts project, since a Host that composes itself reads nothing of an Adapter's. The composition passes it, the Tool
-writes it after its migrations on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
+writes it after its migrations and modules on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
 fixture writes it as the Tool does. Nothing else holds the leads: a second copy, in the Tool or a test, puts back what it
 says on every run, and the Host doesn't start. An app may have its migrations write them instead, its Tool none (these
 docs' examples do): a migration of their own, each lead written there as it is, never read from the composition, since a
@@ -2635,7 +2800,13 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 ```
 <!-- end-snippet -->
 
-`dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do; `dotnet levee db leads`
+`LeveeSchema.CredentialLeads` installs API access first wherever it isn't at its package's release, so a migration from
+before the module, replayed on a new database, still finds its tables; the Tool's `LeveeSchema.Modules` brings it up after.
+Every owner's step takes one lock first, the leads' (then the modules', then its DDL), so a migration, a module's install
+and the owner's adoption of a client, in any schema of the database, take turns and never wait on each other.
+
+`dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do, where its Hosts compose
+API access, and refuses a Host declaring them that doesn't; `dotnet levee db leads`
 prints the owner's SQL that writes them. Both read the composition's declaration alone (written in the call, or in the
 property it names, declared in its project or one it references, each lead a plain literal, in the lambda
 `AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it whole, nor where it's
@@ -2794,7 +2965,8 @@ leads are later; it's pending until its first token, as any client is, and read 
   too, by the address it names.
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or through the
   provider (`SignInAsGuest`); when the app makes one is its own, on one action that needs a caller.
-- **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
+- **The pages:** the app's own components, page by page (`o.Pages`), or Levee's plain ones restyled by the layout; and
+  the external logins offered.
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
   them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
   whether a first sign-in by one skips "new here?".
@@ -2832,6 +3004,4 @@ leads are later; it's pending until its first token, as any client is, and read 
   adapter, chosen in that environment, keeps its test addresses' codes.
 - [Which addresses a code is sent to](decisions/an-address-admitted-before-its-code.md): the app's code delivery, and its
   sign-in decision.
-- [Sign-in's pages replaced by the app's own](decisions/sign-in-pages-replaced-by-the-app.md): the
-  layout restyled at its path; a page replaced is the app's, handlers and all.
 - [The client on a signed-in record](decisions/the-client-on-a-signed-in-record.md): asked of the app's sign-in decision.

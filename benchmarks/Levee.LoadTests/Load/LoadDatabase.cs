@@ -107,10 +107,12 @@ internal sealed class LoadDatabase : IAsyncDisposable
                 .AppendLine("create index notes_tenant on notes (tenant);")
                 .ToString(), ct);
         }
+        // The modules of Levee's own it composes (sign-in's), installed before the grants that give the app's role their functions;
         // Levee's grants reset the app's role, so Oxbow's follow in the same transaction.
         await using (var transaction = await connection.BeginTransactionAsync(ct))
         {
-            await Execute(connection, LeveeSchema.Grants(AppRole) + "\n" + LeveeJobsSchema.Grants(AppRole, JobsRole), ct, transaction);
+            await Execute(connection, LeveeSchema.Modules(Levee.Generated.LeveeComposition.Modules) + "\n" + LeveeSchema.Grants(AppRole) + "\n"
+                + LeveeJobsSchema.Grants(AppRole, JobsRole), ct, transaction);
             await transaction.CommitAsync(ct);
         }
         if (identity)

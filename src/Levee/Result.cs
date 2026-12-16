@@ -170,6 +170,14 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string GuestElsewhere = "scope.guest";
 
+    /// <summary>
+    /// A holder where none may be: a caller held to one (<see cref="IHeldPrincipal"/>) outside its own scope's key or reaching every
+    /// holder (<see cref="Holders.Any"/>), an input naming one (<see cref="IHeldOperation"/>) sent by anyone but the platform, or
+    /// named outside a partition; or a stream's caller now holding another. Nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string HolderElsewhere = "scope.holder";
+
     /// <summary>The member's role doesn't grant the access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string RoleRefused = "scope.role";
@@ -312,6 +320,13 @@ public static class LeveeErrors
     public const string ProviderConsentSuperseded = "provider.consent_superseded";
 
     /// <summary>
+    /// No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished
+    /// already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again.
+    /// </summary>
+    [LeveeCode(ErrorKind.NotFound)]
+    public const string ProviderConsentUnknown = "provider.consent_unknown";
+
+    /// <summary>
     /// A tenant's endpoint URL (<c>TenantEndpoint.Of(url)</c>) the platform won't send to (not https, user info or a
     /// fragment, an IP literal a tenant may not reach): the tenant gives another.
     /// </summary>
@@ -324,6 +339,13 @@ public static class LeveeErrors
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ProviderDestinationRefused = "provider.destination_refused";
+
+    /// <summary>
+    /// An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an
+    /// event the app declares (<c>[ProductEvent]</c>). Nothing was subscribed.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string WebhookEventUnknown = "webhooks.event_unknown";
 
     /// <summary>
     /// The job's <c>JobOptions.Deadline</c> passed: not run, and none of it that changes a vendor sent. Repeating it can't
@@ -442,13 +464,20 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unavailable, Status = 429)]
     public const string QuotaExceeded = "quota.exceeded";
 
+    /// <summary>
+    /// The operation is behind a flag (<see cref="GatedAttribute"/>) that's off for the partition it runs in: its plan doesn't
+    /// turn it on, or the platform turned it off there.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string FlagOff = "flag.off";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
-        QuotaExceeded,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        QuotaExceeded, FlagOff,
     };
 }
 

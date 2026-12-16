@@ -1,0 +1,99 @@
+# What Levee.Events binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.DrainFilter.Takes(Levee.ProductEvent)
+Levee.DrainFilter.TakesObserved
+Levee.DrainFilter.Types
+Levee.EventBatch.Replay
+Levee.EventFacts
+Levee.EventFacts.Committed
+Levee.EventFacts.Declared(System.Type)
+Levee.EventFacts.DrainPasses
+Levee.EventFacts.EventOf(Levee.OperationDescriptor)
+Levee.EventFacts.EventOf(System.Type)
+Levee.EventFacts.Json(string)
+Levee.EventFacts.Observed
+Levee.HeldConnection
+Levee.HeldConnection.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.HeldConnection)
+Levee.HeldConnection.HeldConnection(object, string, System.Func<System.IServiceProvider, Levee.HeldDatabase>)
+Levee.HeldDatabase
+Levee.HeldDatabase.HeldDatabase(System.Data.Common.DbDataSource, string)
+Levee.HttpArrival
+Levee.HttpArrival.Answered(Levee.Error)
+Levee.ILeveeStartCheck
+Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
+Levee.JsonLinesEventDrain.Options
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.LeveeModuleOptions.LeveeModuleOptions(string)
+Levee.LeveeOptions.Module<T>()
+Levee.ObservedBuffer
+Levee.ObservedBuffer.ObservedBuffer(string, int, System.Func<Levee.ProductEvent, bool>)
+Levee.ObservedBuffer.Reader
+Levee.ObservedBuffer.TakeDropped()
+Levee.ObservedEvents
+Levee.ObservedEvents.AppVersion
+Levee.ObservedEvents.NewId()
+Levee.ObservedEvents.ObservedEvents(System.Collections.Generic.IReadOnlyList<Levee.ObservedBuffer>, string)
+Levee.ObservedEvents.Of(string)
+Levee.ObservedFacts
+Levee.ObservedFacts.DroppedKind
+Levee.ProductEvent.Declared
+Levee.RunTimeCheck
+Levee.RunTimeCheck.Format(params object[])
+Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StartChecks
+Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+Levee.Telemetry
+Levee.Telemetry.Dropped(string, long, Microsoft.Extensions.Logging.ILogger)
+Levee.Telemetry.LogListenerFailed(Microsoft.Extensions.Logging.ILogger, System.Exception, string)
+Levee.Telemetry.Meter
+Levee.Telemetry.Rejected(string, long, Microsoft.Extensions.Logging.ILogger)
+Levee.TransactionPools
+Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
+Levee.UiFacts
+Levee.UiFacts.Read(string)
+
+[Levee.EntityFrameworkCore]
+Levee.EntityFrameworkCore.ISchemaModule
+Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.AuditAggregateTable
+Levee.EntityFrameworkCore.LeveeSchema.EventCursorTable
+Levee.EntityFrameworkCore.LeveeSchema.EventRejectedTable
+Levee.EntityFrameworkCore.LeveeSchema.EventReplayRequests(string)
+Levee.EntityFrameworkCore.LeveeSchema.EventReplayTable
+Levee.EntityFrameworkCore.LeveeSchema.EventsVersion
+Levee.EntityFrameworkCore.LeveeSchema.Identifier(string, string)
+Levee.EntityFrameworkCore.ModuleFunction
+Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
+Levee.EntityFrameworkCore.ModuleFunction.Role
+Levee.EntityFrameworkCore.ModuleFunction.Signature
+Levee.EntityFrameworkCore.ModuleRole
+Levee.EntityFrameworkCore.ModuleRole.Drain
+Levee.EntityFrameworkCore.ModuleRole.operator ==(Levee.EntityFrameworkCore.ModuleRole, Levee.EntityFrameworkCore.ModuleRole)
+Levee.EntityFrameworkCore.ModuleSchema
+Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
+Levee.EntityFrameworkCore.ModuleSchema.GrantedTables(string)
+Levee.EntityFrameworkCore.ModuleSchema.Install(string)
+Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
+Levee.EntityFrameworkCore.ModuleTable
+Levee.EntityFrameworkCore.ModuleTable.ModuleTable(Levee.EntityFrameworkCore.ModuleRole, string, Levee.EntityFrameworkCore.TablePrivileges)
+Levee.EntityFrameworkCore.ModuleTable.Privileges
+Levee.EntityFrameworkCore.ModuleTable.Role
+Levee.EntityFrameworkCore.ModuleTable.Table
+Levee.EntityFrameworkCore.TablePrivileges
+Levee.EntityFrameworkCore.TablePrivileges.Delete
+Levee.EntityFrameworkCore.TablePrivileges.Insert
+Levee.EntityFrameworkCore.TablePrivileges.Select
+Levee.EntityFrameworkCore.TablePrivileges.Update
+Levee.EntityFrameworkCore.TablePrivileges.operator |(Levee.EntityFrameworkCore.TablePrivileges, Levee.EntityFrameworkCore.TablePrivileges)
+
+[Levee.Oxbow]
+Levee.Oxbow.IJobsModule
+Levee.Oxbow.IJobsModule.Jobs(Microsoft.Extensions.DependencyInjection.IOxbowBuilder)
+Levee.Oxbow.TransactionPoolChecks
+Levee.Oxbow.TransactionPoolChecks.DrainHold

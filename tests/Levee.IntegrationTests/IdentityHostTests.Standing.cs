@@ -74,13 +74,25 @@ public sealed partial class IdentityHostTests
         var partition = await PartitionAsync(db, inviter);
         var dispatcher = app.Services.GetRequiredService<Dispatcher>();
         Assert.True((await dispatcher.SendAsync(new InviteByAddress(partition, "ivy.snapshot@example.test", "inviter"), new Person(inviter), Ct)).IsSuccess);
-        var organization = $"org-{Guid.NewGuid():N}";
+        var (organization, invitedTo) = ($"org-{Guid.NewGuid():N}", $"org-{Guid.NewGuid():N}");
+        string volatility;
         await using (var owner = new NpgsqlConnection(db.Owner))
         {
             await owner.OpenAsync(Ct);
-            await using var transaction = await owner.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, ivy, "owner", Ct);
-            await transaction.CommitAsync(Ct);
+            await using (var transaction = await owner.BeginTransactionAsync(Ct))
+            {
+                await LeveeOwner.GrantParentMembershipAsync(transaction, organization, ivy, "owner", Ct);
+                await transaction.CommitAsync(Ct);
+            }
+            await using var invite = new NpgsqlCommand(
+                "insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at) values ($1, $2, $3, $4, 'reader', 'inviter', now() + interval '7 days')", owner);
+            invite.Parameters.AddWithValue(Guid.CreateVersion7());
+            invite.Parameters.AddWithValue(invitedTo);
+            invite.Parameters.AddWithValue("ivy.snapshot@example.test");
+            invite.Parameters.AddWithValue(Addresses.Canonical("ivy.snapshot@example.test")!);
+            await invite.ExecuteNonQueryAsync(Ct);
+            await using var stable = new NpgsqlCommand("select provolatile::text from pg_proc where oid = 'levee_invitation_standing(text[])'::regprocedure", owner);
+            volatility = (string)(await stable.ExecuteScalarAsync(Ct))!;
         }
 
         accept.Arm(() => dispatcher.SendAsync(new JoinInvited(partition), new Person(ivy), Ct));
@@ -89,7 +101,13 @@ public sealed partial class IdentityHostTests
         // The read's one snapshot was taken as it opened, before the acceptance committed: the invitation, not the membership.
         Assert.True(accept.Accepted is { IsSuccess: true });
         Assert.Equal([$"{ScopeLevel.Parent}:{organization}"], standing.Memberships.Select(m => $"{m.Level}:{m.Partition}"));
-        Assert.Equal([$"{ScopeLevel.Partition}:{partition}"], standing.Invitations.Select(i => $"{i.Level}:{i.Partition}"));
+        Assert.Equal([$"{ScopeLevel.Parent}:{invitedTo}", $"{ScopeLevel.Partition}:{partition}"],
+            standing.Invitations.Select(i => $"{i.Level}:{i.Partition}").Order(StringComparer.Ordinal));
+        // One statement, memberships and invitations, partitions' and parents', so the snapshot is one whatever the isolation level;
+        // the invitations' function stable, so its arms read that statement's snapshot rather than one of their own.
+        Assert.All(["levee_membership_mine()", "levee_parent_membership_mine()", "levee_invitation_standing("],
+            read => Assert.Contains(read, accept.Read, StringComparison.Ordinal));
+        Assert.Equal("s", volatility);
     }
 
     /// <summary>The invitee's acceptance, committed as the standing's read of invitations is about to run, once.</summary>
@@ -99,14 +117,18 @@ public sealed partial class IdentityHostTests
 
         public Result<string>? Accepted { get; private set; }
 
+        /// <summary>The statement that read the invitations, as Postgres was sent it.</summary>
+        public string? Read { get; private set; }
+
         public void Arm(Func<Task<Result<string>>> accept) => _accept = accept;
 
         public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
             System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
             Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("levee_invitation_mine", StringComparison.Ordinal) && Interlocked.Exchange(ref _accept, null) is { } accept)
+            if (command.CommandText.Contains("levee_invitation_standing", StringComparison.Ordinal) && Interlocked.Exchange(ref _accept, null) is { } accept)
             {
+                Read = command.CommandText;
                 Accepted = await accept();
             }
             return result;

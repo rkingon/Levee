@@ -1,3 +1,4 @@
+
 namespace Levee.Testing;
 
 /// <summary>
@@ -21,6 +22,10 @@ internal static class TestingChecks
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "
         + "the database as current_database(): do $$ begin execute format('grant connect on database %I to {1}', current_database()); end $$.");
 
+    internal static readonly RunTimeCheck DrainRoleTaken = new(Area,
+        "The drains' role would be {0}, which LeveePostgresOptions.{1} names too, and a drain reads every scope's audit, which no other "
+        + "connection of the app's may. Fix: a role of its own for the drains, LeveePostgresOptions.DrainRole = \"<yourDrainRole>\".");
+
     internal static readonly RunTimeCheck PostgresTooOld = new(Area,
         "{0} runs Postgres {1}, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, "
         + "pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, "
@@ -37,6 +42,11 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck WireAfterEveryTime = new(Area,
         "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
         + "Fix: queue every other answer first, and EveryTime() on the last.");
+
+    internal static readonly RunTimeCheck InboundUncomposed = new(Area,
+        "The inbound source {0} was driven by a test in a Host that doesn't compose Levee's inbound module, so nothing would poll or hold it. "
+        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
+        + "and install it in the test's database with Modules = LeveeComposition.Modules on LeveePostgresOptions.");
 
     internal static readonly RunTimeCheck SocketHoldUnstarted = new(Area,
         "{0} was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. "

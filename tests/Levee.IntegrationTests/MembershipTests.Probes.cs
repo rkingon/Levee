@@ -17,9 +17,13 @@ public sealed record StaffMember(string Subject, string SessionId) : Principal(S
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
-/// <summary>A tenant's server, its client registered for one scope key: one mode of one tenant.</summary>
+/// <summary>
+/// A tenant's server, its client registered for one scope key (one mode of one tenant), or a key issued for one of its holders (a
+/// source, an agent), held to that holder there; none for the scope's own.
+/// </summary>
 [SignedIn(Caller.Client)]
-public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder = "")
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 /// <summary>An organization's server, its client registered at the organization's level: every project under it that a call names.</summary>
 [SignedIn(Caller.ParentClient)]
@@ -114,6 +118,19 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
         await memberships.GrantAsync(operation.Subject, operation.Role, ct);
         return operation.Fail ? Error.Conflict("probe.failed", "Failed after granting.") : Unit.Value;
     }
+}
+
+/// <summary>A partition's operation declaring only a vendor's effect that grants a member: writable, and declaring no write.</summary>
+[Operation("membership.grant_outside", "member.admin", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantMemberOutside(string Workspace, string Subject, string Role) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class GrantMemberOutsideHandler(IMemberships memberships) : IOperationHandler<GrantMemberOutside, string>
+{
+    public Task<Result<string>> HandleAsync(GrantMemberOutside operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => memberships.GrantAsync(operation.Subject, operation.Role, ct));
 }
 
 [Operation("membership.revoke", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

@@ -768,6 +768,24 @@ public sealed class ProviderTests
         Assert.Contains(Raw(output), m => m.StartsWith("Other.ChargeAsync sends an idempotency key made of ticket.Id, which may read another each run", StringComparison.Ordinal));
     }
 
+    /// <summary>A send the compiler couldn't bind is its error alone: the key on its request isn't also called discarded.</summary>
+    [Fact]
+    public async Task A_keyed_send_whose_answer_the_compiler_cant_infer_is_its_error_alone()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other", Dev = DevUses.Sandbox)]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("charge", Acts.ByKey)]
+                public Task<Result<Unit>> ChargeAsync(Quote quote, [SendId] string orderId, CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId), ct);
+            }
+            """);
+
+        Assert.Contains("CS0411", output.Ids);
+        Assert.DoesNotContain(Raw(output), m => m.Contains("puts an idempotency key on a request it doesn't send there", StringComparison.Ordinal));
+    }
+
     private const string Missing = "is held to its key, and the request it sends isn't written in the send with one";
 
     [Fact]

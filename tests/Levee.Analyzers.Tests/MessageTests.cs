@@ -141,6 +141,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_webhooks_function_called_by_hand_is_told_IWebhooks_reaches_it()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE004" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("row-level security", StringComparison.Ordinal))
+            .MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("a tenant's webhooks (levee_webhook_*)", message, StringComparison.Ordinal);
+        Assert.Contains("a tenant's webhooks are managed through IWebhooks and sent by Levee's job", Fix("LEVEE004", "row-level security"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_web_is_named_where_it_reaches_the_platform_and_takes_the_clock()
     {
         Assert.Contains("a Client or a Web sends its operations through the LeveeClient", Fix("LEVEE002", "it may reference only"),
@@ -1235,9 +1245,13 @@ public sealed class MessageTests
     {
         Assert.Contains("public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)",
             Fix("LEVEE021", "in a Host part"), StringComparison.Ordinal);
-        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196", "a module's Host part"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class {2} in the project's namespace", Fix("LEVEE197"), StringComparison.Ordinal);
-        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198"), StringComparison.Ordinal);
+        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198", "a Host part sending"), StringComparison.Ordinal);
+        // The Host side of a module of Levee's own: its fixes are built from its own Add… and Map…, as a part's mapping is.
+        Assert.StartsWith("Fix: {3} ", Fix("LEVEE196", "module {2}, and calls none of its mappings"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {3} ", Fix("LEVEE196", "doesn't activate it"), StringComparison.Ordinal);
+        Assert.Contains("reference {2}'s package from the Adapter project that declares the app's context", Fix("LEVEE198", "the Host side of Levee's module"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1299,6 +1313,43 @@ public sealed class MessageTests
         Assert.Contains("nameof({0}.<YourAction>)", Fix("LEVEE208"), StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries", Fix("LEVEE209"), StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none", Fix("LEVEE209"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()
+    {
+        Assert.Contains("reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Invitations\" />)",
+            Fix("LEVEE235", "Joins = Join.Invited"), StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", Fix("LEVEE235", "Joins = Join.Invited"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("composes what takes")]
+    [InlineData("configures LeveeOptions")]
+    public void A_port_or_options_without_its_module_is_told_the_package_that_composes_it(string saying)
+    {
+        var fix = Fix("LEVEE235", saying);
+
+        Assert.Contains("from the Adapter project that declares the app's context (<PackageReference Include=", fix, StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.Modules(LeveeComposition.Modules)", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void What_a_modules_Host_side_declares_is_told_its_reference_and_the_modules_place()
+    {
+        Assert.StartsWith("Fix: reference {2} from {0} (<PackageReference Include=\"{2}\" />), and {3} from the Adapter project that declares the app's context, not from {0}",
+            Fix("LEVEE235", "the Host side of Levee's module"), StringComparison.Ordinal);
+        Assert.Contains("where {0} calls what {3} declares ({4}), it references {3}, the module's Host side, in {2}'s place (<PackageReference Include=\"{3}\" />)",
+            Fix("LEVEE210", "calls what {3} declares"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_credential_handed_on_by_what_reaches_every_holder_is_sent_by_its_holders_call()
+    {
+        var fix = Fix("LEVEE216");
+
+        Assert.Contains("send it from an operation its holder calls (its caller an IHeldPrincipal)", fix, StringComparison.Ordinal);
+        Assert.Contains("Internal = true operation whose input names the holder (IHeldOperation.HolderKey)", fix, StringComparison.Ordinal);
     }
 
     [Fact]

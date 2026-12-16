@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -38,14 +39,16 @@ public sealed class DatabaseTlsTests(OwnPostgresFixture postgres) : IClassFixtur
         }
         builder.Services.AddSingleton(appSource ?? (_ => NpgsqlDataSource.Create(app)));
         builder.Services.AddDbContext<SampleDbContext>((provider, options) => options.UseNpgsql(context ?? provider.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            if (drain is not null)
+            {
+                o.Events(e => e.Drain("warehouse", EventsFrom.Now, _ => new RecordingDrain(), d => d.ConnectionString = drain));
+            }
+        });
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // The fixture's database has Oxbow's tables, which a Host that doesn't register Oxbow refuses.
-        var oxbow = builder.Services.AddLeveeOxbow(jobs == "" ? null : _ => NpgsqlDataSource.Create(jobs ?? postgres.Jobs)).AddLeveeJobs();
-        if (drain is not null)
-        {
-            oxbow.AddLeveeEvents("warehouse", EventsFrom.Now, _ => new RecordingDrain(), o => o.ConnectionString = drain);
-        }
+        builder.Services.AddLeveeOxbow(jobs == "" ? null : _ => NpgsqlDataSource.Create(jobs ?? postgres.Jobs)).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }

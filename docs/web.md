@@ -32,14 +32,15 @@ generated in the web over every Contracts project it references ([A module's ope
 <!-- snippet: web-compose -->
 ```csharp
 // Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
-// served ahead of the app's routes and sign-in. Every page its sign-in answers with is the web's own component, in its own
-// layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
+// served ahead of the app's routes and sign-in. Every page its sign-in and a consent answer with is the web's own component,
+// in its own layout; it answers at /sign-in, /sign-out, /sign-in/continue, /guest and /live/recheck unless o.Paths moves one.
 builder.Services.AddLeveeWeb(o =>
 {
     o.Pages.SignOut<SignOut>();
     o.Pages.SignInFailed<SignInFailed>();
     o.Pages.SessionUnavailable<SessionUnavailable>();
     o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
+    o.Pages.ConsentRefused<ConsentRefused>();
 });
 ```
 <!-- end-snippet -->
@@ -515,7 +516,7 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
-variable `Levee__Platform`), and as its `Identity:Authority` where the Host references Levee.Identity, each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
+variable `Levee__Platform`), and as its `Identity:Authority` where the Host references Levee.Identity.Host, each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
 at sign-in, its links, its CORS) and every listening Host's, its own too, as `Levee:Hosts:<Host>` (`Levee:Hosts:Api`, for
 a gateway calling the API, a worker calling the platform), and once every process listens, `dev` lists where to open
 each. A web or Host `dev` doesn't run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the
@@ -1478,7 +1479,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   ([the decision](decisions/every-sign-in-hop-a-redirect.md)). The provider's address is https, or the web's first sign-in is refused; in Development alone it
   may be http, as `dotnet levee dev` serves the Host, with no code of the app's, and the sign-in's correlation cookies are
   `SameSite=Lax` there, which a browser keeps from `http://localhost`. Under `dev` the web's `Identity:Authority`
-  is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
+  is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity.Host;
   a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   a post to the web's `/sign-out` (`o.Paths.SignOut`), its antiforgery token checked: the refresh token revoked at the provider (the session's every
   token with it), the session's tokens cleared from its record (the record and its cookie kept, the browser no one from then), the provider's own session ended without asking again, and the browser back at the
@@ -1704,7 +1705,7 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
   Development, where `dotnet levee dev` sets it. Its test's
   factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
   and the test that posted to `/sign-in` sends the cookie above instead, asserting the platform was sent
-  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
+  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity.Host is written this way.
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.
 
@@ -1723,9 +1724,12 @@ Every page a person reads on the way is the web's own component, rendered in its
 page renders inside, `Shell` here, [above](#you-write); a web whose document is still `App.razor`, as 0.14's was, moves it
 into one first, [From 0.14 to 0.15](deploying.md#from-014-to-015)), named where it composes:
 `o.Pages.SignOut<SignOut>()`, `SignInFailed<SignInFailed>()`, `SessionUnavailable<SessionUnavailable>()`, and
-`DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in. Each inherits `LeveePage<TState>`, and Levee gives
+`DevelopmentSignIn<DevelopmentSignIn>()` beside Development's sign-in; a web that maps a consent names
+`ConsentRefused<ConsentRefused>()` too ([a user's consent](connections.md#a-users-consent)). Each inherits `LeveePage<TState>`, and Levee gives
 it what to say as `State`: its links (already under the path base), the request's trace id, and each form's action and
-antiforgery token, which `<PostForm To="...">` renders around the web's own fields and button:
+antiforgery token, which `<PostForm To="...">` renders around the web's own fields and button. `LeveePage<TState>` and
+`<PostForm>` come with Levee.Web from Levee.Pages, the same a Host's own sign-in pages are written with
+([Sign-in](sign-in.md#a-page-of-the-apps-own)):
 
 <!-- snippet: web-sign-out-page -->
 ```razor

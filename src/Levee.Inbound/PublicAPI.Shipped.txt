@@ -1,0 +1,3 @@
+#nullable enable
+Levee.Inbound.InboundModule
+Levee.Inbound.InboundModule.InboundModule() -> void

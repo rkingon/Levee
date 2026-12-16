@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
+using Levee.Events;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -16,19 +17,19 @@ public sealed class EventReplayTests(OwnPostgresFixture postgres) : IClassFixtur
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(string name, IEventDrain drain, Action<LeveeEventOptions>? more = null, string? connection = null)
+    private IHost Build(string name, IEventDrain drain, Action<DrainOptions>? more = null, string? connection = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
-        builder.Services.AddLeveePostgres<SampleDbContext>();
-        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs().AddLeveeEvents(name, EventsFrom.Now, _ => drain, o =>
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => drain, d =>
         {
-            o.ConnectionString = connection ?? postgres.Drain;
-            more?.Invoke(o);
-        });
+            d.ConnectionString = connection ?? postgres.Drain;
+            more?.Invoke(d);
+        })));
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }
@@ -483,7 +484,8 @@ public sealed class EventReplayTests(OwnPostgresFixture postgres) : IClassFixtur
         await RunAsync(host, name);
         Assert.Equal(["one"], Texts());
 
-        // Upgraded, its role not yet granted the replay: asked, it waits, and the rest is drained.
+        // Core upgraded, the events module not yet installed (an app's migration asking, before the owner's deploy step): the
+        // request is kept, it waits, and the rest is drained; the module and the drain's grants deliver it.
         await Owner(LeveeSchema.Upgrade());
         await Owner(LeveeSchema.ReplayRejected(name));
         drain.Before = null;
@@ -491,7 +493,7 @@ public sealed class EventReplayTests(OwnPostgresFixture postgres) : IClassFixtur
         await RunAsync(host, name);
         Assert.Equal(["one", "two"], Texts());
 
-        await Owner(LeveeSchema.DrainGrants("drain"));
+        await Owner($"{LeveeSchema.Modules(LeveeComposition.Modules)}\n{LeveeSchema.DrainGrants("drain")}");
         await RunAsync(host, name);
         Assert.Equal(["one", "two", "refused"], Texts());
 

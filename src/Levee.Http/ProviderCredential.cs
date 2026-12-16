@@ -377,6 +377,10 @@ public sealed class ProviderCredential
         {
             throw new InvalidOperationException(SealedChecks.SealedSentWhereItWasSealed.Format(opener.Provider, opener.Action, slot.Connection));
         }
+        if (HeldOpen.Refusal(running.Scope, source.Holder) is { } elsewhere)
+        {
+            throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{opener.Provider} {opener.Action}", slot.Connection, elsewhere));
+        }
         var protection = opener.Protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(opener.Provider, opener.Action, slot.Connection));
         var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(source.Purposes).Unprotect(bytes), source.Ciphertext!);
         Result<T> judged;

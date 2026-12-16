@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <LeveeTestLane>None</LeveeTestLane>
     <OutputType>Exe</OutputType>
     <!--
       A harness, as Levee.IntegrationTests is: it owns its transactions (the by-hand reads, the isolation proof), composes
@@ -16,7 +17,7 @@
     <ProjectReference Include="../../tests/Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
+    <ProjectReference Include="../../src/Levee.Identity.Host/Levee.Identity.Host.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />

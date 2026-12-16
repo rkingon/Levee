@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Levee's own projections ask the dispatcher what a client mustn't: a scope pinned from earlier, a stream's opening. -->
+    <InternalsVisibleTo Include="Levee.ApiAccess" />
+    <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
     <InternalsVisibleTo Include="Levee.AspNetCore" />
     <InternalsVisibleTo Include="Levee.Oxbow" />
     <InternalsVisibleTo Include="Levee.Mcp" />
@@ -16,18 +18,32 @@
     <InternalsVisibleTo Include="Levee.Http" />
     <!-- An object store's drain writes a batch's lines as the reference drain does. -->
     <InternalsVisibleTo Include="Levee.S3" />
+    <!-- A module of Levee's own: product events' drains. -->
+    <InternalsVisibleTo Include="Levee.Events" />
+    <InternalsVisibleTo Include="Levee.Inbound" />
+    <InternalsVisibleTo Include="Levee.Inbound.Host" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- Sign-in's startup checks too. -->
     <InternalsVisibleTo Include="Levee.Identity" />
+    <InternalsVisibleTo Include="Levee.Identity.Host" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
+    <!-- Levee's own modules reach what core keeps internal, shipping in lockstep with it. -->
+    <InternalsVisibleTo Include="Levee.Invitations" />
+    <InternalsVisibleTo Include="Levee.Webhooks" />
     <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.Tests" />
+    <!-- The fixture module proves a module of Levee's own against what Levee's own packages reach, and its tests read what it installed. -->
+    <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
+    <InternalsVisibleTo Include="Levee.Modules.Tests" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
+    <!-- A module of Levee's own, shipping in lockstep: its tests reach what it does. -->
+    <InternalsVisibleTo Include="Levee.Plans" />
+    <InternalsVisibleTo Include="Levee.Plans.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />

@@ -57,7 +57,8 @@ public interface ICallerAddresses
 
 /// <summary>
 /// Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an
-/// address only vouched for. Registered by <c>AddLeveeIdentity</c> alone: on another provider, that provider's own directory is it.
+/// address only vouched for. Answered where the Host activates sign-in's Host side (<c>AddLeveeIdentity</c>), refused at its call
+/// in a process that doesn't; on another provider, that provider's own directory is it.
 /// </summary>
 [Brief("Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)",
     Shape = "IAddressHolders in the handler of an [Operation(..., Platform = true, Internal = true)] the system, staff or the platform's client sends: await holders.HolderAsync(address, ct) is { } subject; never in a [Cached] read (LEVEE162). Levee.Identity's.",
@@ -74,6 +75,13 @@ public interface IAddressHolders
     Task<string?> HolderAsync(string address, CancellationToken ct);
 }
 
+/// <summary>Address holders where the process signs no one in: every call refused with where they're answered.</summary>
+internal sealed class UnservedAddressHolders(CurrentOperation current) : IAddressHolders
+{
+    public Task<string?> HolderAsync(string address, CancellationToken ct) =>
+        throw new InvalidOperationException(AddressChecks.HoldersUnserved.Format(current.Context?.Descriptor.Name ?? "An operation"));
+}
+
 /// <summary>The caller's addresses from the registered provider, in sign-in's form.</summary>
 internal sealed class CallerAddresses(CurrentOperation current, IServiceProvider services) : ICallerAddresses
 {
@@ -85,7 +93,7 @@ internal sealed class CallerAddresses(CurrentOperation current, IServiceProvider
             throw new InvalidOperationException(AddressChecks.NotAPerson.Format(context.Descriptor.Name, context.Principal.GetType().Name));
         }
         var provider = services.GetService(typeof(IVerifiedAddresses)) as IVerifiedAddresses
-            ?? throw new InvalidOperationException(InvitationChecks.NoVerifiedAddresses.Format(context.Descriptor.Name));
+            ?? throw new InvalidOperationException(AddressChecks.NoVerifiedAddresses.Format(context.Descriptor.Name));
         var held = await provider.OfAsync(new VerifiedAddressRequest(context.Principal), ct);
         return Addresses.Typed(held);
     }
@@ -196,6 +204,11 @@ internal static class AddressChecks
 {
     private const string Area = "Security";
 
+    public static readonly RunTimeCheck HoldersUnserved = new(Area,
+        "{0} asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host "
+        + "activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; "
+        + "on another provider, register its own directory as IAddressHolders.");
+
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "{0} was called outside an operation's handler (an access policy, an admission, a task left running), where no caller is the operation's. "
         + "Fix: call it in the handler of the operation that needs the address, awaited before it returns.");
@@ -211,4 +224,9 @@ internal static class AddressChecks
     public static readonly RunTimeCheck NotThePlatform = new(Area,
         "{0} asked IAddressHolders who holds an address {1}: who holds an address is the platform's own to ask, never a person's or a tenant's client's, whatever the access policy grants. "
         + "Fix: ask it from an operation declared [Operation(..., Platform = true, Internal = true)] that the system, staff ([SignedIn(Caller.Staff)]) or the platform's client ([SignedIn(Caller.Platform)]) sends.");
+
+    public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
+        "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
+        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, "
+        + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
 }

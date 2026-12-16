@@ -89,10 +89,11 @@ public sealed class VendorSocket : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var host = _host ?? throw new InvalidOperationException(TestingChecks.SocketHoldUnstarted.Format(source));
+        var driver = host.GetService<IInboundDriver>() ?? throw new InvalidOperationException(TestingChecks.InboundUncomposed.Format(source));
         var held = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Socket is not null)
             ?? throw new InvalidOperationException(TestingChecks.SocketHoldUnknown.Format(source,
                 string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Socket is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
-        return await host.GetRequiredService<InboundSocketHolder>().HoldAsync(held, connection, over: null, run: null, ct) switch
+        return await driver.HoldAsync(held, connection, ct) switch
         {
             HoldEnd.Held => InboundHoldEnd.Held,
             HoldEnd.Superseded => InboundHoldEnd.Superseded,

@@ -65,6 +65,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
                 Sample.Adapters.SampleDbContext.Sql + PostgresFixture.SampleHeld,
                 await File.ReadAllTextAsync(Path.Combine(installed, "grants.sql"), Ct),
                 LeveeSchema.Upgrade(),
+                PostgresFixture.Modules,
                 PostgresFixture.Grants,
             })
             {

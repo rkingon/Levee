@@ -32,6 +32,11 @@ doesn't compose. A reference outward lets the core depend on a detail.
 What each role may reference is [the roles reference](reference/roles.md), generated from the analyzer's own role graph
 (`Roles.Allowed`), so it's the graph the build holds.
 
+The Host side of a module of Levee's own (its endpoints, its authentication, its middleware, a package declaring
+`[assembly: LeveeModuleHost("<module>")]`) is a Host's to serve, as a module's Host part is: only a Host references it,
+and a Tool, for the module's owner verbs. A Composition, an Adapter or any project several processes share would carry it
+into a worker that serves none of it.
+
 A Tool may carry a Projection or a Client among its references, through the Composition it registers from: a Composition
 that maps the app's public API is still the Tool's to reference. What the Tool names of a Projection's or a Client's
 (a type, a `Map` extension, a value of theirs) is what's refused, since a Tool drives the application in-process and
@@ -142,7 +147,7 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
-savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
+savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`, `levee.caller_holder`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
 tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`),
 `levee_audit_write` and what pins or holds a parent (`levee_scope_parent_pin*`, `levee_scope_parent_hold`), only
@@ -150,11 +155,17 @@ tenant's rows. Only the unit of work sets them, and only it calls the idempotenc
 jobs record a job's end (`levee_job_end_*`, in a transaction they mark with `levee.job_end`): a platform operation's SQL
 could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. Only Levee's inbox keeps
 and settles a vendor's delivery (`levee_inbound_*`, in a transaction it marks with `levee.inbound`): the app's SQL could
-otherwise accept one no signature verified, or settle one unprocessed. Only `IMemberships` and `IInvitations` change a
+otherwise accept one no signature verified, or settle one unprocessed. Only Levee's provider client records a billed send,
+marks an effect done once and keeps an OAuth grant's tokens (`levee_billed_send_*`, `levee_once_*`, `levee_oauth_*`): the
+app's SQL could otherwise end another holder's send, or disconnect its grant, by its id. Only `IMemberships` and `IInvitations` change a
 membership or an invitation, a partition's or a parent's (`levee_membership_*`, `levee_invitation_*`,
 `levee_parent_membership_*`, `levee_parent_invitation_*`): the app's SQL could otherwise grant a role no declaration names,
 pass a top role of its own past the last owner's hold, or accept an invitation for an address its caller never verified.
-SQL that does (text that begins as a statement does, `select`, `with`, a `DO` block or a `VALUES`, wherever it's written) is
+Only `IWebhooks` and Levee's webhooks job reach a tenant's webhooks (`levee_webhook_*`): the app's SQL could otherwise claim,
+open or settle a tenant's delivery.
+Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a client (`levee_api_key_*`,
+`levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
+SQL that does (text that begins as a statement does, `select`, `with`, a write (`insert`, `update`, `delete`, `merge`), a `DO` block or a `VALUES`, wherever it's written) is
 refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the
@@ -655,6 +666,13 @@ by hand they're refused with a fix of their own, a `[Settings]` record
 ([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)). So are stand-ins: `StandInRegistry.Add` is the
 generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
 actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
+
+A module of Levee's own is composed the same way: by the one reference to its package, the root's generated
+`LeveeComposition.Modules` listing it and `AddLeveeOperations` registering it once
+([A module of Levee's own](modules.md#a-module-of-levees-own)). So making one (`new` a `LeveeModule`), calling
+`AddLeveeComposition` by hand, or writing `[assembly: LeveeModule]`, `LeveeComposedModule` or `LeveeComposesModule` in the
+app's code is refused: a module made so is one the composition never composed, registered twice or installed where no
+Host runs it.
 
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
 with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s
@@ -1504,8 +1522,9 @@ So a read by name is refused everywhere but where the app composes, where the co
 
 - **An `[AdapterSetup]`**: a provider's options (`configuration.GetSection("Acme:Calls").Bind(options)`).
 - **In a Composition, Host or Tool, its entry point and what composes with it**: `Program` (top-level statements or a
-  static `Main`), and a method, static or not, that takes what the app composes with, the service collection or a
-  builder (`AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)`, a `Startup.ConfigureServices`). Being
+  static `Main`), and a method, static or not, that takes what the app composes with: the service collection, a builder (a
+  `Startup.ConfigureServices`), or Levee's options, a module's among them, configured inside the call that composes the app
+  (`Drains(this EventsOptions events, IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)`). Being
   static isn't composing: a static method that takes neither reads at run time, and is refused.
 - **Levee's generated registration**, which binds every record.
 
@@ -1765,6 +1784,12 @@ couldn't make the record or couldn't choose one:
   (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
   person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
   made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
+  A client's record may take the holder a key was issued for, `string Holder`, after its access words, and is then an
+  `IHeldPrincipal` too, its `ScopeKey` and `Holder` each the positional parameter's own, so no record holds the caller to
+  another scope or holder than its key's; a key of the scope's own makes it holding none (`""`). A record that's an
+  `IHeldPrincipal` without taking it, or of another kind, is refused: only a key is issued for a holder. A client's record
+  that doesn't take it makes no caller of a key issued for one (401), and no other kind is made from a token naming a holder
+  ([A key issued for a resource](sign-in.md#a-key-issued-for-a-resource)).
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1800,9 +1825,11 @@ Right: one record of each kind, the mapping generated.
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
+// issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
 [SignedIn(Caller.Client)]
-internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder)
+    : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal, IHeldPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
@@ -3406,14 +3433,16 @@ public Task<Result<DriveToken>> ExchangeAsync(string code, CancellationToken ct)
 ```
 <!-- end-snippet -->
 
-Right: the adapter consents through `AuthorizationCode<TClient>`.
+Right: the adapter begins and finishes the consent through `AuthorizationCode<TClient>`.
 
 <!-- snippet: consent-adapter -->
 ```csharp
-// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
 internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
 {
-    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
@@ -3994,6 +4023,23 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
 ```
 
+A mapping may be generic, called with the type it maps (`MapLeveeWebhook<TSource>`); the Fix names it with a placeholder
+for that type.
+
+The Host side of a module of Levee's own is held the same way, and more: a Host that references it calls one of its
+mappings, where it declares one, and its activation, where it declares one: a public `Add…` extension on
+`IServiceCollection`, or on `AuthenticationBuilder` for a scheme, which registers what it serves with (a scheme,
+middleware, a store of its own); its mappings would otherwise run without it. A Host side that serves no endpoint, a
+scheme alone (API access's `AddLeveeApiKeys()`), is held to its activation.
+
+```csharp
+// Wrong: the Host references Levee.ApiAccess.Host and doesn't activate its scheme (LEVEE196)
+builder.Services.AddAuthentication(LeveeApiKeys.Scheme);
+
+// Right: activated on the Host's authentication
+builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+```
+
 ## LEVEE197: A grant or start check its registration can name
 
 A module's `IAccessGrants` (in its Application) and its `IStartCheck`s (in its Application or Adapters) are composed by
@@ -4027,6 +4073,10 @@ operation of each Contracts project a Host part sends is one the Host's root ser
 <!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
 <ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
 ```
+
+The Host side of a module of Levee's own serves that module, so the Host's composition root (its Composition, or the Host
+itself) composes it, by the one reference to the module's package from the project that declares the app's context;
+otherwise what the Host side serves finds none of it.
 
 ## LEVEE205: A provider declares what it uses in dev
 
@@ -4229,6 +4279,301 @@ internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
     public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
         acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE210: A module of Levee's own is referenced where the app's context is
+
+A module of Levee's own that keeps tables in the app's database (one whose package declares a schema) is installed by the
+owner's deploy step, `LeveeSchema.Modules(LeveeComposition.Modules)` in the Tool, from the modules the Tool composes; and
+the Tool, `dotnet levee new`'s, composes through the Adapter project that declares the app's context. A module referenced
+from the Composition or the Host alone is one every Host composes and the Tool never installs: each Host then refuses to
+start, its schema missing. So the module's package is referenced where an app's own module with tables is, from the
+Adapter project that declares the app's context, whose generated code publishes it as composed. Wherever
+`AddLeveePostgres<T>()` makes `T` the unit of work, `T`'s project publishes every module with tables the project composes;
+and a composition root composing one with tables that no project of the app's context publishes fails the build. A module
+with no tables may be referenced from the root alone. A module's Host side (`Levee.Identity.Host`, `Levee.ApiAccess.Host`,
+`Levee.Inbound.Host`) is what a Host or the Tool references in the module's place, where it calls what that declares
+(`AddLeveeIdentity`, `MapLeveeIdentity`, `LeveeIdentitySetup`, `AddLeveeApiKeys`, `MapLeveeWebhook<TSource>`).
+
+```xml
+<!-- Wrong: the Composition references the module's package, and the context's project doesn't (LEVEE210) -->
+<PackageReference Include="Levee.<YourModule>" />
+
+<!-- Right: in the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.<YourModule>" />
+```
+
+## LEVEE215: A holder named by the input is the platform's own operation's
+
+A holder (an app's agent, a source, a connection inside a project) holds rows its siblings never reach, and a client's
+holder is who its credentials say it is: its caller, an `IHeldPrincipal`. An input that names a holder
+(`IHeldOperation`) names whatever its sender writes, so Levee refuses it to every caller but the platform's own work (a
+`SystemPrincipal`, or a job it enqueued), `scope.holder`. An operation a client can call with such an input is refused on
+every call, and written to work it would let one agent name another. So an input that names its holder is the platform's
+own operation's, `Internal = true`; a client's operation takes its holder from its caller.
+
+Wrong: the agent names itself.
+
+<!-- snippet: levee215-wrong -->
+```csharp
+// The agent says which agent it is: any agent's client could name a sibling's, so Levee refuses every client's call.
+[Operation("agents.connections", "agent", Summary = "The agent's connections.")]
+public sealed record AgentConnections(string Project, Guid Agent) : IOperation<IReadOnlyList<string>>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+
+    string? IHeldOperation.HolderKey => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+Right: the agent is its caller, and the operation doesn't name it.
+
+<!-- snippet: held-principal -->
+```csharp
+// An app's agent, as the Host authenticates its credential: its project is its scope and the agent its holder there, so every
+// table held by holder shows it its own rows and the project's unheld ones, never a sibling agent's.
+internal sealed record AgentCaller(string Project, Guid Agent) : Principal($"agent/{Agent}"), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Project;
+
+    string IHeldPrincipal.Holder => $"agent:{Agent}";
+}
+```
+<!-- end-snippet -->
+
+What manages every holder's rows (an admin listing or rotating each agent's connections) declares it,
+`[Operation(..., Holders = Holders.Any)]`, and is refused to a caller holding one
+([a holder inside a scope](postgres.md#a-holder-inside-a-scope)).
+
+## LEVEE216: A held credential is opened by its holder's call
+
+A credential on a held row (an agent's connection inside a project) is its holder's: Levee opens it for a call holding
+that holder, or for the platform's own `Internal = true` operation whose input names it (`IHeldOperation`), and refuses
+it to a call reaching every holder's rows (`Holders = Holders.Any`), whatever row it's on. What reaches every holder
+manages credentials (lists, rotates, disconnects) and opens none. A handler of such an operation handing a credential it
+read from a row (`connection.Key`, a local it initialized, a pattern's variable) to a port (`[Port]`, whose adapter
+opens what it's handed), to `ProviderCredential` or to `ICredentialHandover` is sending with it: refused as it runs, a 500
+to the client. So the build refuses it where it's handed. A helper of the handler's own or an interface that isn't a port,
+which only look at it, and a credential newly sealed (`Sealed.Of(...)`, a rotation), pass.
+
+Wrong: the operation reaching every holder sends with one holder's credential.
+
+<!-- snippet: levee216-wrong -->
+```csharp
+// It reaches every holder's rows, and sends with one holder's credential: Levee refuses the send as it runs.
+internal sealed class EveryBalanceHandler(IAgentConnections connections, ILedger ledger) : IOperationHandler<EveryBalance, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(EveryBalance operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { LedgerClient: { } client }
+            ? await ledger.BalanceAsync(operation.Account, client, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no Acme ledger client connected.");
+}
+```
+<!-- end-snippet -->
+
+Right: the connection loaded in an operation its holder calls (its caller an `IHeldPrincipal`), its credential down the
+port as it is.
+
+<!-- snippet: connection-read -->
+```csharp
+// The connection loaded in the operation that sends: its credential goes down the port as it is, opened by the adapter.
+internal sealed class FindAccountRateHandler(ITenantConnections connections, IAccountRates rates) : IOperationHandler<FindAccountRate, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(FindAccountRate operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { Enabled: true } connection
+            ? await rates.RateAsync(new Zip3(operation.Zip3), connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+}
+```
+<!-- end-snippet -->
+
+The platform's own send for one holder is an `Internal = true` operation whose input names it,
+`IHeldOperation.HolderKey` ([LEVEE215](#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)).
+
+## LEVEE235: What a module of Levee's own provides is composed with it
+
+Levee's core declares the ports a module of Levee's own provides (`IWebhooks`, `IApiKeys`, `IRegisteredClients`,
+`IInboundDeliveries`, `IPlans`, `IInvitations`, `IStaff`), and each module's options on `LeveeOptions`
+(`o.Webhooks(...)`, `o.Events(...)`, `o.Invitations(...)`, `o.Staff()`); the module, one package reference, provides
+them. An app using one without composing its module compiles against core alone: the port resolves to a stand-in that
+refuses every call as it runs (a 500 to the client, its Fix only in the log), and an options call doesn't bind, a bare
+CS1061 that names no package. So the build asks the same of each, by what the module provides, never its name:
+
+- a composition root composing a handler, a process, a helper, a check, a grant or an adapter that takes a port no module
+  it composes provides fails the build, naming the port, what takes it, and the package that provides it (each project's
+  build publishes what it takes, so the root sees its internal types too). An adapter a setting chooses isn't registered
+  where it isn't chosen, so it's left to the stand-in, whose message names the package;
+- an operation joining its caller by an invitation (`Joins = Join.Invited`) is composed with a module providing
+  `IInvitations`: Levee's core decides the join as the write opens, and the module holds the invitations it's decided
+  against;
+- a module's options configured where its package isn't referenced say which package declares them, beside the
+  compiler's CS1061; and what a module's Host side declares, called from a Host or the Tool that doesn't reference it
+  (`AddLeveeIdentity`, `MapLeveeIdentity` and `LeveeIdentitySetup` without `Levee.Identity.Host`, `AddLeveeApiKeys`
+  without `Levee.ApiAccess.Host`, `MapLeveeWebhook<TSource>` without `Levee.Inbound.Host`), names the Host side, beside
+  the compiler's CS1061 or CS0103.
+
+The module is referenced where every module of Levee's own with tables is, from the Adapter project that declares the
+app's context, and the Tool installs it with `LeveeSchema.Modules(LeveeComposition.Modules)` before the grants
+([LEVEE210](#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)).
+
+```xml
+<!-- Wrong: a handler takes IWebhooks, the Composition configures o.Webhooks(...), and nothing references Levee.Webhooks (LEVEE235) -->
+
+<!-- Right: in the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.Webhooks" />
+```
+
+## LEVEE240: A plan, a flag and a tenant's settings are declared records
+
+What the platform decides for a tenant (the plan it's on, the flags that turns on, the settings it's given) is kept by
+`Levee.Plans` under a name, and read and written by the type that declares it: `[Plan("pro")]`, `[Flag("exports.csv")]`,
+`[TenantSettings("retention")]`, each on a public sealed record in Contracts, beside the operations it's for. A string
+improvised in a handler, or a record that isn't one of these, would compile with a typo, keep its value where nothing
+reads it, and turn nothing on.
+
+So the build holds two things:
+
+- **What names one names a declared record, by its type**: `[Gated(typeof(...))]` and a plan's `Flags = [typeof(...)]`
+  a `[Flag]` record, `IPlans.IsOnAsync<...>` one too, and `IPlans.SettingsAsync<...>` and `SetSettingsAsync` a
+  `[TenantSettings]` record. A type parameter, which the build can't follow to what it is, is refused as well.
+- **A declaration is a public sealed record, top-level and not generic, in a project that declares an operation**:
+  Contracts, or a test's own project. The Host finds plans, flags and settings where it finds the operations, so one
+  declared anywhere else would be a plan whose limits hold no quota, and a Host without `Levee.Plans` would start
+  without refusing it.
+
+Wrong: settings read as a record nothing declares a tenant's.
+
+<!-- snippet: levee240-wrong -->
+```csharp
+public static Task<Exports> AllowedAsync(IPlans plans, CancellationToken ct) =>
+    plans.SettingsAsync<Exports>(ct);
+```
+<!-- end-snippet -->
+
+Right: the record declared in Contracts, every member defaulted, and read by its type.
+
+<!-- snippet: tenant-settings -->
+```csharp
+// What the platform decides for each tenant beyond its plan: every member defaulted, which a tenant the platform set nothing for reads.
+[TenantSettings("retention")]
+public sealed record Retention(int Days = 30);
+```
+<!-- end-snippet -->
+
+## LEVEE250: A user's authorization request is begun by Levee
+
+A user's consent at a vendor begins with an authorization request: its client and redirect URI, a `state` that ties the
+callback to the browser that began it, and PKCE's challenge, whose verifier the code's exchange sends. Each is
+security-sensitive (a `state` unchecked lets another browser's or another member's callback finish the consent, a verifier
+that leaks lets a stolen code be spent), so Levee makes the request on the platform (`AuthorizationCode<TClient>.BeginAsync`),
+keeps the attempt and its verifier sealed in its store, and a web's `LeveeConsent.Begin` binds the browser to it
+([A user's consent](connections.md#a-users-consent)). The rule reads what builds an outbound request (a redirect, a `Uri`
+or `UriBuilder`, `QueryHelpers.AddQueryString`, `QueryString.Create`, `QueryBuilder.Add`, a `KeyValuePair`, an assignment to
+`Query` or `Location`) for an authorization request's text (`response_type=code`, `code_challenge=`) or its keys; a log
+line or a set of names an inbound request is read by isn't one.
+
+Wrong: the web writes the authorization request itself.
+
+<!-- snippet: levee250-wrong -->
+```csharp
+// The authorization request written by the web: its state and PKCE challenge are this code's to make, keep and check.
+public static IResult Connect(string state, string challenge) =>
+    Results.Redirect($"https://auth.acme.example/oauth/authorize?response_type=code&client_id=app&state={state}&code_challenge={challenge}");
+```
+<!-- end-snippet -->
+
+Right: the connect operation begins the consent, and the web sends the browser on.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
+    // under the web's mount. The begin checks the form's token itself, so a form that expired is the app's page.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"))
+        .DisableAntiforgery();
+
+    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE251: A user's PKCE verifier is made and kept by Levee
+
+A consent's PKCE verifier proves, at the code's exchange, that whoever spends the code began the request. One the app
+makes has to be carried from the begin to the callback (in the browser's `state`, a cookie, a row), where it's read by
+whatever reads those; Levee makes it as it begins the consent, seals it in its store with the attempt, and hands it to the
+exchange itself as the callback is finished. So a verifier handed to `AuthorizationCode<TClient>.ConsentAsync` is one the
+app made: the rule refuses it. `ConsentAsync` with no verifier stays the app's, for a vendor's code it takes some other way.
+
+Wrong: the adapter hands Levee the verifier the app carried through the browser.
+
+<!-- snippet: levee251-wrong -->
+```csharp
+// The verifier the app made and carried through the browser's state, handed to Levee's exchange.
+public static Task<Result<Unit>> ConsentAsync(AuthorizationCode<AcmeDriveApi> consents, OAuthGrant grant, string code, string verifier, CancellationToken ct) =>
+    consents.ConsentAsync(grant, code, ct, verifier);
+```
+<!-- end-snippet -->
+
+Right: the adapter begins and finishes through `AuthorizationCode<TClient>`, which keeps the verifier.
+
+<!-- snippet: consent-adapter -->
+```csharp
+// The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<Unit>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishAsync(callback, ct);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE252: A consent's callback is mapped by Levee
+
+The vendor sends the browser back with the attempt's `state` and a code. `MapLeveeConsent` takes that only where this
+browser began the attempt (its cookie, compared in constant time) and on the path the attempt named, then hands it on as an
+`OAuthConsentCallback` to the finish operation. One the app makes by hand skipped that check, so a callback another browser
+was sent to (a code the attacker's own consent made) would finish a consent there. The platform still finishes only the
+caller's own attempt; the rule keeps the browser's check from being skipped. A test makes one as it likes.
+
+Wrong: the web reads the vendor's callback itself.
+
+<!-- snippet: levee252-wrong -->
+```csharp
+// A callback the web reads by hand: nothing checked that this browser began the attempt its state names.
+public static OAuthConsentCallback Read(string tenant, string state, string code) => new(tenant, state, code);
+```
+<!-- end-snippet -->
+
+Right: the callback mapped, its operation carrying what the mapping checked.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
+    // under the web's mount. The begin checks the form's token itself, so a form that expired is the app's page.
+    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"))
+        .DisableAntiforgery();
+
+    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
+    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
 }
 ```
 <!-- end-snippet -->

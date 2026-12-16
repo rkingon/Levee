@@ -60,14 +60,14 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
-        services.AddScoped<IApiKeys, PostgresApiKeys<TContext>>();
-        services.AddScoped<IRegisteredClients, PostgresRegisteredClients<TContext>>();
-        services.AddScoped<IInvitations, PostgresInvitations<TContext>>();
-        StartChecks.Add(services, InvitationDeliveryAtStart.Instance);
-        services.AddScoped<IApiKeyStore, PostgresApiKeyStore<TContext>>();
-        services.AddScoped<IRegisteredClientStore, PostgresRegisteredClientStore<TContext>>();
-        services.AddScoped<IStaff, PostgresStaff<TContext>>();
-        services.AddScoped<IStaffStore, PostgresStaffStore<TContext>>();
+        // Levee.Invitations' and Levee.Webhooks' where the app composes them, whichever is registered first; refused with the reference where it doesn't.
+        services.TryAddScoped<IInvitations, UncomposedInvitations>();
+        services.TryAddScoped<IWebhooks, UncomposedWebhooks>();
+        // Levee.Identity's where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        services.TryAddScoped<IStaff, UncomposedStaff>();
+        // Levee.ApiAccess' where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        services.TryAddScoped<IApiKeys, UncomposedApiKeys>();
+        services.TryAddScoped<IRegisteredClients, UncomposedRegisteredClients>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
@@ -77,9 +77,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton(provider => new OAuthGrants(provider.GetRequiredService<IOAuthGrantLedger>(), provider.GetRequiredService<IOAuthGrantSeal>(),
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IJobEnds, PostgresJobEnds<TContext>>();
-        services.AddScoped<IInbox, PostgresInbox<TContext>>();
-        services.AddScoped<IInboundDeliveries, PostgresInboundDeliveries<TContext>>();
-        services.AddScoped<IInboundRoots, PostgresInboundRoots<TContext>>();
+        // Levee.Inbound's where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        services.TryAddScoped<IInboundDeliveries, UncomposedInboundDeliveries>();
         services.AddScoped<ISealedRows, PostgresSealedRows<TContext>>();
         services.TryAddSingleton<ISealedKeyRing>(provider => new DataProtectionSealedKeyRing(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
@@ -113,6 +112,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<CeilingChecked>();
         StartChecks.Add(services, new CeilingAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
+        ModulesAtStart.Add(services);
         StartChecks.Add(services, new SealedAtStart<TContext>());
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);

@@ -1,5 +1,6 @@
 using System.Text;
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Sample.Adapters;
@@ -63,6 +64,7 @@ public class PostgresFixture : IAsyncLifetime
             .AppendLine(SampleHeld);
         sql.AppendLine(OxbowSql.Sql);
         sql.AppendLine(LeveeSchema.ProcessJobTable());
+        sql.AppendLine(Modules);
         sql.AppendLine(Grants);
         sql.AppendLine(LeveeSchema.DrainGrants("drain"));
         // The roles' grants reset what a role holds on every database of the server: a fixture's setup, and DatabaseAsync's, one
@@ -97,6 +99,22 @@ public class PostgresFixture : IAsyncLifetime
     /// <summary>Oxbow's data source, as the jobs role: what every <c>AddLeveeOxbow</c> here is given.</summary>
     public Func<IServiceProvider, NpgsqlDataSource> JobsSource => _ => NpgsqlDataSource.Create(Jobs);
 
+    /// <summary>The modules of Levee's own the suite composes (its invitations, its API access), installed as the Tool installs them, before the grants.</summary>
+    public static string Modules { get; } = LeveeSchema.Modules(Levee.Generated.LeveeComposition.Modules);
+
+    /// <summary>
+    /// The suite's modules installed and their functions granted to the app's role, nothing else granted again: where a test
+    /// proves what core's upgrade alone grants, with the modules the suite composes in place.
+    /// </summary>
+    public static string ModulesAlone { get; } = Modules + "\n" + string.Concat(Levee.Generated.LeveeComposition.Modules.OfType<ISchemaModule>()
+        .SelectMany(m => m.Schema.Functions("public")).Where(f => f.Role == ModuleRole.Runtime).Select(f => $"grant execute on function {f.Signature} to app;\n"));
+
+    /// <summary>
+    /// What the owner's deploy brings an installation up to from 0.17.0, before the grants: Levee's own schema, then the modules
+    /// of Levee's own the suite composes, as its Tool installs them.
+    /// </summary>
+    public static string Upgraded() => $"{LeveeSchema.Upgrade()}\n{Modules}";
+
     /// <summary>What `dotnet levee db grants app --jobs-role jobs` prints: the shipped grants, held as the real roles.</summary>
     public static string Grants { get; } = LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"));
 
@@ -123,7 +141,7 @@ public class PostgresFixture : IAsyncLifetime
         await using (var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(Owner) { Database = name }.ConnectionString))
         {
             await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"{LeveeSchema.Sql}\n{SampleDbContext.Sql}\n{SampleHeld}\n{LeveeSchema.Grants("app")}", connection);
+            await using var command = new NpgsqlCommand($"{LeveeSchema.Sql}\n{SampleDbContext.Sql}\n{SampleHeld}\n{Modules}\n{LeveeSchema.Grants("app")}", connection);
             await command.ExecuteNonQueryAsync();
         }
     }

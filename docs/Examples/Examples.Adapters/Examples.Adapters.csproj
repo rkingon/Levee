@@ -11,7 +11,20 @@
     <!-- A module of the app's own: its model, which the app's context maps (MapModules). -->
     <ProjectReference Include="../Examples.Onboarding.Adapters/Examples.Onboarding.Adapters.csproj" />
     <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../../src/Levee.ApiAccess/Levee.ApiAccess.csproj" />
     <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />
+    <!-- A module of Levee's own, referenced where the app's context is: invitations by address. -->
+    <ProjectReference Include="../../../src/Levee.Invitations/Levee.Invitations.csproj" />
+    <!-- A module of Levee's own with tables, referenced where the app's context is (LEVEE210): a tenant's plan, flags and settings. -->
+    <ProjectReference Include="../../../src/Levee.Plans/Levee.Plans.csproj" />
+    <!-- A module of Levee's own with tables: product events' drains, composed where the app's context is (LEVEE210). -->
+    <ProjectReference Include="../../../src/Levee.Events/Levee.Events.csproj" />
+    <!-- And outbound webhooks: a tenant's endpoints sent its events (LEVEE210). -->
+    <ProjectReference Include="../../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
+    <!-- Sign-in's module, with tables, referenced where the app's context is: the platform's staff; its Host side is the Host's. -->
+    <ProjectReference Include="../../../src/Levee.Identity/Levee.Identity.csproj" />
+    <!-- A module of Levee's own with tables: a vendor's deliveries, composed where the app's context is (LEVEE210). -->
+    <ProjectReference Include="../../../src/Levee.Inbound/Levee.Inbound.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <!-- dotnet ef's alone (migrations add), never the app's. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

@@ -26,6 +26,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     public const string Shared = "Shared";
 
     private readonly WebApplicationFactory<Entry> _app = new();
+
+    // Where the warehouse drain writes: the fixture composes the drains' role with the events module, so the Host drains.
+    private readonly DirectoryInfo _events = Directory.CreateTempSubdirectory("examples-events");
     private LeveePostgres? _postgres;
 
     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
@@ -53,6 +56,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public EndpointResolver Endpoints { get; private set; } = null!;
 
+    /// <summary>The endpoints Levee's webhooks send a tenant's events to, faked: its job runs on this Host's queue.</summary>
+    public VendorWire Outbound { get; private set; } = null!;
+
     /// <summary>Acme Drive's API and its token endpoint, faked apart: a member's consent is exchanged at one, sent with at the other.</summary>
     public VendorWire Drive { get; private set; } = null!;
 
@@ -71,6 +77,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
             await db.Database.MigrateAsync(ct);
         },
+        // The modules of Levee's own it composes, installed after the migrations as its Tool installs them.
+        Modules = LeveeComposition.Modules,
     };
 
     public async ValueTask InitializeAsync()
@@ -96,7 +104,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // The Tool's whole deploy, its web's client registered, before the Host starts: run once a test is writing, its
             // locks would be taken under that test's writes.
-            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity",
+            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", "drain",
                 new Examples.Tool.WebClient("portal", PortalSecret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")),
                 null, [], TestContext.Current.CancellationToken);
         }
@@ -113,6 +121,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             {
                 host.UseSetting(key, value);
             }
+            host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
             host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
@@ -124,6 +133,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 services.AddLeveeTestOperations();
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Outbound = services.AddLeveeVendorWire("levee_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);
@@ -145,6 +155,7 @@ public sealed class PipelineFixture : IAsyncLifetime
         {
             await _postgres.DisposeAsync();
         }
+        _events.Delete(recursive: true);
     }
 }
 
@@ -455,6 +466,10 @@ says how it's made, in the order it's made:
 - `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
+- `Modules` installs the modules of Levee's own the app composes (`LeveeComposition.Modules`) after `Sql`, as the owner's
+  deploy step does. Where one is read by a drain (Levee.Events), the drains' role is made too, `drain` unless `DrainRole`
+  names another, and granted `LeveeSchema.DrainGrants` after Levee's grants: `LeveePostgres.Drain` is its connection
+  string, and `LeveePostgres.Settings` holds its login, `Postgres:Logins:drain`, for the Host.
 - `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
 - `Database` names the database as the app's owner SQL does (`grant connect on database billing`).
 - `Shared` gives the start a database of its own on a server the run shares (below).

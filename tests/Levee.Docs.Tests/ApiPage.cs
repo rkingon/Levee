@@ -13,8 +13,7 @@ namespace Levee.Docs.Tests;
 internal static partial class ReferencePages
 {
     /// <summary>The packages an app writes against, in the order a reader meets them.</summary>
-    private static readonly string[] ApiPackages =
-        ["Levee", "Levee.EntityFrameworkCore", "Levee.AspNetCore", "Levee.Identity", "Levee.Oxbow", "Levee.S3", "Levee.Http", "Levee.Client", "Levee.Mcp", "Levee.Testing", "Levee.Web"];
+    private static IEnumerable<Inventory.Package> ApiPackages => Inventory.Packages.Where(p => p.Library);
 
     public static string Api()
     {
@@ -31,9 +30,9 @@ internal static partial class ReferencePages
             """);
         foreach (var package in ApiPackages)
         {
-            var docs = XmlDocs.Load(Path.Combine(AppContext.BaseDirectory, $"{package}.xml"));
-            text.Append(CultureInfo.InvariantCulture, $"\n## {package}\n");
-            foreach (var type in ApiLines(package).GroupBy(l => l.Container, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+            var docs = XmlDocs.Load(Path.Combine(AppContext.BaseDirectory, $"{package.Project}.xml"));
+            text.Append(CultureInfo.InvariantCulture, $"\n## {package.Id}\n");
+            foreach (var type in ApiLines(package.Project).GroupBy(l => l.Container, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
                 var declared = type.FirstOrDefault(l => l.IsType);
                 text.Append(CultureInfo.InvariantCulture, $"\n**`{declared?.Display ?? type.Key}`**");

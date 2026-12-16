@@ -120,6 +120,13 @@ internal sealed class JobMembers : IJobPrincipals
 ```
 <!-- end-snippet -->
 
+- **Held to its holder.** An agent's job (an `IHeldPrincipal`'s, [a holder inside a scope](postgres.md#a-holder-inside-a-scope))
+  carries its holder as `job.Holder`, a process the holder it was started in, and runs holding exactly that: a restore
+  handing back a principal holding another, or one where the job holds none, cancels it, so an app with agents restores
+  them holding `job.Holder` (or returns the job itself). Its target, its process's steps, its discard and its cancel are
+  held by holder as by scope; a process isn't started from an operation reaching every holder. Upgrade every process that
+  works a queue before any producer enqueues a held job: a worker from before reads no holder, and runs it holding none.
+
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
@@ -346,7 +353,8 @@ internal sealed class CallOffReminderHandler(IReminders reminders, IJobs jobs) :
 <!-- end-snippet -->
 
 - **Committed with the write:** nothing of the cancel is seen until the write commits, and nothing at all if it rolls
-  back. Only the handler of a write cancels, as only it enqueues.
+  back. Only the handler of a write (`Effects.Write`) cancels, as only it enqueues: one declaring `Effects.External` alone
+  does neither.
 - **Held to its scope:** a write cancels the jobs of its own scope, as each was authorized when it was enqueued or
   started (an operation scoped by its input, where its input points; the platform's job enqueued from a tenant's write,
   in that tenant); the platform's write cancels any. A job of no one's scope, or of the platform's, is the platform's to
@@ -632,7 +640,7 @@ say where a process is: its steps and what its operations committed do.
 **Held:** each process input has one process
 ([LEVEE112](rules.md#levee112-every-process-input-has-one-process)), in the contract language
 ([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)); a process with none registered, one started
-from a read, and one sending what may not run again are thrown ([Run-time checks](reference/run-time-checks.md#jobs),
+from an operation declaring no write, and one sending what may not run again are thrown ([Run-time checks](reference/run-time-checks.md#jobs),
 [a process's send](reference/run-time-checks.md#process-sends-unrepeatable));
 a superseded run's writes are refused under its attempt's lock. **You decide:** the steps and their names, the guard a
 rerun stops at, and which failure snoozes.
@@ -1138,9 +1146,10 @@ internal sealed class Charge : IProcess<ChargeDue>
   ([Startup checks](reference/startup-checks.md#jobs)); a job's discard that isn't an internal write of its scope kind, and
   one whose installation has no record of a job's end or whose guard doesn't hold an operation's job's attempt.
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process or cancelling a job anywhere but a running handler (a
-  check, a task left running after the handler returned), or cancelling from an operation that declares no write; enqueuing an operation that declares `Idempotency.None` or
+  check, a task left running after the handler returned), or enqueuing (from one declaring `Effects.External` alone; a read's enqueue is answered `effects.undeclared`) or
+  cancelling from an operation that declares no write; enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
-  doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
+  doesn't read back as written, or a step answering null; starting a process from an operation that declares no write;
   a process sending what may not run again; a process started with a deadline; a long step started inside an operation's
   call, calling a port not marked to run long, or answering a `[Secret]`; a discard that sends a write; a backfill's
   page that isn't done and doesn't move its cursor; an effect done once outside an External operation's handler, from a

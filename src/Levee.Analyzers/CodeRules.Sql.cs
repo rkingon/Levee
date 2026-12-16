@@ -61,9 +61,9 @@ public sealed partial class CodeRules
 
     /// <summary>
     /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>, <c>levee.parent</c>, and the
-    /// caller a job is held to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>) or what marks a transaction
+    /// caller a job is held to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>, <c>levee.caller_holder</c>) or what marks a transaction
     /// Levee's own for a job's end (<c>levee.job_end</c>) or a vendor's delivery (<c>levee.inbound</c>), pins or holds a parent, claims across a parent's partitions, or writes
-    /// the audit, an idempotency key or a job's end by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
+    /// the audit, an idempotency key, a job's end, a billed send's record or an OAuth grant's ledger by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
     /// concatenation), it would move the operation into another tenant's rows, or forge its record. Reading them is fine, and so
     /// is text that names them without being SQL (a message). A setting's bare name is judged where it's used: by the SQL it's
     /// passed with.
@@ -89,11 +89,13 @@ public sealed partial class CodeRules
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
             || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee.member") || flat.Contains("levee.joining")
+            || flat.Contains("levee.holder") || flat.Contains("leveeholder")
             || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
-            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" or "levee.job_end"
-                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" && !ReadOnly(operation));
+            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.job_end"
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders"
+                && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
@@ -173,7 +175,7 @@ public sealed partial class CodeRules
     /// <summary>
     /// A statement that calls one of the functions the runtime role writes the audit, a key or a job's end through, however its name is
     /// put together: what can do harm is the call, since the role holds no privilege on the tables themselves. SQL is text
-    /// that begins as a statement does (a query, a CTE, a DO block, a <c>VALUES</c>), wherever it's written (a helper's, a
+    /// that begins as a statement does (a query, a CTE, a write, a DO block, a <c>VALUES</c>), wherever it's written (a helper's, a
     /// constant); a message that names one, as a call or not, doesn't begin that way.
     /// </summary>
     private static bool CallsLevee(string text)
@@ -204,12 +206,14 @@ public sealed partial class CodeRules
     // A membership, a partition's or a parent's, is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise
     // pin a member anywhere, or grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
     // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
-    // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+)\(",
+    // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for. A webhook is
+    // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key and a
+    // registered client are IApiKeys' and IRegisteredClients' alone: SQL of the app's could otherwise issue one beyond its caller's words.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
-    // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).
-    private static readonly Regex Statement = new(@"^\s*(?:(?:select|with)\b|do\s*[$'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).
+    private static readonly Regex Statement = new(@"^\s*(?:(?:select|with|insert|update|delete|merge)\b|do\s*[$'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // pg_settings is the view set_config writes through.
     private static readonly Regex PgSettingsWrite = new(@"\bupdate\s+(?:pg_catalog\s*\.\s*)?pg_settings\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

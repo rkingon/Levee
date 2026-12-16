@@ -9,9 +9,9 @@ generated.
 - An app owns every URL and every page its people see. Levee's defaults are plain and overridable; no Levee-branded
   route: every path Levee maps is one the app can move where it composes that part. Every person-facing page is fully
   the app's, rendered in its layout; Levee owns only redirect-style steps with no UI. All of it works under a path base.
-  Levee.Web's pages hold it (`o.Pages`); Levee.Identity's are still the Host's defaults, replaced by a page of the Host's
-  at the same `Areas/Identity/Pages` path, until 0.17.0 makes them the app's components
-  ([docs/decisions/an-identity-page-the-apps-own-component.md](docs/decisions/an-identity-page-the-apps-own-component.md)).
+  Levee.Web's pages hold it (`o.Pages`), and Levee.Identity's too, named where the Host composes sign-in, Levee's plain
+  page where it names none
+  ([docs/decisions/sign-in-pages-are-the-apps-components.md](docs/decisions/sign-in-pages-are-the-apps-components.md)).
 - A rule belongs here only if leaving it out lets wrong code compile. A legitimate per-app choice goes behind a hook
   (`IAccessPolicy`, `IAdmission`).
 - A rule's message is the instructions: what's wrong, then `Fix:` and the conventional shape. Its section in
@@ -28,4 +28,6 @@ generated.
   `InternalsVisibleTo`; what generated code must reach stays public, and a rule refuses it written by hand (LEVEE020).
 - Public API is tracked (`PublicAPI.Unshipped.txt` per package): a change to it is a deliberate diff, and a release moves
   Unshipped into Shipped.
+- A module's reach into the rest of Levee's internals is tracked too (`InternalsReached.txt` per module and Host side),
+  generated from its source: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites it.
 - Comments say why, never what.

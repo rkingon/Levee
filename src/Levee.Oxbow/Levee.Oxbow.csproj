@@ -8,6 +8,14 @@
   <ItemGroup>
     <!-- The job envelope is a stored format: its tests hold it to what jobs already queued were written as. -->
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
+    <!-- A module of Levee's own whose work is on the queue: product events' drains. -->
+    <InternalsVisibleTo Include="Levee.Events" />
+    <InternalsVisibleTo Include="Levee.Inbound" />
+    <!-- A module of Levee's own adds its jobs at Oxbow's builder: the fixture proves it. -->
+    <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
+    <InternalsVisibleTo Include="Levee.Modules.Tests" />
+    <!-- Levee's own modules add their work on the queue. -->
+    <InternalsVisibleTo Include="Levee.Webhooks" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

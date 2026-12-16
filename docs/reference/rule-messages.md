@@ -41,6 +41,10 @@ A Web project may not reference …, which projects the catalog through an in-pr
 … is …'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes
 ```
 
+```text wrap
+A … project may not reference …, the Host side of Levee's module …: what it serves is a Host's to choose, and a … project is shared by processes that serve none of it, a worker among them. Fix: reference … from each Host that serves it, activating and mapping it there; …'s own package is referenced from the Adapter project that declares the app's context
+```
+
 ## LEVEE003: Time comes from TimeProvider
 
 ```text wrap
@@ -66,7 +70,7 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), or an API key or a registered client (levee_api_key_*, levee_registered_client_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -930,7 +934,7 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ## LEVEE151: A user's authorization code is exchanged by Levee
 
 ```text wrap
-… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
 ```
 
 ## LEVEE152: A credential is handed only to an adapter marked for it
@@ -1075,6 +1079,14 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 … references …, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. Fix: …
 ```
 
+```text wrap
+… references …, the Host side of Levee's module …, and calls none of its mappings: its endpoints aren't mapped, so whatever comes back to them is answered 404. Fix: …
+```
+
+```text wrap
+… references …, the Host side of Levee's module …, and doesn't activate it: what it maps would run without the services it serves with. Fix: …
+```
+
 ## LEVEE197: A grant or start check its registration can name
 
 ```text wrap
@@ -1082,6 +1094,10 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 ```
 
 ## LEVEE198: A Host part's module is composed
+
+```text wrap
+… references …, the Host side of Levee's module …, and …, where it composes, doesn't compose …: what the Host side serves would find none of its module. Fix: reference …'s package from the Adapter project that declares the app's context, which … composes
+```
 
 ```text wrap
 … references …, a Host part sending …'s operations, and …, where it composes, serves none of …: the module isn't composed, so each is refused operation.unknown as it's sent. Fix: compose the module by one reference to its Adapters, <ProjectReference Include="<YourModuleAdapters>" />, from the Adapter project that declares the app's context where the module has tables, else from …
@@ -1115,4 +1131,80 @@ AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [D
 
 ```text wrap
 ….… is marked [Delivers] and isn't one of …'s actions: a delivery is something the vendor is sent, declared by what it does there. Fix: beside it, [ProviderAction("<your-action>", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, or [ProviderAction("<your-action>", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action
+```
+
+## LEVEE210: A module of Levee's own is referenced where the app's context is
+
+```text wrap
+… composes Levee's module … from …, which keeps tables in the app's database, and the project that declares the app's context doesn't reference …: the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), not from …
+```
+
+```text wrap
+… composes Levee's module … from …, which keeps tables in the app's database, and the project that declares the app's context doesn't reference …: the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), not from …; where … calls what … declares (…), it references …, the module's Host side, in …'s place (<PackageReference Include="…" />)
+```
+
+```text wrap
+AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which keeps tables in the app's database, is composed here and not referenced by …, the project that declares …: the Tool, which composes through …, would install nothing of it, and the Host would refuse to start. Fix: reference … from … (<PackageReference Include="…" />)
+```
+
+## LEVEE215: A holder named by the input is the platform's own operation's
+
+```text wrap
+… takes its holder from its input (… is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. Fix: a client's holder is its caller's: take IHeldOperation off … and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); the platform's own work for one holder is [Operation("…", "<your-access>", Internal = true)]
+```
+
+## LEVEE216: A held credential is opened by its holder's call
+
+```text wrap
+… handles …, which reaches every holder's rows (Holders = Holders.Any), and hands …, a credential read from a row, to …: a credential opens for its own holder's calls alone, and one reaching every holder lists, rotates and disconnects credentials without opening one, so Levee refuses the send as it runs. Fix: send it from an operation its holder calls (its caller an IHeldPrincipal), or from the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey); keep … to what manages every holder's credentials
+```
+
+## LEVEE235: What a module of Levee's own provides is composed with it
+
+```text wrap
+… composes …, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include="Levee.Invitations" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… composes what takes … (…), and no module of Levee's it composes provides …, so every call to it would be refused as it runs. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… configures LeveeOptions.…, the options of Levee's module in …, and doesn't reference …, which declares them. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… calls …, which … declares, the Host side of Levee's module in …, and doesn't reference …: the call doesn't bind, and the compiler can't say which package declares it. Fix: reference … from … (<PackageReference Include="…" />), and … from the Adapter project that declares the app's context, not from …
+```
+
+## LEVEE240: A plan, a flag and a tenant's settings are declared records
+
+```text wrap
+… names …, …: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. Fix: declare it in Contracts, beside the operations it's for: […("…")] public sealed record …;
+```
+
+```text wrap
+… is a […], but …. Fix: declare it in Contracts, beside the operations it's for: […("…")] public sealed record …;
+```
+
+```text wrap
+… is a […] in a project that declares no operation, and the Host finds plans, flags and tenant settings where it finds the operations: a plan's limit here would hold no quota, and a Host without Levee.Plans would start. Fix: move … to the Contracts project that declares the operations it's for
+```
+
+## LEVEE250: A user's authorization request is begun by Levee
+
+```text wrap
+… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)
+```
+
+## LEVEE251: A user's PKCE verifier is made and kept by Levee
+
+```text wrap
+… hands Levee a PKCE verifier of the app's own (…): it was made, carried and kept by the app, where the browser or a log may read it. Fix: finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, ct), from the callback's operation, which MapLeveeConsent sends; Levee keeps the verifier with the attempt
+```
+
+## LEVEE252: A consent's callback is mapped by Levee
+
+```text wrap
+… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the callback, app.MapLeveeConsent("<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
 ```

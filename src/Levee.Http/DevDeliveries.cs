@@ -23,7 +23,7 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
     private readonly Dictionary<Type, DeliveredActions> _declared = declared.GroupBy(d => d.Client).ToDictionary(g => g.Key, g => g.First());
     private readonly Dictionary<(Type, string), DeliveryMapping> _mappings = mappings.ToDictionary(m => (m.Client, m.Method));
     private readonly Lazy<DevSink?> _sink = new(services.GetService<DevSink>);
-    private readonly Lazy<CodeBearingOperations> _codes = new(() => new CodeBearingOperations(services.GetServices<CodeBearingOperation>(), services));
+    private readonly Lazy<CodeBearingOperations> _codes = new(() => new CodeBearingOperations(services.GetServices<CodeBearingOperation>()));
     private readonly Captures _captured = new(Remembered);
     private readonly ConcurrentDictionary<string, bool> _unrecorded = new(StringComparer.Ordinal);
 
@@ -112,11 +112,12 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
 
     /// <summary>
     /// What makes two attempts one delivery: a keyed action's vendor key, the same for every run of one send and different
-    /// in each scope, as the vendor would hold it; any other action's call, whose retries are of one send.
+    /// in each scope, as the vendor would hold it, and for a tenant's endpoint the row it's on, each endpoint its own vendor
+    /// (one event's id is every subscribed endpoint's key); any other action's call, whose retries are of one send.
     /// </summary>
     private static (string Identity, bool Keyed) Identity(ProviderCall call) =>
         call.Action.Acts == Acts.ByKey && call.Request.Key is { Value: var key }
-            ? ($"{call.Provider.Name}\n{call.Action.Name}\nkey\n{key}", true)
+            ? ($"{call.Provider.Name}\n{call.Action.Name}\nkey\n{key}{(call.Request.Endpoint?.Slot is { } row ? "\nendpoint\n" + string.Join("\n", row.Purposes) : "")}", true)
             : ($"{call.Provider.Name}\n{call.Action.Name}\ncall\n{call.Id}", false);
 
     private void Offer(ProviderCall call, Prepared prepared, string id, List<string> to)

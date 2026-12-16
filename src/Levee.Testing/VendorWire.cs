@@ -62,10 +62,11 @@ public sealed class VendorWire
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var host = _host ?? throw new InvalidOperationException(TestingChecks.WirePollUnstarted.Format(Provider, source));
+        var driver = host.GetService<IInboundDriver>() ?? throw new InvalidOperationException(TestingChecks.InboundUncomposed.Format(source));
         var polled = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Poll is not null)
             ?? throw new InvalidOperationException(TestingChecks.WirePollUnknown.Format(source,
                 string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Poll is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
-        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, root, null, child, ct) switch
+        return await driver.PollAsync(polled, connection, root, child, ct) switch
         {
             PollEnd.Accepted => InboundPollEnd.Kept,
             PollEnd.Gone => InboundPollEnd.Gone,
@@ -389,7 +390,9 @@ public sealed class VendorSend
         Operation = call.Operation;
         Attempt = call.Attempts;
         Method = request.Method;
-        Body = call.Provider.Client == typeof(ClientCredentialsEndpoint) ? WithoutSecret(body) : body;
+        var exchange = call.Provider.Client == typeof(ClientCredentialsEndpoint);
+        Body = exchange ? WithoutSecret(body) : body;
+        Bytes = exchange ? System.Text.Encoding.UTF8.GetBytes(Body) : bytes;
         var under = _request.Base.AbsolutePath;
         // A path credential's segment is shown as the action's path names it: the request reached here held to it whole.
         var path = _request.Endpoint is not null ? $"/{OpenedEndpoint.Placeholder}"
@@ -426,6 +429,12 @@ public sealed class VendorSend
     public string Body { get; }
 
     /// <summary>
+    /// The body's bytes exactly as they were sent, what a signature covers: a signed send verified by hand, as its receiver
+    /// does. A client-credentials exchange's are its form with the client secret left out, as <see cref="Body"/> is.
+    /// </summary>
+    public ReadOnlyMemory<byte> Bytes { get; }
+
+    /// <summary>
     /// The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of
     /// <see cref="SendId"/> and the operation's scope; null for an action that isn't keyed.
     /// </summary>
@@ -439,14 +448,18 @@ public sealed class VendorSend
 
     /// <summary>
     /// A header as it arrived, when it's what its action set (<c>WithHeader</c>, its key, its send id, Levee's own
-    /// <c>Accept</c> and <c>Content-Type</c>); null when it arrived without it. One a handler of the provider's added, changed
-    /// or appended to is its authentication's, compared with <see cref="Carries(string, string)"/> and never read.
+    /// <c>Accept</c> and <c>Content-Type</c>), or a signed send's <c>webhook-id</c>, <c>webhook-timestamp</c> and
+    /// <c>webhook-signature</c> (<c>ProviderCredential.Signed</c>); null when it arrived without it. One a handler of the
+    /// provider's added, changed or appended to is its authentication's, compared with <see cref="Carries(string, string)"/>
+    /// and never read.
     /// </summary>
     public string? Header(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var sent = Sent(name);
-        if (sent is not null && !(_ownHeaders.TryGetValue(name, out var own) && own == sent))
+        // A signature's headers are what its receiver reads to verify it: none of them is the secret.
+        if (sent is not null && !(_ownHeaders.TryGetValue(name, out var own) && own == sent)
+            && !(_request.Credential is { Place: CredentialPlace.Signed } && Signing.Reserved(name)))
         {
             throw new InvalidOperationException(TestingChecks.WireCredentialRead.Format(name, Action, $"\"{name}\", expected"));
         }

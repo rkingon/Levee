@@ -27,7 +27,7 @@ public sealed partial class ScaffoldDevTests
         var steps = MigrationPlan();
         var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
         // A Tool, which dev runs as the owner to migrate: the scaffold's way to apply a migration without dotnet ef.
-        await Levee(_dir, "new", _name, "--tool", "--package-source", packages, "--no-build");
+        await Levee(_dir, "new", _name, "--tool", "--api-access", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
@@ -46,7 +46,7 @@ public sealed partial class ScaffoldDevTests
             """);
 
         var first = await DevUntilListening(app, steps.Next("dev"));
-        Assert.Matches(@"migrated \(Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted\)", first);
+        Assert.Matches(@"migrated \(Levee's schema made, Oxbow's tables installed, no migrations yet, Levee's module api_access installed by its Tool, app and jobs granted\)", first);
         // Read under dev, and what it writes shown as it runs.
         Assert.Contains("Tool | probe: the Tool's own", first, StringComparison.Ordinal);
         Assert.Contains("Its owner is postgres, password levee; dotnet levee dev tool -- <args> runs", first, StringComparison.Ordinal);
@@ -117,7 +117,8 @@ public sealed partial class ScaffoldDevTests
         Assert.True(removed.Code == 0, removed.Output);
 
         var again = await DevUntilListening(app, steps.Next("dev again"));
-        Assert.Matches(@", made, migrated \(Oxbow's tables up to date, 1 migration applied, app and jobs granted\)", again);
+        // API access installed by the Tool as it migrates, before the leads it writes.
+        Assert.Matches(@", made, migrated \(Oxbow's tables up to date, 1 migration applied, Levee's module api_access installed by its Tool, app and jobs granted\)", again);
         Assert.DoesNotContain("no policy", again, StringComparison.Ordinal);
         var port = int.Parse(Regex.Match(again, @"on 127\.0\.0\.1:(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         await using var owner = new NpgsqlConnection(DevDatabase.Connection(Database, port));

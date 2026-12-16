@@ -1,3 +1,4 @@
+
 namespace Levee.EntityFrameworkCore;
 
 public static partial class LeveeSchema
@@ -55,6 +56,9 @@ public static partial class LeveeSchema
               -- Here too, for an installation whose schema an app's migration made once and never upgrades.
             {ScopeFunctionsClosed(schema)}
               execute 'grant execute on function {schema}.levee_scope(), {schema}.levee_platform() to {role}';
+              if to_regprocedure('{schema}.levee_holder()') is not null then
+                execute 'grant execute on function {schema}.levee_holder(), {schema}.levee_holders_any() to {role}';
+              end if;
               execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) to {role}';
               -- An installation from before alpha.5 audits no aggregates until the owner upgrades it (LeveeSchema.Upgrade).
               if to_regprocedure('{schema}.levee_audit_write(uuid, text, text, text, jsonb, jsonb)') is not null then
@@ -96,6 +100,8 @@ public static partial class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              -- A held call's records, read as its rows are (0.17.0): its holder's alone, or every holder's to an operation reaching them.
+            {HolderReads(schema, role)}
               -- An installation from before 0.10.0 names no billed send's endpoint origin until the owner upgrades it.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text), '
@@ -125,6 +131,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{OAuthGrantFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", OAuthGrantFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.17.0 keeps no consent's attempt until the owner upgrades it.
+              if to_regprocedure('{OAuthAttemptFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", OAuthAttemptFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';
@@ -147,25 +157,14 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.10.0 (alpha.6.7, for any) keeps no vendor's deliveries until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
-              end if;
-              -- An installation from before 0.12.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
-              if to_regprocedure('{InboundPollFanOut(schema)[0]}') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
-              end if;
-              -- An installation from before 0.11.0 holds no vendor's socket until the owner upgrades it.
-              if to_regprocedure('{InboundSocketFunctions(schema)[^1]}') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundSocketFunctions(schema))} to {role}';
-              end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then
                 execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
               end if;
-              -- An installation from before invitations joins no one to a partition until the owner upgrades it.
+              -- An installation from before 0.8.0 founds no partition until the owner upgrades it; an invitation's acceptance is
+              -- Levee.Invitations', granted below with its module's functions.
               if to_regprocedure('{schema}.levee_membership_found(text)') is not null then
-                execute 'grant execute on function {string.Join(", ", JoinFunctions(schema))} to {role}';
+                execute 'grant execute on function {string.Join(", ", FoundingFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it.
               if to_regprocedure('{schema}.levee_parent_membership_pin(text)') is not null then
@@ -183,10 +182,12 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_registered_client_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", RegisteredClientFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.12.0 keeps no staff until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_staff_match(text, text[])') is not null then
-                execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
+              -- An installation from before 0.17.0 records no modules until the owner upgrades it; then each module's functions,
+              -- as its install recorded them, since the reset above took them back.
+              if to_regprocedure('{schema}.levee_module_version(text)') is not null then
+                execute 'grant execute on function {schema}.levee_module_version(text) to {role}';
               end if;
+            {ModuleFunctionGrants(schema, role, ModuleRole.Runtime)}
               -- An installation from before 0.15.0 lists no credential leads until the owner upgrades it.
               if {string.Join(" and ", CredentialLeadFunctions(schema).Select(f => $"to_regprocedure('{f}') is not null"))} then
                 execute 'grant execute on function {string.Join(", ", CredentialLeadFunctions(schema))} to {role}';
@@ -401,11 +402,16 @@ public static partial class LeveeSchema
             """;
     }
 
+    private static string EventsUninstalled(string schema, string role) => $"""
+        raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'
+                    using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
+        """;
+
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
-    /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), with what the owner asked of those again taken and settled through two functions
-    /// (<c>levee_event_replay_take</c>, <c>levee_event_replay_settle</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
+    /// scope's (a policy of their own, for this role alone), and the tables and functions each Levee module installed here
+    /// declares for a drain (the events module's: each drain's cursor, what it rejected for good, and the owner's replay of those
+    /// taken and settled through two functions), each table with only the privileges declared, and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
@@ -422,6 +428,7 @@ public static partial class LeveeSchema
             declare residue text;
             declare reached text;
             declare belongs text;
+            declare allowed text[];
             begin
               -- Asked only once the function exists: the expression is planned whole, so a missing function would fail it either way.
               if to_regprocedure('{schema}.levee_runtime()') is not null then
@@ -437,21 +444,32 @@ public static partial class LeveeSchema
                 raise exception '{role} is the jobs role, which works the queue and reaches none of the app''s tables: a drain reads every scope''s audit'
                   using hint = 'Fix: create a role of its own for the drain (create role levee_drain login ...), and grant it this.';
               end if;
+              -- The drains' tables from before 0.17.0, which the events module installs and declares now: a role that reaches them
+              -- (a drain still working) is granted again only once it has, or it would lose its cursor here; refused before anything
+              -- changes. A role that doesn't reach them loses nothing.
+              if to_regclass('{schema}.{EventCursorTable}') is not null
+                 and (has_table_privilege('{role}', '{schema}.{EventCursorTable}', 'SELECT, INSERT, UPDATE, DELETE')
+                   or (to_regclass('{schema}.{EventRejectedTable}') is not null
+                     and has_table_privilege('{role}', '{schema}.{EventRejectedTable}', 'SELECT, INSERT, UPDATE, DELETE'))) then
+                if to_regclass('{schema}.{ModuleTableTable}') is null then
+                  {EventsUninstalled(schema, role)}
+                end if;
+                if not exists (select 1 from {schema}.{ModuleTableTable} t where t.role = 'drain' and to_regclass(t.relation) = '{schema}.{EventCursorTable}'::regclass) then
+                  {EventsUninstalled(schema, role)}
+                end if;
+              end if;
             {Reset(role, "the drain's role holds the drain's grants", "the drain's grants")}
               execute 'grant usage on schema {schema} to {role}';
               execute 'grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role}';
-              execute 'grant select, insert, update on {schema}.{EventCursorTable} to {role}';
-              execute 'grant select, insert on {schema}.{EventRejectedTable} to {role}';
-              -- The replay's requests are the owner's: the role takes and settles them through these, and reaches the table not at all.
-              if to_regprocedure('{EventReplayFunctions(schema)[0]}') is not null then
-                execute 'grant execute on function {string.Join(", ", EventReplayFunctions(schema))} to {role}';
-              end if;
+            {ModuleTableGrants(schema, role)}
+            {ModuleFunctionGrants(schema, role, ModuleRole.Drain)}
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditAggregateTable} for select to {role} using (true)';
               -- What the role holds in effect, through itself, a role it belongs to, PUBLIC or ownership, against the drain's list:
-              -- an allow-list over the ACLs, as the runtime role's is.
+              -- an allow-list over the ACLs, as the runtime role's is, each module's tables from what it recorded, as they were granted.
+            {ModuleTablesAllowed(schema)}
               with held as (
                 select c.oid, x.grantee, x.privilege_type from pg_class c cross join lateral aclexplode(c.relacl) x where c.relacl is not null
                 union all
@@ -464,11 +482,8 @@ public static partial class LeveeSchema
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
-                      and h.privilege_type <> all (case
-                        when c.oid in ('{schema}.{AuditTable}'::regclass, '{schema}.{AuditAggregateTable}'::regclass) then array['SELECT']
-                        when c.oid = '{schema}.{EventCursorTable}'::regclass then array['SELECT', 'INSERT', 'UPDATE']
-                        when c.oid = '{schema}.{EventRejectedTable}'::regclass then array['SELECT', 'INSERT']
-                        else array[]::text[] end)));
+                      and not (c.oid in ('{schema}.{AuditTable}'::regclass, '{schema}.{AuditAggregateTable}'::regclass) and h.privilege_type = 'SELECT')
+                      and (c.oid::text || ':' || h.privilege_type) <> all (allowed)));
               if reached is not null then
                 raise exception '{role} reaches more than the drain''s tables allow: %', reached
                   using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run the drain''s grants again.';

@@ -153,7 +153,7 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
             Assert.True((await dispatcher.SendAsync(new PinMeter(globex, "p-1", "pin:7"), alan, Ct)).IsSuccess);
         }
         var secret = Convert.FromHexString(await postgres.TextAsync($"select encode(secret, 'hex') from {LeveeSchema.VendorKeySecretTable}"));
-        await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        await postgres.ExecuteAsync(PostgresFixture.Upgraded() + LeveeSchema.Grants("app"));
         using (var restarted = Build())
         {
             Assert.True((await restarted.Services.GetRequiredService<Dispatcher>().SendAsync(new PinMeter(acme, "p-1", "pin:7"), ada, Ct)).IsSuccess);
@@ -727,7 +727,7 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
             + "table public.levee_read_generation, function public.levee_read_generation_count(text)";
         // With the scope functions production's owner owns beside its writers, which only their owner and those granted them may run.
         await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer; "
-            + "grant execute on function public.levee_scope(), public.levee_platform() to billed_definer;");
+            + "grant execute on function public.levee_scope(), public.levee_platform(), public.levee_holder(), public.levee_holders_any() to billed_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to billed_definer;")));
         try
         {
@@ -847,6 +847,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.Modules);
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;
@@ -948,7 +949,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
-        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(LeveeSchema.Upgrade() + "\n" + PostgresFixture.Modules);
         // The upgrade alone grants every writer to the runtime role it names: an instance of any release keeps recording
         // before the grants are run again.
         await using (var upgraded = new NpgsqlConnection(tls.Verified(container.GetConnectionString())))

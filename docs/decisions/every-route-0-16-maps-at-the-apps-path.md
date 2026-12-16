@@ -36,7 +36,7 @@ Not taken:
 Not yet:
 
 - **The picker's page is Levee's own text**, not the app's component, as Levee.Identity's other pages are the provider's
-  defaults until [they're the app's components](an-identity-page-the-apps-own-component.md); it's mapped under
+  defaults until [they're the app's components](sign-in-pages-are-the-apps-components.md); it's mapped under
   `dotnet levee dev`, in Development, alone.
 
 **Why:** an app owns every URL its people see, and the Host it deploys; a dev feature maps on the app's Host too, so its

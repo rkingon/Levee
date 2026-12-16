@@ -70,14 +70,15 @@ public sealed class ScaffoldWebTests : IDisposable
             }
             """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
-        // An app whose Host has since taken Levee.Identity: a web generated now signs in through it everywhere, its test
-        // holding the session Levee.Testing makes.
-        await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), "<PackageReference Include=\"Levee.AspNetCore\" />",
-            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />");
-        var written = global::Levee.Cli.Cli.Version;
-        await Edit(Path.Combine(app, "Directory.Packages.props"), "<PackageVersion Include=\"Levee.AspNetCore\" ",
-            $"<PackageVersion Include=\"Levee.Identity\" Version=\"{written}\" />\n    <PackageVersion Include=\"Levee.AspNetCore\" ");
+        // An app whose Host has since taken sign-in's Host side: a web generated now signs in through it everywhere, its test
+        // holding the session Levee.Testing makes. The reference is taken out again before the build: what a Host serving sign-in
+        // writes beside it (its activation and mapping, the module composed where the context is) isn't what this builds.
+        var hostProject = Path.Combine(app, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj");
+        var hostAsWritten = await File.ReadAllTextAsync(hostProject, Ct);
+        await Edit(hostProject, "<PackageReference Include=\"Levee.AspNetCore\" />",
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity.Host\" />");
         await Levee(app, "generate", "web", "Portal");
+        await File.WriteAllTextAsync(hostProject, hostAsWritten, Ct);
         // An image beside a shared component: its member compiles in the shared project, and each web's Vite builds it, with
         // the sharp the web lists.
         var marks = Directory.CreateDirectory(Path.Combine(app, "src", "Acme.Billing.Web", "Marks")).FullName;

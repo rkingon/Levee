@@ -37,6 +37,7 @@ public sealed partial class ChildRowTests
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<PolledCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<PolledCrewsDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddLeveeInbound<CrewHooks, CrewEvent>("crews", o =>

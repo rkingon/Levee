@@ -49,16 +49,39 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
-      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+      # Each test project whose <LeveeTestLane> is Build; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests build
       - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test docs/Examples/Examples.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Fixtures/Sample/Sample.UnitTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Modules.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Plans.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test tests/Levee.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      # end-generated
       - run: dotnet pack Levee.slnx -c Release --no-build -o artifacts
       # Packed as a release is, at a stable version: a prerelease dependency fails it (NU5104), which the local default,
       # itself a prerelease, never shows.
@@ -79,15 +102,18 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ["postgres:16-alpine", "postgres:17-alpine"]
+        # The shards Inventory.IntegrationShards names; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+        # generated: shards integration
         shard:
           - name: one
-            filter: FullyQualifiedName~.IdentityHostTests.A_l|FullyQualifiedName~.IdentityHostTests.A_n|FullyQualifiedName~.IdentityHostTests.A_s|FullyQualifiedName~.IdentityHostTests.A_w|FullyQualifiedName~.ExactKeyTests.|FullyQualifiedName~.InboundChildrenTests.|FullyQualifiedName~.InboundRootIsolationTests.|FullyQualifiedName~.JobTimeoutTests.|FullyQualifiedName~.OAuthGrantTests.|FullyQualifiedName~.PipelineTests.|FullyQualifiedName~.ProcessStepKeyTests.|FullyQualifiedName~.RoleResetTests.|FullyQualifiedName~.TestingTests.
+            filter: FullyQualifiedName~.IdentityHostTests.A_l|FullyQualifiedName~.IdentityHostTests.A_n|FullyQualifiedName~.IdentityHostTests.A_s|FullyQualifiedName~.IdentityHostTests.A_w|FullyQualifiedName~.ExactKeyTests.|FullyQualifiedName~.InboundChildrenTests.|FullyQualifiedName~.TableIsolationTests.|FullyQualifiedName~.JobTimeoutTests.|FullyQualifiedName~.OAuthGrantTests.|FullyQualifiedName~.PipelineTests.|FullyQualifiedName~.ProcessStepKeyTests.|FullyQualifiedName~.RoleResetTests.|FullyQualifiedName~.TestingTests.
           - name: two
             filter: FullyQualifiedName~.IdentityHostTests.A_c|FullyQualifiedName~.IdentityHostTests.A_d|FullyQualifiedName~.IdentityHostTests.A_g|FullyQualifiedName~.IdentityHostTests.A_r|FullyQualifiedName~.BilledSendUpgradeFromAlpha5Tests.|FullyQualifiedName~.InboundConnectionTests.|FullyQualifiedName~.InboundPlatformTests.|FullyQualifiedName~.InboundPollTests.|FullyQualifiedName~.JobEndTests.|FullyQualifiedName~.JobEndUpgradeTests.|FullyQualifiedName~.JoiningTests.|FullyQualifiedName~.ReleaseUpgradeTests.|FullyQualifiedName~.SealedCredentialTests.
           - name: three
             filter: FullyQualifiedName~.IdentityHostTests.A_f|FullyQualifiedName~.IdentityHostTests.A_h|FullyQualifiedName~.IdentityHostTests.A_m|FullyQualifiedName~.IdentityHostTests.A_p|FullyQualifiedName~.IdentityHostTests.A_t|FullyQualifiedName~.ChildRowTests.|FullyQualifiedName~.CredentialHandoverTests.|FullyQualifiedName~.HeldSocketTests.|FullyQualifiedName~.HostHealthTests.|FullyQualifiedName~.InboundSocketTests.|FullyQualifiedName~.InboundTests.|FullyQualifiedName~.LongStepTests.|FullyQualifiedName~.OAuthExchangeTests.|FullyQualifiedName~.SchemaAgainTests.
           - name: the rest
-            filter: FullyQualifiedName!~.IdentityHostTests.A_l&FullyQualifiedName!~.IdentityHostTests.A_n&FullyQualifiedName!~.IdentityHostTests.A_s&FullyQualifiedName!~.IdentityHostTests.A_w&FullyQualifiedName!~.ExactKeyTests.&FullyQualifiedName!~.InboundChildrenTests.&FullyQualifiedName!~.InboundRootIsolationTests.&FullyQualifiedName!~.JobTimeoutTests.&FullyQualifiedName!~.OAuthGrantTests.&FullyQualifiedName!~.PipelineTests.&FullyQualifiedName!~.ProcessStepKeyTests.&FullyQualifiedName!~.RoleResetTests.&FullyQualifiedName!~.TestingTests.&FullyQualifiedName!~.IdentityHostTests.A_c&FullyQualifiedName!~.IdentityHostTests.A_d&FullyQualifiedName!~.IdentityHostTests.A_g&FullyQualifiedName!~.IdentityHostTests.A_r&FullyQualifiedName!~.BilledSendUpgradeFromAlpha5Tests.&FullyQualifiedName!~.InboundConnectionTests.&FullyQualifiedName!~.InboundPlatformTests.&FullyQualifiedName!~.InboundPollTests.&FullyQualifiedName!~.JobEndTests.&FullyQualifiedName!~.JobEndUpgradeTests.&FullyQualifiedName!~.JoiningTests.&FullyQualifiedName!~.ReleaseUpgradeTests.&FullyQualifiedName!~.SealedCredentialTests.&FullyQualifiedName!~.IdentityHostTests.A_f&FullyQualifiedName!~.IdentityHostTests.A_h&FullyQualifiedName!~.IdentityHostTests.A_m&FullyQualifiedName!~.IdentityHostTests.A_p&FullyQualifiedName!~.IdentityHostTests.A_t&FullyQualifiedName!~.ChildRowTests.&FullyQualifiedName!~.CredentialHandoverTests.&FullyQualifiedName!~.HeldSocketTests.&FullyQualifiedName!~.HostHealthTests.&FullyQualifiedName!~.InboundSocketTests.&FullyQualifiedName!~.InboundTests.&FullyQualifiedName!~.LongStepTests.&FullyQualifiedName!~.OAuthExchangeTests.&FullyQualifiedName!~.SchemaAgainTests.
+            filter: FullyQualifiedName!~.IdentityHostTests.A_l&FullyQualifiedName!~.IdentityHostTests.A_n&FullyQualifiedName!~.IdentityHostTests.A_s&FullyQualifiedName!~.IdentityHostTests.A_w&FullyQualifiedName!~.ExactKeyTests.&FullyQualifiedName!~.InboundChildrenTests.&FullyQualifiedName!~.TableIsolationTests.&FullyQualifiedName!~.JobTimeoutTests.&FullyQualifiedName!~.OAuthGrantTests.&FullyQualifiedName!~.PipelineTests.&FullyQualifiedName!~.ProcessStepKeyTests.&FullyQualifiedName!~.RoleResetTests.&FullyQualifiedName!~.TestingTests.&FullyQualifiedName!~.IdentityHostTests.A_c&FullyQualifiedName!~.IdentityHostTests.A_d&FullyQualifiedName!~.IdentityHostTests.A_g&FullyQualifiedName!~.IdentityHostTests.A_r&FullyQualifiedName!~.BilledSendUpgradeFromAlpha5Tests.&FullyQualifiedName!~.InboundConnectionTests.&FullyQualifiedName!~.InboundPlatformTests.&FullyQualifiedName!~.InboundPollTests.&FullyQualifiedName!~.JobEndTests.&FullyQualifiedName!~.JobEndUpgradeTests.&FullyQualifiedName!~.JoiningTests.&FullyQualifiedName!~.ReleaseUpgradeTests.&FullyQualifiedName!~.SealedCredentialTests.&FullyQualifiedName!~.IdentityHostTests.A_f&FullyQualifiedName!~.IdentityHostTests.A_h&FullyQualifiedName!~.IdentityHostTests.A_m&FullyQualifiedName!~.IdentityHostTests.A_p&FullyQualifiedName!~.IdentityHostTests.A_t&FullyQualifiedName!~.ChildRowTests.&FullyQualifiedName!~.CredentialHandoverTests.&FullyQualifiedName!~.HeldSocketTests.&FullyQualifiedName!~.HostHealthTests.&FullyQualifiedName!~.InboundSocketTests.&FullyQualifiedName!~.InboundTests.&FullyQualifiedName!~.LongStepTests.&FullyQualifiedName!~.OAuthExchangeTests.&FullyQualifiedName!~.SchemaAgainTests.
+        # end-generated
     name: integration (${{ matrix.postgres }}, ${{ matrix.shard.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,12 +122,15 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      # Each test project whose <LeveeTestLane> is Integration; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests integration
       - run: dotnet build tests/Levee.IntegrationTests -c Release
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.shard.name }}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{ matrix.shard.filter }}"
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
       - if: matrix.shard.name == 'the rest'
         run: dotnet test tests/Levee.IntegrationTests -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
+      # end-generated
       - run: echo "$LEVEE_POSTGRES_IMAGE" > "$RUNNER_TEMP/shard/postgres.txt"
         env:
           LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
@@ -172,7 +201,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
+      # Each test project whose <LeveeTestLane> is Cli; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests cli
       - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --filter "${{ matrix.shard.filter }}"
+      # end-generated
 
   web:
     needs: playwright
@@ -196,8 +228,11 @@ jobs:
         with:
           node-version: 24
       - run: dotnet build Levee.slnx -c Release
+      # Each test project whose <LeveeTestLane> is Web; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites the block.
+      # generated: tests web
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal"
         env:
           LEVEE_BROWSERS: required
           # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
           HOME: /root
+      # end-generated

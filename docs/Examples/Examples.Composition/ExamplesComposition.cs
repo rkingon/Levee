@@ -41,11 +41,15 @@ public static class ExamplesComposition
 
         // begin-snippet: composition
         services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-            .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
-                .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
-                    SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry
+            .Membership(m => m.Role("owner", "owner", "member").Role("member", "member")) // who belongs to a tenant, and what each role grants
+            .Invitations(i => i.Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
+                SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry (Levee.Invitations)
+            // begin-snippet: webhooks-composition
+            .Webhooks(w => w.Deliver(due => new DeliverEvent(due.Delivery, due.Scope))) // each tenant's events sent to its endpoints (Levee.Webhooks)
+            // end-snippet
             .Staff() // the platform's staff, granted by address or domain (IStaff)
-            .CredentialLeads(Leads)); // the prefixes of the credentials it hands out, the same its owner's migration writes
+            .CredentialLeads(Leads) // the prefixes of the credentials it hands out, the same its owner's migration writes
+            .Events(e => e.Drains(services, configuration, environment))); // product events, to the app's drains
         services.AddLeveePostgres<AppDbContext>();                  // the unit of work
         services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
                 _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
@@ -55,7 +59,6 @@ public static class ExamplesComposition
                     o.Queues["acme-chat-sockets"] = new QueueOptions { MaxWorkers = 20 }; // a worker for each chat socket a node may hold
                 })
             .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-            .AddDrains(configuration, environment)                  // product events, to the app's drains
             .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
         services.AddTextsInbox()                                    // an organization's texts, read from its line
             .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection

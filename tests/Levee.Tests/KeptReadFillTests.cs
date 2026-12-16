@@ -118,6 +118,36 @@ public sealed class KeptReadFillTests
     }
 
     [Fact]
+    public async Task A_waiter_that_runs_the_read_itself_is_held_to_the_limit_read_once_with_its_count()
+    {
+        var limits = new RecordedLimits(7);
+        var dispatcher = Build(s => s.AddScoped<IQuotaLimits>(_ => limits));
+        var (tag, gate) = Gate.New();
+        gate.Beyond = "globex";
+
+        var (leader, waiters) = await FillingAsync(dispatcher, gate, tag, "grace", "alan");
+        gate.Open();
+        await Task.WhenAll([leader, .. waiters]);
+
+        Assert.Equal((3, 3), (limits.Asked, _store.Counted));
+        Assert.Equal([7, 7, 7], _store.Limits);
+    }
+
+    /// <summary>A module's limit for every quota, counting how often it's asked.</summary>
+    private sealed class RecordedLimits(int limit) : IQuotaLimits
+    {
+        private int _asked;
+
+        public int Asked => _asked;
+
+        public ValueTask<int?> LimitAsync(QuotaAttribute quota, OperationContext context, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _asked);
+            return ValueTask.FromResult<int?>(limit);
+        }
+    }
+
+    [Fact]
     public async Task A_leaders_refusal_is_its_own_and_its_waiters_run_the_read_themselves()
     {
         var dispatcher = Build();

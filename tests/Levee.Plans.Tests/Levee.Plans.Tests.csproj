@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeTestLane>Build</LeveeTestLane>
+    <LeveeRole>PipelineTest</LeveeRole>
+    <!-- Levee's own suite over an app of its own: the operations, plans and flags are the probes its tests send. -->
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The one reference that composes the module, as an app's context project writes it. -->
+    <ProjectReference Include="../../src/Levee.Plans/Levee.Plans.csproj" />
+    <ProjectReference Include="../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
+    <!-- Declarations no build lets through, which the start's checks are proven on. -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+</Project>

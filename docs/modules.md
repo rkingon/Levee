@@ -125,6 +125,111 @@ LEVEE180), whichever surface it's handed to; its routes, mapped with `MapLeveeAp
 the Host refuses 401 before anything is sent. It may not reference `Levee.Http`: a vendor the module calls is its
 Adapters', behind a port, which holds a raw `HttpClient` no more than a Host's code is.
 
+## A module of Levee's own
+
+Levee's own features come as modules too: a package of Levee's (its schema, its services, its options) composed into the
+app by the same one reference, so an app gets a feature's tables and services only where it composes it: API access
+([API keys](sign-in.md#api-keys)), product events' drains ([Drains](events.md#drains)), sign-in
+([Sign-in](sign-in.md#you-write)), a vendor's deliveries ([A vendor's deliveries](inbound.md#you-write)), invitations by
+address ([An invitation by address](security.md#an-invitation-by-address)), plans, flags and settings per tenant
+([Plans](plans.md)), and outbound webhooks ([Outbound webhooks](webhooks.md)). Each, and the Host side of each that has
+one, with what a Host calls of it, as their packages declare them:
+
+<!-- generated: modules -->
+| Module | Its schema | Its Host side | Activated with | Mapped with |
+|---|---|---|---|---|
+| `Levee.ApiAccess` | 2 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
+| `Levee.Events` | 1 | · | · | · |
+| `Levee.Identity` | 1 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
+| `Levee.Inbound` | 2 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
+| `Levee.Invitations` | 2 | · | · | · |
+| `Levee.Plans` | 1 | · | · | · |
+| `Levee.Webhooks` | 2 | · | · | · |
+<!-- end-generated -->
+
+A module of Levee's own ships in lockstep with Levee, at the version every Levee package shares. Its package is referenced
+where an app's own module with tables is, from the Adapter project that declares the app's context, so every root that
+composes the app (each Host, the Tool, a pipeline test) composes it too
+([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)):
+
+```xml
+<PackageReference Include="Levee.<YourModule>" />
+```
+
+Each root's generated `LeveeComposition.Modules` lists the modules it composes, and `AddLeveeOperations` registers each
+once, after the app's options: what a module is configured with in code is its own extension on those options, inside the
+call that composes the app (`o => o.<YourModule>(...)`), delegates included; options for a module the app doesn't compose
+refuse the start. What a module provides, used where no module composed provides it (a handler taking `IWebhooks`, an
+`o.Webhooks(...)` without its package), fails the build with the package to reference
+([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)); a call that reaches a port no
+module provides anyway is refused with the same Fix.
+
+What it keeps in the app's database (its tables, under Levee's own isolation or reached through its functions alone, its
+functions, its triggers) is installed by the owner after the app's migrations (Levee's own upgrade among them) and before
+the credential leads and the roles' grants, every deploy:
+`LeveeSchema.Modules(LeveeComposition.Modules)`, which installs each composed module the first time and brings it up to its
+package's release after, and installs nothing of a module the app doesn't compose. The grants then give each role the
+functions its modules declare for it, and a drain's role the tables they declare for it with what it may do on each,
+which is then all it may hold of them through any grant; they do again whenever they're run. The scaffold's Tool runs it after the migrations;
+one that grants too runs it in the grants' transaction:
+
+<!-- snippet: tool-grants -->
+```csharp
+// The modules of Levee's own the app composes, installed the first time and brought up to their package's release after,
+// then Levee's grants, which reset the app's role to its allow-list with each module's functions, Oxbow's, which follow
+// them, and the drains' role's, which refuse the roles those name: in one transaction, so all hold or none. Each is the
+// Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool once printed.
+await using (var grant = await connection.BeginTransactionAsync(ct))
+{
+    await using var grants = new NpgsqlCommand($"""
+        {LeveeSchema.Modules(LeveeComposition.Modules)}
+        {LeveeSchema.Grants(app)}
+        {LeveeJobsSchema.Grants(app, jobs)}
+        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        """, connection, grant);
+    await grants.ExecuteNonQueryAsync(ct);
+    await grant.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+`Levee.Testing` installs them the same way, `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`.
+
+A Host composing a module starts only where the database holds it: installed, at its package's version or later, its
+functions granted to the app's role, and whatever the module checks of its own part. Two owners installing at once take
+turns, a module that fails to install leaves every one as it was, and a module's schema is never taken back to an older
+release's: run with an older package, the install is refused before it changes anything. A feature that moves from Levee's
+core into a module keeps its tables' names, and its install takes over what core's upgrade made before, with every row.
+
+What a module brings to every process that composes it comes with its registration, as any package's does: its services,
+an `IAdmission` asked beside the app's before each handler, an `IOperationOutcome` told how each operation ended, a hosted
+service, and its work on the queue (its workers, queued and periodic jobs) registered at Oxbow's builder with Levee's own
+wherever the app adds Levee's jobs, a periodic job scheduled only where the process works a queue. Oxbow works them as
+the jobs login, and a worker's database work runs as the app's role, in a unit of Levee's own.
+
+What only a Host serves (its endpoints, its authentication scheme, its middleware, a store of its own) is the module's
+Host side: a package of its own, which a Host references beside the module, as an app's module's Host part is, a worker
+sharing the Composition serving none of it. A module with nothing only a Host serves has none (the table above):
+
+```xml
+<PackageReference Include="Levee.<YourModule>.Host" />
+```
+
+Each Host that references it calls what it declares, as the table above lists: its activation where it has one, an `Add…`
+where the Host registers its services (or on its authentication, for a scheme: `AddLeveeApiKeys()`), and its mapping where
+it has one, a `Map…` beside `MapLeveeOperations` (`MapLeveeWebhook<TSource>`, a route per source)
+([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed where the Host composes
+([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). The Tool may reference a Host side too, for the module's
+owner verbs alone (sign-in's `LeveeIdentitySetup`); nothing else may
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). `dotnet levee dev` reads the modules each Host composes
+from its build, and refuses an app whose Tool doesn't install those with tables, naming each and its version.
+
+Sign-in is one with a Host side: `Levee.Identity`, the platform's staff and where a supplied scheme's secret is sealed,
+referenced where the app's context is, and `Levee.Identity.Host`, Identity's users, OpenIddict's server and the sign-in
+pages, which the Host that signs people in references, activates with `AddLeveeIdentity` and maps with `MapLeveeIdentity`
+([Sign-in](sign-in.md#you-write)). Its store keeps a schema and a role of its own, set up by the Tool with the Host side's
+`LeveeIdentitySetup`.
+
 ## What holds it
 
 - **Its projects are judged as the app's**, each in its role ([LEVEE001](rules.md#levee001-every-levee-project-declares-its-role),
@@ -139,12 +244,23 @@ Adapters', behind a port, which holds a raw `HttpClient` no more than a Host's c
 - **Its grants answer its own words alone**, refused at start otherwise
   ([startup checks](reference/startup-checks.md#security)).
 - **A web reaching it sends every catalog it references** ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)).
+- **The Host side of a module of Levee's own is a Host's**, referenced by a Host, or by the Tool for its owner verbs alone
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), activated and mapped by a Host where it declares
+  each ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+  ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)).
+- **A module of Levee's own with tables is referenced where the app's context is**
+  ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)), never made or composed by
+  hand ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); a Host composing one doesn't start where the database
+  doesn't hold it at its package's version, its functions granted ([startup checks](reference/startup-checks.md#postgres)).
 
 ## Your choice
 
 None, on purpose: a module is the app's own projects, composed as the app's are, so there's no hook for it to trust.
-What it decides is the app's to decide too: its policy still answers every call, after the module's grant. A module in
-a package of its own repository (a third party's) isn't one yet: it waits for a contract stable across Levee's versions
+What it decides is the app's to decide too: its policy still answers every call, after the module's grant. A module of
+Levee's own is Levee's, composed as it ships ([A module from a package](decisions/a-module-from-a-package.md)), found
+by the ports it provides ([its decision](decisions/a-module-is-found-by-what-it-provides.md)), what it reaches of Levee's
+internals listed beside it ([its decision](decisions/a-modules-reach-into-levee-is-listed.md)); one in a
+package of a third party's isn't one yet: it waits for a contract stable across Levee's versions
 ([A module of the app's own](decisions/a-module-of-the-apps-own.md)).
 
 ## Not here

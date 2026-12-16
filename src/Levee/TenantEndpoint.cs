@@ -48,6 +48,9 @@ public sealed class TenantEndpoint
 
     internal Type? Root { get; }
 
+    /// <summary>The holder of the row it was loaded from or saved to, which its path is sealed under; null for none.</summary>
+    internal string? Holder { get; private init; }
+
     /// <summary>
     /// <paramref name="url"/> as a tenant's endpoint, judged by its syntax alone (no lookup): https, a host, no user info or
     /// fragment, an IP literal in no range a tenant may not reach (loopback, private, link-local, CGNAT, reserved, multicast,
@@ -136,14 +139,15 @@ public sealed class TenantEndpoint
         ?? throw new RepeatedBugException(SealedChecks.SealedCredentialStoredUnsealed.Format(nameof(TenantEndpoint)));
 
     /// <summary>Sealed for its row as it's saved.</summary>
-    internal TenantEndpoint Sealed(byte[] ciphertext, SealedSlot slot, object loadedBy, Type root) =>
-        new(Origin, null, ciphertext, null, slot, loadedBy, root);
+    internal TenantEndpoint Sealed(byte[] ciphertext, SealedSlot slot, object loadedBy, Type root, string? holder = null) =>
+        new(Origin, null, ciphertext, null, slot, loadedBy, root) { Holder = holder };
 
     /// <summary>Bound to the row and unit it was loaded by.</summary>
-    internal TenantEndpoint Bind(SealedSlot slot, object? loadedBy, Type root) => new(Origin, null, Ciphertext, Stored, slot, loadedBy, root);
+    internal TenantEndpoint Bind(SealedSlot slot, object? loadedBy, Type root, string? holder = null) => new(Origin, null, Ciphertext, Stored, slot, loadedBy, root) { Holder = holder };
 
-    /// <summary>The purposes its path is sealed under: its row's slot and its origin.</summary>
-    internal string[] Purposes(SealedSlot slot) => [Purpose, slot.Database, slot.Schema, slot.Table, slot.Column, slot.Key.ToString("D"), Origin];
+    /// <summary>The purposes its path is sealed under: its row's slot, its origin, and its row's holder where it has one (0.17.0).</summary>
+    internal string[] Purposes(SealedSlot slot, string? holder = null) =>
+        [Purpose, slot.Database, slot.Schema, slot.Table, slot.Column, slot.Key.ToString("D"), Origin, .. holder is null ? [] : new[] { $"holder:{holder}" }];
 
     internal const string Purpose = "Levee.Endpoint.v1";
 

@@ -4,6 +4,7 @@ using System.Text;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
+using Levee.Inbound;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -163,7 +164,7 @@ public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixt
         var connection = new NpgsqlConnection(db.App);
         await connection.OpenAsync(Ct);
         var transaction = await connection.BeginTransactionAsync(Ct);
-        await using var mark = new NpgsqlCommand($"select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true), set_config('levee.platform', 'on', true)",
+        await using var mark = new NpgsqlCommand($"select set_config('levee.inbound', '{InboundSchema.OwnInbound}', true), set_config('levee.platform', 'on', true)",
             connection, transaction);
         await mark.ExecuteNonQueryAsync(Ct);
         return (connection, transaction);
@@ -598,7 +599,7 @@ public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>
-    /// An inbox as 0.10.0 left it (0.9.0's check of the way a delivery came in, no socket's claims): <c>Upgrade</c> admits a
+    /// An inbox as 0.10.0 left it (0.9.0's check of the way a delivery came in, no socket's claims): the inbound module's install admits a
     /// socket's delivery and grants the runtime role its functions, and the grants after hold it, keeping what was there.
     /// </summary>
     [Fact]
@@ -609,17 +610,17 @@ public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixt
             insert into levee_inbound (id, source, namespace, key_kind, event_key, connection, subject, max_attempts, via)
               values (gen_random_uuid(), 'old', 'ns', 'vendor', 'old_webhook', 'c', 's', 5, 'webhook'),
                      (gen_random_uuid(), 'old', 'ns', 'vendor', 'old_poll', 'c', 's', 5, 'poll');
-            drop function {string.Join(", ", LeveeSchema.InboundSocketFunctions("public"))}, levee_inbound_socket_guard(), levee_inbound_socket_held(text, text, uuid);
+            drop function {string.Join(", ", InboundSchema.InboundSocketFunctions("public"))}, levee_inbound_socket_guard(), levee_inbound_socket_held(text, text, uuid);
             drop table levee_inbound_socket;
-            alter table levee_inbound drop constraint {LeveeSchema.InboundViaCheck};
+            alter table levee_inbound drop constraint {InboundSchema.InboundViaCheck};
             alter table levee_inbound add constraint levee_inbound_via_check check (via in ('webhook', 'poll'));
             """);
-        Assert.Equal(LeveeSchema.LegacyInboundViaCheck, (string)(await OwnerAsync(db.Owner,
+        Assert.Equal(InboundSchema.LegacyInboundViaCheck, (string)(await OwnerAsync(db.Owner,
             "select pg_get_constraintdef(oid) from pg_constraint where conname = 'levee_inbound_via_check'"))!);
 
         // Deparsed with every identifier quoted, the old check still reads as 0.9.0's.
-        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + LeveeSchema.Upgrade());
-        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + PostgresFixture.Modules);
+        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + PostgresFixture.Modules);
 
         await using (var host = await StartAsync(db))
         {
@@ -632,7 +633,7 @@ public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixt
         }
         Assert.Equal("old_poll:poll,old_webhook:webhook,u1:socket,u2:socket", (string)(await OwnerAsync(db.Owner,
             "select string_agg(event_key || ':' || via, ',' order by event_key) from levee_inbound"))!);
-        Assert.Equal($"{LeveeSchema.InboundViaCheck}:CHECK ((via = ANY (ARRAY['webhook'::text, 'poll'::text, 'socket'::text])))", (string)(await OwnerAsync(db.Owner,
+        Assert.Equal($"{InboundSchema.InboundViaCheck}:CHECK ((via = ANY (ARRAY['webhook'::text, 'poll'::text, 'socket'::text])))", (string)(await OwnerAsync(db.Owner,
             "select string_agg(conname || ':' || pg_get_constraintdef(oid), ',') from pg_constraint where conrelid = 'levee_inbound'::regclass and pg_get_constraintdef(oid) like '%via%'"))!);
         Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, "update levee_inbound set via = 'other' where event_key = 'u1'"))).SqlState);
         Assert.Equal("false|false", (string)(await OwnerAsync(db.Owner,

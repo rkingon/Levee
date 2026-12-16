@@ -1,0 +1,25 @@
+#nullable enable
+Levee.Web.LeveePage<TState>
+Levee.Web.LeveePage<TState>.LeveePage() -> void
+Levee.Web.LeveePage<TState>.State.get -> TState!
+Levee.Web.LeveePage<TState>.State.set -> void
+Levee.Web.PostForm
+Levee.Web.PostForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.PostForm.AdditionalAttributes.set -> void
+Levee.Web.PostForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
+Levee.Web.PostForm.ChildContent.set -> void
+Levee.Web.PostForm.PostForm() -> void
+Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
+Levee.Web.PostForm.To.set -> void
+Levee.Web.PostTarget
+Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.FormExpired = 1 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotBegun = 2 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotFinished = 4 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.NotThisBrowsers = 3 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusal.SignInRequired = 0 -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusedState
+Levee.Web.ConsentRefusedState.Back.get -> string!
+Levee.Web.ConsentRefusedState.Refusal.get -> Levee.Web.ConsentRefusal
+Levee.Web.ConsentRefusedState.Retryable.get -> bool
+Levee.Web.ConsentRefusedState.TraceId.get -> string!

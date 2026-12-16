@@ -5,10 +5,12 @@ using System.Security.Cryptography;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Http;
+using Levee.Inbound;
 using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -188,6 +190,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         static IReadOnlyList<PeriodicJob> Upkeep(params string[] queues)
         {
             var services = new ServiceCollection();
+            services.AddLeveeOperations(new ConfigurationBuilder().Build());
             services.AddLeveeOxbow(_ => null!, o =>
             {
                 foreach (var queue in queues)
@@ -208,6 +211,65 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         // Oxbow's leader enqueues what it registers, so a holders-only leader schedules upkeep too, where deliveries are worked.
         Assert.Equal(["default", "default", "default"], Upkeep("sockets").Select(j => j.Options?.Queue));
         Assert.Equal(["default", "default", "default"], Upkeep("sockets", "default").Select(j => j.Options?.Queue));
+    }
+
+    /// <summary>
+    /// Levee's upkeep, the inbox's settling and the webhooks' sending each go on the first queue worked that no holder occupies,
+    /// whether the sources register before the jobs or after; a process working only holders' queues takes the first of their
+    /// sources' delivery queues by name, whichever its holders' sort; one that works none schedules none.
+    /// </summary>
+    [Fact]
+    public void Upkeep_and_webhook_sends_are_scheduled_apart_from_every_held_sockets_holders()
+    {
+        static Dictionary<string, string?> Upkeep(bool sourcesFirst, params string[] queues)
+        {
+            var services = new ServiceCollection();
+            void Sources()
+            {
+                services.AddLeveeInbound<SocketHooks, HookBody>("sockets", o =>
+                {
+                    o.HoldFrom<ProjectLine>(where: l => l.Enabled);
+                    o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "a-holders");
+                    o.Queue = "z-deliveries";
+                });
+                services.AddLeveeInbound<ProjectHooks, HookBody>("projects", o =>
+                {
+                    o.HoldFrom<ProjectLine>(where: l => l.Enabled);
+                    o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "z-holders");
+                    o.Queue = "a-deliveries";
+                });
+            }
+            if (sourcesFirst)
+            {
+                Sources();
+            }
+            services.AddLogging();
+            services.AddLeveeOperations(new ConfigurationBuilder().Build(), o => o.Webhooks(w => w.Deliver(due => new DeliverHookEvent(due.Delivery, due.Scope))));
+            services.AddLeveeOxbow(_ => null!, o =>
+            {
+                foreach (var queue in queues)
+                {
+                    o.Queues[queue] = new QueueOptions { MaxWorkers = 1 };
+                }
+            }).AddLeveeJobs();
+            if (!sourcesFirst)
+            {
+                Sources();
+            }
+            using var provider = services.BuildServiceProvider();
+            return provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value.PeriodicJobs
+                .Where(j => j.Name is "levee_process_keys" or "levee_job_ends" or "levee_inbound_settle" or "levee_webhooks_send")
+                .ToDictionary(j => j.Name!, j => j.Options?.Queue);
+        }
+
+        foreach (var sourcesFirst in new[] { true, false })
+        {
+            Assert.All(Upkeep(sourcesFirst, "a-holders", "default").Values, q => Assert.Equal("default", q));
+            Assert.Equal(4, Upkeep(sourcesFirst, "a-holders", "default").Count);
+            Assert.All(Upkeep(sourcesFirst, "z-holders", "a-holders").Values, q => Assert.Equal("a-deliveries", q));
+            Assert.Equal(4, Upkeep(sourcesFirst, "z-holders", "a-holders").Count);
+            Assert.Empty(Upkeep(sourcesFirst));
+        }
     }
 
     [Fact]
@@ -271,7 +333,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         await using (var supervising = new NpgsqlConnection(db.Owner))
         {
             await supervising.OpenAsync(Ct);
-            var key = $"hashtext('{LeveeSchema.InboundSocketJobKind}'), hashtext('sockets')";
+            var key = $"hashtext('{InboundSchema.InboundSocketJobKind}'), hashtext('sockets')";
             await using var hold = new NpgsqlCommand($"select pg_advisory_lock({key})", supervising);
             await hold.ExecuteNonQueryAsync(Ct);
             await Until(async () => await OwnerAsync(db.Owner, $"""
@@ -285,13 +347,13 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         await onA.SendAsync(Envelope("e3", cursor: "3"), Ct);
         await ClosedUnacknowledgedAsync(onA);
         var stopping = a.DisposeAsync();
-        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
+        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{InboundSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
         var supervisor = (long)(await OwnerAsync(db.Owner, "select id from oxbow_job where kind = 'levee_inbound_socket' and state = 'running'"))!;
 
         // B's supervisor replaces it over the lapsed claim, while A's jobs still say they're running.
         await using var b = await StartAsync(db, "b", supervised: true, lease: lease);
         var onB = await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(45), Ct);
-        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
+        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{InboundSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
         Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where id = {supervisor}"));
         // Resumed from what A last committed, never past what it didn't.
         Assert.Equal("2", await OwnerAsync(db.Owner, $"select cursor from levee_inbound_socket where connection = '{line:D}'"));
@@ -316,7 +378,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         var onA = await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(45), Ct);
         await Task.Delay(TimeSpan.FromSeconds(9), Ct);
         Assert.False(onA.Closed, string.Join("\n", _logs.Lines));
-        var job = (long)(await OwnerAsync(db.Owner, $"select id from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and state = 'running'"))!;
+        var job = (long)(await OwnerAsync(db.Owner, $"select id from oxbow_job where kind = '{InboundSchema.InboundSocketJobKind}' and state = 'running'"))!;
         await onA.SendAsync(Envelope("e1"), Ct);
         Assert.Equal(Ack("e1"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
         Assert.NotNull(await ClaimAsync(db, line));
@@ -570,7 +632,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         if ((int)(await OwnerAsync(db.Owner, "select current_setting('server_version_num')::int"))! >= 170000)
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, $"""
-                select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true);
+                select set_config('levee.inbound', '{InboundSchema.OwnInbound}', true);
                 select public.levee_inbound_socket_take('sockets', 'n', '{line:D}', null, interval '1 minute', 'infinity'::interval);
                 """));
             Assert.Equal("22023", refused.SqlState);
@@ -591,7 +653,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         // As a successor's job left it, its node dead before it took the claim: running, begun past the lease.
         await OwnerAsync(db.Owner, $"""
             insert into oxbow_job (kind, args, queue, max_attempts, state, attempt, attempted_at, attempted_by)
-              values ('{LeveeSchema.InboundSocketJobKind}', jsonb_build_object('source', 'sockets', 'connection', '{line:D}', 'over', '{stale!.Claim}'),
+              values ('{InboundSchema.InboundSocketJobKind}', jsonb_build_object('source', 'sockets', 'connection', '{line:D}', 'over', '{stale!.Claim}'),
                 'parked', 1, 'running', 1, now() - interval '10 seconds', array['gone']);
             """);
         SocketVendor.For(line, vendor.Url);
@@ -600,7 +662,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
 
         await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(45), Ct);
         Assert.Equal(["b"], SocketVendor.Of(line).Nodes);
-        Assert.Equal(2L, await OwnerAsync(db.Owner, $"select count(*) from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and args ->> 'over' = '{stale.Claim}'"));
+        Assert.Equal(2L, await OwnerAsync(db.Owner, $"select count(*) from oxbow_job where kind = '{InboundSchema.InboundSocketJobKind}' and args ->> 'over' = '{stale.Claim}'"));
     }
 
     [Fact]
@@ -619,7 +681,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         var jobs = a.Host.Services.GetRequiredService<IInboundQueue>().Table;
 
         await OwnerAsync(db.Owner, $"""
-            select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true);
+            select set_config('levee.inbound', '{InboundSchema.OwnInbound}', true);
             select count(*) from public.levee_inbound_socket_due('{jobs}'::regclass, 'sockets', 'default', array[]::text[], array[]::text[],
               array['{hold!.Namespace}'], array['{seen}'], interval '2 seconds', interval '1 minute')
             """);
@@ -627,7 +689,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal("7", await OwnerAsync(db.Owner, $"select cursor from levee_inbound_socket where connection = '{line:D}'"));
         var now = (string)(await OwnerAsync(db.Owner, $"select xmin::text from levee_inbound_socket where connection = '{line:D}'"))!;
         await OwnerAsync(db.Owner, $"""
-            select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true);
+            select set_config('levee.inbound', '{InboundSchema.OwnInbound}', true);
             select count(*) from public.levee_inbound_socket_due('{jobs}'::regclass, 'sockets', 'default', array[]::text[], array[]::text[],
               array['{hold.Namespace}'], array['{now}'], interval '2 seconds', interval '1 minute')
             """);
@@ -647,7 +709,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using var command = new NpgsqlCommand($"""
-            select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true), set_config('levee.scope', 'acme', true);
+            select set_config('levee.inbound', '{InboundSchema.OwnInbound}', true), set_config('levee.scope', 'acme', true);
             select public.levee_inbound_socket_fence('sockets', '{hold!.Namespace}', '{hold.Claim}');
             """, connection, transaction);
         var refused = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct));

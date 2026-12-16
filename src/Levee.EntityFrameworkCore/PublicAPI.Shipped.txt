@@ -117,3 +117,9 @@ static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePart
 static Levee.EntityFrameworkCore.LeveeSchema.PartitionReadOnly(string! table, string! column, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(Levee.CredentialLeads! leads, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.AddLeveePostgres<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>! listen) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.EntityFrameworkCore.LeveeComposesModuleAttribute
+Levee.EntityFrameworkCore.LeveeComposesModuleAttribute.LeveeComposesModuleAttribute(System.Type! module) -> void
+static Levee.EntityFrameworkCore.LeveeSchema.Modules(System.Collections.Generic.IEnumerable<Levee.LeveeModule!>! modules, string! schema = "public") -> string!
+static Levee.EntityFrameworkCore.LeveeIsolationExtensions.HasScopeHolderIsolation<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Linq.Expressions.Expression<System.Func<T!, object?>!>! column) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeHolderIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.HolderIsolation(string! table, string! column, string! schema = "public") -> string!

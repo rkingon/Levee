@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using Levee.ApiAccess;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -235,19 +238,27 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.Forbidden, LeveeErrors.AccessBeyondIssuer), (beyond.Status, Code(beyond.Body)));
         Assert.Equal(HttpStatusCode.OK, within.Status);
 
+        const string Registered = "select count(*) from levee_registered_client";
+        var before = await OwnerScalarAsync(db, Registered);
         var fromRead = await dispatcher.SendAsync(new IssueClientFromRead("acme:live"), ada, Ct);
+        var fromOutside = await dispatcher.SendAsync(new IssueClientOutside("acme:live"), ada, Ct);
         var unscoped = await dispatcher.SendAsync(new IssueClientUnscoped(), ada, Ct);
         var cached = await dispatcher.SendAsync(new ListClientsCached("acme:live"), ada, Ct);
         await using var scope = app.Services.CreateAsyncScope();
         var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scope.ServiceProvider.GetRequiredService<IRegisteredClients>().IssueAsync(Guid.CreateVersion7(), ["keys"], Ct));
 
-        Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_from_read", "register a client", "in a read, which commits nothing",
-            "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), fromRead.Value);
+        foreach (var (name, refused) in new[] { ("identity.clients_issue_from_read", fromRead), ("identity.clients_issue_outside", fromOutside) })
+        {
+            Assert.Equal(RegisteredClientChecks.OutsideScope.Format(name, "register a client", "without declaring a write",
+                "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), refused.Value);
+        }
         Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_unscoped", "register a client", "in no scope",
             "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
         Assert.Equal(RegisteredClientChecks.ListCached.Format("identity.clients_list_cached"), cached.Value);
         Assert.Equal(RegisteredClientChecks.OutsideHandler.Format("register a client"), outside.Message);
+        // Nothing was registered by any of them.
+        Assert.Equal(before, await OwnerScalarAsync(db, Registered));
     }
 
     private static async Task StandingAsync(Database db, string partition, bool suspended) =>
@@ -347,5 +358,33 @@ public sealed partial class IdentityHostTests
 
         Assert.Contains(said, l => l.StartsWith("data: 1", StringComparison.Ordinal));
         Assert.Contains(said, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Where_no_client_store_is_composed_a_registered_copy_is_no_ones_and_its_token_isnt_live_while_a_Tools_client_still_gets_one()
+    {
+        var db = await DatabaseAsync();
+        // API access's store, there until the test takes it away: Identity reads registered clients through Levee's core alone.
+        var composed = true;
+        await using var app = await HostAsync(db, services: s =>
+        {
+            s.RemoveAll<IRegisteredClientStore>();
+            s.AddScoped<IRegisteredClientStore>(sp => composed ? new PostgresRegisteredClientStore(sp.GetRequiredService<DbContext>()) : null!);
+        });
+        using var http = Client(app);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var issued = await RegisterAsync(app, ada, "acme:live", "signed-in", "integration");
+        var token = (await ClientTokenAsync(http, issued.ClientId, issued.Secret)).Body.GetProperty("access_token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-tool", "acme-tool-secret", "acme:live", ["signed-in", "integration"], Ct);
+
+        composed = false;
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, issued.ClientId, issued.Secret)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
+        var tools = await ScopedTokenAsync(http, "acme-tool", "acme-tool-secret", "signed-in integration");
+        Assert.Equal(HttpStatusCode.OK, tools.Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, tools.Body.GetProperty("access_token").GetString())).Status);
     }
 }

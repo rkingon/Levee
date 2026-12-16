@@ -104,7 +104,7 @@ public sealed record SystemPrincipal(string Subject) : Principal(Subject)
 /// <param name="Subject">Whoever enqueued it.</param>
 /// <param name="System">Whether that was the platform itself.</param>
 /// <param name="Scope">The scope of the principal that enqueued it, when it carried one: a caller-scoped operation runs there.</param>
-public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal
+public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal, IHeldPrincipal
 {
     public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
 
@@ -126,6 +126,13 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
     /// </summary>
     public bool Guest { get; init; }
 
+    /// <summary>
+    /// The holder its work is held to inside <see cref="Scope"/> (<see cref="IHeldPrincipal"/>): an operation's job, its enqueuer's;
+    /// a process, the one it was started holding. Blank for none, as every job queued before 0.17 is. Restored as a principal
+    /// holding any other, it doesn't run.
+    /// </summary>
+    public string Holder { get; init; } = "";
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 
@@ -140,6 +147,22 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 public interface IScopedPrincipal
 {
     string ScopeKey { get; }
+}
+
+/// <summary>
+/// A principal that is one holder inside its scope (an app's agent, a source), by its credentials: an
+/// <see cref="IScopedPrincipal"/> too, it runs only in its own scope's key, or in no one's, and there the database shows it its
+/// own held rows and every unheld one, never a sibling holder's (<see cref="WorkScope.Holder"/>). Never across every scope,
+/// at a parent's level, or in an operation reaching every holder (<see cref="Holders.Any"/>), whatever the policy grants.
+/// </summary>
+[Brief("Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings",
+    Shape = "The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, \"<YourHolderColumn>\") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication (\"agent:<id>\"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey). Never a holder filter in a handler, nor the holder in the scope key.",
+    Index = "an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`",
+    Doc = "docs/postgres.md#A holder inside a scope")]
+public interface IHeldPrincipal : IScopedPrincipal
+{
+    /// <summary>The holder, opaque to Levee (<c>agent:42</c>), compared exactly with the holder column's text; blank holds none.</summary>
+    string Holder { get; }
 }
 
 /// <summary>
@@ -175,14 +198,14 @@ public interface IMemberPrincipal;
 /// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row
 /// can name no one else.
 /// </summary>
-internal readonly record struct Enqueuer(string Subject, bool System, string? Scope)
+internal readonly record struct Enqueuer(string Subject, bool System, string? Scope, string? Holder = null)
 {
     public static Enqueuer Of(Principal principal) => principal switch
     {
-        JobPrincipal job => new(job.Subject, job.System, string.IsNullOrWhiteSpace(job.Scope) ? null : job.Scope),
+        JobPrincipal job => new(job.Subject, job.System, string.IsNullOrWhiteSpace(job.Scope) ? null : job.Scope, Dispatcher.HeldBy(job)),
         SystemPrincipal platform => new(platform.Subject, true, null),
-        IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey),
-        _ => new(principal.Subject, false, null),
+        IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey, Dispatcher.HeldBy(principal)),
+        _ => new(principal.Subject, false, null, Dispatcher.HeldBy(principal)),
     };
 }
 

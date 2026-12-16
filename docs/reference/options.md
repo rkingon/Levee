@@ -58,9 +58,9 @@ How `Create` builds a data source beyond its settings.
 | `Builder` | `Action<NpgsqlDataSourceBuilder>?` |  | What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way. A callback that verifies the server itself (an SSL options callback's validation, its target host) is the app's to get right: Levee judges the mode, not the code. |
 | `VerifiedElsewhere` | `string?` |  | Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead. |
 
-## Levee.Oxbow
+## Levee.Events
 
-### LeveeEventOptions
+### DrainOptions
 
 How one drain reads the audit and its share of what's observed.
 
@@ -77,7 +77,37 @@ How one drain reads the audit and its share of what's observed.
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
 | `Filter` | `DrainFilter` | `new()` | What this drain takes: everything, unless narrowed. |
 
-## Levee.Identity
+### EventsOptions
+
+The drains of product events the app declares, where it composes its operations: `o.Events(e => e.Drain(...))`.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+
+## Levee.Invitations
+
+### InvitationOptions
+
+How Levee's invitations are delivered, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Invitations(i => i.Deliver(...)))`). Without a delivery, an invitee finds theirs once signed in (`MineAsync`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+
+## Levee.Webhooks
+
+### WebhookOptions
+
+How Levee's webhooks are sent, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Webhooks(w => w.Deliver(...)))`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Every` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often Levee's job looks for deliveries due: the most a recorded event waits once its write has committed. |
+| `Attempts` | `int` | `8` | How many attempts a delivery gets, since its write or its replay, before it has failed. |
+| `RetryAfter` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | The wait after a delivery's first failed attempt, doubled after each one since, to six hours at most. |
+| `TurnOffAfter` | `int` | `20` | How many failed attempts in a row, its endpoint's answer or its silence, turn an endpoint off until its tenant turns it on. |
+| `Overlap` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long the secret a rotation replaces still signs beside the new one, while the tenant moves to it. |
+
+## Levee.Identity.Host
 
 ### LeveeIdentityOptions
 
@@ -89,6 +119,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 | `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
 | `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it. |
 | `Paths` | `LeveeIdentityPaths` | `new()` | Where each of the provider's endpoints and pages is. |
+| `Pages` | `LeveeIdentityPageComponents` | `new()` | The sign-in pages the app renders itself, each its own component (`o.Pages.Login<SignIn>()`); a page it doesn't name is Levee's plain one. |
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
 | `SignIn` | `SignInMethods` | `new()` | How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing. |
 
@@ -104,37 +135,6 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
 | `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once. |
 
-## Levee.Web
-
-### LeveeSignInOptions
-
-What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
-
-| Setting | Type | Default | What it does |
-|---|---|---|---|
-| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes. |
-| `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session lasts at most: its refresh token's lifetime at the provider ends it sooner. |
-| `ProviderRevokesRotatedTokens` | `bool` |  | Over a session store of the web's own (a provider other than Levee.Identity), required: the app's word that its provider, asked to revoke a refresh token at its revocation endpoint, ends every refresh token rotated from it too (OAuth 2.0's refresh token family, RFC 9700 §4.14.2), or never rotates one. A rotation whose answer a replica received and lost before the store kept it (the replica stopped) is ended only so: another replica revokes the token it replaced. A web over Levee.Identity needs none; its store's own write ends a sign-in. |
-
-### LeveeWebOptions
-
-A web's settings. Its `Pages` are the app's to name; every other has the conventional default, a path a plain one of the web's, which a web sets only to move away from it.
-
-| Setting | Type | Default | What it does |
-|---|---|---|---|
-| `Paths` | `LeveeWebPaths` | `new()` | Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move. |
-| `Pages` | `LeveeWebPages` | `new()` | The pages a person reads that Levee.Web answers with, each the app's own component: none has a default. |
-| `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
-| `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |
-| `VitePort` | `int` |  | The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts. |
-| `ViteStartTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(90)` | How long the host waits for Vite to listen, a first install included, before it refuses to start. |
-| `LiveKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often an idle live page's stream sends something, so a proxy doesn't close it. |
-| `LiveRetry` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | How long a browser waits to open a live page's stream again after it ended for a reason that may pass. |
-| `LiveCoalesce` | `TimeSpan` | `TimeSpan.FromMilliseconds(20)` | How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all. |
-| `LiveRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. It asks who, and never replaces the stream's token: the token a push is rendered with is held to `LeveeSignInOptions.Recheck`, whatever an answer here says. |
-| `ViewTransitions` | `bool` | `true` | Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once. |
-| `Prefetch` | `Prefetch` | `Prefetch.Moderate` | How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts. |
-
 ## Levee.Http
 
 ### AuthorizationCodeOptions
@@ -145,6 +145,9 @@ How a provider's users' grants are exchanged, as the app's code decides it.
 |---|---|---|---|
 | `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
 | `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place. |
+| `Scope` | `string?` |  | The scope a consent asks for, written into the authorization request as the vendor spells it: space-separated (`files.read offline_access`), comma-separated where the vendor's are (`read,write`). None by default. |
+| `Parameters` | `IDictionary<string, string>` | `new OrderedDictionary&lt;string, string>(StringComparer.Ordinal)` | The vendor's own parameters on each authorization request, in order: Google's `access_type=offline` and `prompt=consent` for a refresh token, Linear's `actor=app`. Never a name Levee writes (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`). |
+| `AttemptLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(10)` | How long a begun consent waits for its callback before it ends: ten minutes, and a minute to an hour. |
 
 ### ClientCredentialsOptions
 
@@ -207,5 +210,38 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow. |
 | `Migrate` | `Func<string, CancellationToken, Task>?` |  | The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string. |
 | `Sql` | `string?` |  | SQL the owner runs after `Migrate`: each table's isolation policy, seed rows. |
+| `Modules` | `IReadOnlyList<LeveeModule>` | `[]` | The modules of Levee's own the app composes (`LeveeComposition.Modules`), installed after `Sql` and before the grants, as the owner's deploy step installs them (`LeveeSchema.Modules`). |
+| `CredentialLeads` | `CredentialLeads?` |  | The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
-| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
+| `DrainRole` | `string?` |  | The drains' role, a role of its own granted `LeveeSchema.DrainGrants`, whose connection string is `Drain` and whose login (`Postgres:Logins:drain`) is in `Settings`. Unset, it's `drain` where `Modules` holds one a drain reads (Levee.Events), as the owner's deploy makes and grants it, and none otherwise. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
+
+## Levee.Web
+
+### LeveeSignInOptions
+
+What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes. |
+| `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session lasts at most: its refresh token's lifetime at the provider ends it sooner. |
+| `ProviderRevokesRotatedTokens` | `bool` |  | Over a session store of the web's own (a provider other than Levee.Identity), required: the app's word that its provider, asked to revoke a refresh token at its revocation endpoint, ends every refresh token rotated from it too (OAuth 2.0's refresh token family, RFC 9700 §4.14.2), or never rotates one. A rotation whose answer a replica received and lost before the store kept it (the replica stopped) is ended only so: another replica revokes the token it replaced. A web over Levee.Identity needs none; its store's own write ends a sign-in. |
+
+### LeveeWebOptions
+
+A web's settings. Its `Pages` are the app's to name; every other has the conventional default, a path a plain one of the web's, which a web sets only to move away from it.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Paths` | `LeveeWebPaths` | `new()` | Where the web answers what Levee.Web maps for it: plain paths of the web's, each the app's to move. |
+| `Pages` | `LeveeWebPages` | `new()` | The pages a person reads that Levee.Web answers with, each the app's own component: none has a default. |
+| `Ui` | `string` | `"ui"` | The web's Vite project, relative to its content root. |
+| `RunVite` | `bool` | `true` | Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `VitePort`. |
+| `VitePort` | `int` |  | The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts. |
+| `ViteStartTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(90)` | How long the host waits for Vite to listen, a first install included, before it refuses to start. |
+| `LiveKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often an idle live page's stream sends something, so a proxy doesn't close it. |
+| `LiveRetry` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | How long a browser waits to open a live page's stream again after it ended for a reason that may pass. |
+| `LiveCoalesce` | `TimeSpan` | `TimeSpan.FromMilliseconds(20)` | How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all. |
+| `LiveRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. It asks who, and never replaces the stream's token: the token a push is rendered with is held to `LeveeSignInOptions.Recheck`, whatever an answer here says. |
+| `ViewTransitions` | `bool` | `true` | Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once. |
+| `Prefetch` | `Prefetch` | `Prefetch.Moderate` | How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts. |

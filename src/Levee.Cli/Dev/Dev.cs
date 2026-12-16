@@ -24,10 +24,12 @@ internal static partial class Dev
     /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
     /// <param name="SignsIn">A Host that signs people in with Levee.Identity, as <see cref="DevDatabase.SigningAsync"/> reads it:
     /// its stores connect as a role of their own, and a web's authority is its URL.</param>
+    /// <param name="Drains">A Host composing Levee's events module, as <see cref="DevDatabase.SigningAsync"/> reads it: its drains
+    /// connect as a role of their own.</param>
     /// <param name="UserSecretsId">The user secrets its build names, as <see cref="DevDatabase.EvaluatedAsync(IReadOnlyList{Runnable}, CancellationToken)"/> reads it; null where it names none.</param>
     /// <param name="AssemblyName">Its assembly's name as its build names it (its project's file name unless it says otherwise): a Host's alone; null where unread.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, string? UserSecretsId = null,
-        string? AssemblyName = null);
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, bool Drains = false,
+        string? UserSecretsId = null, string? AssemblyName = null);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
@@ -50,7 +52,7 @@ internal static partial class Dev
             throw new CliException(problem);
         }
         var installs = Installs(chosen, PackageManager.Runs);
-        var app = DevDatabase.Read(root);
+        var app = DevDatabase.Read(root) with { Drains = all.Any(r => r.Drains) };
         var jobs = app.Jobs;
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
             : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable, app.Drains);
@@ -116,6 +118,8 @@ internal static partial class Dev
         if (database is not null && roles is not null)
         {
             var owner = DevDatabase.Connection(names, database.Port);
+            // Read from the build, its Composition's included: what every Host given the database composes, as provisioning is for all of them.
+            app = app with { Modules = await DevModules.ReadAsync(given.Where(r => !r.Web).Select(r => r.Project), stop.Token) };
             var provisioned = await DevDatabase.ProvisionAsync(app, roles, new DevDatabase.Npgsql(owner), owner, root,
                 async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
                 app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null, reached);

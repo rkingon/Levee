@@ -144,6 +144,26 @@ public sealed class ConfigurationTests
     }
 
     [Fact]
+    public async Task Levees_options_are_what_the_app_composes_with()
+    {
+        var output = await Compile("Composition", """
+            namespace App;
+            internal static class Composing
+            {
+                // Inside AddLeveeOperations(configuration, o => o.Drains(configuration)): configured as the app composes.
+                public static LeveeOptions Drains(this LeveeOptions options, IConfiguration configuration) =>
+                    configuration["Events:S3:Bucket"] is { Length: > 0 } ? options : options;
+
+                // Static, and composes nothing.
+                public static string? Bucket(IConfiguration configuration) => configuration["Events:S3:Bucket"];
+            }
+            """);
+
+        var refused = Assert.Single(output.Errors, e => e.Id == "LEVEE039");
+        Assert.Contains("Composing.Bucket(IConfiguration configuration) reads", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_read_is_held_however_it_is_reached()
     {
         var output = await Probe.CompileAsync(new Probe.Settings("Infrastructure", Files: new Dictionary<string, string>

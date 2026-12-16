@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace Levee;
 
 /// <summary>
@@ -17,6 +15,7 @@ namespace Levee;
     Shape = "The client asks connect/token for scope=<word> <word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word.",
     Index = "`scope=` at `connect/token`",
     Doc = "docs/sign-in.md#A token narrowed to some of its words")]
+[ProvidedByModule("Levee.ApiAccess")]
 public interface IRegisteredClients
 {
     /// <summary>
@@ -48,6 +47,23 @@ public interface IRegisteredClients
 
     /// <summary>The scope's clients, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct);
+}
+
+/// <summary>Levee.ApiAccess' clients where the app doesn't compose it: every call refused with the reference that composes it.</summary>
+internal sealed class UncomposedRegisteredClients(CurrentOperation current) : IRegisteredClients
+{
+    private InvalidOperationException Refused(string what) =>
+        new(UncomposedApiKeys.Uncomposed.Format(current.Context?.Descriptor.Name ?? "An operation", nameof(IRegisteredClients), what));
+
+    public Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => throw Refused("issue a client");
+
+    public Task<Result<IssuedClient>> IssueForHandOverAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => throw Refused("issue a client to hand over");
+
+    public Task<bool> HandOverAsync(Guid id, CancellationToken ct) => throw Refused("hand a client over");
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a client");
+
+    public Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct) => throw Refused("list clients");
 }
 
 /// <summary>A client as it's issued: <see cref="Secret"/> is answered this once, and kept nowhere but its hash.</summary>
@@ -177,61 +193,3 @@ internal interface IRegisteredClientStore
     Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct);
 }
 
-/// <summary>
-/// A registered client's id and secret, each under the app's lead for its kind: the id a public one, the secret 256 random bits, of
-/// which only a SHA-256 hash is kept.
-/// </summary>
-internal static class ClientText
-{
-    /// <summary>The identity provider's application property, and its token's claim, naming the row a copy was made from.</summary>
-    public const string CopyProperty = "levee_scope_client";
-
-    /// <summary>The system subject whose platform unit alone reads and activates a registered client.</summary>
-    public const string Resolver = "levee.clients";
-
-    private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create(ApiKeyText.Alphabet);
-
-    public static (string ClientId, string Secret, byte[] Hash) Make(string lead)
-    {
-        // The secret carries the lead too, so a secret scanner matching it finds the secret, not only the public id.
-        var secret = lead + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        return (lead + RandomNumberGenerator.GetString(ApiKeyText.Alphabet, ApiKeyText.PrefixLength), secret, ApiKeyText.Hash(secret));
-    }
-
-    /// <summary>
-    /// What an advisory lock on <paramref name="clientId"/> is taken by, through commit, wherever a client id is claimed outside
-    /// a write (the owner's adoption, the Tool's client), so two never both find it free.
-    /// </summary>
-    public static string Reservation(string clientId) => "levee.client:" + clientId;
-
-    /// <summary>The longest client id an app's own adopted client may have.</summary>
-    public const int LongestAdopted = 100;
-
-    /// <summary>The registrar an adopted client's row names: the owner's Tool, not a caller.</summary>
-    public const string Adopter = "levee.owner";
-
-    /// <summary>
-    /// Why <paramref name="clientId"/> can't be an adopted client's id, or null when it can: RFC 3986's unreserved characters, never
-    /// starting with a lead the app lists (<paramref name="leads"/>, of any kind), so it's never read as a credential Levee made.
-    /// </summary>
-    public static string? Unadoptable(string? clientId, IEnumerable<string> leads) =>
-        string.IsNullOrEmpty(clientId) ? "it's empty"
-        : clientId.Length > LongestAdopted ? $"it's longer than {LongestAdopted} characters"
-        : clientId.AsSpan().IndexOfAnyExcept(Unreserved) >= 0 ? "it has a character other than letters, digits, '-', '.', '_' and '~'"
-        : leads.FirstOrDefault(l => clientId.StartsWith(l, StringComparison.Ordinal)) is { } lead ? $"it starts with '{lead}', a lead of the app's credentials"
-        : null;
-
-    /// <summary>The lead of an adopted client's subject, which no client of the Tool's takes.</summary>
-    public const string AdoptedLead = "lvs/";
-
-    private static readonly System.Buffers.SearchValues<char> Unreserved =
-        System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~");
-
-    /// <summary>
-    /// Whether <paramref name="clientId"/> is shaped as one Levee registers under <paramref name="leads"/>, current or retired: such
-    /// an id is read against the table at every endpoint. None is, where the app declares no lead for registered clients.
-    /// </summary>
-    public static bool Shaped(string? clientId, CredentialLead? leads) =>
-        clientId is not null && leads?.Of(clientId) is { } lead && clientId.Length == lead.Length + ApiKeyText.PrefixLength
-        && clientId.AsSpan(lead.Length).IndexOfAnyExcept(Letters) < 0;
-}

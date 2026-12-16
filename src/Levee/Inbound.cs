@@ -163,8 +163,15 @@ public sealed record InboundBinding
             : new(@namespace, null, null, partition);
     }
 
+    /// <summary>
+    /// The holder its scope's writes run as (<see cref="IHeldPrincipal"/>): its root's row's, where its table is held by holder; null
+    /// otherwise. Levee's alone: only a root's row names one.
+    /// </summary>
+    internal string? Holder { get; init; }
+
     /// <summary>A binding as the inbox kept it.</summary>
-    internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition) => new(@namespace, scope, parent, partition);
+    internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition, string? holder = null) =>
+        new(@namespace, scope, parent, partition) { Holder = holder };
 }
 
 /// <summary>
@@ -415,14 +422,15 @@ public enum InboundSignatureText
     Shape = "A [Credential] record ([property: Secret] string Secret) as Sealed<TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect.",
     Index = "`o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection",
     Doc = "docs/inbound.md#From a connection")]
-public sealed record ConnectionInScope : Principal, IScopedPrincipal
+public sealed record ConnectionInScope : Principal, IScopedPrincipal, IHeldPrincipal
 {
-    internal ConnectionInScope(string source, string row, Guid connection, string scope)
+    internal ConnectionInScope(string source, string row, Guid connection, string scope, string? holder = null)
         : base(ConnectionSubject.Of(source, row, connection))
     {
         Source = source;
         Connection = connection;
         Scope = scope;
+        Holder = holder ?? "";
     }
 
     /// <summary>The inbound source the delivery came to, as it's registered.</summary>
@@ -432,6 +440,15 @@ public sealed record ConnectionInScope : Principal, IScopedPrincipal
     public Guid Connection { get; }
 
     public string Scope { get; }
+
+    /// <summary>
+    /// The holder the root's row is held by (<c>EnableScopeHolderIsolation</c>), its deliveries run as inside <see cref="Scope"/>;
+    /// blank for a row held by none.
+    /// </summary>
+    // Out of the read cache's serialized caller: its key holds the holder already, by the scope and the delivery's binding, so an
+    // unheld connection's key is what it was before holders.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Holder { get; }
 
     /// <summary>No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.</summary>
     public override SubjectKind Kind => SubjectKind.System;
@@ -607,53 +624,6 @@ internal sealed class InboundChildren(Type root, Type type, LambdaExpression roo
         InboundRoot.Property(selection)?.Name ?? throw new ArgumentException(InboundChecks.ChildNotAProperty.Format(source, selection, Type.Name));
 }
 
-/// <summary>
-/// A connection as Levee reads it: who its deliveries run as, where, and, as one is accepted, what verifies it. Owned when the
-/// material's keys are Levee's own, opened for this delivery alone, so they're cleared once it's verified.
-/// </summary>
-internal sealed record Connected(Principal Caller, InboundBinding Binding, InboundMaterial? Material, bool Owned)
-{
-    /// <summary>The root it's a row of; null for one from settings.</summary>
-    public InboundRoot? Root { get; init; }
-
-    /// <summary>The row's key; empty for one from settings.</summary>
-    public Guid Key { get; init; }
-}
-
-/// <summary>A child of a connection as Levee lists it: its root's key, the vendor's name for it, and when its age counts from.</summary>
-internal sealed record PolledChild(Guid Root, string Name, DateTimeOffset? Age);
-
-/// <summary>
-/// The app's store, reading a root a source connects from (Postgres's): inside a read-only unit of Levee's own, as the
-/// platform, so the row is found whatever its table's isolation, and the binding then taken from that isolation.
-/// </summary>
-internal interface IInboundRoots
-{
-    /// <summary>
-    /// The connection the root keyed <paramref name="key"/> is; null when there's none (no row, one <c>where</c> leaves out,
-    /// or, as a webhook's, no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>;
-    /// they're required only when <paramref name="keyed"/>. When <paramref name="locking"/>, the row is held for share until
-    /// the transaction ends, before anything of it is read, so it can't change under what's decided from it.
-    /// </summary>
-    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct);
-
-    /// <summary>Every connection of the root <c>where</c> takes, key set or not: what a poll's fan-out reaches.</summary>
-    Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct);
-
-    /// <summary>The root's table as its connections' namespaces begin (<c>&lt;schema&gt;.&lt;table&gt;</c>): what a kept delivery is resolved to its root by.</summary>
-    Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct);
-
-    /// <summary>The children of <paramref name="roots"/> the root's <c>PolledPer</c> takes, each whose owner fits its root's binding, a name once.</summary>
-    Task<IReadOnlyList<PolledChild>> ChildrenAsync(string source, InboundRoot root, IReadOnlyList<(Guid Key, InboundBinding Binding)> roots, CancellationToken ct);
-
-    /// <summary>
-    /// The child <paramref name="child"/> of the connection keyed <paramref name="key"/>, bound as <paramref name="binding"/>, while
-    /// <c>where</c> takes it and its owner fits; null otherwise. When <paramref name="locking"/>, its rows are held for share until
-    /// the transaction ends.
-    /// </summary>
-    Task<PolledChild?> ChildAsync(string source, InboundRoot root, Guid key, InboundBinding binding, string child, bool locking, CancellationToken ct);
-}
-
 /// <summary>How a source's connections are polled, as <c>InboundOptions.PolledBy</c> named it.</summary>
 internal sealed record InboundPolling(Type Type, InboundCadence Cadence)
 {
@@ -729,8 +699,9 @@ internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Fu
 public static class LeveeInboundServiceCollectionExtensions
 {
     /// <summary>
-    /// A vendor's source, <paramref name="name"/>, processed by Levee's jobs, whose args protector (<c>AddArgsEncryption</c>,
-    /// over a key ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> accepts its deliveries.
+    /// A vendor's source, <paramref name="name"/>, kept and processed by Levee's inbound module (<c>Levee.Inbound</c>, referenced
+    /// from the project that declares the app's context) on Levee's jobs, whose args protector (<c>AddArgsEncryption</c>, over a key
+    /// ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> (<c>Levee.Inbound.Host</c>) accepts its deliveries.
     /// </summary>
     public static IServiceCollection AddLeveeInbound<TSource, TRecord>(this IServiceCollection services, string name, Action<InboundOptions> configure)
         where TSource : class, IInboundHook<TRecord>
@@ -785,12 +756,10 @@ public static class LeveeInboundServiceCollectionExtensions
         if (options.Poll is { } poll)
         {
             services.TryAdd(ServiceDescriptor.Scoped(poll.Type, poll.Type));
-            services.TryAddSingleton<InboundPoller>();
         }
         services.AddSingleton(InboundSource.Of<TSource, TRecord>(name, options));
-        services.TryAddSingleton<InboundAcceptor>();
-        services.TryAddSingleton<InboundSocketHolder>();
-        StartChecks.Add(services, InboundAtStart.Instance);
+        // What keeps, polls and processes it is the inbound module's, composed by its reference; a Host without it doesn't start.
+        StartChecks.Add(services, InboundComposedAtStart.Instance);
         return services;
     }
 
@@ -1197,6 +1166,7 @@ public sealed class InboundSender
     Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) in a read, what arrived and how each ended; ReplayAsync(delivery, ct) in a write, reprocessing one failed, refused or rejected.",
     Index = "`IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler",
     Doc = "docs/inbound.md#Looked at, and replayed")]
+[ProvidedByModule("Levee.Inbound")]
 public interface IInboundDeliveries
 {
     /// <summary>The deliveries of <paramref name="source"/> last received since <paramref name="since"/>, oldest first, at most <paramref name="take"/>.</summary>
@@ -1207,6 +1177,24 @@ public interface IInboundDeliveries
     /// new budget of attempts, and what its writes committed and what it decided kept, so it resumes where it was.
     /// </summary>
     Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct);
+}
+
+/// <summary>
+/// <see cref="IInboundDeliveries"/> where the app doesn't compose the inbound module: a handler taking it resolves, and its call
+/// is refused with the reference that composes it.
+/// </summary>
+internal sealed class UncomposedInboundDeliveries : IInboundDeliveries
+{
+    public static readonly RunTimeCheck DeliveriesUncomposed = new("Inbound",
+        "A vendor's deliveries were {0}, and the app doesn't compose Levee's inbound module, so there are none to reach. "
+        + "Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include=\"Levee.Inbound\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
+
+    public Task<IReadOnlyList<InboundDeliveryView>> ListAsync(string source, DateTimeOffset since, int take, CancellationToken ct) =>
+        throw new InvalidOperationException(UncomposedInboundDeliveries.DeliveriesUncomposed.Format("listed"));
+
+    public Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct) =>
+        throw new InvalidOperationException(UncomposedInboundDeliveries.DeliveriesUncomposed.Format("replayed"));
 }
 
 /// <summary>

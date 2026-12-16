@@ -238,6 +238,23 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
     }
 
+    [Fact]
+    public async Task An_operation_declaring_only_a_vendors_effect_inserts_nothing_through_oxbows_client()
+    {
+        var logs = new Logs();
+        using var host = Build(logs: logs);
+        await host.StartAsync(Ct);
+        var tenant = $"t{Guid.NewGuid():N}";
+        var id = Guid.CreateVersion7();
+
+        var inserted = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new InsertedOutside(id, tenant), new Member($"ada@{tenant}", tenant), Ct);
+        await host.StopAsync(Ct);
+
+        Assert.Equal(ErrorKind.Internal, inserted.Error!.Kind);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == JobChecks.InsertedWithoutWrite.Format("probe.inserted_outside"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
+    }
+
     /// <summary>What Levee hands Oxbow of a failed job is the code and trace alone, so its text is never on Oxbow's span to take off.</summary>
     [Theory]
     [InlineData(false)]
@@ -443,6 +460,22 @@ internal sealed class InsertedByItsAdmissionHandler : IOperationHandler<Inserted
 {
     public Task<Result<Unit>> HandleAsync(InsertedByItsAdmission operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>An operation declaring only a vendor's effect that inserts a job straight through Oxbow's client: writable, and declaring no write.</summary>
+[Operation("probe.inserted_outside", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record InsertedOutside(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class InsertedOutsideHandler(Ledger ledger) : IOperationHandler<InsertedOutside, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(InsertedOutside operation, OperationContext context, CancellationToken ct)
+    {
+        await ledger.InsertAsync(operation.Id, operation.Tenant, ct);
+        return Unit.Value;
+    }
 }
 
 /// <summary>Holds Oxbow's client, registered by a factory the build can't follow.</summary>

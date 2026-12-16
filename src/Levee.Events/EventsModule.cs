@@ -1,0 +1,188 @@
+using System.ComponentModel;
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Oxbow;
+
+[assembly: Levee.LeveeModule(typeof(Levee.Events.EventsModule), "events", Levee.EntityFrameworkCore.LeveeSchema.EventsVersion)]
+
+namespace Levee.Events;
+
+/// <summary>
+/// Product events' drains, a module of Levee's own: its tables installed by the owner's <c>LeveeSchema.Modules</c>, its drains
+/// declared where the app composes (<c>o.Events(e => e.Drain(...))</c>), and each drain's committed side an Oxbow periodic job
+/// that reads the audit past the drain's own cursor, one run at a time across every process, retried with Oxbow's backoff,
+/// scheduled where a process adds Levee's jobs and works a queue; its observed side a buffer of its own in every process that
+/// composes it. On Oxbow, since a loop of its own would run on every node at once. Composed by the generated
+/// <c>LeveeComposition.Modules</c>, never by hand.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
+{
+    private static readonly IReadOnlyList<JobState> LiveStates =
+        [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
+
+    ModuleSchema ISchemaModule.Schema { get; } = new EventsSchema();
+
+    /// <summary>
+    /// Each drain the app declared, and what every process composing it needs of one: its data source, its observed side (a
+    /// buffer, and its delivery) and that source's health. Its committed side is the queue's (<see cref="IJobsModule.Jobs"/>).
+    /// </summary>
+    internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
+    {
+        var drains = options.Module<EventsOptions>().Drains;
+        if (drains.Count == 0)
+        {
+            return;
+        }
+        services.AddSingleton<Drains>();
+        services.AddSingleton<DrainSources>();
+        StartChecks.Add(services, DrainGrantedAtStart.Instance);
+        // Each drain that takes observed events has a buffer of its own; with none, nothing is observed for them at all.
+        services.AddSingleton(sp => new ObservedEvents(
+            [.. sp.GetServices<DrainRegistration>().Where(r => r.Options.Filter.TakesObserved).Select(r => new ObservedBuffer(r.Name, r.Options.ObservedCapacity, r.Options.Filter.Takes))],
+            sp.GetRequiredService<LeveeOptions>().AppVersion));
+        foreach (var registration in drains)
+        {
+            var drain = registration.Name;
+            services.AddSingleton(registration);
+            HeldConnection.Add(services, new HeldConnection($"drain:{drain}", $"the drain {drain}'s data source",
+                sp => sp.GetRequiredService<DrainSources>()[drain] is var source ? new HeldDatabase(source, source.ConnectionString) : null));
+            services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
+                sp.GetRequiredService<ILogger<ObservedDelivery>>()));
+        }
+    }
+
+    /// <summary>
+    /// Each drain's committed side: its job's worker, its hold on the drain checked at start, and its schedule where the process
+    /// works a queue; once, however often Levee's jobs are added.
+    /// </summary>
+    void IJobsModule.Jobs(IOxbowBuilder oxbow)
+    {
+        var services = oxbow.Services;
+        var drains = services.Select(d => d.ImplementationInstance).OfType<DrainRegistration>().ToList();
+        if (drains.Count == 0 || services.Any(s => s.ServiceType == typeof(DrainEventsWorker)))
+        {
+            return;
+        }
+        oxbow.AddWorker<DrainEvents, DrainEventsWorker>();
+        services.AddSingleton<DrainEventsWorker>();
+        StartChecks.Add(services, new DrainHoldAtStart());
+        // A process that works no queue schedules nothing: its observed events still go out on the drain's own role, and the
+        // committed side is drained wherever a process works the queues.
+        services.PostConfigure<OxbowOptions>(o =>
+        {
+            if (o.Queues.Count == 0)
+            {
+                return;
+            }
+            foreach (var registration in drains)
+            {
+                var drain = registration.Name;
+                o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(registration.Options.Interval), () => new DrainEvents(drain),
+                    new InsertOptions { Queue = registration.Options.Queue, Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, true);
+            }
+        });
+    }
+}
+
+/// <summary>The drains of product events the app declares, where it composes its operations: <c>o.Events(e => e.Drain(...))</c>.</summary>
+public sealed class EventsOptions : LeveeModuleOptions
+{
+    public EventsOptions()
+        : base("events")
+    {
+    }
+
+    private readonly List<DrainRegistration> _drains = [];
+
+    internal IReadOnlyList<DrainRegistration> Drains => _drains;
+
+    /// <summary>
+    /// A product-event drain, <paramref name="drain"/> by name. Drains are independent: each has its own cursor, buffer, filter
+    /// and losses, so one that's slow or failing holds back no other.
+    /// </summary>
+    /// <param name="from">Where it starts the first time it runs: the audit's beginning (a warehouse's backfill), or now
+    /// (a receiver that acts on what it's sent). Its cursor decides after that.</param>
+    public EventsOptions Drain(string drain, EventsFrom from, Func<IServiceProvider, IEventDrain> create, Action<DrainOptions> configure)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(drain);
+        ArgumentNullException.ThrowIfNull(create);
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new DrainOptions();
+        configure(options);
+        if (string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is null)
+        {
+            throw new ArgumentException(DrainChecks.NoConnection.Format(drain), nameof(configure));
+        }
+        if (!string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is not null)
+        {
+            throw new ArgumentException(DrainChecks.TwoConnections.Format(drain), nameof(configure));
+        }
+        if (options.Interval < TimeSpan.FromSeconds(1))
+        {
+            throw new ArgumentException(DrainChecks.IntervalUnderASecond.Format(drain, options.Interval), nameof(configure));
+        }
+        if (options.BatchSize < 1)
+        {
+            throw new ArgumentException(DrainChecks.BatchUnderOne.Format(drain, options.BatchSize), nameof(configure));
+        }
+        if (_drains.Any(d => d.Name == drain))
+        {
+            throw new ArgumentException(DrainChecks.NameTaken.Format(drain), nameof(drain));
+        }
+        _drains.Add(new DrainRegistration(drain, from, create, options));
+        return this;
+    }
+}
+
+
+/// <summary>How one drain reads the audit and its share of what's observed.</summary>
+public sealed class DrainOptions
+{
+    /// <summary>
+    /// The drain role's connection string, verified TLS outside Development as every data source is; <see cref="DataSource"/>
+    /// is the shape, from the app's settings. A role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every
+    /// scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime
+    /// role, which reads one scope at a time.
+    /// </summary>
+    public string? ConnectionString { get; set; }
+
+    /// <summary>
+    /// The drain role's data source, where it's built rather than given as a string (<c>LeveeDataSource.Create(configuration,
+    /// environment, "drain")</c>, or with callbacks a connection string can't carry): made once per process, and disposed with
+    /// it. Set this or <see cref="ConnectionString"/>, never both.
+    /// </summary>
+    public Func<IServiceProvider, NpgsqlDataSource>? DataSource { get; set; }
+
+    /// <summary>The schema Levee's objects are in.</summary>
+    public string Schema { get; set; } = "public";
+
+    /// <summary>How many audit records one read takes: at least one.</summary>
+    public int BatchSize { get; set; } = 500;
+
+    /// <summary>How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows.</summary>
+    public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout.</summary>
+    public TimeSpan RunFor { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The queue the drain's job is enqueued on: one some process works.</summary>
+    public string? Queue { get; set; }
+
+    /// <summary>
+    /// How long observed events gather in each process before they're sent, unless a batch fills first: with
+    /// <see cref="Interval"/> and <see cref="BatchSize"/>, the latency what's downstream of the drain sees.
+    /// </summary>
+    public TimeSpan ObservedFlush { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many observed events wait for this drain in each process before the newest are dropped and counted.</summary>
+    public int ObservedCapacity { get; set; } = 10_000;
+
+    /// <summary>What this drain takes: everything, unless narrowed.</summary>
+    public DrainFilter Filter { get; } = new();
+}

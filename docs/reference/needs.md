@@ -33,6 +33,7 @@ what's still missing as Levee's gap.
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(...)`
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
+- [A feature on for some tenants (a plan's feature, a beta)](#a-feature-on-for-some-tenants-a-plans-feature-a-beta) → a `[Flag(name)]` record, `[Gated(typeof(...))]` on an operation
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job a later write makes pointless (a newer request, an undo, a stop)](#a-job-a-later-write-makes-pointless-a-newer-request-an-undo-a-stop) → `IJobs.CancelAsync(jobId, ct)` from the write
 - [A job run as its enqueuer is now (today's roles, not at enqueue)](#a-job-run-as-its-enqueuer-is-now-todays-roles-not-at-enqueue) → an `IJobPrincipals` in Composition
@@ -49,11 +50,12 @@ what's still missing as Levee's gap.
 - [A part of the app built apart (a module), or one other code uses one way](#a-part-of-the-app-built-apart-a-module-or-one-other-code-uses-one-way) → a module's projects by one reference, its `HostPart` mapped; `[Brief(...)]` on its types
 - [A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)](#a-persons-own-verified-email-or-phone-a-profiles-row-a-vendors-check-of-a-number-they-proved) → `ICallerAddresses.MineAsync` in the handler
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
+- [A quota's limit per plan (100 lookups an hour on free, 10,000 on pro)](#a-quotas-limit-per-plan-100-lookups-an-hour-on-free-10000-on-pro) → `[PlanLimit(quota, limit)]` on a plan
 - [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping through an operation
 - [A record that outlives the operation's rollback (an attempt kept when it fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-it-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-rows-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
-- [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `e.Drain(name, EventsFrom.Now, ...)` with `d.Filter.On<T>()`
 - [A sent item's status polled by its age until it settles (a text's delivery, a payment's)](#a-sent-items-status-polled-by-its-age-until-it-settles-a-texts-delivery-a-payments) → `InboundCadence.ByAge(...)` with `PolledPer(..., age:)`
 - [A sign-in ended for every client it reached (a person signing out)](#a-sign-in-ended-for-every-client-it-reached-a-person-signing-out) → Levee's, at `connect/revoke` and `connect/endsession`; what the app keeps per sign-in: `o.SignIn.SignsOut(...)`
 - [A tenant the platform seeds, and its first member](#a-tenant-the-platform-seeds-and-its-first-member) → `LeveeOwner.GrantMembershipAsync` in a verb of the Tool's
@@ -68,7 +70,7 @@ what's still missing as Levee's gap.
 - [A vendor reached only by its SDK (AWS's, one that takes an HttpClient)](#a-vendor-reached-only-by-its-sdk-awss-one-that-takes-an-httpclient) → `ProviderClient<T>.Transport()` handed to the SDK, each SDK call in an action
 - [A vendor send worthless after a time (a reminder after the appointment)](#a-vendor-send-worthless-after-a-time-a-reminder-after-the-appointment) → `new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`
 - [A vendor taking an idempotency key in the query or the body, not a header](#a-vendor-taking-an-idempotency-key-in-the-query-or-the-body-not-a-header) → `[ProviderAction(..., Acts.ByKey, KeyQuery = "...")]` or `KeyMember = "..."`
-- [A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)](#a-vendor-that-acts-for-each-of-the-apps-users-by-their-consent-oauth-20s-authorization-code-a-refresh-token-kept-and-refreshed-on-every-node) → a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `ProviderCredential.Granted`
+- [A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)](#a-vendor-that-acts-for-each-of-the-apps-users-by-their-consent-oauth-20s-authorization-code-a-refresh-token-kept-and-refreshed-on-every-node) → a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`LeveeConsent.Begin`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`
 - [A vendor that pushes over a socket held open (Slack's Socket Mode, Discord's gateway)](#a-vendor-that-pushes-over-a-socket-held-open-slacks-socket-mode-discords-gateway) → `IInboundSocket`, held by `o.HeldBy<TPort>(term, queue)`
 - [A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused](#a-vendor-token-the-app-exchanges-itself-per-connection-not-one-registrations-client-credentials-had-again-when-refused) → `WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a tenant's URL: `TenantEndpoint`, sent through `AddLeveeEndpointProvider`; a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
@@ -93,11 +95,14 @@ what's still missing as Levee's gap.
 - [Field descriptions in one vocabulary, not on each member, and a number's unit](#field-descriptions-in-one-vocabulary-not-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number or numbers, `[Unit("USD")]` on a numeric value object; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)](#one-vendor-source-over-connections-kept-in-several-tables-an-organizations-lines-a-tenants-accounts) → `o.ConnectFrom<TRoot, TKey>("<root>", ...)` per root, `MapLeveeWebhook<TSource>(pattern, "<root>")`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
-- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`
+- [Plans a tenant is on (free, pro) and what each allows](#plans-a-tenant-is-on-free-pro-and-what-each-allows) → a `[Plan(name)]` record, set by `IPlans.SetPlanAsync`
+- [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`
+- [Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings](#rows-and-credentials-of-one-agent-a-source-a-connection-inside-a-project-kept-from-its-siblings) → an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`
 - [Rows belonging above the tenant (an organization's members, read by each of its projects)](#rows-belonging-above-the-tenant-an-organizations-members-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
+- [Sending a tenant's endpoints the platform's events (outbound webhooks)](#sending-a-tenants-endpoints-the-platforms-events-outbound-webhooks) → `IWebhooks` in the scope's operations, `o.Webhooks(w => w.Deliver(...))`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
 - [Signing in while developing (a web, curl, an MCP client, a test over HTTP)](#signing-in-while-developing-a-web-curl-an-mcp-client-a-test-over-http) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only; `dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test
 - [Signing people in, in production (a password, a passkey, an external login)](#signing-people-in-in-production-a-password-a-passkey-an-external-login) → a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`; a guest: `o.SignIn.Guests(...)`; `IStaff` in a platform write; `IWebSessionStore` for a web over another provider; an external provider: `AddLeveeSignIn` in a web, `AddJwtBearer` in the Host; `AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`; `LeveeIdentitySetup` in the Tool; `AddLeveeSignIn`, `MapLeveeSignIn` in a web; `[SignedIn]` principal records
@@ -105,15 +110,16 @@ what's still missing as Levee's gap.
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database logins (the app, the jobs, a Tool's owner), over verified TLS](#the-apps-database-logins-the-app-the-jobs-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
 - [The app's own facts about an operation (which agent may call it, its feature)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-its-feature) → an app attribute marked `[OperationMetadata]`
-- [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
+- [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `DeliverToParents`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
+- [Values the platform sets per tenant (its seats, how long it keeps history)](#values-the-platform-sets-per-tenant-its-seats-how-long-it-keeps-history) → a `[TenantSettings(name)]` record, read with `IPlans.SettingsAsync`
 - [What a provider uses in development (no if (IsDevelopment()) in a handler)](#what-a-provider-uses-in-development-no-if-isdevelopment-in-a-handler) → `[StandIn(typeof(YourApi))]` implementing the generated `IYourApiStandIn`, or `[Provider(..., Dev = DevUses.X)]`
 - [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
 - [Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)](#whether-a-host-is-up-and-ready-for-traffic-an-orchestrators-probes-a-load-balancers-health-check) → `app.MapLeveeHealth().AllowAnonymous()` in the Host
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
 - [Who may do what](#who-may-do-what) → a module's `IAccessGrants`, accepted by `request.ModuleGranted`; the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
-- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
+- [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the write's handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
 - [Work outside the platform that runs for minutes (a CLI, a build, a model's loop)](#work-outside-the-platform-that-runs-for-minutes-a-cli-a-build-a-models-loop) → `[Port(RunsLong = true)]`, called from `context.LongStepAsync`
 - [Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-a-report-a-search-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`; `new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`
 
@@ -137,7 +143,7 @@ what's still missing as Levee's gap.
 
 ### A caller bound to one tenant by its credentials (an API key, an OAuth client)
 
-- `IApiKeys`: IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. ([Sign-in: API keys](../sign-in.md#api-keys))
+- `IApiKeys`: IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, "&lt;your-holder>:&lt;id>", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder. ([Sign-in: API keys](../sign-in.md#api-keys))
 - `IRegisteredClients`: As IApiKeys, in a scope's write: IssueAsync(operation.Id, access words) answers a client id and its secret once. ([Sign-in: Registered clients](../sign-in.md#registered-clients))
 - `IScopedPrincipal`: An IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
 - `LeveeApiKeys`: AddLeveeIdentity(...).AddLeveeApiKeys(), or AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without Levee.Identity; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([Sign-in: API keys](../sign-in.md#api-keys))
@@ -170,6 +176,10 @@ what's still missing as Levee's gap.
 ### A fact no operation says (a trial converted, a quota crossed)
 
 - `[ProductEvent]`: A [ProductEvent] record in Contracts, tracked from the handler, context.Track(new TrialConverted(...)), committing with the write. Only what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), a first, or a name and a bag of properties. ([Product events: A fact no operation says](../events.md#a-fact-no-operation-says))
+
+### A feature on for some tenants (a plan's feature, a beta)
+
+- `[Flag]`: A [Flag("&lt;your.flag>")] public sealed record in Contracts; [Gated(typeof(&lt;YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await plans.IsOnAsync&lt;&lt;YourFlag>>(ct) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's. ([Plans, flags and settings per tenant: A flag](../plans.md#a-flag))
 
 ### A form whose input may be refused
 
@@ -240,6 +250,10 @@ what's still missing as Levee's gap.
 
 - `LeveeApiEndpointRouteBuilderExtensions`: In a Projection, MapLeveeApi(prefix, caller, document) groups minimal-API routes, each returning the operation it sends from its path, query and LeveeBody&lt;T> (.Created(...) for a 201); the caller a delegate the Host or Composition supplies; AddLeveeOpenApi(document) documents it. ([Clients, catalog & MCP: A public API](../clients.md#a-public-api))
 
+### A quota's limit per plan (100 lookups an hour on free, 10,000 on pro)
+
+- `[PlanLimit]`: [PlanLimit("&lt;your.quota>", &lt;YourLimit>)] on the [Plan] record, for a [Quota] counted By = QuotaBy.Scope; the [Quota]'s own Limit wherever no plan names one. Never a limit read in a handler or an admission. ([Plans, flags and settings per tenant: A quota's limit per plan](../plans.md#a-quotas-limit-per-plan))
+
 ### A rate limit (lookups per hour, invitations per day)
 
 - `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
@@ -259,7 +273,7 @@ what's still missing as Levee's gap.
 
 ### A second drain, or one whose receiver acts on what it's sent (a workflow)
 
-- `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with its own filter (o.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
+- `LeveeEventsOptionsExtensions`: Another e.Drain(name, EventsFrom.Now, ...) in o.Events(...) with its own filter (d.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
 
 ### A sent item's status polled by its age until it settles (a text's delivery, a payment's)
 
@@ -325,7 +339,7 @@ what's still missing as Levee's gap.
 
 ### A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)
 
-- `AuthorizationCode<TClient>`: OAuthGrant.New() on the connection; AddLeveeAuthorizationCode&lt;YourSettings>(s => new AuthorizationCodeClient(...)); AuthorizationCode&lt;YourApi>.ConsentAsync(grant, code, ct), DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never a token exchanged by hand. ([A tenant's vendor connection: A user's consent](../connections.md#a-users-consent))
+- `AuthorizationCode<TClient>`: OAuthGrant.New() on the connection; AddLeveeAuthorizationCode&lt;YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = "&lt;your-scope>"); the connect operation returns AuthorizationCode&lt;YourApi>.BeginAsync(grant, ct) through the port; a form POSTs to a route returning LeveeConsent.Begin(new &lt;YourConnect>(...), returnUrl); MapLeveeConsent("&lt;your-callback>", callback => new &lt;YourFinish>(callback)), its handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never an authorization URL, PKCE verifier or token exchange of the app's own. ([A tenant's vendor connection: A user's consent](../connections.md#a-users-consent))
 
 ### A vendor that pushes over a socket held open (Slack's Socket Mode, Discord's gateway)
 
@@ -432,9 +446,17 @@ what's still missing as Levee's gap.
 
 - `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>): AddLeveeWeb(), its paths plain ones of the web's that o.Paths moves, AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb&lt;App>(); &lt;Picture>, never &lt;img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
 
+### Plans a tenant is on (free, pro) and what each allows
+
+- `[Plan]`: A [Plan("&lt;your.plan>", Flags = [typeof(&lt;YourFlag>)])] public sealed record in Contracts per plan, one Default = true, [PlanLimit(...)] beside it; a platform write sets a partition's with IPlans.SetPlanAsync(partition, plan). Never a plan column of the app's, nor an if on a plan's name. ([Plans, flags and settings per tenant: A tenant's plan](../plans.md#a-tenants-plan))
+
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events: Product analytics](../events.md#product-analytics))
+- `IEventDrain`: Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events: Product analytics](../events.md#product-analytics))
+
+### Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings
+
+- `IHeldPrincipal`: The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, "&lt;YourHolderColumn>") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication ("agent:&lt;id>"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey). Never a holder filter in a handler, nor the holder in the scope key. ([Postgres & RLS: A holder inside a scope](../postgres.md#a-holder-inside-a-scope))
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
@@ -451,6 +473,10 @@ what's still missing as Levee's gap.
 ### Seeing what the platform serves (every operation, its input, result and errors)
 
 - `dotnet levee catalog`: Builds the Host and lists every operation it serves; `--json` prints it as it's published. ([Clients, catalog & MCP: What's in it](../clients.md#whats-in-it))
+
+### Sending a tenant's endpoints the platform's events (outbound webhooks)
+
+- `IWebhooks`: IWebhooks in the scope's own operations: SubscribeAsync(operation.Endpoint, operation.Url, operation.Events) answering WebhookSubscribed once ([property: Secret] Url on the input), UnsubscribeAsync, RotateSecretAsync, TurnOnAsync, ListAsync, DeliveriesAsync, ReplayAsync; the delivery operation's handler calls SendAsync(operation.Delivery) alone, o.Webhooks(w => w.Deliver(d => new &lt;YourDeliverWebhook>(d.Delivery, d.Scope))). Never an HTTP call to a tenant's URL of the app's own, or a drain that sends webhooks. ([Outbound webhooks: Subscribing an endpoint](../webhooks.md#subscribing-an-endpoint))
 
 ### Settings: a vendor's address and key, a limit, a feature's switch
 
@@ -492,11 +518,15 @@ what's still missing as Levee's gap.
 
 ### The platform administering an organization's people, its first owner included
 
-- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
+- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); o.Invitations(i => i.DeliverToParents(...)) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
 
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 
 - `IConsents`: o.ThirdPartyClients() on AddLeveeIdentity; MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
+
+### Values the platform sets per tenant (its seats, how long it keeps history)
+
+- `[TenantSettings]`: A [TenantSettings("&lt;your.settings>")] public sealed record in Contracts, every member defaulted; await plans.SettingsAsync&lt;&lt;YourSettings>>(ct) in the partition's operation, plans.SetSettingsAsync(partition, value, ct) from a platform write. Never [Settings] (the deployment's), nor a table of the app's a tenant's write can change. ([Plans, flags and settings per tenant: A tenant's settings](../plans.md#a-tenants-settings))
 
 ### What a provider uses in development (no if (IsDevelopment()) in a handler)
 
@@ -522,7 +552,7 @@ what's still missing as Levee's gap.
 
 - `IAccessGrants`: An internal IAccessGrants in the module's Application, composed with it: Words its operations alone declare, GrantsAsync deciding by caller and scope as a policy does; the app's policy accepts it, _ when request.ModuleGranted => null, below what it refuses everyone. It sends, enqueues or calls nothing. ([Security: A module's grants](../security.md#a-modules-grants))
 - `IAccessPolicy`: The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens, deciding by its access and scope (request.Scope.Key), its refusals declared with [Refuses]. Handlers never authorize. ([LEVEE113](../rules.md#levee113-an-access-policy-decides-by-scope))
-- `IInvitations`: IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new &lt;YourSendInvitation>(...))). ([Security: An invitation by address](../security.md#an-invitation-by-address))
+- `IInvitations`: IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new &lt;YourSendInvitation>(...))), with the Levee.Invitations package referenced where the app's context is. ([Security: An invitation by address](../security.md#an-invitation-by-address))
 - `IMemberPrincipal`: An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role("owner", "owner", "member").Role("member", "member")): the database admits only members whose role grants the access. No IAdmission of the app's. ([Security: A subject in many scopes](../security.md#a-subject-in-many-scopes))
 - `IMemberships`: IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, role). ([Security: A subject in many scopes](../security.md#a-subject-in-many-scopes))
 - `IParentScopedOperation`: An organization's own operation: [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey); its members grant, revoke and invite there (IMemberships, IInvitations), reaching every project under it. ([Security: Membership at a parent's level](../security.md#membership-at-a-parents-level))
@@ -531,7 +561,7 @@ what's still missing as Levee's gap.
 
 ### Work after a commit (an email, a vendor call, an integration event)
 
-- `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's. ([Jobs & processes: Committed together](../jobs.md#committed-together))
+- `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler of a write (Effects.Write), in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's. ([Jobs & processes: Committed together](../jobs.md#committed-together))
 - `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, "jobs")), not the app's; some process works every queue the jobs name. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
 
 ### Work outside the platform that runs for minutes (a CLI, a build, a model's loop)

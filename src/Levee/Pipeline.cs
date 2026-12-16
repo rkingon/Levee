@@ -45,6 +45,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
     internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Role is null && ParentRole is null ? null : roles.GrantsOf(Role, ParentRole);
 
+    /// <summary>
+    /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
+    /// transaction isn't one: an External-only operation's is writable too.
+    /// </summary>
+    internal bool DeclaresWrite => Descriptor.Effects.HasFlag(Effects.Write);
+
     /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
     internal IUnitOfWork? Unit { get; set; }
 
@@ -409,6 +415,16 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     public string? Parent { get; init; }
 
+    /// <summary>
+    /// The holder inside the scope it runs for (an app's agent, a source), opaque to Levee and never part of <see cref="Key"/>:
+    /// its caller's (<see cref="IHeldPrincipal"/>) or, for the platform's own work, its input's (<see cref="IHeldOperation"/>).
+    /// A table held by holder (<c>EnableScopeHolderIsolation</c>) shows it its own rows and every unheld one; null holds none.
+    /// </summary>
+    public string? Holder { get; init; }
+
+    /// <summary>It declares <see cref="Holders.Any"/>: every holder's rows in its scope, and no holder of its own.</summary>
+    internal bool EveryHolder { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 
@@ -665,6 +681,13 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
     public IReadOnlyList<TrackedEvent> Events { get; init; } = [];
 
     /// <summary>
+    /// The name the operation's own event is published under to a tenant (its catalog name, or its <see cref="ProductEventAttribute"/>'s),
+    /// as this release declares it; null for one that publishes none (ignored, or internal). Read in the write's transaction,
+    /// never kept on the record.
+    /// </summary>
+    public string? Published { get; init; }
+
+    /// <summary>
     /// The stamps beyond the five every installation keeps, as one JSON object for <c>levee_audit_write</c>: a stamp a later
     /// release adds is another member, never another signature.
     /// </summary>
@@ -700,6 +723,10 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             }
             writer.WriteString("trace_id", TraceId);
             writer.WriteString("app_version", AppVersion);
+            if (Published is not null)
+            {
+                writer.WriteString("event", Published);
+            }
             if (Events.Count > 0)
             {
                 writer.WriteStartArray("events");
@@ -819,9 +846,10 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// <summary>
     /// Counts one call against <paramref name="quota"/>: in this transaction for a write, so its rollback gives the call back; on
     /// a connection of its own for a read, committed before the handler. Null when it's within the limit, otherwise how long
-    /// until its window ends. <paramref name="value"/> is the SHA-256 of the member a <see cref="QuotaBy.Member"/> quota counts by.
+    /// until its window ends. <paramref name="limit"/> is the call's own: the declared one, or its plan's. <paramref name="value"/> is
+    /// the SHA-256 of the member a <see cref="QuotaBy.Member"/> quota counts by.
     /// </summary>
-    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
+    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, int limit, string subject, byte[]? value, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
 
     /// <summary>
     /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it

@@ -87,8 +87,8 @@ public sealed record Membership(string Partition, string Role)
 /// (<see cref="LeveeOptions.Membership"/>). The first declared is the top role: no change leaves a partition without a holder.
 /// </summary>
 [Brief("The platform administering an organization's people, its first owner included",
-    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer).",
-    Index = "`IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words",
+    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); o.Invitations(i => i.DeliverToParents(...)) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer).",
+    Index = "`IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `DeliverToParents`; a back office registered for the top role's words",
     Doc = "docs/security.md#The platform administers an organization")]
 public sealed class MembershipRoles
 {
@@ -110,42 +110,6 @@ public sealed class MembershipRoles
         _roles.Add((role, new HashSet<string>(access, StringComparer.Ordinal)));
         return this;
     }
-
-    /// <summary>
-    /// Delivers each invitation (<see cref="IInvitations.InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>) through the app's own operation, so Levee picks no
-    /// vendor: <paramref name="send"/> makes it from the invitation (an internal, unscoped operation, its address a
-    /// <c>[property: Personal]</c>), and Levee enqueues it as a job with the invitation, as its inviter, so it's sent only if the
-    /// invitation commits. Without it, an invitee finds theirs once signed in (<see cref="IInvitations.MineAsync"/>).
-    /// </summary>
-    public MembershipRoles Invitations<TOperation>(Func<InvitationDelivery, TOperation> send) where TOperation : IOperation<Unit>
-    {
-        ArgumentNullException.ThrowIfNull(send);
-        Delivery = new(typeof(TOperation), invitation => send(invitation));
-        return this;
-    }
-
-    /// <summary>
-    /// Delivers each invitation to a parent (<see cref="IInvitations.InviteAsync(string, string, DateTimeOffset, CancellationToken)"/> at a parent's level, or naming it from the platform) through the app's own
-    /// operation, as <see cref="Invitations{TOperation}"/> does a partition's: made from the invitation, its
-    /// <see cref="InvitationDelivery.Level"/> <see cref="ScopeLevel.Parent"/> and its <see cref="InvitationDelivery.Partition"/>
-    /// the parent's key. Declared apart, so a partition's email is never sent for an organization. Without it, an invitee finds
-    /// theirs once signed in.
-    /// </summary>
-    public MembershipRoles ParentInvitations<TOperation>(Func<InvitationDelivery, TOperation> send) where TOperation : IOperation<Unit>
-    {
-        ArgumentNullException.ThrowIfNull(send);
-        ParentDelivery = new(typeof(TOperation), invitation => send(invitation));
-        return this;
-    }
-
-    internal InvitationSender? Delivery { get; private set; }
-
-    internal InvitationSender? ParentDelivery { get; private set; }
-
-    /// <summary>Whether <paramref name="operation"/> is one an invitation is delivered through.</summary>
-    internal bool Delivers(Type operation) => Delivery?.Operation == operation || ParentDelivery?.Operation == operation;
-
-    internal sealed record InvitationSender(Type Operation, Func<InvitationDelivery, IOperation<Unit>> Make);
 
     /// <summary>The access words <paramref name="role"/> grants.</summary>
     internal IReadOnlySet<string> GrantsOf(string role) => _roles.FirstOrDefault(r => r.Role == role).Grants ?? [];
@@ -268,6 +232,9 @@ public static class LeveeClaims
 
     /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
     public const string Parent = "levee_parent";
+
+    /// <summary>The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.</summary>
+    public const string Holder = "levee_holder";
 
     /// <summary>
     /// A guest's identity token, naming the web that made it server-to-server: what a web reads before keeping the guest, so a

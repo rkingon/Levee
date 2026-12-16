@@ -56,7 +56,10 @@ dotnet levee dev trace --json                   # the records as the collector s
 ```
 
 A line says when, the call's id, how it ended (`ok`, `refused`, `failed`), how long it took, what it was, how it came
-(`http`, `mcp`, `job`, `process`, `inbound`, `operation` for one a handler sent) and who called. Beneath a refusal are its
+(`http`, `mcp`, `job`, `process`, `inbound`, `operation` for one a handler sent) and who called: their kind (`member`,
+`client` for a server's client or a key, `delegate`, `guest`, `staff`, `platform`), subject and scope, and the holder the
+call was held to inside it (`holding agent:42`, the app's own key for an agent or a source, a job's its enqueuer's),
+where it was. Beneath a refusal are its
 code and who refused it (`access policy Acme.Policy`, `credential limits`, `admission Acme.OnePlan`); beneath a bug that was
 one of Levee's own checks, the check and its `Fix:`. One call shows each step against its start (scope, authorize,
 admission, handler, audit, enqueue, provider, commit, rollback), its SQL, what it enqueued, and the attempts of the jobs it

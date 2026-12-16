@@ -12,12 +12,15 @@
   <ItemGroup>
     <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />
     <AssemblyMetadata Include="LeveeTree" Value="$(LeveeTree)" />
+    <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <!-- dev's collector is a small Kestrel server of the tool's own, never a Host's. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
     <InternalsVisibleTo Include="Levee.Cli.Tests" />
+    <!-- dev inbound driven end to end against a Host composing the inbound module, on a database. -->
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- dev ui in a browser. -->
     <InternalsVisibleTo Include="Levee.Web.Tests" />
     <!-- The reference pages read the registries they are generated from. -->
@@ -53,23 +56,20 @@
   </ItemGroup>
   <!--
     The brief's shapes are read from every package's own assembly, built from the same commit and shipped inside the tool
-    (never loaded, only read), so the brief the pinned tool prints is that version's.
+    (never loaded, only read), so the brief the pinned tool prints is that version's. Every project beside the tool is built
+    first; the packages among them are what each answers LeveeBriefAssembly with (src/Directory.Build.targets). After the
+    real references, so none is shadowed by a build-only one.
   -->
   <ItemGroup>
-    <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.S3/Levee.S3.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.AspNetCore/Levee.AspNetCore.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Identity/Levee.Identity.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Client/Levee.Client.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Http/Levee.Http.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Mcp/Levee.Mcp.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Testing/Levee.Testing.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../Levee.Web/Levee.Web.csproj" ReferenceOutputAssembly="false" />
-    <LeveeBriefed Include="../Levee/Levee.csproj;../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj;../Levee.Oxbow/Levee.Oxbow.csproj;../Levee.S3/Levee.S3.csproj;../Levee.AspNetCore/Levee.AspNetCore.csproj;../Levee.Identity/Levee.Identity.csproj;../Levee.Client/Levee.Client.csproj;../Levee.Http/Levee.Http.csproj;../Levee.Mcp/Levee.Mcp.csproj;../Levee.Testing/Levee.Testing.csproj;../Levee.Web/Levee.Web.csproj" />
+    <_LeveeBesides Include="../*/*.csproj" Exclude="@(ProjectReference);../$(MSBuildProjectName)/$(MSBuildProjectFile)" />
+    <ProjectReference Include="@(_LeveeBesides)" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <!-- Each package's assembly where its own build put it, whatever the output layout (an artifacts path, a configuration). -->
   <Target Name="_LeveeBriefedAssemblies" BeforeTargets="AssignTargetPaths">
-    <MSBuild Projects="@(LeveeBriefed)" Targets="GetTargetPath" BuildInParallel="$(BuildInParallel)">
+    <ItemGroup>
+      <_LeveeBriefCandidate Include="../*/*.csproj" Exclude="../$(MSBuildProjectName)/$(MSBuildProjectFile)" />
+    </ItemGroup>
+    <MSBuild Projects="@(_LeveeBriefCandidate)" Targets="LeveeBriefAssembly" BuildInParallel="$(BuildInParallel)">
       <Output TaskParameter="TargetOutputs" ItemName="_LeveeBriefedAssembly" />
     </MSBuild>
     <ItemGroup>

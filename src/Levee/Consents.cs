@@ -31,9 +31,24 @@ public interface IConsents
 /// <param name="GrantedAt">When the person consented.</param>
 public sealed record Consent(Guid Id, string Client, string ClientName, string Scope, string Resource, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
 
+/// <summary>Consents where the process doesn't serve sign-in's third-party clients: every call refused with where they're served.</summary>
+internal sealed class UnservedConsents(CurrentOperation current) : IConsents
+{
+    private InvalidOperationException Refused(string what) => new(ConsentChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation", what));
+
+    public Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct) => throw Refused("list its consents");
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a consent");
+}
+
 internal static class ConsentChecks
 {
     private const string Area = "Security";
+
+    public static readonly RunTimeCheck Unserved = new(Area,
+        "{0} asked IConsents to {1} in a process that doesn't serve third-party clients: a person's consents are the identity provider's, "
+        + "read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls "
+        + "AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients(...)), referencing Levee.Identity.Host, never from a worker.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "IConsents was asked to {0} outside an operation's handler, where no caller is known. "
@@ -52,7 +67,7 @@ internal static class ConsentChecks
         + "Fix: take [Cached] off the read.");
 
     public static readonly RunTimeCheck FromRead = new(Area,
-        "{0} revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
+        "{0} revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
 
     /// <summary>The handler's caller, a person's own, in no scope; refused otherwise.</summary>
     public static OperationContext Caller(OperationContext? running, string what, bool write)
@@ -71,7 +86,7 @@ internal static class ConsentChecks
         {
             throw new InvalidOperationException(ConsentChecks.Cached.Format(name));
         }
-        if (write && context.Scope.ReadOnly)
+        if (write && !context.DeclaresWrite)
         {
             throw new InvalidOperationException(ConsentChecks.FromRead.Format(name));
         }

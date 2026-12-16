@@ -261,6 +261,36 @@ internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims clai
     }
 }
 
+/// <summary>What a project's operation declaring only a vendor's effect tries: writable, it declares no write, so it claims and signals nothing.</summary>
+[Operation("probe.project_outside", "webhook", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Errors = ["probe.refused"])]
+public sealed record ProbeProjectOutside(string Project, string What) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class ProbeProjectOutsideHandler(IChangeSignals signals, IPartitionClaims claims) : IOperationHandler<ProbeProjectOutside, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ProbeProjectOutside operation, OperationContext context, CancellationToken ct)
+    {
+        try
+        {
+            if (operation.What == "signal")
+            {
+                await signals.RaiseAsync("texts.changed", null, ct);
+            }
+            else
+            {
+                await claims.ClaimAsync(ClaimKind.Route, "conversation:outside", ct);
+            }
+            return Unit.Value;
+        }
+        catch (InvalidOperationException refused)
+        {
+            return Error.Validation("probe.refused", refused.Message);
+        }
+    }
+}
+
 /// <summary>A project's stream: never opened by a connection, since no unit of work would hold it to the organization.</summary>
 [Operation("probe.texts_watch", "webhook")]
 public sealed record WatchProbeTexts(string Project) : ISubscription<int>, IScopedOperation

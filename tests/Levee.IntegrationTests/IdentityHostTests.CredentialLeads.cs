@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Levee.ApiAccess;
 using Levee.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -117,7 +119,7 @@ public sealed partial class IdentityHostTests
 
         await OwnerAsync(db, "revoke execute on function levee_credential_leads() from app");
         var unread = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
-        Assert.Contains(PostgresChecks.CredentialLeadsNotInstalled.Format("public"), unread.Message, StringComparison.Ordinal);
+        Assert.Contains(PostgresChecks.ModuleUngranted.Format("api_access", "public.levee_credential_leads()"), unread.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -307,12 +309,18 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    /// <summary>Until the backend <paramref name="pid"/> waits on the leads' advisory lock: what this asserts is that it waits there.</summary>
+    /// <summary>
+    /// Until the backend <paramref name="pid"/> waits on the leads' advisory lock, by its key (a bigint's, its high half the
+    /// lock's classid, its low its objid): what this asserts is that it waits there, not on the modules' lock or an id's.
+    /// </summary>
     private static async Task WaitsOnLeadsAsync(Database db, int pid)
     {
         for (var tries = 0; tries < 300; tries++)
         {
-            if (await OwnerScalarAsync(db, $"select count(*) from pg_locks where pid = {pid} and locktype = 'advisory' and not granted") is 1L)
+            if (await OwnerScalarAsync(db, $"""
+                    select count(*) from pg_locks where pid = {pid} and locktype = 'advisory' and not granted and objsubid = 1
+                      and ((classid::bigint << 32) | objid::bigint) = hashtextextended('levee_credential_leads', 0)
+                    """) is 1L)
             {
                 return;
             }
@@ -377,5 +385,236 @@ public sealed partial class IdentityHostTests
             await other.Transaction.CommitAsync(Ct);
         }
         Assert.Equal("billing_", await OwnerScalarAsync(db, "select lead from billing.levee_credential_lead"));
+    }
+
+    /// <summary>A schema of Levee's own, made and committed, its API access not installed: what a migration of another app's starts from.</summary>
+    private static Task<object?> SchemaAsync(Database db, string schema) => OwnerScalarAsync(db, $"create schema {schema}; " + LeveeSchema.Create(schema));
+
+    private static Task<object?> InstalledAsync(Database db, string schema) =>
+        OwnerScalarAsync(db, $"select version from {schema}.levee_module where name = 'api_access'");
+
+    [Fact]
+    public async Task A_migration_that_writes_its_leads_and_another_schemas_install_take_the_leads_lock_first_whichever_starts_first()
+    {
+        var db = await DatabaseAsync();
+        foreach (var schema in new[] { "ledger", "billing", "ledger2", "billing2" })
+        {
+            await SchemaAsync(db, schema);
+        }
+        var leads = new CredentialLeads { RegisteredClients = new("ledger_") };
+
+        // A migration from before the module (an upgrade, then the leads, which install API access) in flight: the Tool's install in
+        // another schema waits on the leads' lock, holding nothing the migration's DDL waits on.
+        await using (var migration = await OwnerTransaction.BeginAsync(db))
+        await using (var tool = await OwnerTransaction.BeginAsync(db))
+        {
+            await migration.RunAsync(LeveeSchema.Upgrade("ledger") + LeveeSchema.CredentialLeads(leads, "ledger"));
+            var installing = tool.RunAsync(LeveeSchema.Modules([new ApiAccessModule()], "billing"));
+            await WaitsOnLeadsAsync(db, tool.Pid);
+            await migration.Transaction.CommitAsync(Ct);
+            await installing;
+            await tool.Transaction.CommitAsync(Ct);
+        }
+
+        // The other way round: the Tool's install in flight, the migration waits on the leads' lock before its upgrade's DDL.
+        await using (var tool = await OwnerTransaction.BeginAsync(db))
+        await using (var migration = await OwnerTransaction.BeginAsync(db))
+        {
+            await tool.RunAsync(LeveeSchema.Modules([new ApiAccessModule()], "billing2"));
+            var migrating = migration.RunAsync(LeveeSchema.Upgrade("ledger2") + LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("ledger2_") }, "ledger2"));
+            await WaitsOnLeadsAsync(db, migration.Pid);
+            await tool.Transaction.CommitAsync(Ct);
+            await migrating;
+            await migration.Transaction.CommitAsync(Ct);
+        }
+
+        foreach (var schema in new[] { "ledger", "billing", "ledger2", "billing2" })
+        {
+            Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, schema));
+        }
+        Assert.Equal("ledger_", await OwnerScalarAsync(db, "select lead from ledger.levee_credential_lead"));
+    }
+
+    [Fact]
+    public async Task An_adoption_and_an_install_of_API_access_wait_for_each_other_on_the_leads_lock_whichever_starts_first()
+    {
+        var db = await DatabaseAsync();
+        await SchemaAsync(db, "portal");
+        await SchemaAsync(db, "partner");
+
+        // An install whose leads an id would start, uncommitted: the adoption waits for it, then refuses the id under its lead.
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        await using (var adopter = await OwnerTransaction.BeginAsync(db))
+        {
+            await install.RunAsync(LeveeSchema.Modules([new ApiAccessModule()], "portal") + LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("portal_") }, "portal"));
+            var adopting = adopter.AdoptAsync("portal_sync");
+            await WaitsOnLeadsAsync(db, adopter.Pid);
+            await install.Transaction.CommitAsync(Ct);
+            Assert.Contains("portal_", (await Assert.ThrowsAsync<ArgumentException>(() => adopting)).Message, StringComparison.Ordinal);
+        }
+
+        // An adoption uncommitted: the install waits on the leads' lock before its DDL, then its leads refuse the adopted id.
+        await using (var adopter = await OwnerTransaction.BeginAsync(db))
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        {
+            Assert.True(await adopter.AdoptAsync("partner_sync"));
+            var installing = install.RunAsync(LeveeSchema.Modules([new ApiAccessModule()], "partner")
+                + LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("partner_") }, "partner"));
+            await WaitsOnLeadsAsync(db, install.Pid);
+            await adopter.Transaction.CommitAsync(Ct);
+            Assert.Contains("The adopted client partner_sync", (await Assert.ThrowsAsync<PostgresException>(() => installing)).MessageText, StringComparison.Ordinal);
+        }
+        Assert.Null(await InstalledAsync(db, "partner"));
+    }
+
+    [Fact]
+    public async Task The_leads_entry_point_installs_API_access_where_it_isnt_and_is_refused_whole_before_its_registry_or_over_a_newer_release()
+    {
+        var db = await DatabaseAsync();
+
+        // Before Levee's schema records modules: refused before anything is made.
+        await SchemaAsync(db, "early");
+        await OwnerScalarAsync(db, "drop table early.levee_module_function, early.levee_module_table, early.levee_module");
+        var early = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("earlyk_") }, "early")));
+        Assert.Contains("records no modules", early.MessageText, StringComparison.Ordinal);
+        Assert.Equal(true, await OwnerScalarAsync(db, "select to_regclass('early.levee_credential_lead') is null"));
+
+        // A first install that fails late, its leads refused by an adopted id in another schema: one statement, so nothing of it stays.
+        await SchemaAsync(db, "late");
+        await using (var adopter = await OwnerTransaction.BeginAsync(db))
+        {
+            Assert.True(await adopter.AdoptAsync("late_sync"));
+            await adopter.Transaction.CommitAsync(Ct);
+        }
+        var late = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("late_") }, "late")));
+        Assert.Contains("The adopted client late_sync", late.MessageText, StringComparison.Ordinal);
+        Assert.Equal(true, await OwnerScalarAsync(db, "select to_regclass('late.levee_registered_client') is null"));
+        Assert.Null(await InstalledAsync(db, "late"));
+
+        // Installed where it isn't, then the leads alone; a newer release's install refused before the leads change.
+        await SchemaAsync(db, "fresh");
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("freshk_") }, "fresh"));
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "fresh"));
+        Assert.Equal("freshk_", await OwnerScalarAsync(db, "select lead from fresh.levee_credential_lead"));
+        await OwnerScalarAsync(db, "update fresh.levee_module set version = 99 where name = 'api_access'");
+        var newer = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("newerk_") }, "fresh")));
+        Assert.Contains("from a newer release", newer.MessageText, StringComparison.Ordinal);
+        Assert.Equal("freshk_", await OwnerScalarAsync(db, "select lead from fresh.levee_credential_lead"));
+    }
+
+    [Fact]
+    public async Task A_Host_declaring_leads_without_API_access_composed_doesnt_start_a_third_partys_lead_alone_too()
+    {
+        var thirdParty = new LeveeOptions().CredentialLeads(new CredentialLeads { ThirdPartyClients = new("samplec_") });
+        // Refused before anything is read of the database: the leads' own table is the module's.
+        await using var db = new Sample.Adapters.SampleDbContext(new DbContextOptionsBuilder<Sample.Adapters.SampleDbContext>().UseNpgsql().Options);
+
+        var refused = await new ModulesAtStart(new ComposedModules([]), thirdParty).AtStartAsync(db, Ct);
+        var none = await new ModulesAtStart(new ComposedModules([]), new LeveeOptions()).AtStartAsync(db, Ct);
+
+        Assert.Equal([PostgresChecks.LeadsUncomposed.Format(thirdParty.Leads.Declared())], refused);
+        Assert.Empty(none);
+    }
+
+    /// <summary>Until the backend <paramref name="pid"/> waits for a lock on <paramref name="table"/>.</summary>
+    private static async Task WaitsOnTableAsync(Database db, int pid, string table)
+    {
+        for (var tries = 0; tries < 300; tries++)
+        {
+            if (await OwnerScalarAsync(db, $"select count(*) from pg_locks where pid = {pid} and locktype = 'relation' and relation = '{table}'::regclass and not granted") is 1L)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        Assert.Fail($"The owner's transaction {pid} never waited on {table}.");
+    }
+
+    [Fact]
+    public async Task A_first_install_over_an_earlier_releases_credentials_waits_for_a_write_issuing_one_and_never_deadlocks_it()
+    {
+        var db = await DatabaseAsync();
+        await SchemaAsync(db, "legacy");
+        // As an earlier release left it: API access's tables and its leads, and no record of the module.
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("legacyk_") }, "legacy")
+            + "delete from legacy.levee_module_function where module = 'api_access'; delete from legacy.levee_module where name = 'api_access';");
+
+        await using (var issuer = await OwnerTransaction.BeginAsync(db))
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        {
+            // A key's issue as levee_api_key_issue makes it: its lead's row held, then the key inserted.
+            await issuer.RunAsync("select from legacy.levee_credential_lead where kind = 'api_key' and issued for share");
+            var installing = install.RunAsync(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("legacyk_") }, "legacy"));
+            await WaitsOnTableAsync(db, install.Pid, "legacy.levee_credential_lead");
+            await issuer.RunAsync("insert into legacy.levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by) "
+                + "values (gen_random_uuid(), 'legacyk_', 'issuedbefore1234', sha256('x'::bytea), 'acme:live', array['integration'], 'ada')");
+            await issuer.Transaction.CommitAsync(Ct);
+            await installing;
+            await install.Transaction.CommitAsync(Ct);
+        }
+
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "legacy"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from legacy.levee_api_key"));
+    }
+
+    /// <summary>
+    /// The module's first version, as 0.17's first API access installed it, with a key issued then: an app's historical migration
+    /// (LeveeSchema.CredentialLeads) installs this version over it, and the owner's install after it changes nothing; the key is kept,
+    /// holding none, and authenticates as it did.
+    /// </summary>
+    [Fact]
+    public async Task The_modules_first_version_with_its_keys_is_installed_over_by_a_historical_migration_and_its_keys_hold_none()
+    {
+        var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, """
+            drop function levee_api_key_list();
+            drop function levee_api_key_caller(text, text);
+            drop function levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz, text);
+            drop function levee_api_key_reach(text);
+            alter table levee_api_key drop column holder;
+            create or replace function levee_api_key_issue(p_id uuid, p_lead text, p_prefix text, p_hash bytea, p_access text[], p_expires timestamptz)
+              returns void language plpgsql volatile security definer set search_path = public, pg_temp
+              as $$
+              declare v_scope text := public.levee_api_key_scope();
+              begin
+                insert into public.levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by, expires_at)
+                  values (p_id, p_lead, p_prefix, p_hash, v_scope, p_access, current_setting('levee.subject', true), p_expires);
+              end $$;
+            create or replace function levee_api_key_revoke(p_id uuid) returns boolean language plpgsql volatile security definer
+              set search_path = public, pg_temp
+              as $$
+              begin
+                update public.levee_api_key k set revoked_at = now() where k.id = p_id and k.scope_key = public.levee_api_key_scope() and k.revoked_at is null;
+                return found;
+              end $$;
+            create or replace function levee_api_key_resolve(p_lead text, p_prefix text)
+              returns table (id uuid, hash bytea, scope_key text, access text[], last_used_at timestamptz)
+              language sql stable security definer set search_path = public, pg_temp
+              as $$ select k.id, k.hash, k.scope_key, k.access, k.last_used_at from public.levee_api_key k
+                    where public.levee_api_key_resolver() and k.prefix = p_prefix and k.lead = p_lead
+                      and k.revoked_at is null and (k.expires_at is null or k.expires_at > now()) $$;
+            create function levee_api_key_list()
+              returns table (id uuid, prefix text, access text[], issued_by text, issued_at timestamptz, expires_at timestamptz,
+                revoked_at timestamptz, last_used_at timestamptz)
+              language sql stable security definer set search_path = public, pg_temp
+              as $$ select k.id, k.prefix, k.access, k.issued_by, k.issued_at, k.expires_at, k.revoked_at, k.last_used_at from public.levee_api_key k
+                    where not public.levee_platform() and public.levee_scope() <> '' and k.scope_key = public.levee_scope() $$;
+            delete from levee_module_function where module = 'api_access' and function similar to '%(caller|issue\(uuid, text, text, bytea, text\[\], timestamptz, text)%';
+            update levee_module set version = 1 where name = 'api_access';
+            insert into levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'samplek_', 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['signed-in'], 'ada');
+            """);
+
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
+        Assert.Equal(ApiAccessSchema.Version, await InstalledAsync(db, "public"));
+        var functions = await OwnerScalarAsync(db, "select string_agg(function, ';' order by function) from levee_module_function where module = 'api_access'");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, PostgresFixture.Modules + "\n" + LeveeSchema.Grants("app"));
+        Assert.Equal(functions, await OwnerScalarAsync(db, "select string_agg(function, ';' order by function) from levee_module_function where module = 'api_access'"));
+        Assert.Equal(DBNull.Value, await OwnerScalarAsync(db, "select holder from levee_api_key where prefix = 'bbbbbbbbbbbbbbbb'"));
+
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        var who = await SendAsync(http, "identity.whoami", new { }, "samplek_bbbbbbbbbbbbbbbb_the-secret");
+        Assert.Equal("Integration:bbbbbbbbbbbbbbbb:", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}:{who.Body.GetProperty("holder")}");
     }
 }

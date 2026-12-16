@@ -94,7 +94,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), or an API key or a registered client (levee_api_key_*, levee_registered_client_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -688,7 +688,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor CodeByHand = Rule(
         "LEVEE151", "A user's authorization code is exchanged by Levee",
         "{0} sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. "
-        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
+        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
 
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
@@ -996,6 +996,11 @@ internal static class Descriptors
         "{0} is {1}'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. "
         + "Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes");
 
+    public static readonly DiagnosticDescriptor ModuleHostReference = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A {0} project may not reference {1}, the Host side of Levee's module {2}: what it serves is a Host's to choose, and a {0} project is shared by processes that serve none of it, a worker among them. "
+        + "Fix: reference {1} from each Host that serves it, activating and mapping it there; {2}'s own package is referenced from the Adapter project that declares the app's context");
+
     public static readonly DiagnosticDescriptor WebClientShort = Rule(
         "LEVEE188", "A web's client sends every Contracts catalog it references",
         "{0} types this web's client by {1}'s operations alone, and the web references {2} too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. "
@@ -1011,6 +1016,22 @@ internal static class Descriptors
         "LEVEE196", "A Host maps each Host part it references",
         "{0} references {1}, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. "
         + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostUnmapped = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} references {1}, the Host side of Levee's module {2}, and calls none of its mappings: its endpoints aren't mapped, so whatever comes back to them is answered 404. Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostInactive = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} references {1}, the Host side of Levee's module {2}, and doesn't activate it: what it maps would run without the services it serves with. Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostUncomposed = Rule(
+        "LEVEE198", "A Host part's module is composed",
+        "{0} references {1}, the Host side of Levee's module {2}, and {3}, where it composes, doesn't compose {2}: what the Host side serves would find none of its module. "
+        + "Fix: reference {2}'s package from the Adapter project that declares the app's context, which {3} composes",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor HostPartUncomposed = Rule(
@@ -1083,6 +1104,96 @@ internal static class Descriptors
         + "Fix: beside it, [ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, "
         + "or [ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action");
 
+    public static readonly DiagnosticDescriptor LeveeModuleUncomposed = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "{0} composes Levee's module {1} from {2}, which keeps tables in the app's database, and the project that declares the app's context doesn't reference {2}: "
+        + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}");
+
+    public static readonly DiagnosticDescriptor LeveeModuleUncomposedHostSide = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "{0} composes Levee's module {1} from {2}, which keeps tables in the app's database, and the project that declares the app's context doesn't reference {2}: "
+        + "the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), not from {0}; "
+        + "where {0} calls what {3} declares ({4}), it references {3}, the module's Host side, in {2}'s place (<PackageReference Include=\"{3}\" />)");
+
+    public static readonly DiagnosticDescriptor LeveeModuleUnregistered = Rule(
+        "LEVEE210", "A module of Levee's own is referenced where the app's context is",
+        "AddLeveePostgres<{0}> makes {0} the unit of work, and Levee's module {1}, which keeps tables in the app's database, is composed here and not referenced by {2}, the project that declares {0}: "
+        + "the Tool, which composes through {2}, would install nothing of it, and the Host would refuse to start. Fix: reference {3} from {2} (<PackageReference Include=\"{3}\" />)");
+
+    public static readonly DiagnosticDescriptor HolderFromInput = Rule(
+        "LEVEE215", "A holder named by the input is the platform's own operation's",
+        "{0} takes its holder from its input ({1} is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, "
+        + "so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. "
+        + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); "
+        + "the platform's own work for one holder is [Operation(\"{0}\", \"<your-access>\", Internal = true)]");
+    public static readonly DiagnosticDescriptor CredentialEveryHolder = Rule(
+        "LEVEE216", "A held credential is opened by its holder's call",
+        "{0} handles {1}, which reaches every holder's rows (Holders = Holders.Any), and hands {2}, a credential read from a row, to {3}: a credential opens for "
+        + "its own holder's calls alone, and one reaching every holder lists, rotates and disconnects credentials without opening one, so Levee refuses the send "
+        + "as it runs. Fix: send it from an operation its holder calls (its caller an IHeldPrincipal), or from the platform's own Internal = true operation "
+        + "whose input names the holder (IHeldOperation.HolderKey); keep {1} to what manages every holder's credentials");
+
+    private const string ModuleUsed = "What a module of Levee's own provides is composed with it";
+
+    public static readonly DiagnosticDescriptor InvitationsUncomposed = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} composes {1}, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: "
+        + "every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context "
+        + "(<PackageReference Include=\"Levee.Invitations\" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor PortUncomposed = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} composes what takes {1} ({2}), and no module of Levee's it composes provides {1}, so every call to it would be refused as it runs. "
+        + "Fix: reference {3} from the Adapter project that declares the app's context (<PackageReference Include=\"{3}\" />), "
+        + "which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor OptionsUncomposed = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} configures LeveeOptions.{1}, the options of Levee's module in {2}, and doesn't reference {2}, which declares them. "
+        + "Fix: reference {2} from the Adapter project that declares the app's context (<PackageReference Include=\"{2}\" />), "
+        + "which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)");
+
+    public static readonly DiagnosticDescriptor HostSideUnreferenced = Rule(
+        "LEVEE235", ModuleUsed,
+        "{0} calls {1}, which {2} declares, the Host side of Levee's module in {3}, and doesn't reference {2}: the call doesn't bind, and the compiler can't say which package declares it. "
+        + "Fix: reference {2} from {0} (<PackageReference Include=\"{2}\" />), and {3} from the Adapter project that declares the app's context, not from {0}");
+
+    public static readonly DiagnosticDescriptor PlanUndeclared = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} names {1}, {3}: what a partition is on, has on or is set to is read and written by a type the app declares, never improvised. "
+        + "Fix: declare it in Contracts, beside the operations it's for: [{2}(\"{4}\")] public sealed record {1};");
+
+    public static readonly DiagnosticDescriptor PlanMisdeclared = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} is a [{1}], but {2}. Fix: declare it in Contracts, beside the operations it's for: [{1}(\"{3}\")] public sealed record {0};");
+
+    public static readonly DiagnosticDescriptor PlanBesideNoOperation = Rule(
+        "LEVEE240", "A plan, a flag and a tenant's settings are declared records",
+        "{0} is a [{1}] in a project that declares no operation, and the Host finds plans, flags and tenant settings where it finds the operations: "
+        + "a plan's limit here would hold no quota, and a Host without Levee.Plans would start. "
+        + "Fix: move {0} to the Contracts project that declares the operations it's for",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor AuthorizeByHand = Rule(
+        "LEVEE250", "A user's authorization request is begun by Levee",
+        "{0} builds OAuth's authorization request by hand ({1}): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. "
+        + "Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) "
+        + "(the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), "
+        + "and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)");
+
+    public static readonly DiagnosticDescriptor VerifierByHand = Rule(
+        "LEVEE251", "A user's PKCE verifier is made and kept by Levee",
+        "{0} hands Levee a PKCE verifier of the app's own ({1}): it was made, carried and kept by the app, where the browser or a log may read it. "
+        + "Fix: finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, ct), from the callback's operation, which MapLeveeConsent sends; "
+        + "Levee keeps the verifier with the attempt");
+
+    public static readonly DiagnosticDescriptor CallbackByHand = Rule(
+        "LEVEE252", "A consent's callback is mapped by Levee",
+        "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
+        + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1109,6 +1220,10 @@ internal static class Descriptors
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
-        "LEVEE208", "LEVEE209",
+        "LEVEE208", "LEVEE209", "LEVEE210",
+        "LEVEE215", "LEVEE216",
+        "LEVEE235",
+        "LEVEE240",
+        "LEVEE250", "LEVEE251", "LEVEE252",
     ];
 }

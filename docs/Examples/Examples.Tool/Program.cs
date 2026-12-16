@@ -16,6 +16,8 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// The drains' role only where the Hosts drain: their composition declares no drain without its login.
+var drain = builder.Configuration["Postgres:Logins:drain:Username"];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
@@ -25,5 +27,5 @@ var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: 
     ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
     : null;
 // A release task runs to its end, or fails the rollout with its exception.
-await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+await OwnerWork.RunAsync(owner, app, jobs, identity, drain, web, platform, args, CancellationToken.None);
 // end-snippet

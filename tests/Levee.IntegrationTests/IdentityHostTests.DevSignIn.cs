@@ -447,22 +447,6 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_apps_own_endpoint_at_the_pickers_literal_path_is_refused_as_the_Host_starts_only_where_the_picker_is_mapped()
-    {
-        var db = await DatabaseAsync();
-
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => DevHostAsync(db, Google(new ArmedCollector()),
-            map: app => app.MapGet(PickerPath + "/refused", () => "the app's")));
-        await using var deployed = await HostAsync(db, m => m.Passwords(), map: app => app.MapGet(PickerPath + "/refused", () => "the app's"));
-        // A literal path beside the picker's parameter is routing's to choose, never a clash.
-        await using var beside = await DevHostAsync(db, Google(new ArmedCollector()), map: app => app.MapGet(PickerPath + "/mine", () => "the app's"));
-
-        Assert.Contains($"AddLeveeIdentity's o.Paths.DevSignIn answers {PickerPath}/refused, and the app's own endpoint 'HTTP: GET {PickerPath}/refused' is mapped there too",
-            refused.Message, StringComparison.Ordinal);
-        Assert.Contains("o => o.Paths.DevSignIn = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task A_start_scheme_it_cant_stand_in_for_refuses_the_start_unless_the_setting_names_it_real()
     {
         var db = await DatabaseAsync();

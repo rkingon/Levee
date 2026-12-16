@@ -125,6 +125,13 @@ internal static class SealedChecks
         "{0} was handed {1}'s credential in the operation that sealed it, which may still roll back. Fix: hand it from a job the operation "
         + "enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.");
 
+    /// <summary>A credential on a held row opened by a call that doesn't hold its holder: an every-holder call, or one holding another.</summary>
+    public static readonly RunTimeCheck OpenedByAnotherHolder = new(Area,
+        "{0} would open {1}'s credential, and {2}: a holder's credential opens for its own holder's calls alone, and a call reaching every "
+        + "holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls "
+        + "(an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), "
+        + "never one declaring Holders = Holders.Any.");
+
     public static readonly RunTimeCheck HandedHeldToAnEndpoint = new(Area,
         "{0} was handed {1}'s credential, which is held to the tenant's endpoint on its row, and only a provider's send to that endpoint holds "
         + "it there. Fix: send it with the provider, ProviderCredential.Bearer(connection.<YourColumn>, c => c.<YourMember>), to the endpoint.");

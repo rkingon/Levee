@@ -88,6 +88,7 @@ public sealed class CatalogDiffTests
         ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false)), new(new("cash", null), new NamedRef("App.Line", false))])) },
         ["its access"] = o => o with { Access = "admin" },
         ["its scope"] = o => o with { Scope = OperationScope.Caller },
+        ["now reaching every holder"] = o => o with { Holders = Holders.Any },
         ["now at its caller's parent's level"] = o => o with { Scope = OperationScope.Parent },
         ["its streaming"] = o => o with { Streams = true },
         ["internal"] = o => o with { Internal = true },
@@ -141,6 +142,7 @@ public sealed class CatalogDiffTests
         { "its access", true, true, "access is 'admin', was 'member'" },
         { "its scope", true, true, "scoped by caller, was input" },
         { "now at its caller's parent's level", true, true, "scoped by parent, was input" },
+        { "now reaching every holder", true, true, "now reaches every holder's rows in its scope (Holders = Holders.Any), and reached its caller's holder's" },
         { "its streaming", true, true, "now a subscription, and was answered once" },
         { "internal", true, false, "now internal, so no client can call it" },
         { "now writing the world outside", true, false, "declares write|external (conflicts), was write (conflicts): a repeat is less safe" },
@@ -180,6 +182,16 @@ public sealed class CatalogDiffTests
         Assert.True(moved.Breaking, moved.Message);
         Assert.StartsWith("scoped by parent, was input", moved.Message, StringComparison.Ordinal);
         Assert.Contains("\"scope\": \"parent\"", CatalogFile.Serialize(new([read with { Scope = OperationScope.Parent }])), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reaching_every_holder_is_written_only_where_declared_and_a_catalog_without_it_reaches_its_own()
+    {
+        var published = CatalogFile.Serialize(new([Op()]));
+        Assert.DoesNotContain("\"holders\"", published, StringComparison.Ordinal);
+
+        Assert.Empty(CatalogDiff.Of(published, "catalog.json", new([Op() with { Holders = Holders.Own }])));
+        Assert.Contains("\"holders\": \"any\"", CatalogFile.Serialize(new([Op() with { Holders = Holders.Any }])), StringComparison.Ordinal);
     }
 
     [Theory]

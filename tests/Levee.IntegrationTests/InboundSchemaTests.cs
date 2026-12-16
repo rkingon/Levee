@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Inbound;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -23,7 +24,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         foreach (var (name, value) in new[]
                  {
-                     ("levee.inbound", settings.Own ? LeveeSchema.OwnInbound : null),
+                     ("levee.inbound", settings.Own ? InboundSchema.OwnInbound : null),
                      ("levee.platform", settings.Platform ? "on" : null),
                      ("levee.scope", settings.Scope),
                      ("levee.subject", settings.Subject),
@@ -85,7 +86,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Assert.Contains("\"duplicate\": true", again, StringComparison.Ordinal);
         Assert.Equal("1", await OwnerAsync("select count(*)::text from oxbow_job where kind = 'levee_inbound' and args ->> 'receipt' = $1", id.ToString()));
         // Oxbow keeps a few attempts past the delivery's own, for runs that crash before Levee decides.
-        Assert.Equal($"{5 + LeveeSchema.InboundAttemptMargin}", await OwnerAsync("select j.max_attempts::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.id = $1", id));
+        Assert.Equal($"{5 + InboundSchema.InboundAttemptMargin}", await OwnerAsync("select j.max_attempts::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.id = $1", id));
         Assert.Equal("true", await OwnerAsync("select (last_received_at > received_at)::text from levee_inbound where id = $1", id));
     }
 
@@ -135,7 +136,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         await using var first = new NpgsqlConnection(postgres.App);
         await first.OpenAsync(Ct);
         await using var holding = await first.BeginTransactionAsync(Ct);
-        await ScalarAsync(first, holding, "select set_config('levee.inbound', $1, true)", LeveeSchema.OwnInbound);
+        await ScalarAsync(first, holding, "select set_config('levee.inbound', $1, true)", InboundSchema.OwnInbound);
         var reopened = await ScalarAsync(first, holding, Accept, Jobs, Guid.CreateVersion7(), ns);
         var second = AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, Accept, Jobs, Guid.CreateVersion7(), ns));
         await Task.Delay(300, Ct);
@@ -154,7 +155,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     public async Task The_apps_role_reaches_no_keep_of_a_delivery_but_through_an_accept()
     {
         var refused = await RefusedAsync(() => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5, 'webhook')::text",
+            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5, 'webhook', null)::text",
             Jobs, Guid.CreateVersion7())));
 
         Assert.Equal("42501", refused.SqlState);
@@ -382,7 +383,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal("requeued", await Requeue());
         var (next, again) = await RunningAsync(id);
         Assert.NotEqual(job, next);
-        Assert.Equal($"{1 + LeveeSchema.InboundAttemptMargin}", await OwnerAsync("select max_attempts::text from oxbow_job where id = $1", next));
+        Assert.Equal($"{1 + InboundSchema.InboundAttemptMargin}", await OwnerAsync("select max_attempts::text from oxbow_job where id = $1", next));
         await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_load($1::regclass, $2, $3)::text", Jobs, next, again));
         await OwnerAsync("delete from oxbow_job where id = $1 returning id", next);
 
@@ -615,7 +616,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         var before = Guid.CreateVersion7();
         await AcceptAsync(before, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
 
-        await OwnerAsync($"drop table levee_inbound_platform_write; {LeveeSchema.Upgrade()} select ''");
+        await OwnerAsync($"drop table levee_inbound_platform_write; {PostgresFixture.Modules} select ''");
         var after = Guid.CreateVersion7();
         await AcceptAsync(after, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
         var (job, attempted) = await RunningAsync(before);
