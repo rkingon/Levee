@@ -89,7 +89,8 @@ internal static class Sustained
                 ["audit rows a minute, warmup to drain", Markdown.Number((samples[^1].Snapshot.AuditRows - samples[0].Snapshot.AuditRows) / Math.Max(minutes, 1e-9))],
                 ["jobs completed", Markdown.Number(samples[^1].Snapshot.Completed)],
                 ["jobs waiting or running after the drain (2 minutes at most)", Markdown.Number(samples[^1].Snapshot.Waiting + samples[^1].Snapshot.Running)],
-                ["jobs discarded or failing", Markdown.Number(samples[^1].Snapshot.Failing)],
+                // A job's state at the drain: one that failed an attempt and then completed is counted completed.
+                ["jobs discarded or still failing at the drain", Markdown.Number(samples[^1].Snapshot.Failing)],
             ]);
         }
         finally
