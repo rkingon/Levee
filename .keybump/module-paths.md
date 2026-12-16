@@ -5,11 +5,11 @@ bump: major
 ## Upgrading
 - **Levee's dev provider's page is `/dev/sign-in`, not `/_levee/dev/sign-in`:** `AddLeveeIdentity(..., o => o.Paths.DevSignIn
   = "/<your-path>")` moves it; a test or bookmark that named the old path names the new one. A Host whose provider page
-  answers one segment beneath it under `dotnet levee dev` is refused as it maps, the message naming the override.
+  answers one segment beneath it under `dotnet levee dev` is refused as it maps, the message naming the override ([deploying](docs/deploying.md#from-016-to-017)).
 - **A consent's `returnUrl` is the browser's path, mount and all:** under `/app`, `LeveeConsent.Begin(..., "/app/things")`;
-  one outside the mount, or a fallback, goes to `/app/`, as a web's sign-in's does. At the site's root, nothing changes.
+  one outside the mount, or a fallback, goes to `/app/`, as a web's sign-in's does. At the site's root, nothing changes ([deploying](docs/deploying.md#from-016-to-017)).
 - **`dotnet levee dev` and the Host it runs are upgraded together:** the collector's proofs are asked by the
-  `LEVEE-DEV-HELLO` method, which a Host from before answers with nothing.
+  `LEVEE-DEV-HELLO` method, which a Host from before answers with nothing ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Identity.Host
 - **`LeveeIdentityPaths.DevSignIn`:** where Levee's dev provider asks who signs in under `dotnet levee dev`, `/dev/sign-in`

@@ -8,7 +8,7 @@ bump: major
   project), and each Host that maps a webhook references `Levee.Inbound.Host` too, where `MapLeveeWebhook<TSource>` is now,
   namespace `Levee.AspNetCore` kept (LEVEE198 holds the module composed). Nothing else in the app changes: its sources, hooks,
   polls, sockets and routes are written as they were
-  ([A vendor's deliveries as a module](docs/decisions/a-vendors-deliveries-as-a-module.md)).
+  ([A vendor's deliveries as a module](docs/decisions/a-vendors-deliveries-as-a-module.md); [deploying](docs/deploying.md#from-016-to-017)).
 - **The owner installs it, every deploy, in this order:** core's upgrade (a migration calling
   `migrationBuilder.UpgradeLeveeSchema()` of this release), then `LeveeSchema.Modules(LeveeComposition.Modules)`, then the
   grants, as `dotnet levee new`'s Tool runs them ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). Its install takes over the inbox, its decisions, the polls' cursors and the
@@ -18,9 +18,9 @@ bump: major
   module doesn't start either, naming the reference. `LeveeSchema.Upgrade` no longer makes the inbox, and
   `LeveeSchema.Grants` grants its functions only where the module is installed, so an installation from before 0.17.0 that
   doesn't compose the module keeps its rows and its app role no longer runs them. A module installed and later dropped is
-  left as it was, its functions still granted, as Levee drops nothing.
+  left as it was, its functions still granted, as Levee drops nothing ([deploying](docs/deploying.md#from-016-to-017)).
 - **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`; a faked wire or socket
-  driving a poll or a hold in a test root that doesn't compose the module is refused with the reference.
+  driving a poll or a hold in a test root that doesn't compose the module is refused with the reference ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Inbound
 - **New:** the inbox, its polls and held sockets, each delivery's processing and replay, their tables, functions, jobs and

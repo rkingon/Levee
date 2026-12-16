@@ -6,7 +6,7 @@ bump: minor
 - **The inbound module's schema is 2:** the owner's deploy step installs it as it does every release
   (`LeveeSchema.Modules(LeveeComposition.Modules)`, then the grants), adding `bound_holder` to the inbox with every row kept;
   a delivery from before is bound to no holder and processed as it was. The accepts a Host from before calls stay, binding
-  none, through a rolling deploy.
+  none, through a rolling deploy ([deploying](docs/deploying.md#from-016-to-017)).
 - **Holding an existing root's table by holder is a step of its own:** once every Host runs this release, run the migration
   (`EnableScopeHolderIsolation`), then restart every Host, which proves each root's table as it starts
   ([a vendor's delivery bound to a held root](docs/decisions/a-vendors-delivery-bound-to-a-held-root.md);

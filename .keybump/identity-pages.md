@@ -6,11 +6,11 @@ bump: major
 - **A Razor Page of the app's at a sign-in page's area path is no longer the way to replace one:** it still answers, its
   handlers its own, but `o.Pages.Login<SignIn>()` (each page's, `T : LeveePage<LoginState>`) renders the app's component
   with Levee's handlers behind it; remove the Razor Page when its page moves to `o.Pages`
-  ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md)).
+  ([decision](docs/decisions/sign-in-pages-are-the-apps-components.md); [deploying](docs/deploying.md#from-016-to-017)).
 - **`LeveePage<TState>`, `PostTarget` and `<PostForm>` ship in Levee.Pages:** same namespace (`Levee.Web`), and a web gets
-  them through Levee.Web, so its pages compile as they were.
+  them through Levee.Web, so its pages compile as they were ([deploying](docs/deploying.md#from-016-to-017)).
 - **Every sign-in page is sent with `Referrer-Policy: no-referrer`,** Levee's or the app's, and so is the provider's error
-  page; a page's links never carry its address, a return address or a code's flow in it, to another site.
+  page; a page's links never carry its address, a return address or a code's flow in it, to another site ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Identity.Host
 - **`LeveeIdentityOptions.Pages` (`LeveeIdentityPageComponents`):** each sign-in page the app renders itself, its own

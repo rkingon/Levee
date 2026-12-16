@@ -10,9 +10,9 @@ bump: major
   fails the build (LEVEE235). An installation's invitations, pending, accepted, declined and revoked, a partition's and a
   parent's, are kept: the module's install takes over its tables as they are.
 - **An invitation's delivery is configured on the module's options:** `o.Membership(m => m....Invitations(send))` is
-  `o.Invitations(i => i.Deliver(send))`, and `ParentInvitations(send)` is `i.DeliverToParents(send)`.
+  `o.Invitations(i => i.Deliver(send))`, and `ParentInvitations(send)` is `i.DeliverToParents(send)` ([deploying](docs/deploying.md#from-016-to-017)).
 - **An app that upgrades without composing invitations keeps an earlier release's invitation tables and functions** (Levee
-  drops nothing), and its runtime role is granted none of their functions.
+  drops nothing), and its runtime role is granted none of their functions ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Invitations
 - **The package:** `IInvitations` on its tables, an invitation's acceptance by the invitee's joining write, what's pending to

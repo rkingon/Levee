@@ -5,7 +5,7 @@ bump: patch
 ## Upgrading
 - **A web scaffolded before 0.17.0 adds `Plain` to its layout before pasting the docs' consent refusal page:**
   `[Parameter] public bool Plain { get; set; }` in `Components/Shell.razor`, a form the layout has rendering only where it's
-  false; without it the page builds and every refusal is a 500.
+  false; without it the page builds and every refusal is a 500 ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Webhooks
 - **A delivery under `dotnet levee dev` lands in the inbox** (`dotnet levee dev inbox --channel webhook`), to the endpoint's

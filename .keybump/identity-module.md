@@ -4,7 +4,7 @@ bump: major
 
 ## Upgrading
 - **Sign-in is a module of Levee's own, `Levee.Identity`, and its Host side is a package of its own, `Levee.Identity.Host`.**
-  Three references change, and the app doesn't compile, or its Host doesn't start, until each has:
+  Three references change, and the app doesn't compile, or its Host doesn't start, until each has ([deploying](docs/deploying.md#from-016-to-017)):
   - the Adapter project that declares the app's context references the module, `<PackageReference Include="Levee.Identity" />`
     (where a Host kept referencing it alone, LEVEE210 names the project);
   - the Host that signs people in references `Levee.Identity.Host` in its place (`AddLeveeIdentity`, `MapLeveeIdentity` and
@@ -18,12 +18,12 @@ bump: major
   is kept: the store, its schema, its role and its migrations are the same. The platform's staff grants are kept too: the
   module's install takes over `levee_staff` and `levee_staff_link` as core's upgrade made them.
 - **`o.Staff()` is the module's:** it compiles where the app composes `Levee.Identity`, from the project that declares its
-  context; `IStaff` stays in `Levee`, refused at its call where the module isn't composed.
+  context; `IStaff` stays in `Levee`, refused at its call where the module isn't composed ([deploying](docs/deploying.md#from-016-to-017)).
 - **Sign-in's options are the Host's:** a helper of a Composition or a Host part taking `SignInMethods` or
   `LeveeIdentityOptions` moves to the Host, since only a Host (or its Tool) references `Levee.Identity.Host` (LEVEE002).
-  `AddLeveeSchemeSecrets` stays the Composition's, now in `Levee.Identity`.
+  `AddLeveeSchemeSecrets` stays the Composition's, now in `Levee.Identity` ([deploying](docs/deploying.md#from-016-to-017)).
 - **`LeveeOwner.AdoptClientAsync` refuses where the identity provider's store is from before 0.17.0:** run
-  `LeveeIdentitySetup.MigrateAsync` first, as the Tool does every deploy.
+  `LeveeIdentitySetup.MigrateAsync` first, as the Tool does every deploy ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Identity
 - **New, the module `identity`:** the platform's staff (`o.Staff()`, `IStaff`'s store and its tables) and where a supplied

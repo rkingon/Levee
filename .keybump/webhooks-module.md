@@ -4,7 +4,7 @@ bump: minor
 
 ## Upgrading
 - **Outbound webhooks take subscriptions only once every process that writes runs this release:** an earlier writer says
-  no event name to the audit, so the operations its writes ran record nothing for any subscription.
+  no event name to the audit, so the operations its writes ran record nothing for any subscription ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Webhooks
 - **The package:** a tenant's endpoints subscribed to the catalog's events through `IWebhooks`, each delivery recorded by a

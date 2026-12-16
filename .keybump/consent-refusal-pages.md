@@ -7,7 +7,7 @@ bump: major
   `AddLeveeWeb(o => o.Pages.ConsentRefused<YourPage>())` names one (`@inherits LeveePage<ConsentRefusedState>`). Mark the
   begin's route `.DisableAntiforgery()`: the begin checks the form's token itself, and the web's own check would answer an
   expired form before it, never on that page
-  ([decision](docs/decisions/a-consents-refusal-is-the-apps-page.md)).
+  ([decision](docs/decisions/a-consents-refusal-is-the-apps-page.md); [deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Pages
 - **`ConsentRefusedState` and `ConsentRefusal`:** a consent's refusal as the app's page says it: why (`SignInRequired`,

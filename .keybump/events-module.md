@@ -8,7 +8,7 @@ bump: major
   `oxbow.AddLeveeEvents(name, from, create, o => ...)` was; `LeveeEventOptions` is `DrainOptions`, its members the same. A
   method that reads the configuration to declare them may take the module's options (`EventsOptions`), as one taking a
   builder does (LEVEE039). Nothing else changes: the drain's job (`levee-events:{name}`), its cursor and its rejections are
-  0.16.0's.
+  0.16.0's ([deploying](docs/deploying.md#from-016-to-017)).
 - **The owner's deploy installs the module before the grants:** `LeveeSchema.Modules(LeveeComposition.Modules)` after the
   migrations, then `LeveeSchema.Grants` and `LeveeSchema.DrainGrants`, as `dotnet levee new`'s Tool runs them. It takes over
   the drains' tables with every row; a drain in the middle of a pass carries on where it was. An app's migrations alone
@@ -16,7 +16,7 @@ bump: major
   the fix, and `DrainGrants` refuses a role that reaches those tables and changes nothing, so a drain still working keeps
   its grants and its cursor. An app's own Tool from before 0.17.0 adds the call (`dotnet levee dev` refuses one that
   doesn't) ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
-- **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`.
+- **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions` ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Events
 - **The events module:** each drain declared where the app composes (`EventsOptions.Drain`), its committed side an Oxbow

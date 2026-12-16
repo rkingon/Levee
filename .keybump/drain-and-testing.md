@@ -6,12 +6,12 @@ bump: minor
 - **A Host composing a drain checks its role as it starts:** a drain whose role lacks what `LeveeSchema.DrainGrants` gives
   it, whose login (`Postgres:Logins:drain`) is unset, or that can't connect, refuses the start, naming the Tool's step. A
   Tool that already makes the role and grants it after Levee's grants changes nothing; a 0.16 drain's role holds the same
-  grants.
+  grants ([deploying](docs/deploying.md#from-016-to-017)).
 - **A pipeline test's database makes the drains' role with the events module:** `LeveePostgresOptions.DrainRole` unset is
   `drain` wherever `Modules` hold Levee.Events, its login in `LeveePostgres.Settings`. A fixture that set
   `DrainRole = "drain"` may drop it; one whose Host drains only where the login is set (the docs' composition) now drains in
-  its tests.
-- **`Oxbow.DataProtection` comes with `Levee.Inbound`:** an app's own `PackageVersion` and `PackageReference` for it may go.
+  its tests ([deploying](docs/deploying.md#from-016-to-017)).
+- **`Oxbow.DataProtection` comes with `Levee.Inbound`:** an app's own `PackageVersion` and `PackageReference` for it may go ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Events
 - **A drain's role checked as the Host starts:** asked as itself for the drains' grants (the schema, the audit's reads and

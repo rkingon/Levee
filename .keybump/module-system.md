@@ -5,7 +5,7 @@ bump: minor
 ## Upgrading
 - **Levee's schema is upgraded, as the owner, before a Host of this release composes a module of Levee's own:** it adds
   `levee_module` and `levee_module_function`, owner-only, and `levee_module_version(text)`, executed by the runtime role
-  (granted by Levee's grants). An app that composes no module needs nothing more.
+  (granted by Levee's grants). An app that composes no module needs nothing more ([deploying](docs/deploying.md#from-016-to-017)).
 - **The owner's Tool installs the modules the app composes, every deploy, after the migrations and before the grants:**
   `LeveeSchema.Modules(LeveeComposition.Modules)`, empty where the app composes none; `dotnet levee new`'s Tool runs it, and
   an app's own Tool adds the call before it composes its first module, as `docs/Examples` does in its grants' transaction

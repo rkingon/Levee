@@ -5,13 +5,13 @@ bump: patch
 ## Upgrading
 - **Webhooks' schema is at version 2:** run `LeveeSchema.Modules(LeveeComposition.Modules)` as the owner (the Tool's
   owner work does every deploy) before the new Hosts start; it adds a column to the deliveries table, keeping every row ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
-- **`WebhookDeliveryState.Unknown` is new:** a `switch` over a delivery's state needs an arm for it.
+- **`WebhookDeliveryState.Unknown` is new:** a `switch` over a delivery's state needs an arm for it ([deploying](docs/deploying.md#from-016-to-017)).
 - **A subscription to a write no tenant is ever sent is refused (`webhooks.event_unknown`):** a platform, unscoped,
-  parent-level or `Holders = Holders.Any` write's own event. Such a subscription recorded nothing before.
+  parent-level or `Holders = Holders.Any` write's own event. Such a subscription recorded nothing before ([deploying](docs/deploying.md#from-016-to-017)).
 - **A webhook delivery operation declaring `Holders = Holders.Any`, or made held to a holder, refuses the start;** it could
-  never open its delivery.
+  never open its delivery ([deploying](docs/deploying.md#from-016-to-017)).
 - **An invitation delivery declared `Idempotency.None` refuses the start,** for `Deliver` and `DeliverToParents`: every
-  invitation it would send was refused as it was enqueued.
+  invitation it would send was refused as it was enqueued ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Webhooks
 - **A replay asked for while an attempt is on the wire waits for it:** that attempt is recorded, then the delivery is sent

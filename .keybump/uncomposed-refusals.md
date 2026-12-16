@@ -6,10 +6,10 @@ bump: major
 - **A module of Levee's own left out fails the build:** a handler, process, helper, check, grant or adapter taking a port a
   module provides (`IWebhooks`, `IApiKeys`, `IRegisteredClients`, `IInboundDeliveries`, `IPlans`, `IInvitations`, `IStaff`)
   in a root that composes no module providing it is LEVEE235, naming the package to reference. An app that built with such
-  a part and never called it references the package, or drops the part.
+  a part and never called it references the package, or drops the part ([deploying](docs/deploying.md#from-016-to-017)).
 - **Levee.ApiAccess replaces `IApiKeys` and `IRegisteredClients`,** as every module replaces its ports: a fake of either
-  registered before `AddLeveeOperations` is the module's now; register it after.
-- **`LeveeTakesAttribute` is new:** written by the generator on every app assembly, never by hand (LEVEE020).
+  registered before `AddLeveeOperations` is the module's now; register it after ([deploying](docs/deploying.md#from-016-to-017)).
+- **`LeveeTakesAttribute` is new:** written by the generator on every app assembly, never by hand (LEVEE020; [deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **`IApiKeys` and `IRegisteredClients` without Levee.ApiAccess refuse each call with the reference that composes them,**

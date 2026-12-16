@@ -7,13 +7,13 @@ bump: major
   or reads them references it from the Adapter project that declares its context, `<PackageReference Include="Levee.ApiAccess" />`
   (LEVEE210 names the project), and a Host calling `AddLeveeApiKeys()` references `Levee.ApiAccess.Host` too (LEVEE198 holds
   the module composed). Tables, rows, keys under `lvk_` and clients under `lvs_` are kept
-  ([API keys, registered clients and credential leads as a module](docs/decisions/api-access-as-a-module.md)).
+  ([API keys, registered clients and credential leads as a module](docs/decisions/api-access-as-a-module.md); [deploying](docs/deploying.md#from-016-to-017)).
 - **The owner installs it, every deploy, after a migration calling `migrationBuilder.UpgradeLeveeSchema()` of this release:**
   `LeveeSchema.Modules(LeveeComposition.Modules)`, then the leads (`LeveeSchema.CredentialLeads`), then the grants ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). A Host
   composing it doesn't start until it's installed and granted.
 - **A Host on Postgres that declares credential leads without composing API access doesn't start.** Without keys or
-  clients, take `o.CredentialLeads(...)` out of `AddLeveeOperations`.
-- **`dotnet levee new` composes no API access unless asked, `--api-access`** (it implies `--tool`).
+  clients, take `o.CredentialLeads(...)` out of `AddLeveeOperations` ([deploying](docs/deploying.md#from-016-to-017)).
+- **`dotnet levee new` composes no API access unless asked, `--api-access`** (it implies `--tool`; [deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.ApiAccess
 - **New:** API keys (`IApiKeys`), registered clients (`IRegisteredClients`) and the app's credential leads, their tables,

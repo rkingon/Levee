@@ -11,14 +11,14 @@ bump: major
   refuses a held call's idempotency key rather than answer it across holders. An app that holds no table changes nothing
   else.
 - **`IHeldPrincipal` is an `IScopedPrincipal`:** a principal declaring `IHeldPrincipal` alone implements `ScopeKey` (its
-  scope from its credentials); one declaring both, as every held caller does, is unchanged.
-- **Upgrade every process that works a queue before a producer enqueues a held job.** A worker from before reads no holder.
+  scope from its credentials); one declaring both, as every held caller does, is unchanged ([deploying](docs/deploying.md#from-016-to-017)).
+- **Upgrade every process that works a queue before a producer enqueues a held job.** A worker from before reads no holder ([deploying](docs/deploying.md#from-016-to-017)).
 - **An app with agents restores them holding `job.Holder`** in its `IJobPrincipals` (or returns the job): a job restored
-  holding another holder, or one where the job holds none, is cancelled.
+  holding another holder, or one where the job holds none, is cancelled ([deploying](docs/deploying.md#from-016-to-017)).
 - **A held table that keeps a `Sealed<T>`, an endpoint or an OAuth grant declares its holder** on its mapping
   (`e.HasScopeHolderIsolation(c => c.Holder)`), or the Host doesn't start. Give an existing credential row its holder in an
   operation (`Holders = Holders.Any`), not in SQL: the save seals it again under the holder; one moved in SQL no longer
-  opens. Disconnect a row's OAuth grant before giving the row a holder, and consent again as the holder.
+  opens. Disconnect a row's OAuth grant before giving the row a holder, and consent again as the holder ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **A holder inside a scope:** `WorkScope.Holder`, an opaque key inside the scope (an app's agent, `agent:{id}`), never part

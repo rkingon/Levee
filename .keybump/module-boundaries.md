@@ -6,7 +6,7 @@ bump: patch
 - **Invitations' schema is at version 2:** as the owner, run `LeveeSchema.Modules(LeveeComposition.Modules)`, then the
   runtime role's grants (`LeveeSchema.Grants`, `dotnet levee db grants`), before the new Hosts start; it adds one function,
   keeping every invitation ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
-- **`LeveeModuleAttribute.Provides` is new:** written by Levee's own packages; an app still never declares a module (LEVEE020).
+- **`LeveeModuleAttribute.Provides` is new:** written by Levee's own packages; an app still never declares a module (LEVEE020; [deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **A module is found by the port it provides, not its name:** an invited join, an operation behind a flag or a plan's

@@ -6,7 +6,7 @@ bump: major
 - **Run `LeveeSchema.Modules` as the owner (the Tool's step), then Levee's grants again:** API access's schema is at
   version 2, its keys gaining the holder they're issued for (every key from before holding none). A Host doesn't start on
   version 1 ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)). An instance of 0.16 still running against it issues, resolves, lists and revokes keys of a scope's own as before.
-- **A test double implementing `IApiKeys` implements `IssueForAsync`.**
+- **A test double implementing `IApiKeys` implements `IssueForAsync`** ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **A key issued for a resource:** `IApiKeys.IssueForAsync(id, holder, access, expiresAt)` issues a key for one of the

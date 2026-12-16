@@ -8,7 +8,7 @@ bump: patch
   membership, a partition claim, a consent, a signal, an inbound replay, or a job it enqueues, starts or inserts through
   Oxbow's client, each refused with its fix where it was allowed. Move the change to an operation that declares the write
   (`Effects.Write`, or `Effects.Write | Effects.External` where it also acts outside the platform). The webhook delivery
-  operation stays `Effects.External` alone: what it changes goes to a write of its own.
+  operation stays `Effects.External` alone: what it changes goes to a write of its own ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee
 - **`IConsents.RevokeAsync` needs the person's operation to declare `Effects.Write`.**
