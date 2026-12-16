@@ -580,11 +580,17 @@ public sealed class DevTests : IDisposable
         Project("src", "Acme.Site", "Web", domain);
         Project("src", "Acme.Tool", "Tool", domain);
         Project("db", "Acme.Migrations", "Infrastructure", """<ProjectReference Include="../../src/Acme.Domain/Acme.Domain.csproj" />""");
-        // A role said under a condition, or only in a comment, is no test's: built.
-        Project("src", "Acme.Seed", "Tool", domain);
-        File.WriteAllText(Path.Combine(_dir, "src", "Acme.Seed", "Acme.Seed.csproj"), File.ReadAllText(Path.Combine(_dir, "src", "Acme.Seed", "Acme.Seed.csproj"))
-            .Replace("</Project>", """<!-- <LeveeRole>PipelineTest</LeveeRole> --><PropertyGroup Condition="'$(Nope)' == 'yes'"><LeveeRole>UnitTest</LeveeRole></PropertyGroup></Project>""",
-                StringComparison.Ordinal));
+        // A role said only in a comment, or under a condition (its role imported, say), is no test's: built.
+        Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Seed"));
+        File.WriteAllText(Path.Combine(_dir, "src", "Acme.Seed", "Code.cs"), "namespace Acme_Seed; public static class Marker { }");
+        File.WriteAllText(Path.Combine(_dir, "src", "Acme.Seed", "Acme.Seed.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <!-- <LeveeRole>PipelineTest</LeveeRole> -->
+              <Choose><When Condition="'$(Nope)' == 'yes'"><PropertyGroup><LeveeRole>BrowserTest</LeveeRole></PropertyGroup></When></Choose>
+              <ItemGroup><ProjectReference Include="../Acme.Domain/Acme.Domain.csproj" /></ItemGroup>
+            </Project>
+            """);
         Project("tests", "Acme.PipelineTests", "PipelineTest", """<ProjectReference Include="../../src/Acme.Host/Acme.Host.csproj" />""",
             "public static class Unasserted { public const int Outcome = \"no test asserts it\"; }");
         string[] projects = ["src/Acme.Domain/Acme.Domain.csproj", "src/Acme.Host/Acme.Host.csproj", "src/Acme.Site/Acme.Site.csproj", "src/Acme.Tool/Acme.Tool.csproj",

@@ -193,8 +193,9 @@ internal static partial class Dev
         try
         {
             var roles = XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "LeveeRole").ToList();
-            return roles.Count > 0
-                && roles.All(r => r.Attribute("Condition") is null && r.Parent?.Attribute("Condition") is null && TestRoles.Contains(r.Value.Trim()));
+            // Each in a PropertyGroup of the project itself, neither conditioned: one in a Choose or a Target may not apply.
+            return roles.Count > 0 && roles.All(r => r.Attribute("Condition") is null && r.Parent is { Name.LocalName: "PropertyGroup" } group
+                && group.Attribute("Condition") is null && group.Parent?.Parent is null && TestRoles.Contains(r.Value.Trim()));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
