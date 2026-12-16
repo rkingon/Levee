@@ -39,7 +39,7 @@ internal sealed record Arguments
           --pools <4,8,16,32,64>    pool: pool sizes (through PgBouncer, its server pool)
           --concurrency <64>        closed-loop workers
           --bursts <50,200,1000>    signin: concurrent sign-ins per burst
-          --hot-share <0.9>         hot: the hot tenant's share of the traffic
+          --hot-share <0.9>         hot: the share of the workers on the hot tenant
           --lock-timeout <2s>       hot: the app role's lock_timeout
           --route <direct|pgbouncer|both>
           --postgres <localhost:55432>   compose's Postgres, as its superuser
