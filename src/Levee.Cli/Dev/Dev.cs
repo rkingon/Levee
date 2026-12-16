@@ -154,7 +154,7 @@ internal static partial class Dev
         }
         await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable, jobsRole), stop.Token);
         output.WriteLine(collecting.Said);
-        foreach (var said in NoPlatform(chosen, ports, r => DevDatabase.HostSettings.Set(DevDatabase.HostSettings.Of(r, Environment.GetEnvironmentVariable), PlatformSetting) is not null))
+        foreach (var said in NoPlatform(chosen, ports, r => PlatformSet(r, Environment.GetEnvironmentVariable)))
         {
             output.WriteLine(said);
         }
@@ -348,7 +348,7 @@ internal static partial class Dev
 
     /// <summary>
     /// Why a web is given no <see cref="PlatformSetting"/> beside several Hosts that listen, where its own settings set none
-    /// (<paramref name="set"/>): which Host's catalog it calls isn't dev's to choose, and without it the web refuses to start.
+    /// (<paramref name="set"/>): which Host's catalog it calls isn't dev's to choose.
     /// </summary>
     internal static IEnumerable<string> NoPlatform(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports, Func<Runnable, bool> set)
     {
@@ -360,11 +360,19 @@ internal static partial class Dev
         foreach (var web in chosen.Where(r => r.Web && !set(r)))
         {
             yield return $"{web.Name} is given no {PlatformSetting}: dev runs {hosts.Count} Hosts that listen ({string.Join(", ", hosts.Select(h => $"{h.Runnable.Name} at {h.Url}"))}), "
-                + $"and which one's catalog a web calls isn't dev's to choose, so {web.Name} refuses to start. Fix: set {PlatformSetting} to that Host's URL in "
-                + $"{web.Name}'s appsettings.Development.json, its port pinned (dotnet levee dev --port {hosts[0].Runnable.Name}={hosts[0].Port}, or its launchSettings.json's "
-                + $"applicationUrl); or run the web with that Host alone: dotnet levee dev {web.Name} {hosts[0].Runnable.Name}.";
+                + $"and which one's catalog a web calls isn't dev's to choose; a web generate web wrote refuses to start without it. Fix: set {PlatformSetting} in "
+                + $"{web.Name}'s settings for the environment it runs in (appsettings.Development.json) to that Host's URL, its port pinned by the Host's "
+                + $"launchSettings.json's applicationUrl; or run the web with that Host alone: dotnet levee dev {web.Name} {hosts[0].Runnable.Name}.";
         }
     }
+
+    /// <summary>
+    /// Whether a web's own configuration sets <see cref="PlatformSetting"/>, read in the one environment it runs in; false where
+    /// that can't be said, so dev says why it gave none.
+    /// </summary>
+    internal static bool PlatformSet(Runnable web, Func<string, string?> environment) =>
+        EnvironmentOf(web, environment).Effective is { } effective
+        && DevDatabase.HostSettings.Set(DevDatabase.HostSettings.Of(web, environment, environments: [effective]), PlatformSetting) is not null;
 
     /// <summary>The level of the log that says an app is up, as the variable dev sets: over any the app's settings give it.</summary>
     internal const string LifetimeVariable = "Logging__LogLevel__Microsoft.Hosting.Lifetime";
