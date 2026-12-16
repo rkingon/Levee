@@ -101,6 +101,10 @@ public sealed partial class CookieTests : IAsyncDisposable
     [GeneratedRegex("""name="__RequestVerificationToken" value="([^"]+)" """)]
     private static partial Regex Token();
 
+    /// <summary>A cookie name's checkout: eight characters of base64url, last.</summary>
+    [GeneratedRegex("""\.[A-Za-z0-9_-]{8}$""")]
+    private static partial Regex Suffixed();
+
     [Fact]
     public async Task Two_webs_on_localhost_keep_their_own_sign_in_and_antiforgery_cookies()
     {
@@ -116,7 +120,7 @@ public sealed partial class CookieTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, await SignInAsync(portal, "bob"));
         Assert.Equal(
             [".Levee.Antiforgery.Acme.Admin.", ".Levee.Antiforgery.Acme.Portal.", ".Levee.DevelopmentSignIn.Acme.Admin.", ".Levee.DevelopmentSignIn.Acme.Portal."],
-            _localhost.Keys.Order(StringComparer.Ordinal).Select(k => k[..(k.LastIndexOf('.') + 1)]));
+            _localhost.Keys.Order(StringComparer.Ordinal).Select(k => Suffixed().Replace(k, ".")));
     }
 
     [Fact]

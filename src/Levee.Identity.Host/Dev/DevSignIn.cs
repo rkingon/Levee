@@ -896,11 +896,12 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
             var mounted = (context.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? context.Request.PathBase).Add(identity.Paths.Authorize);
             var authorize = Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted));
             var origin = WebOrigin(authorize);
-            // Only a callback the client is registered with: the authorize request would refuse any other before it went there.
+            // Only a callback the client is registered with, as written: a third party's loopback callback is answered on any
+            // port, which isn't one the page's form may reach.
             if (origin is not null && (One(authorize, "client_id") is not { Length: > 0 } web
                 || context.RequestServices.GetService<IOpenIddictApplicationManager>() is not { } applications
                 || await applications.FindByClientIdAsync(web, context.RequestAborted) is not { } application
-                || !await applications.ValidateRedirectUriAsync(application, One(authorize, "redirect_uri")!, context.RequestAborted)))
+                || !(await applications.GetRedirectUrisAsync(application, context.RequestAborted)).Contains(One(authorize, "redirect_uri")!, StringComparer.Ordinal)))
             {
                 origin = null;
             }
@@ -922,13 +923,13 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
 
     /// <summary>
     /// The origin of the authorize request's <c>redirect_uri</c>, a name only this machine answers: the web's callback, where the
-    /// sign-in's redirects leave the Host. Null for any other.
+    /// sign-in's redirects leave the Host. Null for any other, and for an IPv6 address, which a policy's source can't name.
     /// </summary>
     internal static string? WebOrigin(string? redirect, PathString authorize) => WebOrigin(Authorize(redirect, path => SignInPages.Is(path, authorize)));
 
     private static string? WebOrigin(Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize) =>
         One(authorize, "redirect_uri") is { } back && Uri.TryCreate(back, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4
         && DevSignIn.LocalHost(HostString.FromUriComponent(uri))
             ? uri.Scheme + Uri.SchemeDelimiter + uri.Authority
             : null;

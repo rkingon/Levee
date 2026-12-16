@@ -1666,8 +1666,10 @@ app.MapGet("/welcome", async (HttpContext http, LeveeClient platform, Cancellati
 ```
 <!-- end-snippet -->
 
-- **Code that answers the request itself and ends the session** (a cookie event's own check, an endpoint whose answer
-  isn't a redirect) signs out of the session's scheme, `HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)`:
+- **Code that answers the request itself and ends the session** (a cookie event's own check, wrapped around Levee's
+  `OnValidatePrincipal`, or an endpoint whose answer isn't a redirect) signs out of the session's scheme,
+  `HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)`, and an event rejects the principal too
+  (`context.RejectPrincipal()`), so this request is no one as well:
   the session the store keeps is ended as a sign-out's is (over Levee.Identity's store, the provider's sign-in of it with
   it), its refresh token revoked beside it, and the next request is no one; a store that can't be asked leaves it as it
   was. It sends the browser through no provider's sign-out, so over another provider the next

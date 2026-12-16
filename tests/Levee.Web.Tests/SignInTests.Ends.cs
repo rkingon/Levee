@@ -333,11 +333,12 @@ public sealed partial class SignInTests
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
 
         using var refused = validating ? await SendAsync("/anyone", cookie) : await SendAsync("/refuse", cookie, method: HttpMethod.Post);
+        // Revoked by the sign-out itself, before any later request could ask again.
+        await UntilAsync(() => Task.FromResult(Asked.Any(a => Revoked(a, "first-refresh"))));
         using var needs = await SendAsync("/me", cookie);
 
         Assert.Equal(validating ? "no one" : "refused", await refused.Content.ReadAsStringAsync(Ct));
         Assert.Equal(WebSessions.SignedOut, (await StateAsync(cookie))!.Ended);
-        await UntilAsync(() => Task.FromResult(Asked.Any(a => Revoked(a, "first-refresh"))));
         Assert.Equal(HttpStatusCode.Redirect, needs.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", needs.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
