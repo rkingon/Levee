@@ -240,7 +240,10 @@ internal static class DevProviderSteps
             sends.Recorded = true;
         }
         // None: no dev wire met the send, so the vendor's transport answered it.
-        capture.Provider(since, new DevProviderCall(call.Provider.Name, call.Action.Name, call.DevDisposition ?? DevDisposition.PassedThrough, call.WireStatus));
+        capture.Provider(since, new DevProviderCall(call.Provider.Name, call.Action.Name, call.DevDisposition ?? DevDisposition.PassedThrough, call.WireStatus)
+        {
+            Replayed = call.DevReplayed ? true : null,
+        });
     }
 
     /// <summary>A refusal before the call claimed or sent anything.</summary>

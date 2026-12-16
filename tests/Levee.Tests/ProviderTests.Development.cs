@@ -1009,38 +1009,20 @@ public sealed class RecordedProviderTraceTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task A_recordings_replay_is_traced_as_captured_and_the_send_it_saved_as_passed_through()
+    public async Task A_recordings_replay_is_traced_as_replayed_and_the_send_it_saved_as_passed_through()
     {
         var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
-        using var sink = new RecordingSink();
         try
         {
             var transport = new Transport();
             transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
-            var services = new ServiceCollection().AddLogging();
-            services.AddSingleton<IHostEnvironment>(new DroppedProviderTests.Development());
-            services.AddSingleton(new DevProviderVariables(name => name switch
-            {
-                DevProviders.Variable => "vendor=record",
-                DevProviders.RecordingsVariable => recordings,
-                _ => null,
-            }));
-            services.AddSingleton<IBilledSendLedger>(new Ledger(transport));
-            services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
-            services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/")).ConfigurePrimaryHttpMessageHandler(() => transport);
-            await using var built = services.BuildServiceProvider();
-            var vendor = built.GetRequiredService<Vendor>();
+            await using var built = Build(transport, recordings, record: true, standIn: false);
 
-            var capture = DevCapture.Run(sink, DevCallKind.Operation, "probe.recorded", "app", null, null, DateTimeOffset.UnixEpoch)!;
-            using (DevCapture.Enter(capture))
-            {
-                await vendor.LookupAsync("p", Ct);
-                await vendor.LookupAsync("p", Ct);
-            }
-            capture.EndRun(DevRunEnding.Completed);
+            var trace = await TracedAsync(built.GetRequiredService<Vendor>(), times: 2);
 
-            var trace = Assert.Single(sink.Traces);
-            Assert.Equal([DevDisposition.PassedThrough, DevDisposition.Captured], trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => s.Call!.Disposition));
+            // Captured still on the wire, which an earlier collector reads; replayed said beside it.
+            Assert.Equal([(DevDisposition.PassedThrough, (bool?)null), (DevDisposition.Captured, true)],
+                trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => (s.Call!.Disposition, s.Call.Replayed)));
             Assert.Single(transport.Sent);
         }
         finally
@@ -1048,4 +1030,101 @@ public sealed class RecordedProviderTraceTests
             Directory.Delete(recordings, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task A_stand_ins_recorded_answer_is_traced_as_replayed()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            var transport = new Transport();
+            transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+            await using (var recording = Build(transport, recordings, record: true, standIn: false))
+            {
+                await recording.GetRequiredService<Vendor>().LookupAsync("p", Ct);
+            }
+            await using var built = Build(transport, recordings, record: false, standIn: true);
+
+            var trace = await TracedAsync(built.GetRequiredService<Vendor>(), times: 1);
+
+            Assert.Equal((DevDisposition.Captured, true), trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => (s.Call!.Disposition, s.Call.Replayed)).Single());
+            Assert.Single(transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_retry_answered_otherwise_after_a_replayed_attempt_is_traced_as_its_own_answer()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            var transport = new Transport();
+            transport.Then(HttpStatusCode.ServiceUnavailable, "");
+            await using (var recording = Build(transport, recordings, record: true, standIn: false, retries: 0))
+            {
+                await recording.GetRequiredService<Vendor>().LookupAsync("p", Ct);
+            }
+            // The first attempt the recorded 503, the retry the stand-in's own answer.
+            await using var built = Build(transport, recordings, record: false, standIn: true, retries: 1,
+                answer: request => request.Attempt == 1 ? VendorAnswers.Recorded() : (StandInAnswer<Quote>)new Quote("p", 3m));
+
+            var trace = await TracedAsync(built.GetRequiredService<Vendor>(), times: 1);
+
+            Assert.Equal((DevDisposition.Captured, (bool?)null), trace.Steps.Where(s => s.Name == DevStepName.Provider).Select(s => (s.Call!.Disposition, s.Call.Replayed)).Single());
+            Assert.Single(transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    private static ServiceProvider Build(Transport transport, string recordings, bool record, bool standIn, int? retries = null,
+        Func<StandInRequest, StandInAnswer?>? answer = null)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IHostEnvironment>(new DroppedProviderTests.Development());
+        services.AddSingleton(new DevProviderVariables(name => name switch
+        {
+            DevProviders.Variable when record => "vendor=record",
+            DevProviders.RecordingsVariable => recordings,
+            _ => null,
+        }));
+        services.AddSingleton<IBilledSendLedger>(new Ledger(transport));
+        services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
+        if (standIn)
+        {
+            StandInRegistry.Add<Vendor>(services, typeof(RecordedStandIn), null, (_, _, request) => answer?.Invoke(request) ?? VendorAnswers.Recorded());
+        }
+        services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
+            {
+                if (retries is { } most)
+                {
+                    (o.Retries, o.RetryDelay) = (most, TimeSpan.Zero);
+                }
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => transport);
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task<DevTrace> TracedAsync(Vendor vendor, int times)
+    {
+        using var sink = new RecordingSink();
+        var capture = DevCapture.Run(sink, DevCallKind.Operation, "probe.recorded", "app", null, null, DateTimeOffset.UnixEpoch)!;
+        using (DevCapture.Enter(capture))
+        {
+            for (var i = 0; i < times; i++)
+            {
+                await vendor.LookupAsync("p", Ct);
+            }
+        }
+        capture.EndRun(DevRunEnding.Completed);
+        return Assert.Single(sink.Traces);
+    }
+
+    private sealed class RecordedStandIn;
 }

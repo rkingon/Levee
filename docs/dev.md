@@ -69,7 +69,12 @@ What a record never holds: the call's input or result, a failure's own message (
 words, or the JSON reader's about the input, can carry what the caller sent), or a literal of its SQL. Each statement is
 read from Npgsql's own spans, EF's and Levee's alike, and kept with every literal a `?` and every comment gone; a command
 Levee can't strip safely (a `SET`, DDL, a type modifier that isn't a number, a quote it can't be sure where Postgres ends)
-keeps its time and loses its text. A bug's message is Levee's own, with the trace to quote.
+keeps its time and loses its text. Each names the login it ran as (`as app`, `role` in JSON): the one its data source
+signs in as, for a data source `LeveeDataSource.Create` built, read by the name Npgsql gives it, whatever name the app
+gives it. Levee sets no other role as it runs, so that's the role unless the app sets another (a `SET ROLE`, a
+connection's initializer). A data source built otherwise names none, unless the app gives it a name one Levee built
+has; two Levee built that the app names alike for different logins name neither. A bug's message is Levee's own, with
+the trace to quote.
 
 Nothing is captured in a Host without the collector: the dispatcher checks for a sink once, and nothing is timed,
 formatted or listened for without one. While a Host under dev runs a call, Npgsql's span for each command exists because
@@ -134,8 +139,9 @@ bodies, which only `--code --to` shows, newest first. One the app sends from els
 
 A send in Development with no collector (the Host run without `dotnet levee dev`) is still captured, and only logged. A
 delivery declared with no capture, one made through the vendor's SDK, or one whose capture can't read the body sent is
-refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call, captured or let
-through, is a step of its call's trace.
+refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call is a step of its
+call's trace: `captured` (answered in Development without the vendor: a stand-in's answer, a drop, a delivery, which
+lands in the inbox), `replayed` (answered from a recording, below), `passedThrough` to the vendor, or `refused`.
 
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
 ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
@@ -306,7 +312,8 @@ replacements leave unreadable (a number named like a token) is passed through fo
 kept, the log saying why, as is one whose keeping fails anyhow. An answer past the provider's cap fails as it would
 unrecorded. No request header is ever kept. A
 stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
-to record it.
+to record it. A replayed answer's trace step reads `replayed`: in JSON its disposition stays `captured`, with `replayed:
+true` beside it, so a collector before 0.17.1 still reads it, as `captured`.
 
 A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
 with credentials left out, and the record it carried with its secrets replaced, or `a body, not shown` where the record

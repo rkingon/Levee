@@ -98,10 +98,13 @@ internal sealed partial class ProviderCall
 
     /// <summary>
     /// How Development answered it (<see cref="ProviderDev"/>): captured (a stand-in's, a delivery's, a drop's or a recording's
-    /// answer), passed through (sent on to the vendor, its answer recorded), refused (off, or no answer to give); null where
-    /// nothing of Development's met it, which is the vendor's own path.
+    /// answer, the last <see cref="DevReplayed"/>), passed through (sent on to the vendor, its answer recorded), refused (off,
+    /// or no answer to give); null where nothing of Development's met it, which is the vendor's own path.
     /// </summary>
     public DevDisposition? DevDisposition { get; set; }
+
+    /// <summary>Answered from what a recorded provider kept, which its trace says apart from a capture.</summary>
+    public bool DevReplayed { get; set; }
 
     /// <summary>
     /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a

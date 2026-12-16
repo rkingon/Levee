@@ -3,6 +3,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -14,7 +15,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A dev trace against Postgres, as the app's role: the statements Npgsql runs for EF and for Levee itself, read from its own
-/// spans; a job's enqueuer named in its row (<c>levee:call</c>) and each attempt linked to it.
+/// spans, each naming the role it ran as; a job's enqueuer named in its row (<c>levee:call</c>) and each attempt linked to it.
 /// </summary>
 public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -40,6 +41,43 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(trace.Sql, s => s.Text?.Contains("commit", StringComparison.OrdinalIgnoreCase) == true);
         // The commit is the transaction's, from its opening, so it's ordered where the transaction began.
         Assert.Contains(trace.Steps, s => s.Name == DevStepName.Commit && s.Detail == "committed");
+    }
+
+    [Fact]
+    public async Task Each_statement_names_the_login_it_ran_as_whatever_name_the_app_gives_its_data_source_and_from_any_host_of_a_list()
+    {
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner);
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Postgres:Host"] = owner.Host,
+            ["Postgres:Port"] = owner.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Postgres:Database"] = owner.Database,
+            ["Postgres:RootCertificate"] = postgres.RootCertificate,
+            ["Postgres:Logins:app:Username"] = "app",
+            ["Postgres:Logins:app:Password"] = "app",
+            ["Postgres:Logins:jobs:Username"] = "jobs",
+            ["Postgres:Logins:jobs:Password"] = "jobs",
+            // A host list: Npgsql keeps a pool for each host, each named for its own.
+            ["Postgres:Logins:jobs:Host"] = $"{owner.Host},{owner.Host}",
+        }).Build();
+        var development = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Development };
+        // A name that reads as another login's connection string: the login is the one the connection signs in as.
+        await using var app = LeveeDataSource.Create(settings, development, "app", o => o.Builder = b => b.Name = "Host=db;Username=reporting");
+        await using var jobs = LeveeDataSource.Create(settings, development, "jobs");
+        using var sink = new TraceSink();
+
+        var capture = DevCapture.Run(sink, DevCallKind.Operation, "probe.roles", "app", null, null, DateTimeOffset.UtcNow)!;
+        using (DevCapture.Enter(capture))
+        {
+            foreach (var source in new[] { app, jobs, app })
+            {
+                await using var command = source.CreateCommand("select 1");
+                await command.ExecuteScalarAsync(Ct);
+            }
+        }
+        capture.EndRun(DevRunEnding.Completed);
+
+        Assert.Equal(["app", "jobs", "app"], Assert.Single(sink.Traces).Sql.Select(s => s.Role));
     }
 
     [Fact]

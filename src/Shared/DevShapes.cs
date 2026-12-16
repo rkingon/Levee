@@ -201,10 +201,27 @@ internal sealed record DevStep(DevStepName Name, DateTimeOffset At, double Durat
 /// <see cref="DevSend"/> beside it), passed through to the real vendor (its provider let through), or refused before the
 /// network. <c>Status</c> is the vendor's HTTP status, when it was reached.
 /// </summary>
-internal sealed record DevProviderCall(string Provider, string Action, DevDisposition Disposition, int? Status);
+internal sealed record DevProviderCall(string Provider, string Action, DevDisposition Disposition, int? Status)
+{
+    /// <summary>
+    /// Answered from what a recorded provider kept (<c>--record</c>, a stand-in's <c>Vendor.Recorded()</c>), never the vendor
+    /// nor a delivery's capture: its disposition stays <see cref="DevDisposition.Captured"/>, which a collector of an earlier
+    /// version reads. Absent otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Replayed { get; init; }
+}
 
 /// <summary>A statement's text with every literal a placeholder, never a parameter's value; absent when it couldn't be stripped safely.</summary>
-internal sealed record DevSql(string? Text, double DurationMs, int? Rows);
+internal sealed record DevSql(string? Text, double DurationMs, int? Rows)
+{
+    /// <summary>
+    /// The database role it ran as: its connection's user, as the name of its data source says; absent where that name
+    /// says none. Not a constructor member, so a record from a Host without it reads.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Role { get; init; }
+}
 
 internal sealed record DevEnqueued(string Kind, string Name);
 
