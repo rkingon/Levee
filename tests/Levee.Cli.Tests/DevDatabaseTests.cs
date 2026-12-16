@@ -320,11 +320,18 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(("Development", Dev.DotnetEnvironment, "Development", true), Resolved(worker, None));
         Assert.Equal(("", Dev.DotnetEnvironment, "Development", false), Resolved(blank, None));
         Assert.Equal("", Dev.EnvironmentOf(blank, None).Effective);
-        // Handed an empty one beside Development, a Host runs in Development where its builder reads that one: still given the database.
-        var mixed = Host(name: "Mixed", profile: """{ "ASPNETCORE_ENVIRONMENT": "", "DOTNET_ENVIRONMENT": "Development" }""");
-        Assert.True(Dev.EnvironmentOf(mixed, None).Development);
-        Assert.Null(Dev.EnvironmentOf(mixed, None).Effective);
-        Assert.Equal([mixed], DevDatabase.Unset([mixed], jobs: false, None).Keys);
+        // Handed an empty one beside Development, in either variable, a Host may run as the one named nothing, by its builder:
+        // neither given the database nor handed the collector.
+        foreach (var (empty, named) in new[] { (Dev.AspNetCoreEnvironment, Dev.DotnetEnvironment), (Dev.DotnetEnvironment, Dev.AspNetCoreEnvironment) })
+        {
+            var mixed = Host(name: "Mixed", profile: $$"""{ "{{empty}}": "", "{{named}}": "Development" }""");
+            Assert.False(Dev.EnvironmentOf(mixed, None).Development);
+            Assert.Null(Dev.EnvironmentOf(mixed, None).Effective);
+            Assert.Empty(DevDatabase.Unset([mixed], jobs: false, None).Keys);
+            var start = new ProcessStartInfo();
+            Dev.Hand(start, mixed, None, new Dev.Handoff("http://127.0.0.1:1", "token", "launch"));
+            Assert.DoesNotContain(DevShapes.TokenVariable, start.Environment.Keys);
+        }
         // One that wasn't, as written, isn't made so by its expansion.
         var unsure = Host(name: "Unsure", profile: """{ "DOTNET_ENVIRONMENT": "", "ASPNETCORE_ENVIRONMENT": "%SITE_ENV%" }""");
         Assert.False(Dev.EnvironmentOf(unsure, name => name == "SITE_ENV" ? "Development" : null).Development);

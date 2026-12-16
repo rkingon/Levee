@@ -191,14 +191,11 @@ internal static partial class NewApp
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
             await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 
-            // The roles the Hosts connect as, by the logins they're given (dotnet levee dev gives this Tool the same). The drains'
-            // login is named only where the app drains product events (Levee.Events): its role reads every tenant's audit, and a
-            // Host with a drain doesn't start without it.
+            // The roles the Hosts connect as, by the logins they're given (dotnet levee dev gives this Tool the same).
             var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";{{(jobs ? """
 
             var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
             """ : "")}}
-            var drain = builder.Configuration["Postgres:Logins:drain:Username"];
 
             // The app's migrations first: the first makes Levee's schema, which every step after it needs.
             using (LeveeOwner.Run())
@@ -221,14 +218,13 @@ internal static partial class NewApp
             // login, where it's given one; a role already there keeps its own, since changing one under running Hosts is the
             // deployment's step. Then, in the same transaction so all hold or none: the modules of Levee's own the app composes,
             // installed the first time and brought up to their package's release after;{{(shape.ApiAccess ? "\n// the credential leads the Host composes with, from its one declaration;" : "")}}
-            // Levee's grants, which reset the app's role to its allow-list with each module's functions;{{(jobs ? "\n// Oxbow's, which follow them;" : "")}}
-            // and the drains', which refuse the roles those name.
-            (string Login, string? Role)[] logins = [("app", app), {{(jobs ? "(\"jobs\", jobs), " : "")}}("drain", drain)];
+            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}}.
+            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}];
             await using (var setup = await connection.BeginTransactionAsync())
             {
                 foreach (var (login, role) in logins)
                 {
-                    if (role is not null && builder.Configuration[$"Postgres:Logins:{login}:Password"] is { Length: > 0 } password)
+                    if (builder.Configuration[$"Postgres:Logins:{login}:Password"] is { Length: > 0 } password)
                     {
                         // Read by the server from the transaction's own settings, so the password is in no statement's text.
                         await using var given = new NpgsqlCommand("select set_config('tool.role', $1, true), set_config('tool.password', $2, true)", connection, setup)
@@ -248,10 +244,9 @@ internal static partial class NewApp
                     }
                 }
                 await using var grants = new NpgsqlCommand($"""
-                    {LeveeSchema.Roles([.. logins.Select(l => l.Role).OfType<string>()])}
+                    {LeveeSchema.Roles([.. logins.Select(l => l.Role)])}
                     {LeveeSchema.Modules(LeveeComposition.Modules)}{{(shape.ApiAccess ? $"\n        {{LeveeSchema.CredentialLeads({Credentials(name)}.Leads)}}" : "")}}
                     {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}
-                    {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
                     """, connection, setup);
                 await grants.ExecuteNonQueryAsync();
                 await setup.CommitAsync();

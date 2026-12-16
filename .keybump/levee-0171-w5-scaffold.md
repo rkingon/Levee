@@ -14,6 +14,6 @@ bump: patch
   `00000000000000_Initial`, making Levee's schema with `dotnet ef`'s own snapshot of the scaffold's model; the pipeline
   fixture builds its database from that migration. `--tool` writes the owner's work whole: the migrations, Oxbow's
   tables, the roles the Hosts connect as (a password, where the Tool is given one, set only as it makes the role), then
-  the modules, the credential leads and every role's grants in one transaction, the drains' where a drain's login is
-  named. With a Tool, `new`'s next steps name it rather than `db schema` and `db grants`
+  the modules, the credential leads and every role's grants in one transaction; a drain's role and grants are the
+  app's to add with the drain it composes. With a Tool, `new`'s next steps name it rather than `db schema` and `db grants`
   ([Quickstart](docs/quickstart.md), [the decision](docs/decisions/the-scaffold-ships-its-first-migration-and-the-tools-grants.md)).

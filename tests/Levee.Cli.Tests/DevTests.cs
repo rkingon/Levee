@@ -657,6 +657,44 @@ public sealed class DevTests : IDisposable
     [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]
+    public void Devs_build_keeps_every_project_the_solution_builds_whatever_its_kind_and_no_solution_folder(string kind)
+    {
+        foreach (var (folder, file, body) in new[]
+        {
+            ("P", "P.csproj", "<PropertyGroup><LeveeRole>Domain</LeveeRole></PropertyGroup>"),
+            ("T", "T.csproj", "<PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup>"),
+            ("build", "Assets.build", "<Target Name=\"Build\" />"),
+        })
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, folder));
+            File.WriteAllText(Path.Combine(_dir, folder, file), $"<Project Sdk=\"Microsoft.NET.Sdk\">{body}</Project>");
+        }
+        var solution = Path.Combine(_dir, $"Acme.{kind}");
+        File.WriteAllText(solution, kind == "slnx"
+            ? """<Solution><Folder Name="/src/"><Project Path="P/P.csproj" /></Folder><Project Path="T/T.csproj" /><Project Path="build/Assets.build" /></Solution>"""
+            : string.Join("\r\n",
+            [
+                "Microsoft Visual Studio Solution File, Format Version 12.00",
+                "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"src\", \"src\", \"{11111111-1111-1111-1111-111111111111}\"",
+                "EndProject",
+                "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"P\", \"P\\P.csproj\", \"{22222222-2222-2222-2222-222222222222}\"",
+                "EndProject",
+                "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"T\", \"T\\T.csproj\", \"{33333333-3333-3333-3333-333333333333}\"",
+                "EndProject",
+                "Project(\"{13B669BE-BB05-4DDF-9536-439F39A36129}\") = \"Assets\", \"build\\Assets.build\", \"{44444444-4444-4444-4444-444444444444}\"",
+                "EndProject",
+                "",
+            ]));
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, solution)));
+
+        Assert.Equal(kind == "slnx" ? ["P/P.csproj", "build/Assets.build"] : ["P\\P.csproj", "build\\Assets.build"],
+            json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Theory]
+    [InlineData("slnx")]
+    [InlineData("sln")]
     public void Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
     {
         var solution = Unasserted(kind);

@@ -2680,7 +2680,7 @@ steps, in this order, each building and its tests passing:
    server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)), once it knows the web's URL
    (`Levee:Webs:<Web>`, which `dotnet levee dev` sets when it knows it). The
    scaffold's Tool already migrates the app, installs the queue's tables, makes the roles the Hosts connect as and grants
-   them, with its [credential leads](#your-credentials-prefix) and the drains' role where one is named; to it sign-in adds
+   them, with its [credential leads](#your-credentials-prefix); to it sign-in adds
    its role (`identity`, among `LeveeSchema.Roles`), the store's setup and grants after Levee's, and the clients, as
    [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner). A Tool
    scaffolded before 0.17.1 migrates and writes the leads alone, leaving the rest to `dotnet levee dev`; a production

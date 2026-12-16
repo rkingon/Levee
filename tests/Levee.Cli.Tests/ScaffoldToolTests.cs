@@ -10,7 +10,7 @@ namespace Levee.Cli.Tests;
 /// A scaffolded app taken to a database outside <c>dotnet levee dev</c>, as its first deploy takes it: its next migration
 /// written by its own pinned dotnet ef from the design-time factory and snapshot it ships with; its Tool run as the owner on
 /// an empty database (only its owner there), making the roles the Hosts connect as and granting them, the drains' role among
-/// them; then its Host, composing a drain, started on those logins, as its generated pipeline fixture starts it too. A password is the role's from when the Tool made it: a
+/// them once the app adds it there with the drain it composes; then its Host, composing that drain, started on those logins, as its generated pipeline fixture starts it too. A password is the role's from when the Tool made it: a
 /// rerun given another changes nothing, and a run refused partway leaves no login behind. On Levee's packages packed from
 /// this build; skipped without Docker.
 /// </summary>
@@ -98,6 +98,12 @@ public sealed class ScaffoldToolTests : IDisposable
                 .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")),
                     d => d.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "drain"))));
             """);
+        // And its role made and granted by the Tool, as the app adds them where it composes a drain (the Host's start names them).
+        var toolProgram = Path.Combine(src, "Acme.Billing.Tool", "Program.cs");
+        Assert.DoesNotContain("DrainGrants", await File.ReadAllTextAsync(toolProgram, Ct), StringComparison.Ordinal);
+        await Edit(toolProgram, "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs)];",
+            "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs), (\"drain\", builder.Configuration[\"Postgres:Logins:drain:Username\"] ?? \"drain\")];");
+        await Edit(toolProgram, "{LeveeJobsSchema.Grants(app, jobs)}", "{LeveeJobsSchema.Grants(app, jobs)}\n        {LeveeSchema.DrainGrants(logins[2].Role)}");
 
         // A table of the app's, its migration written by the dotnet ef the scaffold pins, from its design-time factory and snapshot.
         Directory.CreateDirectory(Path.Combine(src, "Acme.Billing.Domain", "Notes"));
