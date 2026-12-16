@@ -24,13 +24,14 @@ internal static partial class Dev
     /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
     /// <param name="SignsIn">A Host that signs people in with Levee.Identity, as <see cref="DevDatabase.SigningAsync"/> reads it:
     /// its stores connect as a role of their own, and a web's authority is its URL.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false);
+    /// <param name="UserSecretsId">The user secrets its build names, as <see cref="DevDatabase.SecretsAsync"/> reads it; null where it names none.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false, string? UserSecretsId = null);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         // Its real path, as check's: Razor names a component by its path from the project, and the two disagree through a link (macOS's /tmp and /var).
         var root = DevDatabase.Root(workingDirectory);
-        var all = await DevDatabase.SigningAsync(Find(root), ct);
+        var all = await DevDatabase.SecretsAsync(await DevDatabase.SigningAsync(Find(root), ct), ct);
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
         NoProfileHandoff(chosen);

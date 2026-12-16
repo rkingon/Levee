@@ -236,6 +236,48 @@ public sealed class DevDatabaseTests : IDisposable
     private Dev.Runnable SigningHost(string? development = null, string name = "Api") => Host(development: development, name: name) with { SignsIn = true };
 
     [Fact]
+    public void A_variable_the_Hosts_builder_reads_as_host_configuration_names_its_server_as_any_other_does()
+    {
+        const string Reports = "DOTNET_Postgres__Logins__reports__Host";
+        var worker = Host(name: "Worker", listens: false);
+        string? Shell(string name) => name == Reports ? "remote.sample" : null;
+
+        Assert.Equal("Postgres:Logins:reports:Host in the environment's DOTNET_Postgres__Logins__reports__Host", DevDatabase.Own(worker, Shell, inherited: [Reports]));
+        Assert.Empty(DevDatabase.Unset([worker], jobs: false, Shell, inherited: [Reports]));
+    }
+
+    [Fact]
+    public void The_user_secrets_a_Hosts_build_names_are_read_where_its_project_doesnt_name_them()
+    {
+        var id = $"levee-dev-db-{Guid.NewGuid():N}";
+        var secrets = Microsoft.Extensions.Configuration.UserSecrets.PathHelper.GetSecretsPathFromSecretsId(id);
+        Directory.CreateDirectory(Path.GetDirectoryName(secrets)!);
+        try
+        {
+            File.WriteAllText(secrets, """{ "Postgres": { "Host": "secret.internal" } }""");
+            var host = Host(name: "Secret", listens: false) with { UserSecretsId = id };
+
+            Assert.Equal("Postgres:Host in its user secrets", DevDatabase.Own(host, _ => null, inherited: []));
+            Assert.Null(DevDatabase.Own(host with { UserSecretsId = null }, _ => null, inherited: []));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(secrets)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_Hosts_user_secrets_id_is_the_one_its_build_evaluates_wherever_its_set()
+    {
+        var host = Host(name: "Imported", listens: false);
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), "<Project><PropertyGroup><UserSecretsId>acme-desk-imported</UserSecretsId></PropertyGroup></Project>");
+
+        var evaluated = await DevDatabase.SecretsAsync([host, Host(name: "Site") with { Web = true }], Ct);
+
+        Assert.Equal(["acme-desk-imported", null], evaluated.Select(h => h.UserSecretsId));
+    }
+
+    [Fact]
     public void A_Host_signing_people_in_is_given_sign_ins_role_as_it_names_it_and_the_others_none()
     {
         var api = SigningHost();
