@@ -1,6 +1,6 @@
 ---
 status: built
-release: 0.17.0
+release: next
 from: the maintainer
 supersedes: a-consent-driven-without-a-web
 ---

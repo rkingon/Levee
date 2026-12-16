@@ -1,6 +1,6 @@
 ---
 status: held
-release: 0.17.0
+release: next
 from: a trial
 ---
 
