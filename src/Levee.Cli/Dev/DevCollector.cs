@@ -86,7 +86,7 @@ internal sealed class DevCollector : IAsyncDisposable
     internal static string BrowserHostOf(string root) =>
         $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(root)))[..8]}.collector.localhost";
 
-    /// <summary>A new run's token: what every request to the collector carries.</summary>
+    /// <summary>A new run's token: what the CLI carries to the collector, and each Host's credential is made from.</summary>
     internal static string NewToken() => Base64Url(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>
