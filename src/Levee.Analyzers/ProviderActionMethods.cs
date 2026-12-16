@@ -6,8 +6,9 @@ namespace Levee.Analyzers;
 /// A provider's actions as Levee.Http's <c>ProviderActionSet</c> selects them by reflection at run time, here from symbols:
 /// its own methods, static or not, and the instance methods it inherits but a base's private ones, an overridden method
 /// standing as its override, each an action where <c>[ProviderAction]</c> is on that very method (the attribute isn't
-/// inherited). An inherited static isn't one: a send from it finds no action at run time. What LEVEE205 and LEVEE206 judge
-/// and the stand-in's interface answers, so the build and the Host's start hold the same set.
+/// inherited). Neither an inherited static nor an explicit interface implementation (not <see cref="MethodKind.Ordinary"/>)
+/// is one: a send from either finds no action at run time. What LEVEE205 and LEVEE206 judge and the stand-in's interface
+/// answers, so the build and the Host's start hold the same set.
 /// </summary>
 internal static class ProviderActionMethods
 {

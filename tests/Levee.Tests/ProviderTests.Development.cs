@@ -378,6 +378,7 @@ public sealed partial class ProviderTests
             Shipped<LettersAndLookups>(s, "https://letters.test/");
             Shipped<LettersOnly>(s, "https://letters-only.test/");
             Shipped<LettersCounted>(s, "https://letters-counted.test/");
+            Shipped<LettersBooked>(s, "https://letters-booked.test/");
         });
 
         var problem = Assert.Single(await ProviderDevAtStart.Instance.ProblemsAsync(services, Ct));
@@ -421,6 +422,47 @@ public sealed partial class ProviderTests
 
             Assert.Equal(("one", "two", "elsewhere"), (one.Value.PartNumber, two.Value.PartNumber, elsewhere.Value.PartNumber));
             Assert.Equal(3, _transport.Sent.Count);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recording_is_named_by_the_request_target_its_fragment_never_sent()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"part_number":"x","price":1}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.True((await vendor.FetchAsync("parts/x#a", Ct)).IsSuccess);
+            Assert.True((await vendor.FetchAsync("parts/x#b", Ct)).IsSuccess);
+            Assert.Single(_transport.Sent);
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_recorded_answers_values_a_converter_writes_whole_are_kept_as_their_marker()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"to":"ada@example.com","cc":["bob@example.com"]}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.True((await vendor.MailingAsync(Ct)).IsSuccess);
+
+            var kept = Assert.Single(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(kept));
+            var body = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(saved.RootElement.GetProperty("body").GetString()!));
+            Assert.DoesNotContain("@example.com", body, StringComparison.Ordinal);
         }
         finally
         {
@@ -698,6 +740,26 @@ internal abstract class Counting
 {
     [ProviderAction("letters.count", Acts.Reads)]
     public static Task<Result<Unit>> CountAsync(CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+}
+
+internal interface IAddressBook
+{
+    Task<Result<Quote>> FindAsync(string part, CancellationToken ct);
+}
+
+/// <summary>
+/// A provider whose own actions all deliver, beside an explicit implementation marked as an action: a send from it names
+/// FindAsync, which no action of its is, so it's none, and its capture answers the provider, as the build holds it.
+/// </summary>
+[Provider("letters_booked", Dev = DevUses.StandIn)]
+internal sealed class LettersBooked(ProviderClient<LettersBooked> letters) : IAddressBook
+{
+    [ProviderAction("letters.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(MailMessage message, string key, CancellationToken ct) =>
+        letters.SendAsync<Unit>(ProviderRequest.Post("letters", message).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("addresses.find", Acts.Reads)]
+    Task<Result<Quote>> IAddressBook.FindAsync(string part, CancellationToken ct) => letters.SendAsync<Quote>(ProviderRequest.Get($"addresses/{part}"), ct);
 }
 
 /// <summary>A provider whose own actions all deliver, beside a base's static: its capture answers it, as the build holds it.</summary>

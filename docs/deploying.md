@@ -278,8 +278,10 @@ the Host refuses dev's start naming a route the provider answers beneath it (its
 `AddLeveeIdentity`'s `o.Paths.DevSignIn` moves the picker. A scheme added at start that is neither OAuth 2.0 nor OpenID
 Connect refuses dev's start until `Identity:Dev:Real` in the Host's `appsettings.Development.json` names it, its own
 settings then used. A mail port whose Development settings chose an adapter of the app's own to show a sign-in code (an
-outbox) can choose the vendor's adapter instead, its deliveries captured, and the code read with
-`dotnet levee dev inbox --code --to <address>` ([In development](sign-in.md#in-development)).
+outbox) can choose the vendor's adapter instead, and the code read with `dotnet levee dev inbox --code --to <address>`:
+its deliveries are captured where its provider is answered by its stand-in or dropped, and sent to the vendor under
+`DevUses.Sandbox`, `Local` or `Real`, `--real`, or a `--record` run with nothing recorded for the request
+([In development](sign-in.md#in-development)).
 
 ## Every replica
 
