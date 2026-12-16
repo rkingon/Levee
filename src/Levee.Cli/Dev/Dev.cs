@@ -154,6 +154,10 @@ internal static partial class Dev
         }
         await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable, jobsRole), stop.Token);
         output.WriteLine(collecting.Said);
+        foreach (var said in NoPlatform(chosen, ports, r => DevDatabase.HostSettings.Set(DevDatabase.HostSettings.Of(r, Environment.GetEnvironmentVariable), PlatformSetting) is not null))
+        {
+            output.WriteLine(said);
+        }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff, providers)
                 .Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
@@ -340,6 +344,26 @@ internal static partial class Dev
                 return (r, start);
             }),
         ];
+    }
+
+    /// <summary>
+    /// Why a web is given no <see cref="PlatformSetting"/> beside several Hosts that listen, where its own settings set none
+    /// (<paramref name="set"/>): which Host's catalog it calls isn't dev's to choose, and without it the web refuses to start.
+    /// </summary>
+    internal static IEnumerable<string> NoPlatform(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports, Func<Runnable, bool> set)
+    {
+        var hosts = ports.Where(p => !p.Runnable.Web).ToList();
+        if (hosts.Count < 2)
+        {
+            yield break;
+        }
+        foreach (var web in chosen.Where(r => r.Web && !set(r)))
+        {
+            yield return $"{web.Name} is given no {PlatformSetting}: dev runs {hosts.Count} Hosts that listen ({string.Join(", ", hosts.Select(h => $"{h.Runnable.Name} at {h.Url}"))}), "
+                + $"and which one's catalog a web calls isn't dev's to choose, so {web.Name} refuses to start. Fix: set {PlatformSetting} to that Host's URL in "
+                + $"{web.Name}'s appsettings.Development.json, its port pinned (dotnet levee dev --port {hosts[0].Runnable.Name}={hosts[0].Port}, or its launchSettings.json's "
+                + $"applicationUrl); or run the web with that Host alone: dotnet levee dev {web.Name} {hosts[0].Runnable.Name}.";
+        }
     }
 
     /// <summary>The level of the log that says an app is up, as the variable dev sets: over any the app's settings give it.</summary>

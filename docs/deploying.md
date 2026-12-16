@@ -240,6 +240,10 @@ keys and once markers by a holder's key in place of the holder whole, so a holde
 rebuilds each key, holding both tables until the migration commits, for as long as their rows take. 0.17.0 Hosts keep
 serving through it and after it, so the Hosts roll as any release's do.
 
+Run the Tool first, as for any release: a 0.17.1 Host starts on a schema not yet upgraded and serves as 0.17.0 does, so
+a holder past the old limit still fails its write there until the migration has run. Nothing at start refuses the old
+schema: a patch's Host runs on its minor's.
+
 ### From 0.16 to 0.17
 
 0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses

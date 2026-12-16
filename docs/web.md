@@ -525,11 +525,12 @@ and what the Host's own settings say stands ([webs'](decisions/dev-gives-each-ho
 [Hosts'](decisions/dev-gives-each-host-every-hosts-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
-`appsettings.Development.json`) or run `dotnet levee dev`.
+`appsettings.Development.json`).
 
 A Host that doesn't listen, a Worker (`Microsoft.NET.Sdk.Worker`, or a Host on `Microsoft.NET.Sdk.Web` that runs only
 background services and sets `<LeveeDevListens>false</LeveeDevListens>`), gets no port: it's up once its host logs
-`Application started.`, and the list says it's `running (no HTTP)`. A web is given the URL of the one Host that listens.
+`Application started.`, and the list says it's `running (no HTTP)`. A web is given the URL of the one Host that listens; beside several, which one's catalog it calls isn't `dev`'s to
+choose, so it's given none, and `dev` says so for a web whose own settings don't set `Levee:Platform`.
 A generic host reads `DOTNET_ENVIRONMENT` alone, so where that's unset `dev` sets it for the Host, to the
 `ASPNETCORE_ENVIRONMENT` given, else `Development`; a Host that listens is given `ASPNETCORE_ENVIRONMENT=Development`
 where neither is set ([the decision](decisions/dev-runs-a-host-that-doesnt-listen.md)).

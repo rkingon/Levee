@@ -251,6 +251,22 @@ public sealed class DevTests : IDisposable
         Assert.False(Dev.Commands([Host, other, Site], Assign([Host, other, Site]), "/app", _ => null)[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
     }
 
+    [Fact]
+    public void A_web_beside_several_listening_Hosts_is_told_why_it_has_no_platform_unless_its_settings_set_one()
+    {
+        var other = new Dev.Runnable("Admin", "/app/src/Acme.Admin/Acme.Admin.csproj", Web: false);
+        var ports = Assign([Host, other, Site]);
+
+        var said = Assert.Single(Dev.NoPlatform([Host, other, Site], ports, _ => false));
+
+        Assert.StartsWith($"Site is given no Levee:Platform: dev runs 2 Hosts that listen (Host at {ports[0].Url}, Admin at {ports[1].Url}), and which one's catalog "
+            + "a web calls isn't dev's to choose, so Site refuses to start. Fix: set Levee:Platform to that Host's URL in Site's appsettings.Development.json", said, StringComparison.Ordinal);
+        Assert.EndsWith("or run the web with that Host alone: dotnet levee dev Site Host.", said, StringComparison.Ordinal);
+        Assert.Empty(Dev.NoPlatform([Host, other, Site], ports, r => r == Site));
+        Assert.Empty(Dev.NoPlatform([Host, Site], Assign([Host, Site]), _ => false));
+        Assert.Empty(Dev.NoPlatform([Host, Worker, Site], Assign([Host, Worker, Site]), _ => false));
+    }
+
     private static readonly Dev.Runnable Worker = new("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false);
 
     [Fact]
