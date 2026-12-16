@@ -162,7 +162,11 @@ public sealed class LeveeModuleTests
         Assert.StartsWith("Acme.Composition composes Acme.Contracts.AcceptInvitation, which joins its caller by an invitation (Joins = Join.Invited)",
             refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.DoesNotContain("LEVEE235", (await Composing(invitations)).Ids);
-        Assert.DoesNotContain("LEVEE235", (await Composing(renamed)).Ids);
+        var composingRenamed = await Composing(renamed);
+        Assert.DoesNotContain("LEVEE235", composingRenamed.Ids);
+        // What the CLI reads of the build is the port, so it finds the provider whatever its name.
+        Assert.Contains("[assembly: global::Levee.LeveeComposedModule(\"plans\", 1, typeof(global::Levee.IInvitations))]",
+            composingRenamed.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
         Assert.Contains("LEVEE235", (await Composing(unmarked)).Ids);
         Assert.Contains("LEVEE235", (await Composing(impostor)).Ids);
     }
