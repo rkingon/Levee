@@ -168,8 +168,8 @@ jobs:
         shard:
           - name: one-line
             filter: FullyQualifiedName~.ScaffoldOneLineTests.
-          - name: pipeline
-            filter: FullyQualifiedName~.ScaffoldPipelineTests.
+          - name: pipeline, tool
+            filter: FullyQualifiedName~.ScaffoldPipelineTests.|FullyQualifiedName~.ScaffoldToolTests.
           - name: adapter
             filter: FullyQualifiedName~.ScaffoldAdapterTests.An_action_that_acts
           - name: dev
@@ -177,7 +177,7 @@ jobs:
           - name: web, check
             filter: FullyQualifiedName~.ScaffoldWebTests.|FullyQualifiedName~.ScaffoldAdapterTests.The_scaffold_builds|FullyQualifiedName~.DiagramDiffGitTests.|FullyQualifiedName~.CliTests.
           - name: the rest
-            filter: FullyQualifiedName!~.ScaffoldOneLineTests.&FullyQualifiedName!~.ScaffoldPipelineTests.&FullyQualifiedName!~.ScaffoldAdapterTests.An_action_that_acts&FullyQualifiedName!~.ScaffoldDevTests.&FullyQualifiedName!~.ScaffoldWebTests.&FullyQualifiedName!~.ScaffoldAdapterTests.The_scaffold_builds&FullyQualifiedName!~.DiagramDiffGitTests.&FullyQualifiedName!~.CliTests.
+            filter: FullyQualifiedName!~.ScaffoldOneLineTests.&FullyQualifiedName!~.ScaffoldPipelineTests.&FullyQualifiedName!~.ScaffoldToolTests.&FullyQualifiedName!~.ScaffoldAdapterTests.An_action_that_acts&FullyQualifiedName!~.ScaffoldDevTests.&FullyQualifiedName!~.ScaffoldWebTests.&FullyQualifiedName!~.ScaffoldAdapterTests.The_scaffold_builds&FullyQualifiedName!~.DiagramDiffGitTests.&FullyQualifiedName!~.CliTests.
         # end-generated
     name: cli (${{ matrix.shard.name }})
     steps:
