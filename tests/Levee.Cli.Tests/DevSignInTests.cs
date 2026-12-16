@@ -122,6 +122,17 @@ public sealed class DevSignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_arm_that_isnt_one_is_answered_with_one_that_is_its_client_in_it()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, DevShapes.SignInArm.TrimStart('/')) { Content = new StringContent("""{"v":1}""", Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+
+        var message = JsonNode.Parse(await (await _http.SendAsync(request, Ct)).Content.ReadAsStringAsync(Ct))!["message"]!.GetValue<string>();
+
+        Assert.Contains("\"client\": \"<the web's Identity:ClientId>\"", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_arm_held_to_no_client_is_refused_and_the_cli_arms_none_it_cant_hold_to_one()
     {
         using var unheld = await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null));
@@ -170,10 +181,9 @@ public sealed class DevSignInTests : IAsyncLifetime
         void Open(string url, TextWriter _) => opened.Add(url);
         File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
         DevDiscovery.Publish(_root, new DevCollectorFile(_collector.Url.ToString(), _collector.BrowserOrigin, _collector.Token, DevProcess.Current));
+        // The client dev read from how it started the web.
         _run.Add(new DevLaunch("l1", DevProcess.Current, [new DevRunnable("Site", Path.Combine(_root, "Site", "Site.csproj"), Web: true, Listens: true, SignsIn: false,
-            Development: true, Url: "http://localhost:5101")]));
-        Directory.CreateDirectory(Path.Combine(_root, "Site"));
-        File.WriteAllText(Path.Combine(_root, "Site", "appsettings.json"), """{"Identity":{"ClientId":"site"}}""");
+            Development: true, Url: "http://localhost:5101", Client: "site")]));
         using var ui = new StringWriter();
         using var signIn = new StringWriter();
 
@@ -197,40 +207,37 @@ public sealed class DevSignInTests : IAsyncLifetime
         var run = JsonDocument.Parse("""
             {"launches":[{"runnables":[
               {"name":"Api","project":"/app/Api/Api.csproj","web":false,"url":"http://localhost:5100"},
-              {"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101"},
+              {"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101","client":"site"},
               {"name":"Admin","project":"/app/Admin/Admin.csproj","web":true}]}]}
             """).RootElement;
         var alone = JsonDocument.Parse("""{"launches":[{"runnables":[{"name":"Site","project":"/app/Site/Site.csproj","web":true,"url":"http://localhost:5101"}]}]}""").RootElement;
 
-        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj"), DevVerbs.Web(run, "site"));
-        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj"), DevVerbs.Web(alone, null));
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", "site"), DevVerbs.Web(run, "site"));
+        Assert.Equal(("Site", "http://localhost:5101", "/app/Site/Site.csproj", (string?)null), DevVerbs.Web(alone, null));
         Assert.Contains("runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, null)).Message, StringComparison.Ordinal);
         Assert.Contains("runs no web Api: it runs Site, Admin", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Api")).Message, StringComparison.Ordinal);
         Assert.Contains("Admin isn't listening yet", Assert.Throws<CliException>(() => DevVerbs.Web(run, "Admin")).Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void A_webs_client_is_its_development_settings_then_its_own_and_none_where_neither_names_one()
+    public void A_webs_client_is_the_one_it_runs_as_its_environment_over_its_files_and_none_where_none_is_read()
     {
         var web = Directory.CreateTempSubdirectory("levee-web-").FullName;
+        var site = new Dev.Runnable("Site", Path.Combine(web, "Site.csproj"), Web: true);
+        string? Development(string name) => name == "ASPNETCORE_ENVIRONMENT" ? "Development" : Environment.GetEnvironmentVariable(name);
+        DevRunnable Launched() => Assert.Single(Dev.Launch([site], [], Development).Runnables);
         try
         {
-            var project = Path.Combine(web, "Site.csproj");
-            Assert.Null(DevVerbs.ClientOf(project));
-            File.WriteAllText(Path.Combine(web, "appsettings.json"), """{ "identity": { "clientId": "site" } }""");
-            Assert.Equal("site", DevVerbs.ClientOf(project));
-            File.WriteAllText(Path.Combine(web, "appsettings.Development.json"), """
-                {
-                  // As dev's Identity Host registers it.
-                  "Identity": { "ClientId": "site-dev", },
-                }
-                """);
-            Assert.Equal("site-dev", DevVerbs.ClientOf(project));
-            File.WriteAllText(Path.Combine(web, "appsettings.Development.json"), "{ not json");
-            Assert.Equal("site", DevVerbs.ClientOf(project));
+            Assert.Null(Launched().Client);
+            File.WriteAllText(Path.Combine(web, "appsettings.json"), """{ "Identity": { "ClientId": "stale" } }""");
+            Assert.Equal("stale", Launched().Client);
+            // The web runs as what its environment says: a file's value under it isn't the one a sign-in is held to.
+            Environment.SetEnvironmentVariable("Identity__ClientId", "live");
+            Assert.Equal("live", Launched().Client);
         }
         finally
         {
+            Environment.SetEnvironmentVariable("Identity__ClientId", null);
             Directory.Delete(web, recursive: true);
         }
     }

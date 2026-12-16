@@ -176,6 +176,14 @@ internal static class ArchMermaid
             }
             text.Append("  end\n");
         }
+        // A context whose tables aren't proved is drawn as that, never as having none.
+        foreach (var (inventory, i) in model.Inventories.Where(i => !i.Tables.Known).Select((x, i) => (x, i)))
+        {
+            var id = $"u{i}";
+            text.Append(CultureInfo.InvariantCulture,
+                $"  {id}[\"{Label(inventory.Context.Length == 0 ? inventory.Assembly : $"{inventory.Context} · {inventory.Assembly}")}<br/>{Label($"tables unknown: {inventory.Tables.Source}")}\"]\n");
+            unknown.Add(id);
+        }
         foreach (var table in model.Tables)
         {
             var id = ids[(table.Context, table.Name)];
@@ -212,21 +220,25 @@ internal static class ArchMermaid
         {
             text.Append(CultureInfo.InvariantCulture, $"  Container({ids.Assembly(client.Assembly)}, {Quoted(client.Assembly)}, {Quoted(client.Role)}, \"\")\n");
         }
-        if (model.Tables.Count > 0)
+        var unproved = model.Inventories.Count(i => !i.Tables.Known);
+        if (model.Tables.Count > 0 || unproved > 0)
         {
-            text.Append(CultureInfo.InvariantCulture, $"  ContainerDb(db, \"PostgreSQL\", \"\", {Quoted($"{model.Tables.Count} tables its migrations make")})\n");
+            var made = $"{model.Tables.Count} tables its migrations make" + (unproved > 0 ? $", and those of {unproved} context(s) not proved" : "");
+            text.Append(CultureInfo.InvariantCulture, $"  ContainerDb(db, \"PostgreSQL\", \"\", {Quoted(made)})\n");
         }
         foreach (var vendor in ids.AllVendors)
         {
             text.Append(CultureInfo.InvariantCulture, $"  System_Ext({vendor.Value}, {Quoted(vendor.Key)}, \"a vendor\")\n");
         }
         var hostGraph = model.Roles.Where(r => r.Reached == "host").Select(r => r.Assembly).ToHashSet(StringComparer.Ordinal);
-        if (model.Tables.Where(t => hostGraph.Contains(t.Assembly)).Select(t => t.Assembly).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList()
+        // Where its migrations make tables, or tables not proved: an assembly whose list is unknown still migrates.
+        var migrated = model.Inventories.Where(i => !i.Tables.Known || i.Tables.Value > 0).Select(i => i.Assembly).ToHashSet(StringComparer.Ordinal);
+        if (migrated.Where(hostGraph.Contains).Order(StringComparer.Ordinal).ToList()
             is { Count: > 0 } migrating)
         {
             text.Append(CultureInfo.InvariantCulture, $"  Rel({host}, db, {Quoted($"migrations in {string.Join(", ", migrating)}")})\n");
         }
-        foreach (var tool in tools.Where(t => model.Tables.Any(x => x.Assembly == t.Assembly)))
+        foreach (var tool in tools.Where(t => migrated.Contains(t.Assembly)))
         {
             text.Append(CultureInfo.InvariantCulture, $"  Rel({ids.Assembly(tool.Assembly)}, db, \"its own migrations\")\n");
         }

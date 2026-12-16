@@ -71,7 +71,7 @@ internal static class DevSignInRoutes
             var arm = await ReadAsync<DevSignInArm>(http);
             if (arm is null)
             {
-                return Refused("An arm is { \"v\": 1, \"as\": \"<email or subject>\" }, and a scheme, tenant or client to hold it to.");
+                return Refused("An arm is { \"v\": 1, \"as\": \"<email or subject>\", \"client\": \"<the web's Identity:ClientId>\" }, and a scheme or a tenant where it's held to one.");
             }
             if (Unfit(arm) is { } why)
             {

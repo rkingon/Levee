@@ -127,7 +127,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         return new([.. found.Select(t => twice.Contains((t.Namespace, t.Name)) ? t with { Unread = t.Unread ?? Duplicated } : t)]);
     }
 
-    private const string Conditioned = "its file has a conditional block (#if), so which declarations build isn't knowable here";
+    private const string Directive = "its file has a preprocessor directive (a line beginning #), so which declarations build isn't knowable here";
 
     private const string Duplicated = "it's declared more than once, so which declaration's [Operation] holds isn't knowable here";
 
@@ -144,8 +144,8 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
             }
             var text = Code(File.ReadAllText(file));
             var ns = FileNamespace().Match(text) is { Success: true } n ? n.Groups[1].Value : "";
-            // Which declarations a symbol keeps out isn't knowable from text: in a file with any, no [Operation] is read.
-            var conditional = Conditional().IsMatch(text);
+            // Which declarations a directive keeps out isn't knowable from text, nor is telling one directive from another: in a file with any, no [Operation] is read.
+            var directed = Directed(text);
             var from = 0;
             foreach (Match declared in Declaration().Matches(text))
             {
@@ -180,7 +180,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                 var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
                 IReadOnlyList<string> values = kind == "enum" ? [.. EnumMember().Matches(body).Select(e => e.Groups[1].Value)] : [];
                 found.Add(new(declared.Groups["name"].Value, ns, kind, positional, [.. positional ?? [], .. kind == "enum" ? [] : properties], bases, attribute, values, body,
-                    declared.Groups["mods"].Value, attributes, conditional ? Conditioned : Unreadable(before)));
+                    declared.Groups["mods"].Value, attributes, directed ? Directive : Unreadable(before)));
                 from = end + 1;
             }
         }
@@ -229,6 +229,13 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         }
         return new string(code);
     }
+
+    /// <summary>
+    /// Whether any line of <paramref name="code"/> begins, after whatever C# counts as whitespace, with <c>#</c>: a directive,
+    /// or text inside a literal the reader takes for one. Never classified: any is enough.
+    /// </summary>
+    internal static bool Directed(string code) =>
+        code.Split(['\r', '\n', '\u0085', '\u2028', '\u2029']).Any(line => line.TrimStart().StartsWith('#'));
 
     /// <summary>Where the string literal opening at <paramref name="at"/> ends: a raw one's, a verbatim one's or a regular one's.</summary>
     private static int AfterString(string source, int at)
@@ -391,10 +398,6 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     // [Operation( however C# lets it be written: qualified, with its suffix, spaced, or after another attribute in its list.
     [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
     private static partial Regex OperationOpening();
-
-    // A directive that makes what follows it conditional on a symbol.
-    [GeneratedRegex(@"^[ \t]*#[ \t]*(?:if|elif|else)\b", RegexOptions.Multiline)]
-    private static partial Regex Conditional();
 
     // A raw (""") or interpolated ($") string, or a verbatim one holding a backslash or a doubled quote: text a plain
     // literal's pattern doesn't bound. A verbatim one without either reads as the plain literal it equals.

@@ -195,7 +195,7 @@ public sealed class DiagramTests
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
 
-        Assert.Equal(["v", "host", "roles", "modules", "operations", "subscriptions", "ports", "tables", "clients", "signInMethods"],
+        Assert.Equal(["v", "host", "roles", "modules", "operations", "subscriptions", "ports", "tables", "inventories", "clients", "signInMethods"],
             root.EnumerateObject().Select(p => p.Name));
         Assert.EndsWith("}\n", json, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", json, StringComparison.Ordinal);
@@ -380,6 +380,10 @@ public sealed class DiagramTests
             new("notes.archive", "App.AppDb", "App.Adapters", "002_Archive", Evidence.Unknown<IsolationView>("raw SQL in 002_Archive"), new("scope", "Tenant"),
                 Evidence.Unknown<ChildView?>("raw SQL"), Evidence.Unknown<ParentsView?>("raw SQL"), Evidence.Unknown<bool>("raw SQL"),
                 Evidence.Unknown<bool>("raw SQL"), Evidence.Unknown<IReadOnlyList<string>>("writers")),
+        ],
+        [
+            new("App.AppDb", "App.Adapters", Evidence.Of(2, "every migration of it read, its builder never copied")),
+            new("App.ArchiveDb", "App.Adapters", Evidence.Unknown<int>("003_Move keeps its MigrationBuilder in a local, a field or another slot, or writes over it")),
         ],
         [new("App.Site", "Web", true, ["App.Contracts"], Evidence.Unknown<IReadOnlyList<string>>("packages"), Evidence.Unknown<IReadOnlyList<string>>("calls"))],
         Evidence.Unknown<IReadOnlyList<string>>("configured at run time"));

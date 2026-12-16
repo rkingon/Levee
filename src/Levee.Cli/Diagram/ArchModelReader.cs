@@ -94,7 +94,9 @@ internal static class ArchModelReader
         var clients = assemblies.Where(a => a.Role is "Client" or "Web")
             .Select(a => Client(a.Name, a.Role, a.Process, a.Reaches.Where(served.Contains))).ToList();
         var installers = MigrationTables.Installers.From(graph);
-        var tables = roled.SelectMany(r => MigrationTables.Read(r, installers)).ToList();
+        var read = roled.Select(r => MigrationTables.Read(r, installers)).ToList();
+        var tables = read.SelectMany(r => r.Nodes).ToList();
+        var inventories = read.SelectMany(r => r.Inventories).ToList();
 
         if (solution is not null)
         {
@@ -142,7 +144,9 @@ internal static class ArchModelReader
                         throw new CliException($"{project.AssemblyName} isn't built, and its migrations make tables of the app's database. "
                             + "Fix: build the app first (dotnet build), or run without --no-build.");
                     }
-                    tables.AddRange(MigrationTables.Read(tool.Target, CatalogCommand.Graph(tool.Target, tool.Packages)));
+                    var tooled = MigrationTables.Read(tool.Target, CatalogCommand.Graph(tool.Target, tool.Packages));
+                    tables.AddRange(tooled.Nodes);
+                    inventories.AddRange(tooled.Inventories);
                 }
             }
         }
@@ -168,6 +172,7 @@ internal static class ArchModelReader
             subscriptions,
             [.. assemblies.SelectMany(a => a.Ports).OrderBy(p => p.Port, StringComparer.Ordinal).ThenBy(p => p.Assembly, StringComparer.Ordinal)],
             [.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ThenBy(t => t.Assembly, StringComparer.Ordinal)],
+            [.. inventories.OrderBy(i => i.Context, StringComparer.Ordinal).ThenBy(i => i.Assembly, StringComparer.Ordinal)],
             [.. clients.OrderBy(c => c.Assembly, StringComparer.Ordinal)],
             signIn);
     }
