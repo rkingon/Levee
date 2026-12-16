@@ -258,6 +258,21 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void A_webs_client_is_read_in_the_one_environment_it_runs_in_and_none_where_that_cant_be_said()
+    {
+        var web = Host(name: "Site", appsettings: """{ "Identity": { "ClientId": "site" } }""", profile: """{ "DOTNET_ENVIRONMENT": "Development" }""") with { Web = true };
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(web.Project)!, "appsettings.Staging.json"), """{ "Identity": { "ClientId": "site-staging" } }""");
+        string? Staging(string name) => name == Dev.DotnetEnvironment ? "Staging" : null;
+        string? Disagreeing(string name) => name == Dev.AspNetCoreEnvironment ? "Staging" : null;
+
+        // The profile's Development over the inherited Staging: no file of Staging's is the web's, though dev hands it nothing.
+        Assert.Equal("site", DevDatabase.ClientId(web, Staging));
+        Assert.False(Dev.EnvironmentOf(web, Staging).Development);
+        // Both variables given, differing: which the web runs in is its host's to settle, so no client is said for it.
+        Assert.Null(DevDatabase.ClientId(web, Disagreeing));
+    }
+
+    [Fact]
     public void A_launch_profiles_spelling_of_the_environment_is_the_one_its_settings_file_is_read_by_over_the_one_inherited()
     {
         var worker = Host(name: "Profiled", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "development" }""");

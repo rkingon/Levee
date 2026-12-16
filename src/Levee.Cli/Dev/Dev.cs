@@ -166,6 +166,12 @@ internal static partial class Dev
     {
         /// <summary>Only when every value set says so: values that disagree fail safe.</summary>
         public bool Development => Names.All(n => string.Equals(n, Dev.Development, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// The one environment the process runs in, spelled as it's given: a variable's launch profile value over the one
+        /// inherited. Null for one that listens given both variables, differing, which wins being the host's, not dev's.
+        /// </summary>
+        public string? Effective { get; init; }
     }
 
     /// <summary>
@@ -186,14 +192,18 @@ internal static partial class Dev
         var aspNetCore = Given(AspNetCoreEnvironment);
         if (runnable.Listens)
         {
-            return dotnet.Length + aspNetCore.Length == 0 ? new([Development], AspNetCoreEnvironment, Development)
-                : new([.. dotnet.Concat(aspNetCore).Distinct(StringComparer.OrdinalIgnoreCase)]);
+            return dotnet.Length + aspNetCore.Length == 0 ? new([Development], AspNetCoreEnvironment, Development) { Effective = Development }
+                : new([.. dotnet.Concat(aspNetCore).Distinct(StringComparer.OrdinalIgnoreCase)])
+                {
+                    Effective = (dotnet.FirstOrDefault(), aspNetCore.FirstOrDefault()) is var (d, a) && (d is null || a is null || d == a) ? d ?? a : null,
+                };
         }
-        return dotnet.Length > 0 ? new(dotnet)
+        Environments environments = dotnet.Length > 0 ? new(dotnet)
             : aspNetCore.Length == 0 ? new([Development], DotnetEnvironment, Development)
             : aspNetCore.Length == 1 ? new(aspNetCore, DotnetEnvironment, aspNetCore[0])
             // Left unset where the values given disagree, a generic host runs as Production.
             : new(["Production"]);
+        return environments with { Effective = environments.Names[0] };
     }
 
     /// <summary>

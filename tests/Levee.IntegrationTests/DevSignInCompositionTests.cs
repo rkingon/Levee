@@ -148,7 +148,7 @@ public sealed class DevSignInCompositionTests
     }
 
     [Theory]
-    [InlineData("client", "the tokens it issues to their client (second) fail their audience check (acme-client)")]
+    [InlineData("client", "the tokens it issues to their client (second) fail their audience check (IDX10214")]
     [InlineData("form post", "they send the authorization request by FormPost, where it's asked by a redirect (RedirectGet)")]
     [InlineData("pushed", "they require pushed authorization, which it doesn't offer")]
     public async Task An_openid_connect_scheme_the_app_changes_after_sign_in_so_the_provider_cant_answer_it_refuses_the_start(string change, string unlike)
@@ -175,9 +175,34 @@ public sealed class DevSignInCompositionTests
 
         var problem = Assert.Single(await StartAsync(services));
 
-        Assert.Contains($"stands in for Acme, and the OpenIdConnectOptions its handler is handed don't reach it alone, as it answers: {unlike}. ", problem, StringComparison.Ordinal);
+        Assert.Contains($"stands in for Acme, and the OpenIdConnectOptions its handler is handed don't reach it alone, as it answers: {unlike}", problem, StringComparison.Ordinal);
         Assert.Contains("Fix: ", problem, StringComparison.Ordinal);
         Assert.Null(services.GetRequiredService<DevSignIn>().Expected("Acme"));
+    }
+
+    [Theory]
+    [InlineData("trailing slash")]
+    [InlineData("validator")]
+    public async Task An_openid_connect_audience_the_handlers_own_check_takes_starts(string audience)
+    {
+        using var services = Composed(_ => { }, s =>
+        {
+            s.AddAuthentication().AddOpenIdConnect("Acme", "Acme", o => (o.Authority, o.ClientId) = ("https://login.acme.test", "acme-client"));
+            s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>("Acme", o =>
+            {
+                if (audience == "trailing slash")
+                {
+                    o.TokenValidationParameters.ValidAudience = "acme-client/";
+                }
+                else
+                {
+                    (o.ClientId, o.TokenValidationParameters.ValidAudience) = ("second", "first");
+                    o.TokenValidationParameters.AudienceValidator = (_, _, _) => true;
+                }
+            });
+        });
+
+        Assert.Empty(await StartAsync(services));
     }
 
     [Fact]
