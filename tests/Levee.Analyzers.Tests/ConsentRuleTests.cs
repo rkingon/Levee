@@ -49,6 +49,7 @@ public sealed class ConsentRuleTests
     [InlineData("""public static readonly HashSet<string> Inbound = ["code_challenge", "response_type", "state"];""")]
     [InlineData("""public static string? Go(IReadOnlyDictionary<string, string> query) => query.TryGetValue("code_challenge", out var c) ? c : null;""")]
     [InlineData("""public static object Go(string code) => Results.Redirect($"/drive?code={code}");""")]
+    [InlineData("""public static string Go() => QueryHelpers.AddQueryString("/docs", "field", "code_challenge");""")]
     public async Task Text_that_builds_no_authorization_request_is_the_apps(string body) =>
         Assert.Empty(await CompileAsync("Web", body));
 

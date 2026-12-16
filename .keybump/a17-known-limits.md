@@ -6,10 +6,9 @@ bump: patch
 - **The guide says what a partition on a plan no `[Plan]` declares fails:** what reads its plan (`IPlans`' plan and flag
   reads, a gate, a quota by scope, a listing). Its settings, and an operation reading none of these, still run.
 
+## Levee.Analyzers
+- **LEVEE250 reads a query builder's value as the app's:** `QueryHelpers.AddQueryString("/docs", "q", "code_challenge")`
+  builds, as a search for the term; the term as a query's name, or in a URL's text, is still refused.
+
 ## Docs
-- **Known limits, each with what to write instead:** a held guest promoter or provisioner removed after a send it
-  committed ([Sign-in](docs/sign-in.md#known-limits)); a holder's length in the ledgers' keys
-  ([Operations](docs/operations.md#known-limits)); an every-holder send's vendor key
-  ([Providers](docs/providers.md#known-limits)); a consent begin rolled back while its callback finishes, and LEVEE250 on
-  a query value ([Connections](docs/connections.md#known-limits)); a delivery factory that throws
-  ([Webhooks](docs/webhooks.md#known-limits)).
+- **Known limits:** a holder's length in the ledgers' keys ([Operations](docs/operations.md#known-limits)).

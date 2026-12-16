@@ -1104,15 +1104,6 @@ answered `store.contention`, transient, once its bound passes; the fill returnin
 migration commits and the read tried again reads past it ([Per operation](postgres.md#per-operation)). Sent again
 inside the same fill, it queues behind the migration again.
 
-## Known limits
-
-- **A begin rolled back while its callback finishes.** A callback that meets a later begin still open on its grant
-  answers `provider.consent_unknown` and clears its attempt's cookie. Where that begin then rolls back, the earlier
-  attempt is still waiting, but its browser no longer carries it: the user begins again.
-- **LEVEE250 reads every text handed to a query builder as a key.** `QueryHelpers.AddQueryString(url, "q",
-  "code_challenge")` is refused, though the OAuth term is only the value. Build such a URL from a variable, or suppress
-  LEVEE250 on that line.
-
 ## What holds it
 
 - **The build:** a credential record is a sealed partial record of text with a secret, printed without it, and a

@@ -2880,13 +2880,6 @@ included, is refused it where it's made, and a revoke frees nothing. A rerun wit
 tokens name it `lvs/<client id>`, so the app's own id is never a person's or another caller's subject, whatever the app's
 leads are later; it's pending until its first token, as any client is, and read only by this release's Hosts.
 
-## Known limits
-
-- **A held promoter or provisioner whose send outlives it.** A guest's move and a first sign-in's provisioning are sent
-  once, and their claim is read back without a holder. Where the operation picks a holder and commits, the process stops
-  before Levee records the move, and the operation is removed or renamed before the next start, the move reads as never
-  sent and is abandoned. Keep the promoter and the provisioner unheld: they act on the account, not a holder's rows.
-
 ## What holds it
 
 - **The dispatcher:** a credential's caller (a key, a registered client, a delegate) runs only what it was given, in its own

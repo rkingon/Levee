@@ -230,13 +230,6 @@ public async Task A_note_reaches_the_tenants_endpoint_signed_by_its_secret()
 ```
 <!-- end-snippet -->
 
-## Known limits
-
-- **A delivery the app's factory throws on.** The delivery operation's factory (`Deliver(due => ...)`) is checked at the
-  start, but one that throws for a particular delivery ends that run's sends without recording an attempt, so the
-  delivery is claimed again after its lease and never counts toward `Attempts`. Make the factory total: build the
-  operation from `due` alone and let its handler refuse.
-
 ## What holds it
 
 - **Recorded by the database:** a trigger on the audit, in the write's transaction; the module's tables are reached through
