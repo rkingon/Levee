@@ -36,8 +36,9 @@ public sealed class DevDatabaseTests : IDisposable
         return new(name, project, Web: false, listens);
     }
 
-    private static (string Names, string? Variable, string? Value, bool Development) Resolved(Dev.Runnable host, Func<string, string?> inherited) =>
-        Dev.EnvironmentOf(host, inherited) is var e ? (string.Join(",", e.Names), e.Variable, e.Value, e.Development) : default;
+    private static (string Names, string? Variable, string? Value, bool Development) Resolved(Dev.Runnable host, Func<string, string?> inherited,
+        IEnumerable<string>? names = null) =>
+        Dev.EnvironmentOf(host, inherited, names) is var e ? (string.Join(",", e.Names), e.Variable, e.Value, e.Development) : default;
 
     private static Func<string, string?> Inherited(string variable, string value) => v => v == variable ? value : null;
 
@@ -255,6 +256,49 @@ public sealed class DevDatabaseTests : IDisposable
 
         Assert.Equal("Postgres:Host in appsettings.development.json", DevDatabase.Own(worker, Shell, inherited: []));
         Assert.Empty(DevDatabase.Unset([worker], jobs: false, Shell, inherited: []));
+    }
+
+    [Fact]
+    public void An_environment_variable_is_read_in_any_spelling_of_its_name_as_the_host_reads_it()
+    {
+        string? None(string _) => null;
+        var collector = new Dev.Handoff("http://127.0.0.1:1", "token", "launch");
+        bool Handed(Dev.Runnable host, Func<string, string?> inherited, IEnumerable<string> names)
+        {
+            var start = new ProcessStartInfo();
+            Dev.Hand(start, host, inherited, collector, names);
+            return start.Environment.ContainsKey(DevShapes.TokenVariable);
+        }
+        // In the launch profile.
+        var worker = Host(name: "Worker", listens: false, profile: """{ "DOTNET_environment": "Production" }""");
+        var server = Host(name: "Server", profile: """{ "aspnetcore_environment": "Staging" }""");
+        // Inherited, as the shell that ran dev spells it.
+        var bare = Host(name: "Bare", listens: false);
+        var site = Host(name: "Site");
+        string? Shell(string name) => name == "DOTNET_environment" ? "Production" : null;
+        string[] shell = ["DOTNET_environment"];
+        // Two spellings in one profile: each a value it may run in, and its settings read all the same.
+        var both = Host(name: "Both", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "Development", "DOTNET_environment": "Production" }""");
+
+        Assert.Equal(("Production", null, null, false), Resolved(worker, None, []));
+        Assert.Equal(("Staging", null, null, false), Resolved(server, None, []));
+        Assert.Empty(DevDatabase.Unset([worker, server], jobs: false, None, inherited: []));
+        Assert.False(Handed(worker, None, []));
+        Assert.Equal(("Production", null, null, false), Resolved(bare, Shell, shell));
+        Assert.Equal(("Production", null, null, false), Resolved(site, Shell, shell));
+        Assert.Empty(DevDatabase.Unset([bare, site], jobs: false, Shell, inherited: shell));
+        Assert.False(Handed(bare, Shell, shell));
+        Assert.DoesNotContain(Dev.DotnetEnvironment, Dev.Variables(bare, Shell, shell).Keys);
+        Assert.DoesNotContain(Dev.AspNetCoreEnvironment, Dev.Variables(site, Shell, shell).Keys);
+        // Nothing named, the same Host runs in Development, handed what dev hands one.
+        Assert.True(Handed(bare, None, []));
+        Assert.Equal(("Development,Production", null, null, false), Resolved(both, None, []));
+        Assert.Null(DevDatabase.Own(both, None, inherited: []));
+        // A profile's spelling over another inherited: both reach the process, so which it runs in can't be said.
+        var web = Host(name: "Web", appsettings: """{ "Identity": { "ClientId": "web" } }""", profile: """{ "DOTNET_environment": "Development" }""") with { Web = true };
+        string? Staging(string name) => name == Dev.DotnetEnvironment ? "Staging" : null;
+        Assert.Null(Dev.EnvironmentOf(web, Staging, [Dev.DotnetEnvironment]).Effective);
+        Assert.Null(DevDatabase.ClientId(web, Staging));
     }
 
     [Fact]

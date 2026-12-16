@@ -533,7 +533,8 @@ background services and sets `<LeveeDevListens>false</LeveeDevListens>`), gets n
 choose, so it's given none, and `dev` says so for a web whose own settings don't set `Levee:Platform`.
 A generic host reads `DOTNET_ENVIRONMENT` alone, so where that's unset `dev` sets it for the Host, to the
 `ASPNETCORE_ENVIRONMENT` given, else `Development`; a Host that listens is given `ASPNETCORE_ENVIRONMENT=Development`
-where neither is set ([the decision](decisions/dev-runs-a-host-that-doesnt-listen.md)).
+where neither is set ([the decision](decisions/dev-runs-a-host-that-doesnt-listen.md)). Each is read in any spelling of
+its name, as the host's configuration reads it: a `DOTNET_environment` inherited or in a launch profile is set.
 
 The setting is in Levee's own section because every environment variable a build runs with is an MSBuild property too:
 a web given a bare `Platform`, MSBuild's CPU platform, builds into `bin/http:/localhost:5100/` and doesn't start. No

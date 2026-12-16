@@ -497,9 +497,10 @@ whatever the caller does.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
     // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-    // under the web's mount. The begin checks the form's token itself, so a form that expired is the app's page.
+    // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
+    // itself, so a form that expired is the app's page.
     app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}"))
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
         .DisableAntiforgery();
 
     // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
@@ -524,12 +525,12 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 {
     // The page with the form, the app's component: it requires the session, so the token it renders is the one the begin checks.
     app.MapGet("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection, HttpContext http) =>
-        new RazorComponentResult<Components.ConnectDriveForm>(new { Action = $"{http.Request.PathBase}/{tenant}/drive/{connection}/connect" }))
+        new RazorComponentResult<Components.ConnectDriveForm>(new { Action = $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}/connect" }))
         .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
 
-    // Back to that page, as the browser reads it: under the Host's mount.
+    // Back to that page, as the browser reads it: under the Host's mount, the tenant escaped as the one segment it came in as.
     app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}",
+        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}",
             LeveeIdentitySession.Scheme, LeveeSignIn.Principal));
     app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal);
     return app;

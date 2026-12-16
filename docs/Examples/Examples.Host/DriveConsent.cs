@@ -17,12 +17,12 @@ internal static class DriveConsentWithoutAWeb
     {
         // The page with the form, the app's component: it requires the session, so the token it renders is the one the begin checks.
         app.MapGet("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection, HttpContext http) =>
-            new RazorComponentResult<Components.ConnectDriveForm>(new { Action = $"{http.Request.PathBase}/{tenant}/drive/{connection}/connect" }))
+            new RazorComponentResult<Components.ConnectDriveForm>(new { Action = $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}/connect" }))
             .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
 
-        // Back to that page, as the browser reads it: under the Host's mount.
+        // Back to that page, as the browser reads it: under the Host's mount, the tenant escaped as the one segment it came in as.
         app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-            LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{tenant}/drive/{connection}",
+            LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}",
                 LeveeIdentitySession.Scheme, LeveeSignIn.Principal));
         app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal);
         return app;
