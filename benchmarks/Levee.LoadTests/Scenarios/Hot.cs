@@ -7,9 +7,10 @@ using Sample.Contracts;
 namespace Levee.LoadTests;
 
 /// <summary>
-/// One tenant taking most of the traffic, on the same few rows: its edits contend for a handful of notes and its members'
+/// One tenant holding most of the workers, on the same few rows: its edits contend for a handful of notes and its members'
 /// changes for one team's root, while the app role's <c>lock_timeout</c> bounds any wait. Run twice with the same mix, the
-/// traffic spread evenly and then hot, so the cold tenants' latency is read against what it was without a hot neighbour.
+/// workers spread evenly and then hot, so the cold tenants' latency is read against what it was without a hot neighbour. A
+/// worker keeps to its tenant, so <c>--hot-share</c> splits the workers, not the calls: each group's calls are reported.
 /// </summary>
 internal static class Hot
 {
@@ -28,6 +29,7 @@ internal static class Hot
         {
             throw new ArgumentException("A hot tenant needs cold ones beside it: --tenants 2 or more.");
         }
+        var hotWorkers = HotWorkers(concurrency, args.HotShare);
         var tenants = Enumerable.Range(0, count).Select(i => $"h-{i}").ToList();
         var hot = tenants[0];
 
@@ -52,13 +54,14 @@ internal static class Hot
         var timeout = await LoadHost.LockTimeoutAsync(host, ct);
         report.Line($"- Direct, {concurrency} workers, {duration.TotalSeconds:0}s a run after {warmup.TotalSeconds:0}s of warmup, {count} tenants of "
             + $"{HotNotes} notes and a team of {TeamSize}. Each worker in turn writes a note, edits one of its tenant's {HotNotes} (the version it last saw), "
-            + $"and adds or takes off its own member of its tenant's team. The app role's lock_timeout: {timeout}.");
+            + $"and adds or takes off its own member of its tenant's team, keeping to its tenant: hot, {hotWorkers} of the {concurrency} workers are on one "
+            + $"tenant, so its share of the calls is however fast it answers. The app role's lock_timeout: {timeout}.");
 
         var rows = new List<IReadOnlyList<string>>();
         var locks = new List<IReadOnlyList<string>>();
-        foreach (var (name, share) in new[] { ("spread", 1.0 / count), ("hot", args.HotShare) })
+        var groups = new List<IReadOnlyList<string>>();
+        foreach (var name in new[] { "spread", "hot" })
         {
-            var hotWorkers = Math.Max(1, (int)Math.Round(concurrency * share));
             // Each worker's own member of its tenant's team, added and taken off in turn, so the team stays the size it started.
             var members = Enumerable.Range(0, concurrency).Select(_ => (Id: Guid.CreateVersion7(), In: false)).ToArray();
             string TenantOf(int worker) => name == "hot"
@@ -99,7 +102,15 @@ internal static class Hot
             }, ct);
             await sampling.CancelAsync();
             var (waiters, longest) = await sampler;
-            rows.AddRange(run.Summaries().Select(s => (IReadOnlyList<string>)[name, s.Op, .. Markdown.Timed(s)]));
+            var summaries = run.Summaries();
+            rows.AddRange(summaries.Select(s => (IReadOnlyList<string>)[name, s.Op, .. Markdown.Timed(s)]));
+            foreach (var heat in new[] { "hot", "cold" })
+            {
+                var workers = Enumerable.Range(0, concurrency).Where(w => (TenantOf(w) == hot) == (heat == "hot")).ToList();
+                var calls = summaries.Where(s => s.Op.EndsWith($", {heat}", StringComparison.Ordinal)).ToList();
+                groups.Add([name, heat, Markdown.Number(workers.Count), Markdown.Number(workers.Select(TenantOf).Distinct().Count()),
+                    Markdown.Number(calls.Sum(s => (long)s.Count)), Markdown.Number(calls.Sum(s => (long)s.Ok))]);
+            }
             locks.Add([name, Markdown.Number(waiters), Markdown.Latency(longest)]);
 
             // Each worker's member taken off again, so the second run's team starts the size the first's did.
@@ -112,9 +123,26 @@ internal static class Hot
                 }
             }
         }
+        report.Heading("Each group: its workers, the tenants they kept to, and the calls they completed")
+            .Table(["traffic", "tenant", "workers", "tenants", "calls completed", "ok"], groups, textColumns: 2);
         report.Heading("Results").Table(["traffic", "operation", .. Markdown.TimedHeaders], rows, textColumns: 2);
         report.Heading("Lock waits, sampled every 100ms").Table(["traffic", "most sessions waiting at once", "longest sampled wait"], locks);
         await report.WriteAsync(Program.Out(args), "hot", DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// The workers the hot tenant keeps of <paramref name="concurrency"/> at <paramref name="share"/>, the rest on the cold
+    /// tenants: refused where either group would be empty, as there'd be nothing to read the other against.
+    /// </summary>
+    internal static int HotWorkers(int concurrency, double share)
+    {
+        var hot = (int)Math.Round(concurrency * share);
+        if (hot < 1 || hot >= concurrency)
+        {
+            throw new ArgumentException($"--hot-share {share} of {concurrency} workers puts {hot} on the hot tenant and {concurrency - hot} on the others, "
+                + "and each needs one at least. Fix: --concurrency 2 or more, and a --hot-share that leaves a worker on each side (0.9 of 64 puts 58 and 6).");
+        }
+        return hot;
     }
 
     /// <summary>
