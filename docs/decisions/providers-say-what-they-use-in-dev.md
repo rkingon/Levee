@@ -1,12 +1,12 @@
 ---
-status: open
+status: built
 release: next
 from: the maintainer
 ---
 
 # Providers say what they use in dev
 
-Open, slotted into [0.16.0](../roadmap.md#0160): every `[Provider]` declares what its sends reach in Development, or the
+Built: every `[Provider]` declares what its sends reach in Development, or the
 build fails (LEVEE205). By default that's a stand-in: `[StandIn(typeof(AcmeApi))]` on a class implementing
 `IAcmeApiStandIn`, which Levee generates beside the provider with one member per action, so an action without an answer
 doesn't build. The other five ways are `Dev = DevUses.Sandbox`, `Local`, `Off`, `Drop` (every action answering nothing,
