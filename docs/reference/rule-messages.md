@@ -1140,6 +1140,10 @@ AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [D
 ```
 
 ```text wrap
+… composes Levee's module … from …, which keeps tables in the app's database, and the project that declares the app's context doesn't reference …: the Tool, which composes through that project, would install nothing of what this Host needs, and the Host would refuse to start. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), not from …; where … calls what … declares (…), it references …, the module's Host side, in …'s place (<PackageReference Include="…" />)
+```
+
+```text wrap
 AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which keeps tables in the app's database, is composed here and not referenced by …, the project that declares …: the Tool, which composes through …, would install nothing of it, and the Host would refuse to start. Fix: reference … from … (<PackageReference Include="…" />)
 ```
 
@@ -1167,6 +1171,10 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … configures LeveeOptions.…, the options of Levee's module in …, and doesn't reference …, which declares them. Fix: reference … from the Adapter project that declares the app's context (<PackageReference Include="…" />), which this project composes through, and the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
+```text wrap
+… calls …, which … declares, the Host side of Levee's module in …, and doesn't reference …: the call doesn't bind, and the compiler can't say which package declares it. Fix: reference … from … (<PackageReference Include="…" />), and … from the Adapter project that declares the app's context, not from …
 ```
 
 ## LEVEE240: A plan, a flag and a tenant's settings are declared records

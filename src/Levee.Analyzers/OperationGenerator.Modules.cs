@@ -80,8 +80,11 @@ public sealed partial class OperationGenerator
             var published = LeveeModules.Published(compilation.SourceModule.ReferencedAssemblySymbols);
             foreach (var module in LeveeModules.Referenced(compilation).Where(m => m.Schema > 0 && !published.Contains(m.Type)))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LeveeModuleUncomposed, Location.None, compilation.AssemblyName, module.Name,
-                    module.Type.ContainingAssembly.Name));
+                var package = module.Type.ContainingAssembly.Name;
+                context.ReportDiagnostic(LeveeModules.HostSides.FirstOrDefault(h => h.Module == package) is { } side
+                    ? Diagnostic.Create(Descriptors.LeveeModuleUncomposedHostSide, Location.None, compilation.AssemblyName, module.Name, package, side.Host,
+                        string.Join(", ", side.Members.Select(m => m.Name)))
+                    : Diagnostic.Create(Descriptors.LeveeModuleUncomposed, Location.None, compilation.AssemblyName, module.Name, package));
             }
         }
         if (usings.Length + head.Length + source.Length > 0)
@@ -138,6 +141,28 @@ internal static class LeveeModules
     public const string ComposesAttribute = "Levee.EntityFrameworkCore.LeveeComposesModuleAttribute";
 
     public const string HostAttribute = "Levee.LeveeModuleHostAttribute";
+
+    /// <summary>
+    /// What each module of Levee's own declares on its Host side, by the module's package: a Host or a Tool left on the module's
+    /// package gets a bare CS1061 or CS0103 for these, which names no package, and the Host side isn't referenced to be read.
+    /// A member's receiver is the type it extends (null for a static class named), and what it answers where a chain goes on.
+    /// </summary>
+    public static readonly HostSide[] HostSides =
+    [
+        new("Levee.Identity", "Levee.Identity.Host",
+        [
+            new("AddLeveeIdentity", "Microsoft.Extensions.DependencyInjection.IServiceCollection", "Microsoft.AspNetCore.Authentication.AuthenticationBuilder"),
+            new("MapLeveeIdentity", "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder", "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder"),
+            new("LeveeIdentitySetup", null, null),
+        ]),
+        new("Levee.ApiAccess", "Levee.ApiAccess.Host",
+            [new("AddLeveeApiKeys", "Microsoft.AspNetCore.Authentication.AuthenticationBuilder", "Microsoft.AspNetCore.Authentication.AuthenticationBuilder")]),
+        new("Levee.Inbound", "Levee.Inbound.Host", [new("MapLeveeWebhook", "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder", null)]),
+    ];
+
+    public sealed record HostSide(string Module, string Host, HostMember[] Members);
+
+    public sealed record HostMember(string Name, string? Receiver, string? Returns);
 
     /// <summary>The port of Levee's core an invitation's acceptance needs a module to provide.</summary>
     public const string Invitations = "Levee.IInvitations";
