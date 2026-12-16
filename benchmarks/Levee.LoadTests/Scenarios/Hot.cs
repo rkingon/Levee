@@ -29,7 +29,7 @@ internal static class Hot
         {
             throw new ArgumentException("A hot tenant needs cold ones beside it: --tenants 2 or more.");
         }
-        var hotWorkers = HotWorkers(concurrency, args.HotShare);
+        var hotWorkers = Arguments.HotWorkers(concurrency, args.HotShare);
         var tenants = Enumerable.Range(0, count).Select(i => $"h-{i}").ToList();
         var hot = tenants[0];
 
@@ -106,10 +106,11 @@ internal static class Hot
             rows.AddRange(summaries.Select(s => (IReadOnlyList<string>)[name, s.Op, .. Markdown.Timed(s)]));
             foreach (var heat in new[] { "hot", "cold" })
             {
-                var workers = Enumerable.Range(0, concurrency).Where(w => (TenantOf(w) == hot) == (heat == "hot")).ToList();
-                var calls = summaries.Where(s => s.Op.EndsWith($", {heat}", StringComparison.Ordinal)).ToList();
+                bool InGroup(int worker) => (TenantOf(worker) == hot) == (heat == "hot");
+                var workers = Enumerable.Range(0, concurrency).Where(InGroup).ToList();
+                var (calls, ok) = run.SentBy(InGroup);
                 groups.Add([name, heat, Markdown.Number(workers.Count), Markdown.Number(workers.Select(TenantOf).Distinct().Count()),
-                    Markdown.Number(calls.Sum(s => (long)s.Count)), Markdown.Number(calls.Sum(s => (long)s.Ok))]);
+                    Markdown.Number(calls), Markdown.Number(ok)]);
             }
             locks.Add([name, Markdown.Number(waiters), Markdown.Latency(longest)]);
 
@@ -128,21 +129,6 @@ internal static class Hot
         report.Heading("Results").Table(["traffic", "operation", .. Markdown.TimedHeaders], rows, textColumns: 2);
         report.Heading("Lock waits, sampled every 100ms").Table(["traffic", "most sessions waiting at once", "longest sampled wait"], locks);
         await report.WriteAsync(Program.Out(args), "hot", DateTimeOffset.UtcNow);
-    }
-
-    /// <summary>
-    /// The workers the hot tenant keeps of <paramref name="concurrency"/> at <paramref name="share"/>, the rest on the cold
-    /// tenants: refused where either group would be empty, as there'd be nothing to read the other against.
-    /// </summary>
-    internal static int HotWorkers(int concurrency, double share)
-    {
-        var hot = (int)Math.Round(concurrency * share);
-        if (hot < 1 || hot >= concurrency)
-        {
-            throw new ArgumentException($"--hot-share {share} of {concurrency} workers puts {hot} on the hot tenant and {concurrency - hot} on the others, "
-                + "and each needs one at least. Fix: --concurrency 2 or more, and a --hot-share that leaves a worker on each side (0.9 of 64 puts 58 and 6).");
-        }
-        return hot;
     }
 
     /// <summary>
