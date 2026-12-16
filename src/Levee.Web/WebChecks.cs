@@ -39,7 +39,7 @@ internal static class WebChecks
     public static readonly StartupCheck PageMissing = new(Area,
         "{0} answers with the {1} page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. "
         + "Fix: write it as a component of the web's, @inherits LeveePage<{2}>, saying what its State holds in the app's layout, and "
-        + "name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.{1}<<Your{1}Page>>()).");
+        + "name it where the web composes, your page's type in place of <Your{1}Page>: builder.Services.AddLeveeWeb(o => o.Pages.{1}<<Your{1}Page>>()).");
 
     public static readonly StartupCheck ManifestMissing = new(Area,
         "This web has no Vite manifest at {0}, so <ViteAssets> has nothing to link and its pages would load without their scripts "
@@ -113,8 +113,8 @@ internal static class WebChecks
     public static readonly StartupCheck FragmentRouteRefused = new(Area,
         "{0} is a fragment ([Fragment(\"{1}\")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: {2} Fix: write "
         + "it as routing reads it, literal segments and {{name}} or {{name:constraint}} ones, each constraint one routing knows (int, guid, "
-        + "alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(): "
-        + "builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>(\"<your-name>\")).");
+        + "alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), "
+        + "its type in place of <YourConstraint>: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>(\"<your-name>\")).");
 
     public static readonly StartupCheck FragmentFieldUnbound = new(Area,
         "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form "

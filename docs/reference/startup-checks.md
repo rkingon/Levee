@@ -1739,7 +1739,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment route refused
 
 ```text wrap
-… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(): builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), its type in place of <YourConstraint>: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
 ```
 
 ### Fragment unbound
@@ -1781,7 +1781,7 @@ This web runs its Vite with Node.js …, older than Vite supports. Fix: install 
 ### Page missing
 
 ```text wrap
-… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes, your page's type in place of <Your…Page>: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
 ```
 
 ### Path not local
