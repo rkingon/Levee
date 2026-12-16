@@ -11,7 +11,7 @@ namespace Levee.Cli;
 /// <summary>
 /// The calls a method body makes, read from its IL and never run: each call's target, and each argument where the IL proves
 /// what it is (a string literal, null, the method's own <c>this</c> or first parameter, a builder a call on that parameter
-/// returned, a lambda handed on). What isn't proved is opaque.
+/// returned, a lambda handed on, Levee's credential leads' SQL). What isn't proved is opaque.
 /// </summary>
 internal static class Il
 {
@@ -33,6 +33,12 @@ internal static class Il
 
         /// <summary>A delegate over a method of the assembly (a lambda's body), by its token.</summary>
         Method,
+
+        /// <summary>
+        /// What <c>LeveeSchema.CredentialLeads(leads, schema)</c> returns: SQL of Levee's own, on its own tables (the app's
+        /// credential leads, its modules' record), never one of the app's.
+        /// </summary>
+        CredentialLeadsSql,
     }
 
     internal readonly record struct Value(Kind Kind, string? Text = null, int Token = 0)
@@ -322,6 +328,10 @@ internal static class Il
         if (callee.Name == "get_TargetModel" && arguments is [{ Kind: Kind.This }])
         {
             return new(Kind.TargetModel);
+        }
+        if (!callee.Instance && callee.Is("Levee.EntityFrameworkCore", "Levee.EntityFrameworkCore.LeveeSchema", "CredentialLeads", "Levee.CredentialLeads", "System.String"))
+        {
+            return new(Kind.CredentialLeadsSql);
         }
         if (callee.Name.StartsWith("Property", StringComparison.Ordinal) && arguments is [{ Kind: Kind.Parameter }, { Kind: Kind.String } name, ..])
         {

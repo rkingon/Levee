@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
@@ -593,7 +594,9 @@ internal static partial class DevDatabase
         {
             environments ??= Dev.EnvironmentOf(host, environment).Names;
             var dir = Path.GetDirectoryName(host.Project)!;
-            var launched = new Dictionary<string, string>(LaunchVariables(host.Project), StringComparer.OrdinalIgnoreCase);
+            // Expanded from what the process is started with: what it inherits, under what dev sets.
+            var started = Dev.Variables(host, environment);
+            var launched = new Dictionary<string, string>(LaunchVariables(host.Project, n => started.GetValueOrDefault(n) ?? environment(n)), StringComparer.OrdinalIgnoreCase);
             var names = (inherited ?? Environment.GetEnvironmentVariables().Keys.Cast<string>()).ToList();
             var builder = new ConfigurationBuilder();
             if (host.Listens)
@@ -676,8 +679,11 @@ internal static partial class DevDatabase
         }
     }
 
-    /// <summary>The first launch profile's environment, which dotnet watch runs the Host with.</summary>
-    internal static Dictionary<string, string> LaunchVariables(string project)
+    /// <summary>
+    /// The first launch profile's environment, which dotnet watch runs the Host with: with <paramref name="inherited"/>, each
+    /// value as the process is given it, each <c>%NAME%</c> in it expanded from the variables it reads.
+    /// </summary>
+    internal static Dictionary<string, string> LaunchVariables(string project, Func<string, string?>? inherited = null)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal);
         if (Json(Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json")) is { } json
@@ -687,10 +693,33 @@ internal static partial class DevDatabase
         {
             foreach (var each in set.EnumerateObject().Where(v => v.Value.ValueKind == JsonValueKind.String))
             {
-                variables[each.Name] = each.Value.GetString()!;
+                variables[each.Name] = inherited is null ? each.Value.GetString()! : Expanded(each.Value.GetString()!, inherited);
             }
         }
         return variables;
+    }
+
+    /// <summary>
+    /// <paramref name="value"/> as <c>dotnet run</c> and <c>dotnet watch</c> set a launch profile's variable, by
+    /// <see cref="Environment.ExpandEnvironmentVariables"/>: each <c>%NAME%</c> of a variable set replaced by its value, one
+    /// unset left as written, and a <c>$NAME</c> never read.
+    /// </summary>
+    internal static string Expanded(string value, Func<string, string?> inherited)
+    {
+        var expanded = new StringBuilder(value.Length);
+        int last = 0, at;
+        while (last < value.Length && (at = value.IndexOf('%', last + 1)) >= 0)
+        {
+            if (value[last] == '%' && at > last + 1 && inherited(value[(last + 1)..at]) is { } set)
+            {
+                expanded.Append(set);
+                last = at + 1;
+                continue;
+            }
+            expanded.Append(value, last, at - last);
+            last = at;
+        }
+        return expanded.Append(value, last, value.Length - last).ToString();
     }
 
     private static JsonDocument? Json(string file)

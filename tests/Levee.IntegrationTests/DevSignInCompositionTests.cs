@@ -151,6 +151,7 @@ public sealed class DevSignInCompositionTests
     [InlineData("client", "the tokens it issues to their client (second) fail their audience check (IDX10214")]
     [InlineData("form post", "they send the authorization request by FormPost, where it's asked by a redirect (RedirectGet)")]
     [InlineData("pushed", "they require pushed authorization, which it doesn't offer")]
+    [InlineData("validator", "the tokens it issues to their client (acme-client) fail their audience check (IDX10231")]
     public async Task An_openid_connect_scheme_the_app_changes_after_sign_in_so_the_provider_cant_answer_it_refuses_the_start(string change, string unlike)
     {
         using var services = Composed(_ => { }, s =>
@@ -165,6 +166,9 @@ public sealed class DevSignInCompositionTests
                         break;
                     case "form post":
                         o.AuthenticationMethod = Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectRedirectBehavior.FormPost;
+                        break;
+                    case "validator":
+                        o.TokenValidationParameters.AudienceValidator = (_, token, _) => token is Microsoft.IdentityModel.JsonWebTokens.JsonWebToken { Subject: "ada" };
                         break;
                     default:
                         o.PushedAuthorizationBehavior = Microsoft.AspNetCore.Authentication.OpenIdConnect.PushedAuthorizationBehavior.Require;
@@ -183,6 +187,11 @@ public sealed class DevSignInCompositionTests
     [Theory]
     [InlineData("trailing slash")]
     [InlineData("validator")]
+    [InlineData("validator reading the token")]
+    [InlineData("validator reading the token, by the security token validator")]
+    // Each took no token in 0.17.0 and judges a real one by who signs in, which the issued one can't say: still asked without.
+    [InlineData("validator reading a claim of the person's")]
+    [InlineData("validator taking no token alone")]
     public async Task An_openid_connect_audience_the_handlers_own_check_takes_starts(string audience)
     {
         using var services = Composed(_ => { }, s =>
@@ -194,10 +203,32 @@ public sealed class DevSignInCompositionTests
                 {
                     o.TokenValidationParameters.ValidAudience = "acme-client/";
                 }
-                else
+                else if (audience == "validator")
                 {
                     (o.ClientId, o.TokenValidationParameters.ValidAudience) = ("second", "first");
                     o.TokenValidationParameters.AudienceValidator = (_, _, _) => true;
+                }
+                else if (audience == "validator reading a claim of the person's")
+                {
+                    o.TokenValidationParameters.AudienceValidator = (_, token, _) =>
+                        token is null || ((Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)token).Claims.Single(c => c.Type == "tenant").Value == "acme";
+                }
+                else if (audience == "validator taking no token alone")
+                {
+                    o.TokenValidationParameters.AudienceValidator = (_, token, _) => token is null;
+                }
+                else
+                {
+                    // As the provider issues it to the client: its issuer the app's authority, its audience the client.
+                    o.UseSecurityTokenValidator = audience.Contains("security token validator", StringComparison.Ordinal);
+                    o.TokenValidationParameters.AudienceValidator = (audiences, token, _) => token switch
+                    {
+                        Microsoft.IdentityModel.JsonWebTokens.JsonWebToken jwt => !o.UseSecurityTokenValidator && jwt.Issuer == "https://login.acme.test"
+                            && jwt.Audiences.SequenceEqual(["acme-client"]) && audiences.SequenceEqual(["acme-client"]),
+                        System.IdentityModel.Tokens.Jwt.JwtSecurityToken jwt => o.UseSecurityTokenValidator && jwt.Issuer == "https://login.acme.test"
+                            && jwt.Audiences.SequenceEqual(["acme-client"]),
+                        _ => false,
+                    };
                 }
             });
         });

@@ -187,27 +187,37 @@ internal static partial class Dev
     /// </summary>
     internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
     {
-        var profile = DevDatabase.LaunchVariables(runnable.Project);
-        // The launch profile's first, as dotnet watch sets it over what the Host inherits: of two that differ only in case, its
-        // spelling is the one the Host reads its environment's settings file by.
+        var written = DevDatabase.LaunchVariables(runnable.Project);
+        // What dev sets, from the profile as written: the launch profile's first, as dotnet watch sets it over what the Host
+        // inherits; of two that differ only in case, its spelling is the one the Host reads its environment's settings file by.
         string[] Given(string variable) =>
-            [.. new[] { profile.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            [.. new[] { written.GetValueOrDefault(variable), inherited(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
         var dotnet = Given(DotnetEnvironment);
         var aspNetCore = Given(AspNetCoreEnvironment);
+        var (variable, value) = runnable.Listens
+            ? dotnet.Length + aspNetCore.Length == 0 ? (AspNetCoreEnvironment, Development) : default
+            : dotnet.Length > 0 ? default
+            : aspNetCore.Length == 0 ? (DotnetEnvironment, Development)
+            // Left unset where the values given disagree, a generic host runs as Production.
+            : aspNetCore.Length == 1 ? (DotnetEnvironment, aspNetCore[0]) : default((string?, string?));
+        // What the process is handed: the profile's value as dotnet watch expands it, empty too (an environment named nothing),
+        // over what dev sets, over what it inherits. A value inherited under the profile's is one too, neither taken over the other.
+        var profile = DevDatabase.LaunchVariables(runnable.Project, inherited);
+        string? Handed(string named) => profile.TryGetValue(named, out var set) ? set : variable == named ? value : inherited(named);
+        string? Beneath(string named) => variable != named && inherited(named) is { Length: > 0 } below ? below : null;
         if (runnable.Listens)
         {
-            return dotnet.Length + aspNetCore.Length == 0 ? new([Development], AspNetCoreEnvironment, Development) { Effective = Development }
-                : new([.. dotnet.Concat(aspNetCore).Distinct(StringComparer.OrdinalIgnoreCase)])
-                {
-                    Effective = (dotnet.FirstOrDefault(), aspNetCore.FirstOrDefault()) is var (d, a) && (d is null || a is null || d == a) ? d ?? a : null,
-                };
+            var (d, a) = (Handed(DotnetEnvironment), Handed(AspNetCoreEnvironment));
+            // Handed an empty one beside another, which wins is the host builder's: it runs in the other where that one wins.
+            var mixed = d is { Length: > 0 } || a is { Length: > 0 };
+            return new([.. new[] { d, a, Beneath(DotnetEnvironment), Beneath(AspNetCoreEnvironment) }.OfType<string>().Where(n => n.Length > 0 || !mixed)
+                .Distinct(StringComparer.OrdinalIgnoreCase)], variable, value)
+            {
+                Effective = d is null || a is null || d == a ? d ?? a : null,
+            };
         }
-        Environments environments = dotnet.Length > 0 ? new(dotnet)
-            : aspNetCore.Length == 0 ? new([Development], DotnetEnvironment, Development)
-            : aspNetCore.Length == 1 ? new(aspNetCore, DotnetEnvironment, aspNetCore[0])
-            // Left unset where the values given disagree, a generic host runs as Production.
-            : new(["Production"]);
-        return environments with { Effective = environments.Names[0] };
+        var runs = Handed(DotnetEnvironment) ?? "Production";
+        return new([.. new[] { runs, Beneath(DotnetEnvironment) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)], variable, value) { Effective = runs };
     }
 
     /// <summary>

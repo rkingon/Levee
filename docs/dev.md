@@ -332,23 +332,20 @@ read wrongly; each is development's alone, and no Host deployed as it always is 
   declared more than once (partial parts too), or an `[Operation]` whose name isn't one plain literal is refused, naming
   why, a `#` line inside a block comment included; the tool ships no compiler to settle it.
 - **`diagram` proves a context's tables from its migrations' builder calls:** one whose migration keeps or replaces its
-  `MigrationBuilder`, runs raw `Sql(...)`, hands the builder to a helper, or names or branches a table at run time shows
-  its table count as unknown, the tables it can't prove left out, and `diagram diff` reports only that change. The
-  Examples app's own context is one: a migration of its runs raw SQL. A table raw SQL dropped can still be read wrongly
-  afterwards: shown again after an installer called under a condition, or left out after a `CreateTable` of the same
-  name.
+  `MigrationBuilder`, runs raw `Sql(...)` (Levee's own credential leads, `LeveeSchema.CredentialLeads(...)`, aside),
+  hands the builder to a helper, or names or branches a table at run time shows its table count as unknown, the tables
+  it can't prove left out, and `diagram diff` reports only that change.
 - **`--record` keeps only what it can account for:** an object or a list an app's converter reads as it will isn't
   kept, and a dropped send's body is logged only where every type in its record is sealed and none has a converter of
   its own on a property; otherwise `a body, not shown`.
 - **Dev sign-in stands in only for options it can see whole:** a scheme whose effective options the dev provider can't
   answer (built by a factory or monitor that skips post-configuration, an OpenID Connect authorization sent by form
-  post or requiring pushed authorization, an audience the client's own tokens would fail) refuses the start; name it in
-  `Identity:Dev:Real` to use the real provider. An `AudienceValidator` of the app's that reads the token itself, not
-  only its audience, is handed none by that check and may refuse the start the same way.
+  post or requiring pushed authorization, an audience the client's own tokens would fail: an `AudienceValidator` of the
+  app's is asked of one the provider issues the client, for a subject of its own) refuses the start; name it in
+  `Identity:Dev:Real` to use the real provider.
 - **`dotnet levee dev signin` arms for the client dev read:** where the web's client id comes from a source dev doesn't
-  compose, or its `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` differ, pass `--client`; pass it too where the web's
-  launch profile sets either to an empty value or to one it expands from another variable, which dev reads as written
-  and can take another environment's client for.
+  compose, or the `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` it's handed differ (an empty one too), pass
+  `--client`.
 - **A model saved by a 0.16 prerelease:** regenerate it; `v: 1` now carries `inventories`.
 
 ## What holds it
