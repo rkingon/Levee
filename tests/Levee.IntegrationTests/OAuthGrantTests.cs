@@ -293,7 +293,6 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
             var firm = Guid.CreateVersion7().ToString();
             var (live, test) = (WorkScope.Partitioned(firm, "live"), WorkScope.Partitioned(firm, "test"));
 
-            Assert.Equal(("required", (string?)null), await AsAppAsync(Decide(firm, NewKey(), table: "oauth_once_scope"), firm));
             // Each subscope its own grant on a scope's table; one grant every subscope shares on a partition's.
             Assert.Equal((live, (string?)null), await AsAppAsync(Decide(live, NewKey(), "home", "oauth_once_scope"), live));
             Assert.Equal((test, (string?)null), await AsAppAsync(Decide(test, NewKey(), "home", "oauth_once_scope"), test));

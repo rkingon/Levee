@@ -188,6 +188,7 @@ public sealed class TableIsolationTests(PostgresFixture postgres) : IClassFixtur
         Assert.Null(isolation);
         Assert.Contains(refused, problem, StringComparison.Ordinal);
     }
+
     public static TheoryData<string, string, string?, bool> InstalledReadOnce() => new()
     {
         { Scoped("text", "Isolation", ReadOnce.Scope), "Scope", "tenant", false },
