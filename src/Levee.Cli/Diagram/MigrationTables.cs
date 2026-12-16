@@ -72,17 +72,23 @@ internal static partial class MigrationTables
         /// <summary>Why a table first seen now may carry what an unread effect installed.</summary>
         public string? Opaque { get; set; }
 
-        public Table Seen(string name, string migration)
+        /// <param name="branched">Why the call isn't proved to run, where it's under a branch: then it proves no table there.</param>
+        public Table Seen(string name, string migration, string? branched = null)
         {
             if (!Tables.TryGetValue(name, out var table))
             {
                 table = Tables[name] = new Table(name, migration);
                 // Made somewhere its migrations don't show: by SQL the reader can't read, another context, Levee itself.
                 table.Unknown(Opaque ?? $"made where its migrations don't show, first named in {migration}");
+                if (branched is not null)
+                {
+                    table.Unlisted = true;
+                    Unproved ??= branched;
+                }
             }
             table.Migration = migration;
             // A call read that acts on it fails its migration where it isn't there: it's there again, whatever ran unread before.
-            table.Unlisted = false;
+            table.Unlisted &= branched is not null;
             return table;
         }
 
@@ -248,7 +254,7 @@ internal static partial class MigrationTables
         switch (name)
         {
             case "CreateTable":
-                Created(Qualified(1, 3), context, id, branched);
+                Created(Qualified(1, 3), context, id, branched, anew: true);
                 return;
             case "DropTable":
                 if (Qualified(1, 2) is not { } dropped)
@@ -281,10 +287,12 @@ internal static partial class MigrationTables
                     context.Tables[to] = moved;
                 }
                 return;
+            case "Sql" when args.ElementAtOrDefault(1).Is(Kind.CredentialLeadsSql):
+                return;
             case "Sql":
                 if (args.ElementAtOrDefault(1).Literal is { } sql && CreatedBySql(sql) is { } made)
                 {
-                    Created(made, context, id, branched);
+                    Created(made, context, id, branched, anew: false, IfNotExists().IsMatch(sql));
                 }
                 else
                 {
@@ -299,7 +307,7 @@ internal static partial class MigrationTables
                 if (args.ElementAtOrDefault(2).Literal is { } table)
                 {
                     var named = context.Tables.Values.Where(t => t.Name == table || t.Name.EndsWith("." + table, StringComparison.Ordinal)).ToList();
-                    foreach (var each in named.Count > 0 ? named : [context.Seen(table, id)])
+                    foreach (var each in named.Count > 0 ? named : [context.Seen(table, id, branched)])
                     {
                         each.Migration = id;
                         each.Unknown(why);
@@ -316,16 +324,27 @@ internal static partial class MigrationTables
         }
     }
 
-    private static void Created(string? name, Context context, string id, string? branched)
+    /// <param name="anew">
+    /// EF's <c>CreateTable</c>, which fails where a table of its name is there: made after something unread may have dropped
+    /// it, it's there now, new. SQL's name isn't folded as Postgres folds it, so it proves no table it names is the one before.
+    /// </param>
+    /// <param name="ifNotExists">It may leave a table something unread made, with whatever that installed on it.</param>
+    private static void Created(string? name, Context context, string id, string? branched, bool anew, bool ifNotExists = false)
     {
         if (name is null)
         {
             context.Unlist($"{id} makes a table it names at run time");
             return;
         }
-        if (branched is not null || context.Tables.ContainsKey(name))
+        if (branched is not null || context.Tables.TryGetValue(name, out var made) && (!made.Unlisted || !anew))
         {
             context.Unlist(branched ?? $"{id} makes {name} again without dropping it");
+            return;
+        }
+        // What something unread made of that name (a view, a table with its policies) is left as it was, and isn't proved a table.
+        if (ifNotExists && context.Opaque is { } opaque)
+        {
+            context.Seen(name, id, opaque);
             return;
         }
         context.Tables[name] = new Table(name, id);
@@ -365,26 +384,26 @@ internal static partial class MigrationTables
                 Isolate(Arg("table"), new IsolationView(callee.Name == "ShareAcrossScopes" ? "shared" : "platform", null), context, id, branched, source);
                 return;
             case "HoldChildToRoot" when Has("table") && Has("key") && Has("root") && Has("rootKey") && Has("column"):
-                Fact(Arg("table"), context, id, t => t.Child = branched is null && Arg("key") is { } key && Arg("root") is { } root && Arg("rootKey") is { } rootKey
+                Fact(Arg("table"), context, id, branched, t => t.Child = branched is null && Arg("key") is { } key && Arg("root") is { } root && Arg("rootKey") is { } rootKey
                     && Arg("column") is { } column
                         ? Evidence.Of<ChildView?>(new(root, key, rootKey, column), source)
                         : Evidence.Unknown<ChildView?>(branched ?? $"{id} holds it to a root it names at run time"), all => all.Child = Evidence.Unknown<ChildView?>(all.Taint!));
                 return;
             case "EnableScopeParents" when Has("table") && Has("partitionColumn") && Has("parentColumn"):
-                Fact(Arg("table"), context, id, t => t.Parents = branched is null && Arg("partitionColumn") is { } partition && Arg("parentColumn") is { } parent
+                Fact(Arg("table"), context, id, branched, t => t.Parents = branched is null && Arg("partitionColumn") is { } partition && Arg("parentColumn") is { } parent
                     ? Evidence.Of<ParentsView?>(new(partition, parent), source)
                     : Evidence.Unknown<ParentsView?>(branched ?? $"{id} names its columns at run time"), all => all.Parents = Evidence.Unknown<ParentsView?>(all.Taint!));
                 return;
             // Narrows the table's scope by holder; the isolation it's drawn with is its scope's.
             case "EnableScopeHolderIsolation" when Has("table") && Has("column"):
-                Fact(Arg("table"), context, id, _ => { }, _ => { });
+                Fact(Arg("table"), context, id, branched, _ => { }, _ => { });
                 return;
             case "EnableFeed" when Has("table"):
-                Fact(Arg("table"), context, id, t => t.Feed = branched is null ? Evidence.Of(true, source) : Evidence.Unknown<bool>(branched),
+                Fact(Arg("table"), context, id, branched, t => t.Feed = branched is null ? Evidence.Of(true, source) : Evidence.Unknown<bool>(branched),
                     all => all.Feed = Evidence.Unknown<bool>(all.Taint!));
                 return;
             case "MakeAppendOnly" when Has("table"):
-                Fact(Arg("table"), context, id, t => t.AppendOnly = branched is null ? Evidence.Of(true, source) : Evidence.Unknown<bool>(branched),
+                Fact(Arg("table"), context, id, branched, t => t.AppendOnly = branched is null ? Evidence.Of(true, source) : Evidence.Unknown<bool>(branched),
                     all => all.AppendOnly = Evidence.Unknown<bool>(all.Taint!));
                 return;
             case "EnableDeclaredIsolation" when Has("targetModel"):
@@ -442,7 +461,7 @@ internal static partial class MigrationTables
     }
 
     /// <summary>A fact of one table: of every table, unknown, where the table is named at run time.</summary>
-    private static void Fact(string? table, Context context, string id, Action<Table> set, Action<Table> unknown)
+    private static void Fact(string? table, Context context, string id, string? branched, Action<Table> set, Action<Table> unknown)
     {
         if (table is null)
         {
@@ -454,7 +473,7 @@ internal static partial class MigrationTables
             context.Opaque ??= $"{id} names a table at run time";
             return;
         }
-        set(context.Seen(table, id));
+        set(context.Seen(table, id, branched));
     }
 
     private static void Isolate(string? table, IsolationView? view, Context context, string id, string? branched, string source)
@@ -464,7 +483,7 @@ internal static partial class MigrationTables
             context.All($"{id} installs isolation on a table it names at run time");
             return;
         }
-        var seen = context.Seen(table, id);
+        var seen = context.Seen(table, id, branched);
         if (view is null || branched is not null)
         {
             seen.Isolation = Evidence.Unknown<IsolationView>(branched ?? $"{id} installs it with a column named at run time");
@@ -601,7 +620,7 @@ internal static partial class MigrationTables
                         ? schema.Literal is { } s ? $"{s}.{table}" : table
                         : null);
                     break;
-                case "HasAnnotation" when args.Length >= 3 && args[0].Is(Kind.Parameter) && (args[1].Literal == ScopeAnnotation || args[1].Is(Kind.Opaque)):
+                case "HasAnnotation" when args.Length >= 3 && args[0].Is(Kind.Parameter) && (args[1].Literal == ScopeAnnotation || args[1].Is(Kind.Opaque) || args[1].Is(Kind.CredentialLeadsSql)):
                     entity.Scopes.Add(args[1].Literal == ScopeAnnotation ? args[2].Literal : null);
                     break;
                 case "HasBaseType" when args.Length >= 1 && args[0].Is(Kind.Parameter):
@@ -634,7 +653,7 @@ internal static partial class MigrationTables
                     continue;
                 }
                 if (Il.Read(image, metadata, method).Calls.Any(c => c.Callee.Name == "HasAnnotation" && c.Arguments.Length >= 2
-                    && (c.Arguments[1].Literal == ScopeAnnotation || c.Arguments[1].Is(Kind.Opaque))))
+                    && (c.Arguments[1].Literal == ScopeAnnotation || c.Arguments[1].Is(Kind.Opaque) || c.Arguments[1].Is(Kind.CredentialLeadsSql))))
                 {
                     return true;
                 }
@@ -665,7 +684,7 @@ internal static partial class MigrationTables
             depth += text[i] switch { '(' => 1, ')' => -1, _ => 0 };
             if (depth == 0)
             {
-                return i == text.Length - 1 ? head.Groups["name"].Value.Replace("\"", "", StringComparison.Ordinal) : null;
+                return i == text.Length - 1 ? string.Join('.', Identifier().Matches(head.Groups["name"].Value).Select(Folded)) : null;
             }
         }
         return null;
@@ -676,4 +695,13 @@ internal static partial class MigrationTables
 
     [GeneratedRegex(@"\b(?i:select|as)\b")]
     private static partial Regex SelectWord();
+
+    [GeneratedRegex(@"\A\s*(?i:create\s+table\s+if\s+not\s+exists)\b")]
+    private static partial Regex IfNotExists();
+
+    [GeneratedRegex(@"""[^""]+""|[A-Za-z_][A-Za-z0-9_]*")]
+    private static partial Regex Identifier();
+
+    // As Postgres reads a name: one unquoted folded to lower case, one quoted as written.
+    private static string Folded(Match part) => part.Value.StartsWith('"') ? part.Value[1..^1] : part.Value.ToLowerInvariant();
 }

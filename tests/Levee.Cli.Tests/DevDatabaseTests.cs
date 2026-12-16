@@ -272,6 +272,73 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Null(DevDatabase.ClientId(web, Disagreeing));
     }
 
+    [Theory]
+    // dotnet run and dotnet watch expand %NAME% from what they inherit, keep one unset as written, and never read $NAME.
+    [InlineData("%SITE_ENV%", "site-staging", false)]
+    [InlineData("pre%SITE_ENV%%UNSET%", "site-prestaging-unset", false)]
+    [InlineData("$SITE_ENV", "site-dollar", false)]
+    // Empty, it's set: the web runs in an environment named nothing, over the Development it inherits.
+    [InlineData("", "site-nothing", false)]
+    [InlineData("Development", "site-development", true)]
+    public void A_webs_environment_is_read_from_its_launch_profile_as_the_process_is_given_it(string profiled, string client, bool development)
+    {
+        var web = Host(name: "Site", appsettings: """{ "Identity": { "ClientId": "site" } }""",
+            development: """{ "Identity": { "ClientId": "site-development" } }""", profile: $$"""{ "ASPNETCORE_ENVIRONMENT": "{{profiled}}" }""") with { Web = true };
+        var dir = Path.GetDirectoryName(web.Project)!;
+        File.WriteAllText(Path.Combine(dir, "appsettings.Staging.json"), """{ "Identity": { "ClientId": "site-staging" } }""");
+        File.WriteAllText(Path.Combine(dir, "appsettings.preStaging%UNSET%.json"), """{ "Identity": { "ClientId": "site-prestaging-unset" } }""");
+        File.WriteAllText(Path.Combine(dir, "appsettings.$SITE_ENV.json"), """{ "Identity": { "ClientId": "site-dollar" } }""");
+        File.WriteAllText(Path.Combine(dir, "appsettings..json"), """{ "Identity": { "ClientId": "site-nothing" } }""");
+        string? Shell(string name) => name switch { "SITE_ENV" => "Staging", Dev.AspNetCoreEnvironment => "Development", _ => null };
+
+        Assert.Equal(client, DevDatabase.ClientId(web, Shell));
+        Assert.Equal(development, Dev.EnvironmentOf(web, Shell).Development);
+    }
+
+    [Fact]
+    public void A_launch_profiles_setting_is_read_as_the_process_is_given_it()
+    {
+        var web = Host(name: "Site", profile: """{ "Identity__ClientId": "%SITE_CLIENT%" }""") with { Web = true };
+        // Expanded from what dev starts it with: the Development it sets where nothing names an environment.
+        var named = Host(name: "Named", profile: """{ "Identity__ClientId": "site-%ASPNETCORE_ENVIRONMENT%" }""") with { Web = true };
+
+        Assert.Equal("site-live", DevDatabase.ClientId(web, name => name == "SITE_CLIENT" ? "site-live" : null));
+        Assert.Equal("%SITE_CLIENT%", DevDatabase.ClientId(web, _ => null));
+        Assert.Equal("site-Development", DevDatabase.ClientId(named, _ => null));
+    }
+
+    [Fact]
+    public void An_empty_environment_a_process_is_handed_is_read_and_dev_still_starts_it_as_it_did()
+    {
+        // A worker reads DOTNET_ENVIRONMENT alone: an empty ASPNETCORE_ENVIRONMENT isn't copied, and dev sets Development.
+        var worker = Host(name: "Worker", listens: false, profile: """{ "ASPNETCORE_ENVIRONMENT": "" }""");
+        // Its own DOTNET_ENVIRONMENT empty goes over the Development dev sets.
+        var blank = Host(name: "Blank", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "" }""");
+        var web = Host(name: "Site", appsettings: """{ "Identity": { "ClientId": "site" } }""", profile: """{ "ASPNETCORE_ENVIRONMENT": "Staging" }""") with { Web = true };
+        string? None(string _) => null;
+
+        Assert.Equal(("Development", Dev.DotnetEnvironment, "Development", true), Resolved(worker, None));
+        Assert.Equal(("", Dev.DotnetEnvironment, "Development", false), Resolved(blank, None));
+        Assert.Equal("", Dev.EnvironmentOf(blank, None).Effective);
+        // Handed an empty one beside Development, a Host runs in Development where its builder reads that one: still given the database.
+        var mixed = Host(name: "Mixed", profile: """{ "ASPNETCORE_ENVIRONMENT": "", "DOTNET_ENVIRONMENT": "Development" }""");
+        Assert.True(Dev.EnvironmentOf(mixed, None).Development);
+        Assert.Null(Dev.EnvironmentOf(mixed, None).Effective);
+        Assert.Equal([mixed], DevDatabase.Unset([mixed], jobs: false, None).Keys);
+        // One that wasn't, as written, isn't made so by its expansion.
+        var unsure = Host(name: "Unsure", profile: """{ "DOTNET_ENVIRONMENT": "", "ASPNETCORE_ENVIRONMENT": "%SITE_ENV%" }""");
+        Assert.False(Dev.EnvironmentOf(unsure, name => name == "SITE_ENV" ? "Development" : null).Development);
+        // What dev sets is read from the profile as written: two values, disagreeing as written, leave a worker unset, Production.
+        var expanding = Host(name: "Expanding", listens: false, profile: """{ "ASPNETCORE_ENVIRONMENT": "%SITE_ENV%" }""");
+        string? Shell(string name) => name is "SITE_ENV" or Dev.AspNetCoreEnvironment ? "Development" : null;
+        Assert.Equal(("Production", null, null, false), Resolved(expanding, Shell));
+        Assert.DoesNotContain(Dev.DotnetEnvironment, Dev.Variables(expanding, Shell).Keys);
+        // An empty DOTNET_ENVIRONMENT inherited, which dev doesn't set over, beside the profile's Staging: which wins is the host's.
+        Assert.Equal("site", DevDatabase.ClientId(web, None));
+        Assert.Null(DevDatabase.ClientId(web, name => name == Dev.DotnetEnvironment ? "" : null));
+        Assert.False(Dev.EnvironmentOf(web, name => name == Dev.DotnetEnvironment ? "" : null).Development);
+    }
+
     [Fact]
     public void A_launch_profiles_spelling_of_the_environment_is_the_one_its_settings_file_is_read_by_over_the_one_inherited()
     {

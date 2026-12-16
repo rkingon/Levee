@@ -139,16 +139,16 @@ public sealed class MigrationTablesTests : IDisposable
     [Fact]
     public void A_branch_proves_nothing_it_installs()
     {
-        var notes = Assert.Single(Read(Notes + """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); }"""));
+        var notes = Assert.Single(Read(Notes, """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); }"""));
 
-        Assert.Equal(Evidence.Unknown<IsolationView>("000_M0's Up branches, so what it installs isn't proved to run"), notes.Isolation);
+        Assert.Equal(Evidence.Unknown<IsolationView>("001_M1's Up branches, so what it installs isn't proved to run"), notes.Isolation);
         Assert.Equal(new IsolationView("scope", "Tenant"), notes.Declared);
     }
 
     [Fact]
     public void An_early_return_proves_nothing_after_it()
     {
-        var notes = Assert.Single(Read(Notes + """if (Environment.ProcessorCount > 64) { return; } migrationBuilder.EnableScopeIsolation("notes", "Tenant");"""));
+        var notes = Assert.Single(Read(Notes, """if (Environment.ProcessorCount > 64) { return; } migrationBuilder.EnableScopeIsolation("notes", "Tenant");"""));
 
         Assert.False(notes.Isolation.Known);
     }
@@ -253,6 +253,106 @@ public sealed class MigrationTablesTests : IDisposable
 
         Assert.Empty(read.Nodes);
         Assert.Equal(Evidence.Unknown<int>("raw SQL in 001_M1, which the reader doesn't read"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void A_call_under_a_branch_never_lists_again_a_table_raw_sql_may_have_dropped()
+    {
+        var read = Whole(Notes, """migrationBuilder.Sql("drop table notes;");""",
+            """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); migrationBuilder.EnableFeed("notes", "Id"); }""");
+
+        Assert.Empty(read.Nodes);
+    }
+
+    [Fact]
+    public void A_table_first_named_under_a_branch_is_neither_listed_nor_counted()
+    {
+        var read = Whole(Notes, """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("drafts", "Tenant"); }""");
+
+        Assert.Equal("notes", Assert.Single(read.Nodes).Name);
+        Assert.Equal(Evidence.Unknown<int>("001_M1's Up branches, so what it installs isn't proved to run"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void A_table_made_if_not_exists_after_raw_sql_may_still_be_the_one_before()
+    {
+        var read = Whole(Notes + """migrationBuilder.EnableFeed("notes", "Id");""", """migrationBuilder.Sql("update notes set tenant = 'a';");""",
+            """migrationBuilder.Sql("create table if not exists notes (id uuid, tenant text);");""");
+
+        Assert.Empty(read.Nodes);
+    }
+
+    [Fact]
+    public void A_table_made_if_not_exists_after_unread_sql_may_carry_what_that_installed()
+    {
+        var notes = Assert.Single(Read("""migrationBuilder.Sql("select levee_install();");""",
+            """migrationBuilder.Sql("create table if not exists notes (id uuid, tenant text);"); migrationBuilder.EnableScopeIsolation("notes", "tenant");"""));
+
+        Assert.Equal(Evidence.Unknown<IsolationView>("EnableScopeIsolation in 001_M1, after raw SQL in 000_M0, which the reader doesn't read"), notes.Isolation);
+    }
+
+    [Fact]
+    public void A_table_raw_sql_names_is_read_as_postgres_folds_its_name_and_proves_none_made_again()
+    {
+        // Postgres folds the unquoted name: notes, a table of its own beside "Notes".
+        var other = Whole(Create("Notes"), """migrationBuilder.Sql("drop table \"Notes\";");""", """migrationBuilder.Sql("create table Notes (id uuid);");""");
+        // The same notes, made again by SQL the reader doesn't hold to the one before.
+        var same = Whole(Create("notes"), """migrationBuilder.Sql("drop table notes;");""", """migrationBuilder.Sql("create table Notes (id uuid);");""");
+
+        Assert.Equal("notes", Assert.Single(other.Nodes).Name);
+        Assert.Empty(same.Nodes);
+    }
+
+    [Fact]
+    public void A_table_made_if_not_exists_after_unread_sql_isnt_proved_a_table()
+    {
+        var read = Whole("""migrationBuilder.Sql("create view notes as select 1 as id;");""",
+            """migrationBuilder.Sql("create table if not exists notes (id integer);");""");
+
+        Assert.Empty(read.Nodes);
+    }
+
+    [Fact]
+    public void A_call_chained_on_what_levees_installer_hands_back_is_on_the_builder()
+    {
+        var read = Whole(Notes, """
+            migrationBuilder.UpgradeLeveeSchema().DropTable(name: "notes");
+            migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads { ApiKeys = new("acme_") }));
+            """);
+
+        Assert.Empty(read.Nodes);
+        Assert.Equal(Evidence.Of(0, "every migration of it read, every table it makes, drops or renames proved"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void A_table_made_and_installed_on_under_one_branching_up_is_never_proved()
+    {
+        Assert.Empty(Read(Notes + """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); }"""));
+    }
+
+    [Fact]
+    public void A_table_raw_sql_may_have_dropped_and_made_again_is_listed_afresh()
+    {
+        var read = Whole(Notes, """migrationBuilder.Sql("drop table notes;");""", Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");""");
+
+        var notes = Assert.Single(read.Nodes);
+        Assert.Equal(("notes", "002_M2"), (notes.Name, notes.Migration));
+        Assert.Equal(Evidence.Of(new IsolationView("scope", "Tenant"), "EnableScopeIsolation in 002_M2"), notes.Isolation);
+        Assert.Equal(Evidence.Unknown<int>("raw SQL in 001_M1, which the reader doesn't read"), Assert.Single(read.Inventories).Tables);
+    }
+
+    [Fact]
+    public void Levees_own_sql_for_the_credential_leads_makes_no_table_of_the_apps()
+    {
+        const string Leads = """LeveeSchema.CredentialLeads(new Levee.CredentialLeads { ApiKeys = new("acme_") })""";
+
+        var read = Whole(Notes, $"migrationBuilder.UpgradeLeveeSchema(); migrationBuilder.Sql({Leads});");
+        var added = Whole(Notes, $$"""migrationBuilder.Sql({{Leads}} + "drop table notes;");""");
+
+        Assert.Equal("notes", Assert.Single(read.Nodes).Name);
+        Assert.Equal(Evidence.Of(1, "every migration of it read, every table it makes, drops or renames proved"), Assert.Single(read.Inventories).Tables);
+        Assert.Empty(added.Nodes);
+        Assert.Equal(Evidence.Unknown<int>("raw SQL in 001_M1, which the reader doesn't read"), Assert.Single(added.Inventories).Tables);
     }
 
     [Fact]
