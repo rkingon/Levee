@@ -449,6 +449,38 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task An_answer_holding_an_object_a_converter_reads_as_it_will_is_read_and_not_kept()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then(HttpStatusCode.OK, """{"profile":{"name":"ada","address":"1 Main St"}}""");
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            Assert.Equal("ada", (await vendor.CustomerAsync(Ct)).Value.Profile.Name);
+            Assert.Empty(Directory.GetFiles(recordings, "*.json", SearchOption.AllDirectories));
+            Assert.Contains(_logs.Written, w => w.Contains("can't all be told", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_tenant_endpoints_recording_is_named_by_where_it_resolves_never_by_what_is_shown_of_it()
+    {
+        // As an endpoint's send is snapshotted: shown as its origin and its placeholder, sent to where it resolves.
+        static ProviderSnapshot To(string target)
+        {
+            var opened = new OpenedEndpoint(new Uri(target), "https://tenant.test", new SealedSlot("app", "public", "connections", "endpoint", Guid.Empty));
+            return new(HttpMethod.Post, opened.Target, new Uri("https://vendor.test/v1/"), [], null, null, null, null, shown: opened.Shown, endpoint: opened);
+        }
+
+        Assert.NotEqual(ProviderDev.Address(To("https://tenant.test/hooks/a?x=1")), ProviderDev.Address(To("https://tenant.test/hooks/b?x=1")));
+    }
+
+    [Fact]
     public async Task A_recorded_answers_values_a_converter_writes_whole_are_kept_as_their_marker()
     {
         var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
@@ -779,13 +811,62 @@ internal sealed class Beacon(ProviderClient<Beacon> beacon)
     public Task<Result<Unit>> TrackAsync(BeaconVisit visit, CancellationToken ct) =>
         beacon.SendAsync(ProviderRequest.Put($"visits/{visit.Page}", visit),
             (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
+
+    [ProviderAction("stops.track", Acts.Idempotently)]
+    public Task<Result<Unit>> StopAsync(BeaconStop stop, CancellationToken ct) =>
+        beacon.SendAsync(ProviderRequest.Put("stops", stop),
+            (ProviderReply reply) => reply.Status == HttpStatusCode.NoContent ? Result<Unit>.Success(Unit.Value) : reply.Unexpected(), ct);
 }
 
 internal sealed record BeaconVisit(string Page, [property: Secret] string Visitor);
 
+/// <summary>A stop whose page a derived stop's override marks secret: the base's contract says nothing of it.</summary>
+internal record BeaconStop
+{
+    public BeaconStop(string page)
+    {
+        Page = page;
+    }
+
+    public virtual string Page { get; }
+}
+
+internal sealed record SecretStop : BeaconStop
+{
+    public SecretStop(string page)
+        : base(page)
+    {
+    }
+
+    [Secret]
+    public override string Page => base.Page;
+}
+
 public sealed class DroppedProviderTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_dropped_body_its_declared_contract_cant_mark_is_logged_as_not_shown()
+    {
+        var logs = new Logs();
+        var services = new ServiceCollection().AddLogging(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        services.AddSingleton<IHostEnvironment>(new Development());
+        services.AddLeveeProvider<Beacon>(http => http.BaseAddress = new Uri("https://beacon.test/")).ConfigurePrimaryHttpMessageHandler(() => new Transport());
+        using var built = services.BuildServiceProvider();
+
+        Result<Unit> tracked;
+        using (AmbientOperation.Enter(new OperationContext(new Member("ada", "acme"), Levee.Generated.LeveeComposition.Catalog.Find("probe.charge")!,
+            new WorkScope("acme", ReadOnly: false), DateTimeOffset.UnixEpoch)))
+        {
+            tracked = await built.GetRequiredService<Beacon>().StopAsync(new SecretStop("page-mark"), Ct);
+        }
+
+        Assert.True(tracked.IsSuccess);
+        var dropped = Assert.Single(logs.Written, w => w.Contains("dropped in Development", StringComparison.Ordinal));
+        Assert.Contains("a body, not shown", dropped, StringComparison.Ordinal);
+        Assert.DoesNotContain("page-mark", dropped, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task A_dropped_unit_action_succeeds_whatever_its_read_takes_sends_nothing_and_logs_what_it_would_have_sent_without_its_secrets()
