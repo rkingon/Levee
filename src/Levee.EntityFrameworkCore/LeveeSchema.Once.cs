@@ -40,12 +40,13 @@ public static partial class LeveeSchema
             -- from before holds none, as the run that made it did.
             alter table {{schema}}.{{OnceTable}} add column if not exists holder text not null default '';
             alter table {{schema}}.{{OnceTable}} add column if not exists every_holder boolean not null default coalesce(current_setting('levee.holders', true), '') = 'any';
+            {{HolderKeyColumn(schema, OnceTable)}}
             do $levee$
             begin
               if not exists (select 1 from pg_catalog.pg_constraint c join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
-                             where c.conrelid = '{{schema}}.{{OnceTable}}'::regclass and c.conname = '{{OnceTable}}_effect' and a.attname = 'every_holder') then
+                             where c.conrelid = '{{schema}}.{{OnceTable}}'::regclass and c.conname = '{{OnceTable}}_effect' and a.attname = 'holder_key') then
                 alter table {{schema}}.{{OnceTable}} drop constraint if exists {{OnceTable}}_effect,
-                  add constraint {{OnceTable}}_effect unique nulls not distinct (scope, holder, every_holder, effect, key);
+                  add constraint {{OnceTable}}_effect unique nulls not distinct (scope, holder_key, every_holder, effect, key);
               end if;
             end $levee$;
             create index if not exists {{OnceTable}}_expires_at on {{schema}}.{{OnceTable}} (expires_at) where expires_at is not null;
@@ -78,6 +79,7 @@ public static partial class LeveeSchema
               as $$
               declare v_scope text := {{schema}}.levee_billed_send_scope();
               declare v_holder text := {{schema}}.levee_holder();
+              declare v_holder_key bytea := {{schema}}.levee_holder_key(v_holder);
               declare v_now timestamptz := clock_timestamp();
               declare v_claim uuid := gen_random_uuid();
               declare m {{schema}}.{{OnceTable}};
@@ -95,9 +97,13 @@ public static partial class LeveeSchema
                     return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
                   end if;
                   select * into m from {{schema}}.{{OnceTable}} o
-                    where o.scope is not distinct from v_scope and o.holder = v_holder and o.every_holder = {{schema}}.levee_holders_any() and o.effect = p_effect and o.key = p_key for update;
+                    where o.scope is not distinct from v_scope and o.holder_key = v_holder_key and o.every_holder = {{schema}}.levee_holders_any() and o.effect = p_effect and o.key = p_key for update;
                   exit when found;
                 end loop;
+                -- Another holder's marker under this one's holder_key (two long holders of one SHA-256): neither claimed nor read.
+                if m.holder <> v_holder then
+                  raise exception 'Once marker % of % is held under another holder with the same key', p_key, p_effect;
+                end if;
                 if m.state = 'landed' then
                   return jsonb_build_object('found', 'landed', 'id', m.id, 'turn', m.turn, 'connection', m.connection, 'origin', m.origin);
                 end if;

@@ -15,6 +15,13 @@ public static partial class LeveeSchema
               as $$ select coalesce(current_setting('levee.holder', true), '') $$;
             create or replace function {schema}.levee_holders_any() returns boolean language sql stable
               as $$ select coalesce(current_setting('levee.holders', true), '') = 'any' $$;
+            -- What the ledgers' keys hold of a holder (0.17.1): its UTF-8 bytes while under 32 of them, its SHA-256 from 32 on,
+            -- so no key 0.17.0 kept grows and a long holder fits; the two never meet, their lengths differing.
+            create or replace function {schema}.levee_holder_key(p_holder text) returns bytea language sql stable
+              as $$ select case when octet_length(b) < 32 then b else sha256(b) end from (select convert_to(p_holder, 'UTF8')) h(b) $$;
+            create or replace function {schema}.levee_holder_key() returns trigger language plpgsql set search_path = {schema}, pg_temp
+              as $$ begin new.holder_key := {schema}.levee_holder_key(new.holder); return new; end $$;
+            revoke all on function {schema}.levee_holder_key(text), {schema}.levee_holder_key() from public;
             do $levee$
             begin
               execute 'revoke all on function {schema}.levee_holder(), {schema}.levee_holders_any() from public';
@@ -76,6 +83,29 @@ public static partial class LeveeSchema
     /// <summary>What a holder's policy admits of a row whose holder is <paramref name="column"/>: none held, its own, or every holder's.</summary>
     private static string Held(string column, string schema) =>
         $"{schema}.levee_holders_any() or {column} is null or {Keyed(column, $"{schema}.levee_holder()")}";
+
+    /// <summary>
+    /// The holder's key beside the holder on <paramref name="table"/> (0.17.1, <c>levee_holder_key</c>), what the table's key holds
+    /// in the holder's place: a holder kept whole in an index entry fails its write past 2,704 bytes. Kept by a trigger, so no
+    /// writer sets one that isn't its holder's; filled in for the rows already there by an update, not a rewrite of the table,
+    /// which a snapshot taken before it would read as empty, and as the owner past the table's policies. One statement, so a
+    /// script run statement by statement never stops with the table's policies unforced.
+    /// </summary>
+    private static string HolderKeyColumn(string schema, string table) => $"""
+            do $levee$
+            begin
+              alter table {schema}.{table} add column if not exists holder_key bytea;
+              if not exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = '{schema}.{table}'::regclass and t.tgname = '{table}_holder_key') then
+                create trigger {table}_holder_key before insert or update of holder, holder_key on {schema}.{table}
+                  for each row execute function {schema}.levee_holder_key();
+              end if;
+              if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = '{schema}.{table}'::regclass and a.attname = 'holder_key' and not a.attnotnull) then
+                alter table {schema}.{table} no force row level security;
+                update {schema}.{table} set holder_key = {schema}.levee_holder_key(holder) where holder_key is null;
+                alter table {schema}.{table} alter column holder_key set not null, force row level security;
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>The restrictive read policy on Levee's own records of a held call (<see cref="HeldRecord"/>), the runtime role's alone.</summary>
     internal const string HolderReadsPolicy = "levee_holder_reads";
