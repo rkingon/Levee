@@ -267,13 +267,16 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         Assert.Equal("ready", await Next(watch));
 
         // Npgsql's idle connections keep alive on a timer of their own: only one sent inside the listener's wait counts.
-        var waiting = System.Diagnostics.Stopwatch.StartNew();
-        while (!logs.Entries.SkipWhile(e => !e.Message.StartsWith("Starting to wait", StringComparison.Ordinal)).Any(e => e.Message == "Completed keepalive"))
-        {
-            Assert.True(waiting.Elapsed < TimeSpan.FromSeconds(15), "the listener sent no keepalive while it waited");
-            await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
-        }
+        await KeptAliveWhileWaiting().WaitAsync(TimeSpan.FromSeconds(15), Ct);
         await watching.CancelAsync();
+
+        async Task KeptAliveWhileWaiting()
+        {
+            while (!logs.Entries.SkipWhile(e => !e.Message.StartsWith("Starting to wait", StringComparison.Ordinal)).Any(e => e.Message == "Completed keepalive"))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+            }
+        }
     }
 
     private async Task<int> ListenerAsync(string name)
