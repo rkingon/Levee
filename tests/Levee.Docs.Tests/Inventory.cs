@@ -59,7 +59,16 @@ internal static class Inventory
     // --- CI's test steps. ---
 
     /// <summary>A CI job's test steps: each project's <c>dotnet test</c>, as the job's lane runs it.</summary>
-    public sealed record Lane(string Name, string Job, string Step);
+    /// <param name="Shards">The job's <c>matrix.shard</c>, where its suite is split; see <see cref="Matrix"/>.</param>
+    public sealed record Lane(string Name, string Job, string Step, IReadOnlyList<Shard>? Shards = null);
+
+    /// <summary>
+    /// A shard of a lane's suite: the classes (<c>InboundTests</c>) and the methods (<c>IdentityHostTests.A_l</c>, every one
+    /// whose name starts so) it runs. A lane's last shard, <c>the rest</c>, is every test none of them names, so a new class or
+    /// method is never left out. A test is matched as vstest's <c>~</c> does, ignoring case: two shards naming what one test
+    /// matches would run it twice, which CI's shard check refuses.
+    /// </summary>
+    public sealed record Shard(string Name, string[] Tests);
 
     /// <summary>
     /// What every step runs its suite with: each test named as it finishes, and a suite in which no test starts or finishes
@@ -78,9 +87,12 @@ internal static class Inventory
 
             """),
         new("Cli", "cli", """
-                  - run: dotnet test {0} -c Release --no-build {1} --filter "${{{{ matrix.shard.filter }}}}"
+                  - run: dotnet build {0} -c Release
+                  - run: dotnet test {0} -c Release --no-build {1} --logger "trx;LogFileName=${{{{ matrix.shard.name }}}}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{{{ matrix.shard.filter }}}}"
+                  - if: matrix.shard.name == 'the rest'
+                    run: dotnet test {0} -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
 
-            """),
+            """, CliShards),
         new("Integration", "integration", """
                   - run: dotnet build {0} -c Release
                   - run: dotnet test {0} -c Release --no-build {1} --logger "trx;LogFileName=${{{{ matrix.shard.name }}}}.trx" --results-directory "$RUNNER_TEMP/shard" --filter "${{{{ matrix.shard.filter }}}}"
@@ -89,7 +101,7 @@ internal static class Inventory
                   - if: matrix.shard.name == 'the rest'
                     run: dotnet test {0} -c Release --no-build --list-tests > "$RUNNER_TEMP/shard/listed.txt"
 
-            """),
+            """, IntegrationShards),
         new("Web", "web", """
                   - run: dotnet test {0} -c Release --no-build {1}
                     env:
@@ -103,26 +115,36 @@ internal static class Inventory
     public const string NoLane = "None";
 
     /// <summary>
-    /// The integration suite's shards, balanced by measured time: each runs the classes (<c>InboundTests</c>) and the methods
-    /// (<c>IdentityHostTests.A_l</c>, every one whose name starts so) it names, and a last, <c>the rest</c>, every test none of
-    /// them names, so a new class or method is never left out. Its classes run in parallel but each one's tests in order, so
-    /// IdentityHostTests, a quarter of the suite alone, is split by its methods. A test is matched as vstest's <c>~</c> does,
-    /// ignoring case: two shards naming what one test matches would run it twice, which CI's integration-shards refuses.
+    /// The integration suite's shards, balanced by measured time. Its classes run in parallel but each one's tests in order,
+    /// so IdentityHostTests, a quarter of the suite alone, is split by its methods.
     /// </summary>
-    public static IReadOnlyList<(string Name, string[] Tests)> IntegrationShards { get; } =
+    private static IReadOnlyList<Shard> IntegrationShards =>
     [
-        ("one", ["IdentityHostTests.A_l", "IdentityHostTests.A_n", "IdentityHostTests.A_s", "IdentityHostTests.A_w", "ExactKeyTests", "InboundChildrenTests",
+        new("one", ["IdentityHostTests.A_l", "IdentityHostTests.A_n", "IdentityHostTests.A_s", "IdentityHostTests.A_w", "ExactKeyTests", "InboundChildrenTests",
             "TableIsolationTests", "JobTimeoutTests", "OAuthGrantTests", "PipelineTests", "ProcessStepKeyTests", "RoleResetTests", "TestingTests"]),
-        ("two", ["IdentityHostTests.A_c", "IdentityHostTests.A_d", "IdentityHostTests.A_g", "IdentityHostTests.A_r", "BilledSendUpgradeFromAlpha5Tests",
+        new("two", ["IdentityHostTests.A_c", "IdentityHostTests.A_d", "IdentityHostTests.A_g", "IdentityHostTests.A_r", "BilledSendUpgradeFromAlpha5Tests",
             "InboundConnectionTests", "InboundPlatformTests", "InboundPollTests", "JobEndTests", "JobEndUpgradeTests", "JoiningTests", "ReleaseUpgradeTests",
             "SealedCredentialTests"]),
-        ("three", ["IdentityHostTests.A_f", "IdentityHostTests.A_h", "IdentityHostTests.A_m", "IdentityHostTests.A_p", "IdentityHostTests.A_t", "ChildRowTests",
+        new("three", ["IdentityHostTests.A_f", "IdentityHostTests.A_h", "IdentityHostTests.A_m", "IdentityHostTests.A_p", "IdentityHostTests.A_t", "ChildRowTests",
             "CredentialHandoverTests", "HeldSocketTests", "HostHealthTests", "InboundSocketTests", "InboundTests", "LongStepTests", "OAuthExchangeTests",
             "SchemaAgainTests"]),
     ];
 
+    /// <summary>
+    /// The CLI suite's shards, balanced by measured time. Its scaffold tests each build an app from scratch, minutes of a
+    /// runner's few cores, one after another within their class: each long one gets a runner of its own.
+    /// </summary>
+    private static IReadOnlyList<Shard> CliShards =>
+    [
+        new("one-line", ["ScaffoldOneLineTests"]),
+        new("pipeline", ["ScaffoldPipelineTests"]),
+        new("adapter", ["ScaffoldAdapterTests.An_action_that_acts"]),
+        new("dev", ["ScaffoldDevTests"]),
+        new("web, check", ["ScaffoldWebTests", "ScaffoldAdapterTests.The_scaffold_builds", "DiagramDiffGitTests", "CliTests"]),
+    ];
+
     /// <summary>A sharded job's <c>matrix.shard</c>: each shard's filter, then the rest's, the negation of them all.</summary>
-    public static string Matrix(IReadOnlyList<(string Name, string[] Tests)> shards)
+    public static string Matrix(IReadOnlyList<Shard> shards)
     {
         // A class's dots keep InboundTests from matching InboundPollTests; a method's name is matched as it starts.
         static string Match(string test) => test.Contains('.', StringComparison.Ordinal) ? $".{test}" : $".{test}.";

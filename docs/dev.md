@@ -142,6 +142,11 @@ delivery declared with no capture, one made through the vendor's SDK, or one who
 refused before anything is claimed, recorded or sent, never passed to the vendor. Each provider call, captured or let
 through, is a step of its call's trace.
 
+A provider's settings are checked as the Host starts whatever answers its sends, so one whose every action is captured
+still needs its key: without the vendor's account, set a value of your own in user secrets
+(`dotnet user-secrets set AcmeMail:Key <your-dev-value> --project <YourHost>`), never in a committed file. Levee can't yet prove a key is
+used by that provider's sends alone ([its decision](decisions/a-captured-providers-key-in-development.md)).
+
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
 ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
 ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), which a Host also refuses as it registers; in
