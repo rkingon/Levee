@@ -147,6 +147,39 @@ public sealed class DevSignInCompositionTests
         Assert.Null(services.GetRequiredService<DevSignIn>().Expected("Acme"));
     }
 
+    [Theory]
+    [InlineData("client", "the tokens it issues to their client (second) fail their audience check (acme-client)")]
+    [InlineData("form post", "they send the authorization request by FormPost, where it's asked by a redirect (RedirectGet)")]
+    [InlineData("pushed", "they require pushed authorization, which it doesn't offer")]
+    public async Task An_openid_connect_scheme_the_app_changes_after_sign_in_so_the_provider_cant_answer_it_refuses_the_start(string change, string unlike)
+    {
+        using var services = Composed(_ => { }, s =>
+        {
+            s.AddAuthentication().AddOpenIdConnect("Acme", "Acme", o => (o.Authority, o.ClientId) = ("https://login.acme.test", "acme-client"));
+            s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>("Acme", o =>
+            {
+                switch (change)
+                {
+                    case "client":
+                        o.ClientId = "second";
+                        break;
+                    case "form post":
+                        o.AuthenticationMethod = Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectRedirectBehavior.FormPost;
+                        break;
+                    default:
+                        o.PushedAuthorizationBehavior = Microsoft.AspNetCore.Authentication.OpenIdConnect.PushedAuthorizationBehavior.Require;
+                        break;
+                }
+            });
+        });
+
+        var problem = Assert.Single(await StartAsync(services));
+
+        Assert.Contains($"stands in for Acme, and the OpenIdConnectOptions its handler is handed don't reach it alone, as it answers: {unlike}. ", problem, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", problem, StringComparison.Ordinal);
+        Assert.Null(services.GetRequiredService<DevSignIn>().Expected("Acme"));
+    }
+
     [Fact]
     public void One_registration_of_the_authentication_service_in_the_collection_twice_is_decorated_where_it_answers()
     {
