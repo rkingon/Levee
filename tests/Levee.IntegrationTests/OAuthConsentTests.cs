@@ -380,15 +380,41 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
 
         var again = SendAsync(new ConnectHeldVendorLink(link, _tenant), ada);
         await gate.Begun.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        // Answered while the begin still holds its transaction: one that waited on it would end unavailable, its store's time run out.
+        // Answered while the begin still holds its transaction: one that waited on it would hold the begin's send behind it.
         var finished = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, first.Value.State, Code())), ada);
         gate.Go.SetResult();
         var replaced = await again.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         BeginGates.Held.TryRemove(link, out _);
+        var afterReplaced = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, first.Value.State, Code())), ada);
 
-        Assert.Equal(LeveeErrors.ProviderConsentUnknown, finished.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, finished.Error?.Code);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        Assert.Equal(LeveeErrors.ProviderConsentUnknown, afterReplaced.Error?.Code);
         Assert.Equal(0, Exchanges);
+    }
+
+    [Fact]
+    public async Task A_callback_answered_while_a_begin_that_rolls_back_held_its_attempt_finishes_when_sent_again()
+    {
+        await HostAsync();
+        var ada = new Member($"ada@{_tenant}", _tenant);
+        var link = Guid.CreateVersion7();
+        var first = await SendAsync(new ConnectConsentLink(link, _tenant), ada);
+        var gate = (Begun: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), Go: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        BeginGates.Held[link] = gate;
+
+        var again = SendAsync(new ConnectHeldVendorLink(link, _tenant), ada);
+        await gate.Begun.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var whileHeld = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, first.Value.State, Code())), ada);
+        gate.Go.SetException(new InvalidOperationException("The begin's handler fails after its begin, so its transaction rolls back."));
+        var rolledBack = await again.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        BeginGates.Held.TryRemove(link, out _);
+        var sentAgain = await SendAsync(new FinishConsentLink(new OAuthConsentCallback(_tenant, first.Value.State, Code())), ada);
+
+        Assert.Equal(LeveeErrors.StoreUnavailable, whileHeld.Error?.Code);
+        Assert.False(rolledBack.IsSuccess);
+        Assert.True(sentAgain.IsSuccess, sentAgain.Error?.Message);
+        Assert.Equal(1, Exchanges);
     }
 
     [Fact]

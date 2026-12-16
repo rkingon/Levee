@@ -511,10 +511,18 @@ public static partial class LeveeSchema
               end $$;
             -- A callback's attempt finished, with the grant held: still the one waiting (p_id), the caller's, not ended, so taken;
             -- then its code recorded and a turn taken, in the one commit, so a disconnect is before it (no attempt) or fences its
-            -- turn. No turn and a home: the attempt wasn't there to take, or its code was delivered before; no home: retired.
+            -- turn. No turn and a home: the attempt wasn't there to take, or its code was delivered before; no home: retired. Busy:
+            -- another transaction holds it, so nothing was taken and the same callback may come again.
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea)') is not null
+                  and pg_catalog.pg_get_function_result(to_regprocedure('{{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea)')) not like '%busy%' then
+                drop function {{schema}}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea);
+              end if;
+            end $levee$;
             create or replace function {{schema}}.levee_oauth_attempt_finish(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_id uuid, p_until timestamptz, p_subject text, p_digest bytea)
-              returns table (turn bigint, home text, taken boolean) language plpgsql security definer set search_path = {{schema}}, pg_temp
+              returns table (turn bigint, home text, taken boolean, busy boolean) language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_home text;
               declare v_partitioned boolean;
@@ -523,18 +531,24 @@ public static partial class LeveeSchema
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
-                -- Never waited for under the grant: one a begin is replacing, its transaction open, is already ended.
-                delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
-                  (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x
-                   where x.provider = p_provider and x.connection = v_connection and x.id = p_id and x.until = p_until and x.scope = p_scope
-                     and x.subject = p_subject and x.holder = coalesce(current_setting('levee.holder', true), '') and x.until > clock_timestamp()
-                     and x.consent = g.consent
-                   for update skip locked);
+                -- Never waited for under the grant: one a begin is replacing, its transaction open, is busy, not ended, since it stands
+                -- again where that begin rolls back.
+                begin
+                  delete from {{schema}}.{{OAuthAttemptTable}} a where a.ctid in
+                    (select x.ctid from {{schema}}.{{OAuthAttemptTable}} x
+                     where x.provider = p_provider and x.connection = v_connection and x.id = p_id and x.until = p_until and x.scope = p_scope
+                       and x.subject = p_subject and x.holder = coalesce(current_setting('levee.holder', true), '') and x.until > clock_timestamp()
+                       and x.consent = g.consent
+                     for update nowait);
+                exception when lock_not_available then
+                  return query select null::bigint, v_home, false, true;
+                  return;
+                end;
                 if not found then
-                  return query select null::bigint, v_home, false;
+                  return query select null::bigint, v_home, false, false;
                   return;
                 end if;
-                return query select t.turn, t.home, true from {{schema}}.levee_oauth_consent_turn(v_home, v_partitioned, p_provider, v_connection, p_digest) t;
+                return query select t.turn, t.home, true, false from {{schema}}.levee_oauth_consent_turn(v_home, v_partitioned, p_provider, v_connection, p_digest) t;
               end $$;
             revoke all on function {{schema}}.levee_oauth_consent_turn(text, boolean, text, text, bytea) from public;
             revoke all on function {{schema}}.levee_oauth_grant_scope(text) from public;

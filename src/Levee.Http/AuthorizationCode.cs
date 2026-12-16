@@ -747,19 +747,23 @@ internal sealed class ProviderGrants
             return ProviderCall.DeadlinePassed(_provider.Name, action);
         }
         // From here the code may be recorded spent: the spend and its exchange run whatever the caller does now.
-        OAuthConsentBegun? begun;
+        OAuthAttemptFinished finished;
         try
         {
             using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
-            begun = await Grants.FinishAttemptAsync(key, waiting.Found, callback.Code, call, store.Token);
+            finished = await Grants.FinishAttemptAsync(key, waiting.Found, callback.Code, call, store.Token);
         }
         catch (OperationCanceledException)
         {
             return StoreSilent(key);
         }
-        return begun is null
-            ? Unknown("it ended, was begun again, its connection was disconnected or changed hands, or another callback finished it")
-            : await ExchangeAsync(key, begun, client, waiting.Found.RedirectUri, callback.Code, verifier, call);
+        return finished switch
+        {
+            OAuthAttemptFinished.Taken taken => await ExchangeAsync(key, taken.Begun, client, waiting.Found.RedirectUri, callback.Code, verifier, call),
+            OAuthAttemptFinished.Busy => Error.Unavailable(LeveeErrors.StoreUnavailable,
+                $"{_provider.Name}'s consent wasn't finished: its attempt is held by another request (its connection begun again, or another callback). Nothing was spent; the same callback may be tried again."),
+            _ => Unknown("it ended, was begun again, its connection was disconnected or changed hands, or another callback finished it"),
+        };
 
         Error Unknown(string why) => Error.NotFound(LeveeErrors.ProviderConsentUnknown,
             $"{_provider.Name}'s consent wasn't finished: no attempt of this caller's waits for that callback ({why}). Nothing was spent; begin again.");
