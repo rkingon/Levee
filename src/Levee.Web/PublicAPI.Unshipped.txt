@@ -1,19 +1,1 @@
 #nullable enable
-Levee.Web.LeveeConsent
-Levee.Web.LeveeConsentEndpointRouteBuilderExtensions
-static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
-static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
-Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void
-*REMOVED*Levee.Web.LeveePage<TState>
-*REMOVED*Levee.Web.LeveePage<TState>.LeveePage() -> void
-*REMOVED*Levee.Web.LeveePage<TState>.State.get -> TState!
-*REMOVED*Levee.Web.LeveePage<TState>.State.set -> void
-*REMOVED*Levee.Web.PostForm
-*REMOVED*Levee.Web.PostForm.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
-*REMOVED*Levee.Web.PostForm.AdditionalAttributes.set -> void
-*REMOVED*Levee.Web.PostForm.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment?
-*REMOVED*Levee.Web.PostForm.ChildContent.set -> void
-*REMOVED*Levee.Web.PostForm.PostForm() -> void
-*REMOVED*Levee.Web.PostForm.To.get -> Levee.Web.PostTarget!
-*REMOVED*Levee.Web.PostForm.To.set -> void
-*REMOVED*Levee.Web.PostTarget

@@ -1,10 +1,1 @@
 #nullable enable
-Levee.Http.AuthorizationCode<TClient>.BeginAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.OAuthConsentRequest!>>!
-Levee.Http.AuthorizationCode<TClient>.FinishAsync(Levee.OAuthConsentCallback! callback, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
-Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void
-Levee.Http.AuthorizationCodeClient.AuthorizeEndpoint.get -> System.Uri?
-Levee.Http.AuthorizationCodeOptions.AttemptLifetime.get -> System.TimeSpan
-Levee.Http.AuthorizationCodeOptions.AttemptLifetime.set -> void
-Levee.Http.AuthorizationCodeOptions.Parameters.get -> System.Collections.Generic.IDictionary<string!, string!>!
-Levee.Http.AuthorizationCodeOptions.Scope.get -> string?
-Levee.Http.AuthorizationCodeOptions.Scope.set -> void

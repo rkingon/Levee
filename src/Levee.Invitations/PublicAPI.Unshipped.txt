@@ -1,9 +1,1 @@
 #nullable enable
-Levee.InvitationOptions
-Levee.InvitationOptions.Deliver<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.InvitationOptions!
-Levee.InvitationOptions.DeliverToParents<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.InvitationOptions!
-Levee.InvitationOptions.InvitationOptions() -> void
-Levee.InvitationOptionsExtensions
-Levee.Invitations.InvitationsModule
-Levee.Invitations.InvitationsModule.InvitationsModule() -> void
-static Levee.InvitationOptionsExtensions.Invitations(this Levee.LeveeOptions! options, System.Action<Levee.InvitationOptions!>! configure) -> Levee.LeveeOptions!

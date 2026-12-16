@@ -62,3 +62,394 @@ Levee.Identity.LeveeIdentityPages.SignedOut.set -> void
 Levee.Identity.LeveeIdentityPaths.Pages.get -> Levee.Identity.LeveeIdentityPages!
 Levee.Identity.LeveeIdentityPaths.DevSignIn.get -> string!
 Levee.Identity.LeveeIdentityPaths.DevSignIn.set -> void
+Levee.Identity.ClientAttempt
+Levee.Identity.ClientAttempt.<Clone>$() -> Levee.Identity.ClientAttempt!
+Levee.Identity.ClientAttempt.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.Identity.ClientAttempt.Access.init -> void
+Levee.Identity.ClientAttempt.Client.get -> string!
+Levee.Identity.ClientAttempt.Client.init -> void
+Levee.Identity.ClientAttempt.ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ClientAttempt.Deconstruct(out string! Client, out string! ScopeKey, out System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ClientAttempt.Equals(Levee.Identity.ClientAttempt? other) -> bool
+Levee.Identity.ClientAttempt.ScopeKey.get -> string!
+Levee.Identity.ClientAttempt.ScopeKey.init -> void
+Levee.Identity.ExternalScheme
+Levee.Identity.ExternalScheme.<Clone>$() -> Levee.Identity.ExternalScheme!
+Levee.Identity.ExternalScheme.Authority.get -> System.Uri!
+Levee.Identity.ExternalScheme.Authority.init -> void
+Levee.Identity.ExternalScheme.ClientId.get -> string!
+Levee.Identity.ExternalScheme.ClientId.init -> void
+Levee.Identity.ExternalScheme.Confidential.get -> bool
+Levee.Identity.ExternalScheme.Confidential.init -> void
+Levee.Identity.ExternalScheme.Deconstruct(out string! Name, out string! DisplayName, out System.Uri! Authority, out string! ClientId) -> void
+Levee.Identity.ExternalScheme.DisplayName.get -> string!
+Levee.Identity.ExternalScheme.DisplayName.init -> void
+Levee.Identity.ExternalScheme.Equals(Levee.Identity.ExternalScheme? other) -> bool
+Levee.Identity.ExternalScheme.ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void
+Levee.Identity.ExternalScheme.Name.get -> string!
+Levee.Identity.ExternalScheme.Name.init -> void
+Levee.Identity.ExternalScheme.ProvisionedIn(string! partition, bool newWithoutAsking = false) -> Levee.Identity.ExternalScheme!
+Levee.Identity.ExternalSignIn
+Levee.Identity.ExternalSignIn.<Clone>$() -> Levee.Identity.ExternalSignIn!
+Levee.Identity.ExternalSignIn.Claims.get -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!
+Levee.Identity.ExternalSignIn.Claims.init -> void
+Levee.Identity.ExternalSignIn.Deconstruct(out string! Provider, out System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void
+Levee.Identity.ExternalSignIn.Equals(Levee.Identity.ExternalSignIn? other) -> bool
+Levee.Identity.ExternalSignIn.ExternalSignIn(string! Provider, System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void
+Levee.Identity.ExternalSignIn.Provider.get -> string!
+Levee.Identity.ExternalSignIn.Provider.init -> void
+Levee.Identity.FirstSignIn
+Levee.Identity.FirstSignIn.<Clone>$() -> Levee.Identity.FirstSignIn!
+Levee.Identity.FirstSignIn.Deconstruct(out string! Partition, out string! Subject, out string! ProviderKey, out Levee.Identity.ExternalSignIn! Login) -> void
+Levee.Identity.FirstSignIn.Equals(Levee.Identity.FirstSignIn? other) -> bool
+Levee.Identity.FirstSignIn.FirstSignIn(string! Partition, string! Subject, string! ProviderKey, Levee.Identity.ExternalSignIn! Login) -> void
+Levee.Identity.FirstSignIn.Login.get -> Levee.Identity.ExternalSignIn!
+Levee.Identity.FirstSignIn.Login.init -> void
+Levee.Identity.FirstSignIn.Partition.get -> string!
+Levee.Identity.FirstSignIn.Partition.init -> void
+Levee.Identity.FirstSignIn.ProviderKey.get -> string!
+Levee.Identity.FirstSignIn.ProviderKey.init -> void
+Levee.Identity.FirstSignIn.Subject.get -> string!
+Levee.Identity.FirstSignIn.Subject.init -> void
+Levee.Identity.GuestAttempt
+Levee.Identity.GuestAttempt.<Clone>$() -> Levee.Identity.GuestAttempt!
+Levee.Identity.GuestAttempt.Address.get -> System.Net.IPAddress?
+Levee.Identity.GuestAttempt.Address.init -> void
+Levee.Identity.GuestAttempt.ClientId.get -> string!
+Levee.Identity.GuestAttempt.ClientId.init -> void
+Levee.Identity.GuestAttempt.Deconstruct(out string! ClientId, out string? Evidence, out System.Net.IPAddress? Address) -> void
+Levee.Identity.GuestAttempt.Equals(Levee.Identity.GuestAttempt? other) -> bool
+Levee.Identity.GuestAttempt.Evidence.get -> string?
+Levee.Identity.GuestAttempt.Evidence.init -> void
+Levee.Identity.GuestAttempt.GuestAttempt(string! ClientId, string? Evidence, System.Net.IPAddress? Address) -> void
+Levee.Identity.GuestAttestation
+Levee.Identity.GuestPromotion
+Levee.Identity.GuestPromotion.<Clone>$() -> Levee.Identity.GuestPromotion!
+Levee.Identity.GuestPromotion.Deconstruct(out string! Partition, out string! Member) -> void
+Levee.Identity.GuestPromotion.Equals(Levee.Identity.GuestPromotion? other) -> bool
+Levee.Identity.GuestPromotion.GuestPromotion(string! Partition, string! Member) -> void
+Levee.Identity.GuestPromotion.Member.get -> string!
+Levee.Identity.GuestPromotion.Member.init -> void
+Levee.Identity.GuestPromotion.Partition.get -> string!
+Levee.Identity.GuestPromotion.Partition.init -> void
+Levee.Identity.IGuestAttestation
+Levee.Identity.IGuestAttestation.AttestAsync(Levee.Identity.GuestAttempt! attempt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Identity.GuestAttestation!>!
+Levee.Identity.IdentityEndpoints
+Levee.Identity.LeveeIdentityOptions
+Levee.Identity.LeveeIdentityOptions.AccessTokenLifetime.get -> System.TimeSpan
+Levee.Identity.LeveeIdentityOptions.AccessTokenLifetime.set -> void
+Levee.Identity.LeveeIdentityOptions.Identity.get -> System.Action<Microsoft.AspNetCore.Identity.IdentityOptions!>?
+Levee.Identity.LeveeIdentityOptions.Identity.set -> void
+Levee.Identity.LeveeIdentityOptions.Issuer.get -> System.Uri?
+Levee.Identity.LeveeIdentityOptions.Issuer.set -> void
+Levee.Identity.LeveeIdentityOptions.LeveeIdentityOptions() -> void
+Levee.Identity.LeveeIdentityOptions.RefreshTokenLifetime.get -> System.TimeSpan
+Levee.Identity.LeveeIdentityOptions.RefreshTokenLifetime.set -> void
+Levee.Identity.LeveeIdentityOptions.SignIn.get -> Levee.Identity.SignInMethods!
+Levee.Identity.LeveeIdentityOptions.ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null, bool localhost = false) -> Levee.Identity.LeveeIdentityOptions!
+Levee.Identity.LeveeIdentityServiceCollectionExtensions
+Levee.Identity.LeveeIdentitySetup
+Levee.Identity.LeveeResourceExtensions
+Levee.Identity.LeveeThirdPartyClients
+Levee.Identity.LeveeThirdPartyClients.DynamicRegistration() -> Levee.Identity.LeveeThirdPartyClients!
+Levee.Identity.LeveeThirdPartyClients.LeveeThirdPartyClients() -> void
+Levee.Identity.LeveeThirdPartyClients.MetadataClientsPerHour.get -> int
+Levee.Identity.LeveeThirdPartyClients.MetadataClientsPerHour.set -> void
+Levee.Identity.LeveeThirdPartyClients.MetadataDocuments.get -> bool
+Levee.Identity.LeveeThirdPartyClients.MetadataDocuments.set -> void
+Levee.Identity.LeveeThirdPartyClients.PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!
+Levee.Identity.LeveeThirdPartyClients.RegistrationsPerAddressPerHour.get -> int
+Levee.Identity.LeveeThirdPartyClients.RegistrationsPerAddressPerHour.set -> void
+Levee.Identity.LeveeThirdPartyClients.UnusedClientLifetime.get -> System.TimeSpan
+Levee.Identity.LeveeThirdPartyClients.UnusedClientLifetime.set -> void
+Levee.Identity.ParentClientAttempt
+Levee.Identity.ParentClientAttempt.<Clone>$() -> Levee.Identity.ParentClientAttempt!
+Levee.Identity.ParentClientAttempt.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.Identity.ParentClientAttempt.Access.init -> void
+Levee.Identity.ParentClientAttempt.Client.get -> string!
+Levee.Identity.ParentClientAttempt.Client.init -> void
+Levee.Identity.ParentClientAttempt.Deconstruct(out string! Client, out string! Parent, out System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ParentClientAttempt.Equals(Levee.Identity.ParentClientAttempt? other) -> bool
+Levee.Identity.ParentClientAttempt.Parent.get -> string!
+Levee.Identity.ParentClientAttempt.Parent.init -> void
+Levee.Identity.ParentClientAttempt.ParentClientAttempt(string! Client, string! Parent, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.SessionEnded
+Levee.Identity.SessionEnded.<Clone>$() -> Levee.Identity.SessionEnded!
+Levee.Identity.SessionEnded.Deconstruct(out string! Subject, out string! Session) -> void
+Levee.Identity.SessionEnded.Equals(Levee.Identity.SessionEnded? other) -> bool
+Levee.Identity.SessionEnded.Session.get -> string!
+Levee.Identity.SessionEnded.Session.init -> void
+Levee.Identity.SessionEnded.SessionEnded(string! Subject, string! Session) -> void
+Levee.Identity.SessionEnded.Subject.get -> string!
+Levee.Identity.SessionEnded.Subject.init -> void
+Levee.Identity.SignInAttempt
+Levee.Identity.SignInAttempt.<Clone>$() -> Levee.Identity.SignInAttempt!
+Levee.Identity.SignInAttempt.Client.get -> string!
+Levee.Identity.SignInAttempt.Client.init -> void
+Levee.Identity.SignInAttempt.Deconstruct(out string! Subject, out string! Client, out string! Method, out Levee.Identity.ExternalSignIn? Login) -> void
+Levee.Identity.SignInAttempt.Equals(Levee.Identity.SignInAttempt? other) -> bool
+Levee.Identity.SignInAttempt.Guest.get -> bool
+Levee.Identity.SignInAttempt.Invitations.get -> System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!
+Levee.Identity.SignInAttempt.Invitations.init -> void
+Levee.Identity.SignInAttempt.Login.get -> Levee.Identity.ExternalSignIn?
+Levee.Identity.SignInAttempt.Login.init -> void
+Levee.Identity.SignInAttempt.Memberships.get -> System.Collections.Generic.IReadOnlyList<Levee.Membership!>!
+Levee.Identity.SignInAttempt.Memberships.init -> void
+Levee.Identity.SignInAttempt.Method.get -> string!
+Levee.Identity.SignInAttempt.Method.init -> void
+Levee.Identity.SignInAttempt.Session.get -> string?
+Levee.Identity.SignInAttempt.Session.init -> void
+Levee.Identity.SignInAttempt.SignInAttempt(string! Subject, string! Client, string! Method, Levee.Identity.ExternalSignIn? Login) -> void
+Levee.Identity.SignInAttempt.Staff.get -> bool
+Levee.Identity.SignInAttempt.Staff.init -> void
+Levee.Identity.SignInAttempt.Subject.get -> string!
+Levee.Identity.SignInAttempt.Subject.init -> void
+Levee.Identity.SignInAttempt.ThirdParty.get -> bool
+Levee.Identity.SignInAttempt.ThirdParty.init -> void
+Levee.Identity.SignInCode
+Levee.Identity.SignInCode.<Clone>$() -> Levee.Identity.SignInCode!
+Levee.Identity.SignInCode.Address.get -> string!
+Levee.Identity.SignInCode.Address.init -> void
+Levee.Identity.SignInCode.Code.get -> string!
+Levee.Identity.SignInCode.Code.init -> void
+Levee.Identity.SignInCode.Deconstruct(out string! Address, out string! Code, out System.DateTimeOffset Expires) -> void
+Levee.Identity.SignInCode.Equals(Levee.Identity.SignInCode? other) -> bool
+Levee.Identity.SignInCode.Expires.get -> System.DateTimeOffset
+Levee.Identity.SignInCode.Expires.init -> void
+Levee.Identity.SignInCode.SignInCode(string! Address, string! Code, System.DateTimeOffset Expires) -> void
+Levee.Identity.SignInMethods
+Levee.Identity.SignInMethods.AdmitsClients<TOperation>(System.Func<Levee.Identity.ClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.AdmitsParentClients<TOperation>(System.Func<Levee.Identity.ParentClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.CodesPerAddressPerHour.get -> int
+Levee.Identity.SignInMethods.CodesPerAddressPerHour.set -> void
+Levee.Identity.SignInMethods.CodesPerClientPerHour.get -> int
+Levee.Identity.SignInMethods.CodesPerClientPerHour.set -> void
+Levee.Identity.SignInMethods.Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ExternalLogins() -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.GuestLifetime.get -> System.TimeSpan
+Levee.Identity.SignInMethods.GuestLifetime.set -> void
+Levee.Identity.SignInMethods.Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.GuestsPerAddressPerHour.get -> int
+Levee.Identity.SignInMethods.GuestsPerAddressPerHour.set -> void
+Levee.Identity.SignInMethods.GuestsPerDevicePerHour.get -> int
+Levee.Identity.SignInMethods.GuestsPerDevicePerHour.set -> void
+Levee.Identity.SignInMethods.Passkeys() -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!
+const Levee.Identity.LeveeIdentityServiceCollectionExtensions.Scheme = "Levee.Identity" -> string!
+override Levee.Identity.ClientAttempt.Equals(object? obj) -> bool
+override Levee.Identity.ClientAttempt.GetHashCode() -> int
+override Levee.Identity.ClientAttempt.ToString() -> string!
+override Levee.Identity.ExternalScheme.Equals(object? obj) -> bool
+override Levee.Identity.ExternalScheme.GetHashCode() -> int
+override Levee.Identity.ExternalScheme.ToString() -> string!
+override Levee.Identity.ExternalSignIn.Equals(object? obj) -> bool
+override Levee.Identity.ExternalSignIn.GetHashCode() -> int
+override Levee.Identity.ExternalSignIn.ToString() -> string!
+override Levee.Identity.FirstSignIn.Equals(object? obj) -> bool
+override Levee.Identity.FirstSignIn.GetHashCode() -> int
+override Levee.Identity.FirstSignIn.ToString() -> string!
+override Levee.Identity.GuestAttempt.Equals(object? obj) -> bool
+override Levee.Identity.GuestAttempt.GetHashCode() -> int
+override Levee.Identity.GuestAttempt.ToString() -> string!
+override Levee.Identity.GuestPromotion.Equals(object? obj) -> bool
+override Levee.Identity.GuestPromotion.GetHashCode() -> int
+override Levee.Identity.GuestPromotion.ToString() -> string!
+override Levee.Identity.ParentClientAttempt.Equals(object? obj) -> bool
+override Levee.Identity.ParentClientAttempt.GetHashCode() -> int
+override Levee.Identity.ParentClientAttempt.ToString() -> string!
+override Levee.Identity.SessionEnded.Equals(object? obj) -> bool
+override Levee.Identity.SessionEnded.GetHashCode() -> int
+override Levee.Identity.SessionEnded.ToString() -> string!
+override Levee.Identity.SignInAttempt.Equals(object? obj) -> bool
+override Levee.Identity.SignInAttempt.GetHashCode() -> int
+override Levee.Identity.SignInAttempt.ToString() -> string!
+override Levee.Identity.SignInCode.Equals(object? obj) -> bool
+override Levee.Identity.SignInCode.GetHashCode() -> int
+override Levee.Identity.SignInCode.ToString() -> string!
+static Levee.Identity.ClientAttempt.operator !=(Levee.Identity.ClientAttempt? left, Levee.Identity.ClientAttempt? right) -> bool
+static Levee.Identity.ClientAttempt.operator ==(Levee.Identity.ClientAttempt? left, Levee.Identity.ClientAttempt? right) -> bool
+static Levee.Identity.ExternalScheme.operator !=(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool
+static Levee.Identity.ExternalScheme.operator ==(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool
+static Levee.Identity.ExternalSignIn.operator !=(Levee.Identity.ExternalSignIn? left, Levee.Identity.ExternalSignIn? right) -> bool
+static Levee.Identity.ExternalSignIn.operator ==(Levee.Identity.ExternalSignIn? left, Levee.Identity.ExternalSignIn? right) -> bool
+static Levee.Identity.FirstSignIn.operator !=(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool
+static Levee.Identity.FirstSignIn.operator ==(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool
+static Levee.Identity.GuestAttempt.operator !=(Levee.Identity.GuestAttempt? left, Levee.Identity.GuestAttempt? right) -> bool
+static Levee.Identity.GuestAttempt.operator ==(Levee.Identity.GuestAttempt? left, Levee.Identity.GuestAttempt? right) -> bool
+static Levee.Identity.GuestAttestation.Attested(string! deviceKey) -> Levee.Identity.GuestAttestation!
+static Levee.Identity.GuestAttestation.Refused.get -> Levee.Identity.GuestAttestation!
+static Levee.Identity.GuestAttestation.Unattested.get -> Levee.Identity.GuestAttestation!
+static Levee.Identity.GuestPromotion.operator !=(Levee.Identity.GuestPromotion? left, Levee.Identity.GuestPromotion? right) -> bool
+static Levee.Identity.GuestPromotion.operator ==(Levee.Identity.GuestPromotion? left, Levee.Identity.GuestPromotion? right) -> bool
+static Levee.Identity.IdentityEndpoints.MapLeveeIdentity(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+static Levee.Identity.LeveeIdentityServiceCollectionExtensions.AddLeveeIdentity(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, System.Action<Levee.Identity.LeveeIdentityOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+static Levee.Identity.LeveeIdentitySetup.DeviceClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.Grants(string! role, string! schema = "public") -> string!
+static Levee.Identity.LeveeIdentitySetup.MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.PersonAsync(Npgsql.NpgsqlDataSource! owner, string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!
+static Levee.Identity.LeveeIdentitySetup.PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeResourceExtensions.LeveeResource<TBuilder>(this TBuilder builder, string! name, params string![]! access) -> TBuilder
+static Levee.Identity.ParentClientAttempt.operator !=(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool
+static Levee.Identity.ParentClientAttempt.operator ==(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool
+static Levee.Identity.SessionEnded.operator !=(Levee.Identity.SessionEnded? left, Levee.Identity.SessionEnded? right) -> bool
+static Levee.Identity.SessionEnded.operator ==(Levee.Identity.SessionEnded? left, Levee.Identity.SessionEnded? right) -> bool
+static Levee.Identity.SignInAttempt.operator !=(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool
+static Levee.Identity.SignInAttempt.operator ==(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool
+static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+Levee.Identity.AccessDeniedState
+Levee.Identity.AccountName
+Levee.Identity.AccountName.Email = 0 -> Levee.Identity.AccountName
+Levee.Identity.AccountName.Phone = 1 -> Levee.Identity.AccountName
+Levee.Identity.AccountName.Username = 2 -> Levee.Identity.AccountName
+Levee.Identity.CodeState
+Levee.Identity.CodeState.Address.get -> string?
+Levee.Identity.CodeState.Error.get -> string?
+Levee.Identity.CodeState.PerHour.get -> int
+Levee.Identity.CodeState.Refused.get -> bool
+Levee.Identity.CodeState.SendAgain.get -> Levee.Web.PostTarget?
+Levee.Identity.CodeState.SignIn.get -> string!
+Levee.Identity.CodeState.Verify.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentForm
+Levee.Identity.ConsentForm.Consent.get -> Levee.Consent!
+Levee.Identity.ConsentForm.Revoke.get -> Levee.Web.PostTarget!
+Levee.Identity.ConsentForm.Where.get -> string!
+Levee.Identity.ConsentPartition
+Levee.Identity.ConsentPartition.Key.get -> string!
+Levee.Identity.ConsentPartition.Name.get -> string!
+Levee.Identity.ConsentState
+Levee.Identity.ConsentState.Answer.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.ClientHost.get -> string!
+Levee.Identity.ConsentState.ClientName.get -> string!
+Levee.Identity.ConsentState.Consents.get -> string!
+Levee.Identity.ConsentState.Loopback.get -> bool
+Levee.Identity.ConsentState.Partitions.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!
+Levee.Identity.ConsentState.RedirectHost.get -> string!
+Levee.Identity.ConsentState.Refused.get -> string?
+Levee.Identity.ConsentState.Registered.get -> bool
+Levee.Identity.ConsentState.ResourceName.get -> string!
+Levee.Identity.ConsentState.Words.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!
+Levee.Identity.ConsentWord
+Levee.Identity.ConsentWord.Line.get -> string!
+Levee.Identity.ConsentWord.Word.get -> string!
+Levee.Identity.ConsentsState
+Levee.Identity.ConsentsState.Consents.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentForm!>!
+Levee.Identity.DeviceState
+Levee.Identity.DeviceState.Answered.get -> string?
+Levee.Identity.DeviceState.Approve.get -> Levee.Web.PostTarget?
+Levee.Identity.DeviceState.Client.get -> string?
+Levee.Identity.DeviceState.Enter.get -> string!
+Levee.Identity.DeviceState.Refused.get -> string?
+Levee.Identity.DeviceState.Unanswered.get -> string?
+Levee.Identity.DeviceState.UserCode.get -> string?
+Levee.Identity.ExternalLoginState
+Levee.Identity.ExternalLoginState.Account.get -> string?
+Levee.Identity.ExternalLoginState.Add.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Continue.get -> string?
+Levee.Identity.ExternalLoginState.Decline.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Error.get -> string?
+Levee.Identity.ExternalLoginState.Link.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.New.get -> Levee.Web.PostTarget?
+Levee.Identity.ExternalLoginState.Provider.get -> string?
+Levee.Identity.ExternalLoginState.SignIn.get -> string!
+Levee.Identity.LeveeIdentityOptions.Pages.get -> Levee.Identity.LeveeIdentityPageComponents!
+Levee.Identity.LeveeIdentityPageComponents
+Levee.Identity.LeveeIdentityPageComponents.AccessDenied<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Code<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Consent<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Consents<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Device<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.ExternalLogin<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Lockout<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Login<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Logins<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Logout<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Passkeys<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Password<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.ProviderError<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.Register<TPage>() -> void
+Levee.Identity.LeveeIdentityPageComponents.SignedOut<TPage>() -> void
+Levee.Identity.LockoutState
+Levee.Identity.LoginForm
+Levee.Identity.LoginForm.Admitted.get -> bool
+Levee.Identity.LoginForm.DisplayName.get -> string!
+Levee.Identity.LoginForm.Offered.get -> bool
+Levee.Identity.LoginForm.Remove.get -> Levee.Web.PostTarget!
+Levee.Identity.LoginState
+Levee.Identity.LoginState.Email.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.EmailHint.get -> string?
+Levee.Identity.LoginState.Error.get -> string?
+Levee.Identity.LoginState.External.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!
+Levee.Identity.LoginState.Linking.get -> string?
+Levee.Identity.LoginState.Passkey.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.Password.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.Phone.get -> Levee.Web.PostTarget?
+Levee.Identity.LoginState.PhoneHint.get -> string?
+Levee.Identity.LoginState.Register.get -> string?
+Levee.Identity.LoginsState
+Levee.Identity.LoginsState.Add.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ProviderForm!>!
+Levee.Identity.LoginsState.Error.get -> string?
+Levee.Identity.LoginsState.Logins.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.LoginForm!>!
+Levee.Identity.LogoutState
+Levee.Identity.LogoutState.SignOut.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeyForm
+Levee.Identity.PasskeyForm.CreatedAt.get -> System.DateTimeOffset
+Levee.Identity.PasskeyForm.Name.get -> string?
+Levee.Identity.PasskeyForm.Remove.get -> Levee.Web.PostTarget!
+Levee.Identity.PasskeyScript
+Levee.Identity.PasskeyScript.PasskeyScript() -> void
+Levee.Identity.PasskeysState
+Levee.Identity.PasskeysState.Add.get -> Levee.Web.PostTarget?
+Levee.Identity.PasskeysState.Adding.get -> bool
+Levee.Identity.PasskeysState.Error.get -> string?
+Levee.Identity.PasskeysState.NotNow.get -> string?
+Levee.Identity.PasskeysState.Passkeys.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.PasskeyForm!>!
+Levee.Identity.PasskeysState.SignInAgain.get -> string?
+Levee.Identity.PasswordState
+Levee.Identity.PasswordState.AsksCurrent.get -> bool
+Levee.Identity.PasswordState.ByCode.get -> bool
+Levee.Identity.PasswordState.Error.get -> string?
+Levee.Identity.PasswordState.Has.get -> bool
+Levee.Identity.PasswordState.Save.get -> Levee.Web.PostTarget!
+Levee.Identity.PasswordState.Saved.get -> bool
+Levee.Identity.ProviderErrorState
+Levee.Identity.ProviderErrorState.Description.get -> string?
+Levee.Identity.ProviderErrorState.Error.get -> string!
+Levee.Identity.ProviderErrorState.TraceId.get -> string!
+Levee.Identity.ProviderForm
+Levee.Identity.ProviderForm.DisplayName.get -> string!
+Levee.Identity.ProviderForm.Form.get -> Levee.Web.PostTarget!
+Levee.Identity.RegisterState
+Levee.Identity.RegisterState.Error.get -> string?
+Levee.Identity.RegisterState.Name.get -> Levee.Identity.AccountName
+Levee.Identity.RegisterState.Passkey.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.PasskeyByEmail.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.PasskeyByPhone.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.Password.get -> Levee.Web.PostTarget?
+Levee.Identity.RegisterState.SignIn.get -> string!
+Levee.Identity.SignedOutState
+const Levee.Identity.ConsentState.Allow = "allow" -> string!
+const Levee.Identity.ConsentState.DecisionField = "levee_decision" -> string!
+const Levee.Identity.ConsentState.Deny = "deny" -> string!
+const Levee.Identity.ConsentState.PartitionField = "levee_partition" -> string!
+const Levee.Identity.DeviceState.Allow = "yes" -> string!
+const Levee.Identity.DeviceState.CodeField = "user_code" -> string!
+const Levee.Identity.DeviceState.DecisionField = "approve" -> string!
+const Levee.Identity.DeviceState.Deny = "no" -> string!
+const Levee.Identity.LeveeIdentitySession.Scheme = "Levee.Identity.Session" -> string!
+Levee.Identity.LeveeIdentitySession
