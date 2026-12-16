@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
@@ -11,13 +12,18 @@ namespace Levee.Webhooks;
 /// delivery is sent, a key ring that seals, and the audit's trigger in place; and, with the isolation check, their tables
 /// reached by no role but through their functions.
 /// </summary>
-internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog catalog, IServiceProviderIsService known, IServiceProvider services) : IModuleCheck
+internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog catalog, IServiceProviderIsService known, IServiceProvider services,
+    WebhookTakers takers) : IModuleCheck
 {
     private static readonly byte[] Probe = "levee:webhooks-at-start"u8.ToArray();
 
     public async Task<IReadOnlyList<string>> AtStartAsync(DbContext db, CancellationToken ct)
     {
         List<string> problems = [.. Delivery(webhooks, catalog, known)];
+        if (Undeclared(webhooks, takers) is { } undeclared)
+        {
+            problems.Add(undeclared);
+        }
         // An app that declares no delivery subscribes nothing, so it seals and sends nothing.
         if (webhooks.Delivery is { } delivery)
         {
@@ -69,6 +75,10 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
         }
         return problems;
     }
+
+    /// <summary>Why what the app composes would be refused its first subscription: it takes IWebhooks and declares no delivery; null otherwise.</summary>
+    internal static string? Undeclared(WebhookOptions webhooks, WebhookTakers takers) =>
+        webhooks.Delivery is null && takers.Names is [_, ..] taking ? WebhookChecks.WebhookDeliveryUndeclared.Format(string.Join(", ", taking)) : null;
 
     /// <summary>Why the delivery the app declares can't send each delivery as Levee sends it; empty when it can.</summary>
     internal static IEnumerable<string> Delivery(WebhookOptions webhooks, OperationCatalog catalog, IServiceProviderIsService known)
@@ -135,4 +145,23 @@ internal sealed class WebhooksCheck(WebhookOptions webhooks, OperationCatalog ca
             return WebhookChecks.WebhookKeyRingThatDoesntSeal.Format(e.Message);
         }
     }
+}
+
+/// <summary>
+/// What of the app's takes <see cref="IWebhooks"/>, as the generator marks each assembly whose types do (LEVEE235's
+/// <see cref="LeveeTakesAttribute"/>), read at start from the assemblies of what the Host registered: its handlers, processes and
+/// adapters among them, registered after the module is.
+/// </summary>
+internal sealed class WebhookTakers(IServiceCollection services)
+{
+    private readonly Lazy<IReadOnlyList<string>> _names = new(() =>
+        [.. services.Select(Implementation).OfType<Type>().Select(t => t.Assembly).Distinct()
+            .SelectMany(a => a.GetCustomAttributes<LeveeTakesAttribute>()).Where(t => t.Port == typeof(IWebhooks)).Select(t => t.Type)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+
+    public IReadOnlyList<string> Names => _names.Value;
+
+    private static Type? Implementation(ServiceDescriptor d) => d.IsKeyedService
+        ? d.KeyedImplementationType ?? d.KeyedImplementationInstance?.GetType()
+        : d.ImplementationType ?? d.ImplementationInstance?.GetType();
 }

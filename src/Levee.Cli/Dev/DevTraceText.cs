@@ -125,7 +125,8 @@ internal static class DevTraceText
         text.Append(CultureInfo.InvariantCulture, $"{name,-8} {value}\n");
 
     private static string Caller(DevPrincipal principal) =>
-        string.Join(" ", new[] { Word(principal.Kind), principal.Subject, principal.Scope is { } scope ? $"in {scope}" : null }.OfType<string>());
+        string.Join(" ", new[] { Word(principal.Kind), principal.Subject, principal.Scope is { } scope ? $"in {scope}" : null,
+            principal.Holder is { } holder ? $"holding {holder}" : null }.OfType<string>());
 
     private static string Status(DevStatus status) => Word(status);
 

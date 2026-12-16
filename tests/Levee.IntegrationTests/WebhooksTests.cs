@@ -40,10 +40,18 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     private (IHost Host, Dispatcher Dispatcher, string Tenant, Member Member) Start(Action<WebhookOptions>? configure = null,
-        Func<WebhookDue, IOperation<Unit>>? deliver = null)
+        Func<WebhookDue, IOperation<Unit>>? deliver = null, TraceSink? dev = null)
     {
-        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        // Under dotnet levee dev: Development, the collector's sink, and no faked wire, so what Development does with a send is what's seen.
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(
+            new HostApplicationBuilderSettings { EnvironmentName = dev is null ? Environments.Production : Environments.Development });
         builder.Logging.AddProvider(_logs);
+        if (dev is not null)
+        {
+            builder.Services.AddSingleton<DevSink>(dev);
+            // This project's other probes need what this Host doesn't compose, which Development's container would refuse as it's built.
+            builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions { ValidateOnBuild = false, ValidateScopes = true }));
+        }
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<HooksDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -64,7 +72,10 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         builder.Services.AddDataProtection().SetApplicationName("levee-webhooks-tests").PersistKeysToFileSystem(_ring);
-        _wire = builder.Services.AddLeveeVendorWire("levee_webhooks");
+        if (dev is null)
+        {
+            _wire = builder.Services.AddLeveeVendorWire("levee_webhooks");
+        }
         _resolver = builder.Services.AddLeveeEndpointResolver().Resolves(Host, "93.184.216.34");
         var host = builder.Build();
         SettledAsync().GetAwaiter().GetResult();
@@ -123,6 +134,36 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.All(await DeliveriesAsync(dispatcher, endpoint, tenant, ada), d => Assert.Equal(("Sent", 1, "ok"), (d.State, d.Attempts, d.LastOutcome)));
         Assert.Equal(0, await RunAsync(host));
         Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("catch-hook-token", StringComparison.Ordinal) || e.Message.Contains("w-41", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Under_dev_each_endpoints_delivery_lands_in_the_inbox_to_its_origin_and_is_never_sent()
+    {
+        using var dev = new TraceSink();
+        var (host, dispatcher, tenant, ada) = Start(dev: dev);
+        using var _ = host;
+        var (endpoint, _) = await SubscribedAsync(dispatcher, tenant, ada, "hooks_probe.note");
+        // Another endpoint at the same origin: one event's id is each endpoint's webhook-id, and each is a delivery of its own.
+        var (other, _) = await SubscribedAsync(dispatcher, tenant, ada, $"https://{Host}/in/w-42?token=other-hook-token", ["hooks_probe.note"]);
+
+        await NotedAsync(dispatcher, tenant, ada, "captured");
+        Assert.Equal(2, await RunAsync(host));
+
+        Assert.Equal(2, dev.Sends.Count);
+        Assert.Equal(2, dev.Sends.Select(s => s.Id).Distinct().Count());
+        Assert.All(dev.Sends, send =>
+        {
+            Assert.Equal((DevChannel.Webhook, "levee_webhooks", "deliver", "hooks_probe.note", false), (send.Channel, send.Provider, send.Action, send.Subject, send.CodeBearing));
+            // Its origin alone: the path and query the endpoint's row seals (a token among them) stay out of the inbox.
+            Assert.Equal(new[] { $"https://{Host}" }, send.To);
+            Assert.Equal("captured", System.Text.Json.JsonDocument.Parse(send.Text!).RootElement.GetProperty("input").GetProperty("body").GetString());
+        });
+        foreach (var subscribed in new[] { endpoint, other })
+        {
+            var delivered = Assert.Single(await DeliveriesAsync(dispatcher, subscribed, tenant, ada));
+            Assert.Equal(("Sent", 1), (delivered.State, delivered.Attempts));
+        }
+        Assert.Equal(0, _resolver.Lookups(Host));
     }
 
     /// <summary>
@@ -900,6 +941,38 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Single(Scheduled(works: true));
         Assert.Empty(Scheduled(works: false));
         Assert.Empty(Scheduled(works: true, delivers: false));
+    }
+
+    /// <summary>What takes IWebhooks where no delivery is declared stops the start, naming what takes it; with a delivery, or nothing taking it, it starts.</summary>
+    [Fact]
+    public void What_takes_IWebhooks_with_no_delivery_declared_is_refused_at_start_naming_it()
+    {
+        // An app's assembly as the generator marks it (LEVEE235's mark): a handler of its own taking IWebhooks.
+        var app = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(new System.Reflection.AssemblyName("Acme.Application"),
+            System.Reflection.Emit.AssemblyBuilderAccess.Run);
+        app.SetCustomAttribute(new System.Reflection.Emit.CustomAttributeBuilder(typeof(LeveeTakesAttribute).GetConstructor([typeof(Type), typeof(string)])!,
+            [typeof(IWebhooks), "Acme.Application.SubscribeEndpointHandler"]));
+        var handler = app.DefineDynamicModule("Acme.Application")
+            .DefineType("Acme.Application.SubscribeEndpointHandler", System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Sealed).CreateType();
+        WebhookTakers Takers(bool taking)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(new WebhookOptions());
+            if (taking)
+            {
+                services.AddScoped(handler);
+            }
+            return new WebhookTakers(services);
+        }
+        var declared = new WebhookOptions().Deliver(due => new DeliverHookEvent(due.Delivery, due.Scope));
+
+        var refused = WebhooksCheck.Undeclared(new WebhookOptions(), Takers(taking: true));
+
+        Assert.StartsWith("The app composes what takes IWebhooks (Acme.Application.SubscribeEndpointHandler), and declares no operation that delivers a webhook", refused,
+            StringComparison.Ordinal);
+        Assert.Contains("Fix: where the app composes, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope)))", refused, StringComparison.Ordinal);
+        Assert.Null(WebhooksCheck.Undeclared(declared, Takers(taking: true)));
+        Assert.Null(WebhooksCheck.Undeclared(new WebhookOptions(), Takers(taking: false)));
     }
 
     private sealed class Handled : IServiceProviderIsService

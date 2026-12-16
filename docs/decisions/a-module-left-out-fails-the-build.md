@@ -40,5 +40,6 @@ chosen adapter, for a shape no app has; its port's stand-in names the package at
 into the adapter that opens it (another project, which the Application's build doesn't see), so LEVEE216 reads a `[Port]` as
 what opens the credential it's handed (an adapter's, the conventional shape; an interface that isn't a port passes), and the run time still refuses what the build can't
 follow (a whole row handed to a port); a refusal where the module is referenced and its options call left out
-(Levee.Webhooks already refuses the first subscription with `o.Webhooks(...)` named; a composed Events with no drain has
-nothing to drain).
+(Levee.Webhooks already refuses the first subscription with `o.Webhooks(...)` named, and, superseded where what the app
+registers takes `IWebhooks`, [the start](webhooks-taken-with-no-delivery-refuse-the-start.md); a composed Events with no
+drain has nothing to drain).

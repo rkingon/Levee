@@ -95,7 +95,8 @@ handler of the scope's own operation that no holder sends, a write (`Effects.Wri
 alone changes no endpoint) for a change and never a `[Cached]` read
 ([run-time checks](reference/run-time-checks.md#webhooks)); a delivery operation that isn't internal, in its input's scope and
 `Effects.External`, that reaches every holder's rows (`Holders = Holders.Any`) or is made held to one, or is declared where no
-process adds Levee's jobs, refuses the start ([startup checks](reference/startup-checks.md#webhooks)), and one made held to a
+process adds Levee's jobs, refuses the start, as does an app that takes `IWebhooks` and declares no delivery operation at all
+([startup checks](reference/startup-checks.md#webhooks)), and one made held to a
 holder for a delivery is recorded unsent without running; only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build
 ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** who may subscribe (the operations'
@@ -194,6 +195,10 @@ An app adopting the module upgrades every process that writes first: a writer fr
 so its writes' own events record nothing for any subscription.
 
 ## Testing it
+
+Under `dotnet levee dev` each delivery is captured, never sent: it lands in the inbox (`dotnet levee dev inbox --channel
+webhook`), to the endpoint's origin alone, the event's name its subject and its data its text, and the job records it sent
+([the inbox](dev.md#inbox)).
 
 A pipeline test fakes the endpoints' wire (`AddLeveeVendorWire("levee_webhooks")`) and answers their hosts
 (`AddLeveeEndpointResolver()`), and waits for Levee's job, which runs on the Host's queue, never inside the write.

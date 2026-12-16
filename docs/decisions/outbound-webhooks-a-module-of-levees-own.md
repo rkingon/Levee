@@ -45,7 +45,8 @@ Not taken:
   `WebhookSender` by its policy, is invitations' shape.
 - **`ParentWriteJobs` (G21):** nothing is enqueued from a write, and a write at a parent's level is no tenant's.
 - **A refusal at start for a module composed with no delivery:** it subscribes nothing, so it records nothing; subscribing
-  without one is refused as it's asked.
+  without one is refused as it's asked. Where what the app registers takes `IWebhooks`, superseded:
+  [it refuses the start](webhooks-taken-with-no-delivery-refuse-the-start.md).
 
 Not yet:
 - **A holder's own endpoints,** sent its own writes' events: the audit keeps each write's holder (0.17's

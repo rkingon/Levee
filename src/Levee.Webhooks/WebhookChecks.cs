@@ -23,6 +23,12 @@ internal static class WebhookChecks
         "{0} asked IWebhooks to subscribe an endpoint, and the app declares no operation that delivers to one, so nothing recorded for it would be sent. "
         + "Fix: o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).");
 
+    public static readonly StartupCheck WebhookDeliveryUndeclared = new(Area,
+        "The app composes what takes IWebhooks ({0}), and declares no operation that delivers a webhook, so the first endpoint subscribed would be refused as it runs. "
+        + "Fix: where the app composes, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), "
+        + "[Operation(\"<your.name>\", \"<your-access>\", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] "
+        + "public sealed record <YourDeliverWebhook>(Guid Delivery, string Scope) : IOperation<Unit>, IScopedOperation, its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).");
+
     public static readonly StartupCheck WebhookDeliveryUnknown = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, isn't an operation of the catalog with a handler, so no delivery is sent. "
         + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] "

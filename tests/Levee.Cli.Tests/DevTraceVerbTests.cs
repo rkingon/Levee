@@ -48,7 +48,8 @@ public sealed class DevTraceVerbTests : IAsyncLifetime
         [new DevEnqueued("job", "notes.remind")],
         new DevOutcome(DevStatus.Ok, null, null, null, null));
 
-    private static DevTrace JobAttempt() => new(Attempt, null, null, Outer, "notes.remind", DevCallKind.Job, "job", new DevPrincipal("ada", DevPrincipalKind.Member, "acme"),
+    private static DevTrace JobAttempt() => new(Attempt, null, null, Outer, "notes.remind", DevCallKind.Job, "job",
+        new DevPrincipal("agent-1", DevPrincipalKind.Client, "acme") { Holder = "agent:1" },
         At.AddSeconds(1), 3, [], [new DevSql(null, 0.8, null)], [], new DevOutcome(DevStatus.Ok, null, null, null, null));
 
     private static DevTrace Refusal() => new(Refused, null, null, null, "notes.create", DevCallKind.Operation, "http", new DevPrincipal("bo", DevPrincipalKind.Member, "globex"),
@@ -118,6 +119,15 @@ public sealed class DevTraceVerbTests : IAsyncLifetime
     public async Task A_statement_whose_text_was_left_out_says_so()
     {
         Assert.Contains("(text left out", await Run("trace", Attempt), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_held_call_names_its_caller_a_client_and_the_holder_it_ran_as()
+    {
+        Assert.Contains("caller   client agent-1 in acme holding agent:1", await Run("trace", Attempt), StringComparison.Ordinal);
+        Assert.Contains("(job, client agent-1 in acme holding agent:1)", await Run("trace"), StringComparison.Ordinal);
+        var principal = JsonDocument.Parse(await Run("trace", "--json", "--operation", "notes.remind")).RootElement[0].GetProperty("principal");
+        Assert.Equal(("client", "agent:1"), (principal.GetProperty("kind").GetString(), principal.GetProperty("holder").GetString()));
     }
 
     [Fact]

@@ -155,11 +155,23 @@ public sealed class GenerateWebTests : IDisposable
                 o.Pages.DevelopmentSignIn<DevelopmentSignIn>();
             });
             """, Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        foreach (var page in new[] { "SignOut", "SignInFailed", "SessionUnavailable", "DevelopmentSignIn" })
+        // A page of links alone renders the layout Plain, as the docs' pages do.
+        foreach (var (page, shell) in new[] { ("SignOut", "<Shell Plain=\"@(State.Continue is not null)\">"), ("SignInFailed", "<Shell Plain=\"true\">"),
+            ("SessionUnavailable", "<Shell Plain=\"true\">"), ("DevelopmentSignIn", "<Shell>") })
         {
             var component = Read("src", "Acme.Billing.Site", "Components", $"{page}.razor");
-            Assert.StartsWith($"@inherits LeveePage<{page}State>\n<Shell>", component, StringComparison.Ordinal);
+            Assert.StartsWith($"@inherits LeveePage<{page}State>\n{shell}", component, StringComparison.Ordinal);
         }
+        // A page the docs write (a consent's refusal among them) pasted into this web: each attribute it gives the layout is
+        // one of the layout's parameters, or every render of it fails as it runs (Blazor matches them only then).
+        var parameters = System.Text.RegularExpressions.Regex.Matches(Read("src", "Acme.Billing.Site", "Components", "Shell.razor"),
+            @"\[Parameter\] public [^ ]+ (\w+) \{").Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        var given = Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs"), "*.md")
+            .SelectMany(doc => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(doc), @"<Shell((?: \w+=""[^""]*"")*)>")
+                .SelectMany(m => System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, @"(\w+)=").Select(a => (Doc: Path.GetFileName(doc), a.Groups[1].Value))))
+            .ToList();
+        Assert.Contains(given, g => g is ("connections.md", "Plain"));
+        Assert.All(given, g => Assert.True(parameters.Contains(g.Value), $"{g.Doc} gives <Shell> {g.Value}, which the scaffold's Shell doesn't declare."));
         Assert.Contains("<a href=\"@State.TryAgain\" data-no-prefetch", Read("src", "Acme.Billing.Site", "Components", "SignInFailed.razor"), StringComparison.Ordinal);
         Assert.DoesNotContain(Directory.EnumerateFiles(App, "*", SearchOption.AllDirectories), f => !f.Contains("node_modules", StringComparison.Ordinal)
             && File.ReadAllText(f).Contains("_levee", StringComparison.Ordinal));

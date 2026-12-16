@@ -58,6 +58,28 @@ public sealed class DevTraceTests
     }
 
     [Fact]
+    public async Task A_clients_call_is_a_clients_and_a_held_one_names_the_holder_it_ran_as()
+    {
+        using var sink = new RecordingSink();
+        var dispatcher = Build(sink);
+
+        await dispatcher.SendAsync(new HolderRead("acme"), new Agent("agent-1", "acme", "agent:1"), Ct);
+        await dispatcher.SendAsync(new HolderRead("acme"), new Key("key-1", "acme"), Ct);
+        // Refused before it ran in a scope: still the holder its caller holds.
+        await dispatcher.SendAsync(new HolderRead("globex"), new Agent("agent-1", "acme", "agent:1"), Ct);
+        await dispatcher.SendAsync(new HolderRead("acme"), Ada, Ct);
+
+        Assert.Equal([
+            new DevPrincipal("agent-1", DevPrincipalKind.Client, "acme") { Holder = "agent:1" },
+            new DevPrincipal("key-1", DevPrincipalKind.Client, "acme"),
+            new DevPrincipal("agent-1", DevPrincipalKind.Client, null) { Holder = "agent:1" },
+            new DevPrincipal("ada", DevPrincipalKind.Member, "acme"),
+        ], sink.Traces.Select(t => t.Principal));
+        Assert.Contains("\"holder\":\"agent:1\"", JsonSerializer.Serialize(sink.Traces.First(), DevJson.Wire), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"holder\":", JsonSerializer.Serialize(sink.Traces.Last(), DevJson.Wire), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_refusal_names_who_refused_it_and_carries_none_of_their_words()
     {
         using var sink = new RecordingSink();
