@@ -230,7 +230,6 @@ internal sealed partial class DevSignIn : IDisposable
         o.BackchannelHttpHandler = null;
         o.Backchannel = Backchannel(o.BackchannelTimeout);
         _installed.AddOrUpdate(o, new(o.Backchannel, null));
-        Expect(name, o.ClientId, o.CallbackPath, Marker(name, ""));
         Lax(o.CorrelationCookie);
     }
 
@@ -241,9 +240,6 @@ internal sealed partial class DevSignIn : IDisposable
             o.ClientId = Client;
         }
         o.ClientSecret = Secret;
-        // The issuer the app wrote, so an issuer validator of its own still holds; a marker of the provider's where it wrote none.
-        var issuer = string.IsNullOrEmpty(o.Authority) ? Marker(name, "") : o.Authority;
-        Expect(name, o.ClientId, o.CallbackPath, issuer);
         var client = Backchannel(o.BackchannelTimeout);
         o.BackchannelHttpHandler = null;
         o.Backchannel = client;
@@ -259,17 +255,37 @@ internal sealed partial class DevSignIn : IDisposable
 
     /// <summary>
     /// Whether <paramref name="options"/>, a stood-in scheme's as its handler is handed them, reach this provider alone: its
-    /// endpoints, and the backchannel and discovery it installed in that instance, none put in their place since.
+    /// endpoints, and the backchannel and discovery it installed in that instance, none put in their place since; and, for
+    /// OpenID Connect, ask for the one flow it speaks.
     /// </summary>
     public bool StoodIn(string name, RemoteAuthenticationOptions options) => _installed.TryGetValue(options, out var installed)
         && ReferenceEquals(options.Backchannel, installed.Backchannel) && options switch
         {
             OpenIdConnectOptions oidc => ReferenceEquals(oidc.ConfigurationManager, installed.Discovery) && oidc.Configuration is null
-                && oidc.MetadataAddress == Marker(name, ".well-known/openid-configuration"),
+                && oidc.MetadataAddress == Marker(name, ".well-known/openid-configuration")
+                && oidc.ResponseType == OpenIdConnectResponseType.Code && oidc.ResponseMode == OpenIdConnectResponseMode.Query,
             OAuthOptions oauth => oauth.AuthorizationEndpoint == Marker(name, "authorize") && oauth.TokenEndpoint == Marker(name, "token")
                 && oauth.UserInformationEndpoint == Marker(name, "userinfo"),
             _ => false,
         };
+
+    /// <summary>
+    /// What the picker holds a stood-in scheme's challenge to, from its options as its handler is handed them, once they're
+    /// known to reach this provider: their client, their callback, and the issuer its tokens name (the one the app wrote, so
+    /// an issuer validator of its own still holds; the provider's marker where it wrote none).
+    /// </summary>
+    public void Hold(string name, RemoteAuthenticationOptions options)
+    {
+        switch (options)
+        {
+            case OpenIdConnectOptions oidc:
+                Expect(name, oidc.ClientId!, oidc.CallbackPath, string.IsNullOrEmpty(oidc.Authority) ? Marker(name, "") : oidc.Authority);
+                break;
+            case OAuthOptions oauth:
+                Expect(name, oauth.ClientId, oauth.CallbackPath, Marker(name, ""));
+                break;
+        }
+    }
 
     /// <summary>The one flow the dev provider speaks: the code, by a redirect, with PKCE, sent back by a GET.</summary>
     internal static void Code(OpenIdConnectOptions o)
@@ -429,7 +445,7 @@ internal sealed partial class DevSignIn : IDisposable
         Keep(_codes, code, new DevCode(pending.Scheme, pending.Client, pending.RedirectUri, pending.Challenge, pending.Method, pending.Nonce, who, now + CodeLifetime),
             c => c.Expires, now);
         Remember(who);
-        LogSignedIn(_log, pending.Scheme, who.Shown);
+        LogSignedIn(_log, pending.Scheme);
         var back = new Dictionary<string, string?> { ["code"] = code };
         if (pending.State is not null)
         {
@@ -671,8 +687,8 @@ internal sealed partial class DevSignIn : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    [LoggerMessage(LogLevel.Information, "Signed in with {Scheme} as {Who}, through Levee's dev provider.")]
-    private static partial void LogSignedIn(ILogger logger, string scheme, string who);
+    [LoggerMessage(LogLevel.Information, "Signed in with {Scheme}, through Levee's dev provider.")]
+    private static partial void LogSignedIn(ILogger logger, string scheme);
 
     [LoggerMessage(LogLevel.Warning, "A redirect to Levee's dev provider ({Endpoint}) was sent to its refusal ({Why}): it isn't a challenge Levee made, "
         + "as that scheme's handler makes it, on this machine's own name.")]
@@ -869,7 +885,7 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
 
     public static readonly StartupCheck NotStoodIn = new("Security",
         "Under dotnet levee dev, Levee's dev provider stands in for {0}, and the {1} its handler is handed don't reach it alone: their endpoints, "
-        + "backchannel or discovery aren't those it gave them. An options factory or monitor of the app's own builds them without each "
+        + "backchannel, discovery or flow (a code, by query) aren't those it gave them. An options factory or monitor of the app's own builds them without each "
         + "IPostConfigureOptions<{1}>, or a post-configuration of {0} the app registered after AddLeveeIdentity changes them again. "
         + "Fix: let the app's IOptionsFactory<{1}> run every IPostConfigureOptions<{1}> it's given (OptionsFactory<{1}> does), and register a "
         + "post-configuration of {0} that sets its endpoints, backchannel or discovery before AddLeveeIdentity; or sign in with the real provider under dev, its name "
@@ -888,7 +904,12 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
             }
             if (scheme.HandlerType is { } handler && OptionsOf(handler) is { } options && DevStandIn.Remote(options))
             {
-                if (!provider.StoodIn(scheme.Name, Effective(services, options, scheme.Name)))
+                var effective = Effective(services, options, scheme.Name);
+                if (provider.StoodIn(scheme.Name, effective))
+                {
+                    provider.Hold(scheme.Name, effective);
+                }
+                else
                 {
                     problems.Add(DevSignInAtStart.NotStoodIn.Format(scheme.Name, options.Name));
                 }

@@ -355,8 +355,8 @@ public static IServiceCollection AddPostgresBehindAPooler(this IServiceCollectio
 
 A Host refuses to start where it would hold a session on a declared transaction pool: its signals listened for on it
 (where it declares a subscription), Oxbow working a queue on it without `PollOnly`, a drain on it where its queue is
-worked, sign-in on it. So is a login that takes a declared pool's route (its host, port, database and user) without
-declaring it. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
+worked, sign-in on it. So is a login that may take a declared pool's route (its host, port, database and user) without
+declaring it, a host list's login wherever any host of its list does. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
 `LeveeDataSource.Create` didn't make: say so in `PoolMode`.
 
 ## A Host's health

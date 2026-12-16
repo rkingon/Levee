@@ -4,12 +4,13 @@ using Npgsql;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// A connection string's route as Npgsql reads it when it builds a data source: every alias of each key, a host's own port
-/// (<c>db:6432</c>) split from it, and what it falls back to where one is unset.
+/// The routes a connection string may take as Npgsql reads it when it builds a data source: one for each host of its list,
+/// each with its own port (<c>db:6432</c>) or the string's, and every alias of each key and what it falls back to where
+/// one is unset.
 /// </summary>
 internal static class NpgsqlRoute
 {
-    public static DatabaseRoute? Of(string connectionString)
+    public static IReadOnlyList<DatabaseRoute> Of(string connectionString)
     {
         NpgsqlConnectionStringBuilder settings;
         try
@@ -18,20 +19,20 @@ internal static class NpgsqlRoute
         }
         catch (ArgumentException)
         {
-            return null;
+            return [];
         }
-        if (settings.Host is not { } host)
+        if (settings.Host is not { } hosts)
         {
-            return null;
-        }
-        var port = settings.Port;
-        if (TrySplitHostPort(null, host, out var split, out var own))
-        {
-            (host, port) = (split, own);
+            return [];
         }
         // Npgsql's own fallbacks: the user PGUSER names, else the process's; the database named for the user.
         var username = settings.Username ?? Environment.GetEnvironmentVariable("PGUSER") ?? Environment.UserName;
-        return new DatabaseRoute(Socket(host) ? host : host.ToLowerInvariant(), port, settings.Database ?? username, username);
+        var database = settings.Database ?? username;
+        return [.. hosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(each =>
+        {
+            var (host, port) = TrySplitHostPort(null, each, out var split, out var own) ? (split, own) : (each, settings.Port);
+            return new DatabaseRoute(Socket(host) ? host : host.ToLowerInvariant(), port, database, username);
+        })];
     }
 
     // A Unix socket's directory (or Linux's abstract namespace) is a path, whose case is the file system's; a host's is the DNS's to ignore.

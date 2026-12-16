@@ -1080,7 +1080,7 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 ### Not stood in
 
 ```text wrap
-Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone: their endpoints, backchannel or discovery aren't those it gave them. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeIdentity changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel or discovery before AddLeveeIdentity; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone: their endpoints, backchannel, discovery or flow (a code, by query) aren't those it gave them. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeIdentity changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel or discovery before AddLeveeIdentity; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
 ```
 
 ### Operation misdeclared

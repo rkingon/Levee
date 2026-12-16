@@ -429,7 +429,7 @@ internal static partial class DevDatabase
             return null;
         }
         var own = chosen.Where(r => !r.Web && !provisioned.Contains(r))
-            .Select(r => (Host: r, Where: Own(r, environment, Dev.EnvironmentOf(r, environment).Names, inherited)))
+            .Select(r => (Host: r, Where: Own(r, environment, inherited)))
             .Where(o => o.Where is not null).ToList();
         if (own.Count == 0)
         {
@@ -461,9 +461,9 @@ internal static partial class DevDatabase
     /// Host's configuration by the rule <c>LeveeDataSource</c> reads them by, which the server's that dev gives the Host
     /// doesn't override. Every login its configuration names is read, and the ones dev gives.
     /// </summary>
-    internal static string? Own(Dev.Runnable host, Func<string, string?> environment, IReadOnlyList<string>? environments = null, IEnumerable<string>? inherited = null)
+    internal static string? Own(Dev.Runnable host, Func<string, string?> environment, IEnumerable<string>? inherited = null)
     {
-        var settings = HostSettings.Of(host, environment, environments, inherited);
+        var settings = HostSettings.Of(host, environment, inherited);
         if (HostSettings.Set(settings, "Postgres:Host") is { } server)
         {
             return $"Postgres:Host in {server.Where}";
@@ -484,12 +484,13 @@ internal static partial class DevDatabase
 
     private static readonly string[] Given = [AppLogin, JobsLogin, IdentityLogin, DrainLogin];
 
-    /// <summary>A Host's <paramref name="key"/> as its run in Development reads it, set and not blank, and where that's set.</summary>
+    /// <summary>A Host's <paramref name="key"/> as its run reads it, set and not blank, and where that's set.</summary>
     internal static (string Value, string Where)? Setting(Dev.Runnable host, string key, Func<string, string?> environment) =>
         HostSettings.Set(HostSettings.Of(host, environment), key);
 
     /// <summary>
-    /// A Host's configuration as its default builder composes it, from its project directory, as dev's run starts it, each
+    /// A Host's configuration as its default builder composes it, from its project directory, as dev's run starts it in the
+    /// environment it runs in, spelled as it's given (<c>appsettings.development.json</c> on a file system whose names have a case), each
     /// source over the one before: the host's own, the variables prefixed <c>ASPNETCORE_</c> (a Host on the Web SDK's) and
     /// <c>DOTNET_</c>; then <c>appsettings.json</c>, <c>appsettings.&lt;environment&gt;.json</c>, the user secrets its build names
     /// (in Development), and every variable. Its variables are those it inherits with its launch profile's set over them, as
@@ -499,9 +500,9 @@ internal static partial class DevDatabase
     internal static class HostSettings
     {
         /// <param name="inherited">The names of the variables the Host inherits, which <paramref name="environment"/> reads: the process's, unless named.</param>
-        public static IConfigurationRoot Of(Dev.Runnable host, Func<string, string?> environment, IReadOnlyList<string>? environments = null, IEnumerable<string>? inherited = null)
+        public static IConfigurationRoot Of(Dev.Runnable host, Func<string, string?> environment, IEnumerable<string>? inherited = null)
         {
-            environments ??= [Dev.Development];
+            var environments = Dev.EnvironmentOf(host, environment).Names;
             var dir = Path.GetDirectoryName(host.Project)!;
             var launched = new Dictionary<string, string>(LaunchVariables(host.Project), StringComparer.OrdinalIgnoreCase);
             var names = (inherited ?? Environment.GetEnvironmentVariables().Keys.Cast<string>()).ToList();

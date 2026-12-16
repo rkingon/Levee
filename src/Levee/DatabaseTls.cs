@@ -42,16 +42,17 @@ internal static class TransactionPools
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, Pool> Pooled = new();
 
-    // RouteOf: how the provider that declared the pool reads a connection string's route, so Levee's core reads none.
-    private sealed record Pool(string Login, DatabaseRoute? Route, Func<string, DatabaseRoute?> RouteOf);
+    // RoutesOf: how the provider that declared the pool reads a connection string's routes, so Levee's core reads none.
+    private sealed record Pool(string Login, IReadOnlyList<DatabaseRoute> Routes, Func<string, IReadOnlyList<DatabaseRoute>> RoutesOf);
 
     /// <summary>
-    /// <paramref name="source"/>, <paramref name="login"/>'s, as a declared transaction pool; <paramref name="routeOf"/> the
-    /// route a connection string of its provider takes, its aliases and defaults as it reads them, null where it can't be read.
+    /// <paramref name="source"/>, <paramref name="login"/>'s, as a declared transaction pool; <paramref name="routesOf"/> the
+    /// routes a connection string of its provider may take (one for each host it lists), its aliases and defaults as it reads
+    /// them, none where it can't be read.
     /// </summary>
-    public static void Add(System.Data.Common.DbDataSource source, string login, Func<string, DatabaseRoute?> routeOf)
+    public static void Add(System.Data.Common.DbDataSource source, string login, Func<string, IReadOnlyList<DatabaseRoute>> routesOf)
     {
-        Pooled.AddOrUpdate(source, new Pool(login, routeOf(source.ConnectionString), routeOf));
+        Pooled.AddOrUpdate(source, new Pool(login, routesOf(source.ConnectionString), routesOf));
     }
 
     /// <summary>Whether <paramref name="source"/> is a declared transaction pool, and the login that declared it.</summary>
@@ -101,7 +102,8 @@ internal static class TransactionPools
             {
                 continue;
             }
-            if (other is not null && other != held.Source && Pooled.TryGetValue(other, out var pool) && pool.Route is { } route && pool.RouteOf(held.ConnectionString) == route)
+            // Any route the connection may take that the pool takes: a host list's connection may be handed any of its hosts.
+            if (other is not null && other != held.Source && Pooled.TryGetValue(other, out var pool) && pool.RoutesOf(held.ConnectionString).Intersect(pool.Routes).Any())
             {
                 login = pool.Login;
                 return true;
