@@ -646,10 +646,34 @@ public static class LeveeJson
 
     /// <summary>
     /// What <see cref="Mask"/> left: the node in the given one's place, whether it marked anything, and whether a value's marks
-    /// couldn't be told from its contract (a declared type's derived ones, a dictionary's marked key), so it's neither kept
-    /// nor shown.
+    /// couldn't be told from its contract (a declared type's derived ones, a dictionary's marked key, an object or a list a
+    /// converter reads as it will), so it's neither kept nor shown.
     /// </summary>
     internal sealed record Masked(JsonNode? Node, bool Marked, bool Unaccounted);
+
+    /// <summary>
+    /// Whether every value of <paramref name="type"/>'s shape, as <paramref name="options"/> write it, is the type its contract
+    /// declares: each object's type sealed (or a value type) and none declaring derived ones, so a member's marks read from the
+    /// declared contract are the ones its value carries, with no override of a getter's to mark it otherwise.
+    /// </summary>
+    internal static bool Closed(Type type, JsonSerializerOptions options) => Closed(type, options, []);
+
+    private static bool Closed(Type type, JsonSerializerOptions options, HashSet<Type> seen)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (!seen.Add(type))
+        {
+            return true;
+        }
+        var info = options.GetTypeInfo(type);
+        return info.Kind switch
+        {
+            JsonTypeInfoKind.Object => (type.IsSealed || type.IsValueType) && info.PolymorphismOptions is null
+                && info.Properties.Where(p => !Ignored(p)).All(p => Closed(p.PropertyType, options, seen)),
+            JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary => info.ElementType is not { } element || Closed(element, options, seen),
+            _ => true,
+        };
+    }
 
     private sealed class MaskWalk(JsonSerializerOptions options, bool personal, bool pruned)
     {
@@ -677,6 +701,11 @@ public static class LeveeJson
             // Written whole by a converter, or in a shape its contract doesn't walk: all there is to go by is what its type carries.
             if (wholeByConverter || info.Kind == JsonTypeInfoKind.None || !Walks(node, info))
             {
+                // An object or a list a converter reads as it will: what else it holds, under any name, its contract can't tell.
+                if (node is JsonObject or JsonArray)
+                {
+                    Unaccounted = true;
+                }
                 return Applies(CarriedMark(type)) ? Marker(CarriedMark(type)!) : node;
             }
             if (Applies(Mark(type, type)))

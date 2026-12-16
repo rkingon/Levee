@@ -83,7 +83,6 @@ internal sealed partial class ProviderDev
     private readonly HashSet<string> _faked;
     private readonly List<StandInRegistration> _standIns;
     private readonly ILogger _log;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _recording = new(StringComparer.Ordinal);
     private readonly Lazy<IReadOnlyList<IProviderDevWire>> _answerers;
 
     public ProviderDev(IServiceProvider services)
@@ -451,7 +450,9 @@ internal sealed partial class ProviderDev
         {
             return "no body";
         }
-        if (call.Request.TypedType is { } type)
+        // Its marks read from the declared contract hold only where the record is that type, and every value in it its own
+        // declared type: an override of a getter's a derived type marks would otherwise be written as the base's unmarked one.
+        if (call.Request.TypedType is { } type && call.Request.Typed?.GetType() == type && LeveeJson.Closed(type, call.Provider.Wire))
         {
             // From the bytes as written, held to the record's contract: no getter of the record's runs again.
             try
@@ -598,11 +599,12 @@ internal sealed partial class ProviderDev
     /// <summary>
     /// The HTTP request's target, resolved under the provider's base, as it leaves (no fragment, which never does): a path
     /// credential as its slot, as written, and a query credential, the pair its placement appended last, left out. Nothing of
-    /// a header's credential is in it to leave out.
+    /// a header's credential is in it to leave out. A tenant's endpoint as resolved, which only this hash holds: what's shown
+    /// of it (its origin alone) would make two endpoints one.
     /// </summary>
-    private static string Address(ProviderSnapshot request)
+    internal static string Address(ProviderSnapshot request)
     {
-        var address = request.Shown.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
+        var address = (request.Endpoint is null ? request.Shown : request.Target).GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
         if (request.Credential is { Place: CredentialPlace.Query } inQuery)
         {
             var placed = $"{Uri.EscapeDataString(inQuery.Single.Name)}={Uri.EscapeDataString(inQuery.Single.Value)}";
