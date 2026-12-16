@@ -244,6 +244,10 @@ their rows take: meanwhile a call that reaches either waits for the commit, fail
 From 0.17.0, upgrade straight to 0.17.2 by the same migration: it rebuilds 0.17.0's keys as 0.17.2's at once, so the key
 at the limit that refuses 0.17.1's upgrade ([From 0.17.0 to 0.17.1](#from-0170-to-0171)) is kept and answered as before.
 
+Run the Tool first, as for any release: a 0.17.2 Host starts on a schema not yet upgraded and serves as its release does,
+so a key past that release's limit (on 0.17.0's, a long holder's, sent with an idempotency key or marking an effect once)
+still fails its write there, Postgres's `54000`, until the migration has run. Nothing at start refuses the old schema.
+
 ### From 0.17.0 to 0.17.1
 
 The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
