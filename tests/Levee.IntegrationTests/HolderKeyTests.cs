@@ -252,52 +252,180 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     /// <summary>
-    /// Two long holders of one SHA-256, made here by writing a row past the trigger: each claim of the other's key is refused, as
-    /// a statement's error, never looping and never reading the other's row; each completion of it changes nothing.
+    /// A database of its own, made and granted by an owner held to row-level security as an app's is (no superuser, no bypass),
+    /// so the ledgers' writers, its functions, meet their tables' policies: the owner's connection string and the app's.
+    /// </summary>
+    private async Task<(string Owner, string App)> OwnedAsync()
+    {
+        var (name, role) = ($"ledger_keys_{Guid.CreateVersion7():N}", $"owner_{Guid.CreateVersion7():N}"[..30]);
+        await postgres.ExecuteAsync($"create role {role} login password 'owner' nosuperuser nobypassrls nocreaterole nocreatedb");
+        await postgres.ExecuteAsync($"create database {name} owner {role}");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name, Username = role, Password = "owner" }.ConnectionString;
+        await PostgresFixture.ExecuteOnAsync(owner, $"{LeveeSchema.Sql}\n{LeveeSchema.Grants("app")}");
+        return (owner, new NpgsqlConnectionStringBuilder(postgres.App) { Database = name }.ConnectionString);
+    }
+
+    /// <summary>
+    /// Rows of other keys under the ledger keys a holder's calls compute (two keys of one SHA-256, made here by writing past the
+    /// triggers): another holder's, another subject's, another reach's, and another scope's, which row-level security hides from
+    /// the caller. Each claim of them is refused as a statement's error, never waiting and never reading, removing or taking the
+    /// other's row; each completion of them changes nothing.
     /// </summary>
     [Fact]
-    public async Task A_key_another_holder_holds_under_the_same_holder_key_is_refused_and_left_as_it_was()
+    public async Task A_row_of_another_key_under_the_same_ledger_key_is_refused_and_left_as_it_was()
     {
-        var app = await postgres.DatabaseAsync($"holder_keys_{Guid.CreateVersion7():N}");
-        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = new NpgsqlConnectionStringBuilder(app).Database }.ConnectionString;
+        var (owner, app) = await OwnedAsync();
         var holder = Long();
         await using (var forge = new NpgsqlConnection(owner))
         {
             await forge.OpenAsync(Ct);
             await using var command = new NpgsqlCommand("""
-                alter table levee_idempotency disable trigger levee_idempotency_holder_key;
-                alter table levee_once disable trigger levee_once_holder_key;
-                insert into levee_idempotency (scope, holder, holder_key, subject, operation, key, input_hash, result, expires_at) values
-                  ('acme', 'other', levee_holder_key(@h), 'ada', 'notes.create', 'live', '\x01', 'theirs', 'infinity'),
-                  ('acme', 'other', levee_holder_key(@h), 'ada', 'notes.create', 'gone', '\x01', 'theirs', '2000-01-01');
-                insert into levee_once (id, scope, holder, holder_key, every_holder, effect, key, state, at, ended_at, expires_at, turn)
-                  values (gen_random_uuid(), 'acme', 'other', levee_holder_key(@h), false, 'meter.charge', 'e-1', 'landed', now(), now(), now() + interval '30 days', 3);
-                alter table levee_idempotency enable trigger levee_idempotency_holder_key;
-                alter table levee_once enable trigger levee_once_holder_key;
+                alter table levee_idempotency no force row level security, disable trigger levee_idempotency_ledger_key;
+                alter table levee_once no force row level security, disable trigger levee_once_ledger_key;
+                insert into levee_idempotency (scope, holder, subject, operation, key, input_hash, result, expires_at, ledger_key)
+                  select scope, holder, subject, 'notes.create', key, '\x01', 'theirs', expires_at, levee_ledger_key('acme', 'ada', 'notes.create', key, @h)
+                  from (values ('acme', 'other', 'ada', 'live', 'infinity'::timestamptz), ('acme', 'other', 'ada', 'gone', '2000-01-01'),
+                               ('acme', @h, 'bob', 'subject', 'infinity'), ('globex', @h, 'ada', 'hidden', 'infinity')) k(scope, holder, subject, key, expires_at);
+                insert into levee_once (id, scope, holder, every_holder, effect, key, state, at, ended_at, expires_at, turn, ledger_key)
+                  select gen_random_uuid(), scope, holder, every, 'meter.charge', key, 'landed', now(), now(), now() + interval '30 days', 3,
+                    levee_ledger_key('acme', @h, 'false', 'meter.charge', key)
+                  from (values ('acme', 'other', false, 'e-holder'), ('acme', @h, true, 'e-every'), ('globex', @h, false, 'e-hidden')) m(scope, holder, every, key);
+                alter table levee_idempotency force row level security, enable trigger levee_idempotency_ledger_key;
+                alter table levee_once force row level security, enable trigger levee_once_ledger_key;
                 """, forge);
             command.Parameters.AddWithValue("h", holder);
             await command.ExecuteNonQueryAsync(Ct);
         }
 
-        foreach (var key in new[] { "live", "gone" })
+        // A row the caller reads is refused by the writer; one its scope's policy hides, by the writer or by the policy, as
+        // Postgres's minor checks the one or the other first.
+        string[] Refusals(string key) => key.EndsWith("hidden", StringComparison.Ordinal)
+            ? [PostgresErrorCodes.RaiseException, PostgresErrorCodes.InsufficientPrivilege]
+            : [PostgresErrorCodes.RaiseException];
+        foreach (var key in new[] { "live", "gone", "subject", "hidden" })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "acme", holder, Claim, values: ("key", key)));
-            Assert.Equal(PostgresErrorCodes.RaiseException, refused.SqlState);
+            Assert.Contains(refused.SqlState, Refusals(key));
         }
         await AppAsync(app, "acme", holder, "select levee_idempotency_complete('ada', 'notes.create', 'live', 'mine', interval '1 minute'), "
-            + "levee_idempotency_complete('ada', 'notes.create', 'gone', 'mine')");
-        var marker = await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "acme", holder, OnceClaim, values: [("scope", "acme"), ("key", "e-1")]));
-        Assert.Equal(PostgresErrorCodes.RaiseException, marker.SqlState);
+            + "levee_idempotency_complete('ada', 'notes.create', 'gone', 'mine'), levee_idempotency_complete('ada', 'notes.create', 'hidden', 'mine')");
+        foreach (var key in new[] { "e-holder", "e-every", "e-hidden" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "acme", holder, OnceClaim, values: [("scope", "acme"), ("key", key)]));
+            Assert.Contains(refused.SqlState, Refusals(key));
+        }
 
         await using var read = new NpgsqlConnection(owner);
         await read.OpenAsync(Ct);
+        await using (var platform = new NpgsqlCommand("select set_config('levee.platform', 'on', false)", read))
+        {
+            await platform.ExecuteNonQueryAsync(Ct);
+        }
         await using var kept = new NpgsqlCommand("""
-            select (select string_agg(key || '|' || result || '|' || (expires_at = 'infinity')::text, ',' order by key) from levee_idempotency),
-              (select string_agg(holder || '|' || state || '|' || turn, ',') from levee_once)
+            select
+              (select string_agg(key || '|' || scope || '|' || result || '|' || (expires_at = 'infinity')::text, ',' order by key) from levee_idempotency),
+              (select string_agg(key || '|' || scope || '|' || state || '|' || turn, ',' order by key) from levee_once)
             """, read);
         await using var row = await kept.ExecuteReaderAsync(Ct);
         await row.ReadAsync(Ct);
-        Assert.Equal(("gone|theirs|false,live|theirs|true", "other|landed|3"), (row.GetString(0), row.GetString(1)));
+        Assert.Equal(("gone|acme|theirs|false,hidden|globex|theirs|true,live|acme|theirs|true,subject|acme|theirs|true",
+            "e-every|acme|landed|3,e-hidden|globex|landed|3,e-holder|acme|landed|3"), (row.GetString(0), row.GetString(1)));
+    }
+
+    /// <summary>
+    /// A key longer than any index entry holds, in every part (its scope, subject, operation, key and holder, or its effect's
+    /// key): claimed, kept and replayed, and its effect landed once. The parts are kept apart: no two keys meet by moving text
+    /// from one part to the next, and a platform's marker (no scope) is never a scope of ''.
+    /// </summary>
+    [Fact]
+    public async Task A_key_of_any_length_is_claimed_kept_and_replayed_and_its_effect_lands_once_each_part_apart()
+    {
+        var (tenant, holder, subject, operation, key) = (NewTenant() + Long(3000), Long(), Long(), Long(), Long());
+        const string claim = "select levee_idempotency_claim(@subject, @operation, @key, '\\x01', true)::text";
+        const string keep = "select levee_idempotency_claim(@subject, @operation, @key, '\\x01', true)::text, "
+            + "levee_idempotency_complete(@subject, @operation, @key, @result, interval '1 day')";
+
+        Assert.Equal("""{"state": "claimed"}""", await AppAsync(postgres.App, tenant, holder, keep,
+            values: [("subject", subject), ("operation", operation), ("key", key), ("result", "long")]));
+        Assert.Equal("""{"state": "kept", "result": "long"}""", await AppAsync(postgres.App, tenant, holder, claim,
+            values: [("subject", subject), ("operation", operation), ("key", key)]));
+        Assert.Equal(true, await AppAsync(postgres.App, tenant, holder, OnceLand, values: [("scope", tenant), ("key", key)]));
+        Assert.Equal("landed", await AppAsync(postgres.App, tenant, holder, $"select c ->> 'found' from ({OnceClaim}) x(c)",
+            values: [("scope", tenant), ("key", key)]));
+
+        Assert.Equal("""{"state": "claimed"}""", await AppAsync(postgres.App, tenant, "", keep,
+            values: [("subject", "ab"), ("operation", "notes.create"), ("key", "c"), ("result", "ab|c")]));
+        Assert.Equal("""{"state": "claimed"}""", await AppAsync(postgres.App, tenant, "", claim,
+            values: [("subject", "a"), ("operation", "notes.create"), ("key", "bc")]));
+        Assert.Equal(1L, await postgres.CountAsync("""
+            select case when levee_ledger_key(null, '', 'false', 'e', 'k') <> levee_ledger_key('', '', 'false', 'e', 'k')
+              and levee_ledger_key('ab', 'c', '', '', '') <> levee_ledger_key('a', 'bc', '', '', '') then 1::int8 else 0 end
+            """));
+    }
+
+    /// <summary>
+    /// A marker swept while a claim of its key waits on it (the platform's sweep holding it, then removing it): the claim, finding
+    /// it gone, makes and claims its own, and lands it by what it was answered.
+    /// </summary>
+    [Fact]
+    public async Task A_marker_swept_while_its_claim_waits_on_it_is_claimed_afresh_and_lands()
+    {
+        var tenant = NewTenant();
+        Assert.Equal(true, await AppAsync(postgres.App, tenant, "", OnceLand, values: [("scope", tenant), ("key", "e-1")]));
+        await using var sweep = new NpgsqlConnection(postgres.Owner);
+        await sweep.OpenAsync(Ct);
+        await using var sweepTx = await sweep.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand($"select id from levee_once where scope = '{tenant}' and key = 'e-1' for update", sweep, sweepTx))
+        {
+            Assert.NotNull(await hold.ExecuteScalarAsync(Ct));
+        }
+
+        await using var claimer = new NpgsqlConnection(postgres.App);
+        await claimer.OpenAsync(Ct);
+        var claiming = Task.Run(async () =>
+        {
+            await using var tx = await claimer.BeginTransactionAsync(Ct);
+            var found = (string)(await AsAsync(claimer, tx, tenant, "", false, false, $"select ({OnceClaim})::text", ("scope", tenant), ("key", "e-1")))!;
+            await tx.CommitAsync(Ct);
+            return found;
+        }, Ct);
+        while (await postgres.CountAsync("select count(*) from pg_locks where pid = $1 and not granted", claimer.ProcessID) == 0)
+        {
+            if (claiming.IsCompleted)
+            {
+                Assert.Fail($"The claim answered {await claiming} before the sweep ended.");
+            }
+            await Task.Delay(20, Ct);
+        }
+        await using (var remove = new NpgsqlCommand($"delete from levee_once where scope = '{tenant}' and key = 'e-1'", sweep, sweepTx))
+        {
+            await remove.ExecuteNonQueryAsync(Ct);
+        }
+        await sweepTx.CommitAsync(Ct);
+
+        using var found = System.Text.Json.JsonDocument.Parse(await claiming);
+        Assert.Equal("claimed", found.RootElement.GetProperty("found").GetString());
+        Assert.Equal(true, await AppAsync(postgres.App, tenant, "",
+            $"select levee_once_end('{found.RootElement.GetProperty("id").GetString()}', '{found.RootElement.GetProperty("claim").GetString()}', 'landed')"));
+        Assert.Equal(1L, await postgres.CountAsync($"select count(*) from levee_once where scope = '{tenant}' and key = 'e-1' and state = 'landed'"));
+    }
+
+    /// <summary>Two retries of a kept key at once: the second is answered while the first's transaction is still open, never waiting on it.</summary>
+    [Fact]
+    public async Task A_kept_keys_retries_at_once_are_each_answered_without_waiting_on_the_other()
+    {
+        var tenant = NewTenant();
+        await AppAsync(postgres.App, tenant, "", ClaimAndKeep, values: [("key", "k"), ("result", "kept")]);
+        await using var first = new NpgsqlConnection(postgres.App);
+        await first.OpenAsync(Ct);
+        await using var firstTx = await first.BeginTransactionAsync(Ct);
+        Assert.Equal("""{"state": "kept", "result": "kept"}""", await AsAsync(first, firstTx, tenant, "", false, false, Claim, ("key", "k")));
+
+        await using var second = new NpgsqlConnection(postgres.App);
+        await second.OpenAsync(Ct);
+        await using var secondTx = await second.BeginTransactionAsync(Ct);
+        await AsAsync(second, secondTx, tenant, "", false, false, "select set_config('lock_timeout', '1s', true)");
+        Assert.Equal("""{"state": "kept", "result": "kept"}""", await AsAsync(second, secondTx, tenant, "", false, false, Claim, ("key", "k")));
     }
 
     [Fact]

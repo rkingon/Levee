@@ -40,13 +40,15 @@ public static partial class LeveeSchema
             -- from before holds none, as the run that made it did.
             alter table {{schema}}.{{OnceTable}} add column if not exists holder text not null default '';
             alter table {{schema}}.{{OnceTable}} add column if not exists every_holder boolean not null default coalesce(current_setting('levee.holders', true), '') = 'any';
-            {{HolderKeyColumn(schema, OnceTable)}}
+            {{LedgerKeyColumns(schema, OnceTable, "scope", "holder", "every_holder", "effect", "key")}}
+            -- Unique by the whole key's ledger_key alone (0.17.2), a null scope (the platform's) apart from every other, as one: an
+            -- earlier key, the holder's whole (0.17.0) or its holder_key (0.17.1), is replaced by it at once.
             do $levee$
             begin
-              if not exists (select 1 from pg_catalog.pg_constraint c join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
-                             where c.conrelid = '{{schema}}.{{OnceTable}}'::regclass and c.conname = '{{OnceTable}}_effect' and a.attname = 'holder_key') then
+              if not exists (select 1 from pg_catalog.pg_constraint c join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and c.conkey = array[a.attnum]
+                             where c.conrelid = '{{schema}}.{{OnceTable}}'::regclass and c.conname = '{{OnceTable}}_effect' and a.attname = 'ledger_key') then
                 alter table {{schema}}.{{OnceTable}} drop constraint if exists {{OnceTable}}_effect,
-                  add constraint {{OnceTable}}_effect unique nulls not distinct (scope, holder_key, every_holder, effect, key);
+                  add constraint {{OnceTable}}_effect unique nulls not distinct (ledger_key);
               end if;
             end $levee$;
             create index if not exists {{OnceTable}}_expires_at on {{schema}}.{{OnceTable}} (expires_at) where expires_at is not null;
@@ -79,7 +81,7 @@ public static partial class LeveeSchema
               as $$
               declare v_scope text := {{schema}}.levee_billed_send_scope();
               declare v_holder text := {{schema}}.levee_holder();
-              declare v_holder_key bytea := {{schema}}.levee_holder_key(v_holder);
+              declare v_ledger_key bytea := {{schema}}.levee_ledger_key(v_scope, v_holder, {{schema}}.levee_holders_any()::text, p_effect, p_key);
               declare v_now timestamptz := clock_timestamp();
               declare v_claim uuid := gen_random_uuid();
               declare m {{schema}}.{{OnceTable}};
@@ -96,13 +98,22 @@ public static partial class LeveeSchema
                   if found then
                     return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
                   end if;
-                  select * into m from {{schema}}.{{OnceTable}} o
-                    where o.scope is not distinct from v_scope and o.holder_key = v_holder_key and o.every_holder = {{schema}}.levee_holders_any() and o.effect = p_effect and o.key = p_key for update;
+                  select * into m from {{schema}}.{{OnceTable}} o where o.ledger_key = v_ledger_key for update;
                   exit when found;
+                  -- Neither inserted nor read: gone since (swept), so claimed again, or another scope's, refused.
+                  insert into {{schema}}.{{OnceTable}} as o (id, scope, holder, every_holder, effect, key, state, connection, origin, claim, claimed_until, at, job_table, job_id)
+                    values (gen_random_uuid(), v_scope, v_holder, {{schema}}.levee_holders_any(), p_effect, p_key, 'pending', p_connection, p_origin, v_claim, v_now + p_lease, v_now, p_job_table, p_job)
+                    on conflict on constraint {{OnceTable}}_effect do update set ledger_key = excluded.ledger_key
+                      where {{schema}}.levee_ledger_taken((o.scope, o.holder, o.every_holder, o.effect, o.key) is distinct from (excluded.scope, excluded.holder, excluded.every_holder, excluded.effect, excluded.key),
+                        format('Once marker %s of %s is held under another key with the same ledger key', p_key, p_effect))
+                    returning * into m;
+                  if found then
+                    return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
+                  end if;
                 end loop;
-                -- Another holder's marker under this one's holder_key (two long holders of one SHA-256): neither claimed nor read.
-                if m.holder <> v_holder then
-                  raise exception 'Once marker % of % is held under another holder with the same key', p_key, p_effect;
+                -- Another key's marker under this one's ledger_key (two keys of one SHA-256): neither claimed nor read.
+                if (m.scope, m.holder, m.every_holder, m.effect, m.key) is distinct from (v_scope, v_holder, {{schema}}.levee_holders_any(), p_effect, p_key) then
+                  raise exception 'Once marker % of % is held under another key with the same ledger key', p_key, p_effect;
                 end if;
                 if m.state = 'landed' then
                   return jsonb_build_object('found', 'landed', 'id', m.id, 'turn', m.turn, 'connection', m.connection, 'origin', m.origin);

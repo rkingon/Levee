@@ -127,14 +127,17 @@ public sealed partial class ReleaseUpgradeTests
     private string AppOf(string owner) => new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
 
     /// <summary>
-    /// What 0.17.0's writers kept, held, unheld and every holder's, upgraded twice by an owner its policies hold: each caller is
-    /// answered as before (a landed effect is landed, so nothing is sent again), the keys hold the holder's key, and a long holder
-    /// claims. A read whose snapshot was taken before the upgrade still sees the markers there before it.
+    /// What a release's writers kept, held, unheld and every holder's, upgraded twice by an owner its policies hold: each caller is
+    /// answered as before (a landed effect is landed, so nothing is sent again), each ledger is keyed by its whole key's
+    /// ledger_key alone, and a long holder claims. A read whose snapshot was taken before the upgrade still sees the markers there
+    /// before it.
     /// </summary>
-    [Fact]
-    public async Task What_0_17_0_kept_is_answered_as_before_once_upgraded_twice_by_an_owner_held_to_its_policies()
+    [Theory]
+    [InlineData("0.17.0")]
+    [InlineData("0.17.1")]
+    public async Task What_a_release_kept_is_answered_as_before_once_upgraded_twice_by_an_owner_held_to_its_policies(string release)
     {
-        var owner = await InstalledByAnOwnerAsync("0.17.0");
+        var owner = await InstalledByAnOwnerAsync(release);
         var app = AppOf(owner);
         await AppStepsAsync(app, Unheld, KeptAs("k", "none"));
         await AppStepsAsync(app, Agent, KeptAs("k", "agent"));
@@ -172,39 +175,35 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("""{"state": "claimed"}""", await AppStepsAsync(app, Holding(holder), Claimed("k")));
         Assert.Equal("claimed", await AppStepsAsync(app, Holding(holder), Found("acme", "e-1")));
 
-        Assert.Equal("PRIMARY KEY (scope, subject, operation, key, holder_key)|UNIQUE NULLS NOT DISTINCT (scope, holder_key, every_holder, effect, key)|t|t|0",
+        Assert.Equal("PRIMARY KEY (ledger_key)|UNIQUE NULLS NOT DISTINCT (ledger_key)|t|t|0|f",
             await OwnerScalarAsync(owner, """
                 select concat_ws('|',
                   (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'levee_idempotency'::regclass and contype = 'p'),
                   (select pg_get_constraintdef(oid) from pg_constraint where conname = 'levee_once_effect'),
                   (select relforcerowsecurity from pg_class where oid = 'levee_idempotency'::regclass),
                   (select relforcerowsecurity from pg_class where oid = 'levee_once'::regclass),
-                  (select count(*) from pg_attribute where attname = 'holder_key' and not attnotnull and attrelid in ('levee_idempotency'::regclass, 'levee_once'::regclass)))
+                  (select count(*) from pg_attribute where attname in ('holder_key', 'ledger_key') and not attnotnull and attrelid in ('levee_idempotency'::regclass, 'levee_once'::regclass)),
+                  (select attnotnull from pg_attribute where attrelid = 'levee_once'::regclass and attname = 'scope'))
                 """));
     }
 
-    /// <summary>
-    /// The longest unheld key 0.17.0 kept, its index entry at the limit: the upgrade keeps it, it's replayed, and one as long is
-    /// claimed after, the holder's key taking no more room than the holder did.
-    /// </summary>
-    [Fact]
-    public async Task The_longest_unheld_key_0_17_0_kept_is_upgraded_replayed_and_claimed_again_as_long()
+    private static string Incompressible(int length) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(length))[..length];
+
+    /// <summary>The longest part <paramref name="sql"/> of <paramref name="app"/>'s writers took, as <paramref name="settings"/> sent it, before its index entry was refused.</summary>
+    private static async Task<string> LongestAsync(string app, string settings, Func<string, string> sql)
     {
-        var owner = await InstalledByAnOwnerAsync("0.17.0");
-        var app = AppOf(owner);
-        static string Incompressible(int length) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(length))[..length];
-        async Task<bool> FitsAsync(string sql)
+        async Task<bool> FitsAsync(string part)
         {
             await using var connection = new NpgsqlConnection(app);
             await connection.OpenAsync(Ct);
             await using var tx = await connection.BeginTransactionAsync(Ct);
-            await using (var set = new NpgsqlCommand(Unheld, connection, tx))
+            await using (var set = new NpgsqlCommand(settings, connection, tx))
             {
                 await set.ExecuteNonQueryAsync(Ct);
             }
             try
             {
-                await using var command = new NpgsqlCommand(sql, connection, tx);
+                await using var command = new NpgsqlCommand(sql(part), connection, tx);
                 await command.ExecuteNonQueryAsync(Ct);
                 return true;
             }
@@ -213,19 +212,31 @@ public sealed partial class ReleaseUpgradeTests
                 return false;
             }
         }
-        async Task<int> LongestAsync(Func<string, string> sql)
+        var (fits, over, longest) = (1000, 4000, "");
+        while (over - fits > 1)
         {
-            var (fits, over) = (1000, 4000);
-            while (over - fits > 1)
-            {
-                var middle = (fits + over) / 2;
-                (fits, over) = await FitsAsync(sql(Incompressible(middle))) ? (middle, over) : (fits, middle);
-            }
-            return fits;
+            var middle = (fits + over) / 2;
+            var part = Incompressible(middle);
+            (fits, over, longest) = await FitsAsync(part) ? (middle, over, part) : (fits, middle, longest);
         }
-        var subjectLength = await LongestAsync(subject => Claimed("k", subject));
-        var effectLength = await LongestAsync(key => Found("acme", key));
-        var (subject, effect) = (Incompressible(subjectLength), Incompressible(effectLength));
+        Assert.InRange(longest.Length, 1001, 3999);
+        return longest;
+    }
+
+    /// <summary>
+    /// The longest unheld key a release kept, its index entry at the limit: the upgrade keeps it, it's replayed, and one as long,
+    /// and one longer than any entry holds, is claimed after.
+    /// </summary>
+    [Theory]
+    [InlineData("0.17.0")]
+    [InlineData("0.17.1")]
+    public async Task The_longest_unheld_key_a_release_kept_is_upgraded_replayed_and_claimed_again_as_long_and_longer(string release)
+    {
+        var owner = await InstalledByAnOwnerAsync(release);
+        var app = AppOf(owner);
+        var subject = await LongestAsync(app, Unheld, subject => Claimed("k", subject));
+        var effect = await LongestAsync(app, Unheld, key => Found("acme", key));
+        var (subjectLength, effectLength) = (subject.Length, effect.Length);
         await AppStepsAsync(app, Unheld, KeptAs("k", "kept").Replace("'ada@acme'", $"'{subject}'", StringComparison.Ordinal));
         await AppStepsAsync(app, Unheld, Landed("acme", effect));
 
@@ -237,17 +248,52 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("""{"state": "claimed"}""", await AppStepsAsync(app, Unheld, Claimed("k", Incompressible(subjectLength))));
         Assert.Equal("landed", await AppStepsAsync(app, Unheld, Found("acme", effect)));
         Assert.Equal("claimed", await AppStepsAsync(app, Unheld, Found("acme", Incompressible(effectLength))));
+        Assert.Equal("""{"state": "claimed"}""", await AppStepsAsync(app, Unheld, Claimed("k", Incompressible(10_000))));
+        Assert.Equal("claimed", await AppStepsAsync(app, Unheld, Found("acme", Incompressible(10_000))));
     }
 
     /// <summary>
-    /// The calls a 0.17.0 Host makes of the two ledgers, as its unit of work and once markers send them (unchanged since): each
-    /// answered as 0.17.0 answered it once the owner's upgrade alone has committed, before the modules and grants run again, and
-    /// after them.
+    /// The key 0.17.0 kept at the limit beside a holder of 32 bytes or more that compressed below 32 in its entry, in each ledger:
+    /// 0.17.1's upgrade refuses it (its holder's SHA-256 takes more room), changing nothing; this release's, run straight from
+    /// 0.17.0, keeps it, twice, and it's answered as before.
     /// </summary>
-    [Fact]
-    public async Task A_0_17_0_hosts_calls_of_the_ledgers_are_answered_as_before_once_upgraded_and_again_once_granted()
+    [Theory]
+    [InlineData("idempotency")]
+    [InlineData("once")]
+    public async Task A_0_17_0_key_at_the_limit_beside_a_compressed_holder_is_upgraded_straight_past_0_17_1_and_answered_as_before(string ledger)
     {
         var owner = await InstalledByAnOwnerAsync("0.17.0");
+        var app = AppOf(owner);
+        var held = Holding(new string('a', 1000));
+        var part = await LongestAsync(app, held, part => ledger == "idempotency" ? Claimed("k", part) : Found("acme", part));
+        await AppStepsAsync(app, held, ledger == "idempotency"
+            ? KeptAs("k", "kept").Replace("'ada@acme'", $"'{part}'", StringComparison.Ordinal)
+            : Landed("acme", part));
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(async () => await OwnerAsync(owner,
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.17.1", "schema.sql"), Ct)));
+        Assert.Equal(PostgresErrorCodes.ProgramLimitExceeded, refused.SqlState);
+        Assert.Equal(0L, await OwnerScalarAsync(owner, "select count(*) from pg_attribute where attname = 'holder_key'"));
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+
+        Assert.Equal(ledger == "idempotency" ? """{"state": "kept", "result": "kept"}""" : "landed",
+            await AppStepsAsync(app, held, ledger == "idempotency" ? Claimed("k", part) : Found("acme", part)));
+    }
+
+    /// <summary>
+    /// The calls a 0.17.0 or 0.17.1 Host makes of the two ledgers, as its unit of work and once markers send them (unchanged
+    /// since 0.17.0): each answered as its release answered it once the owner's upgrade alone has committed, before the modules
+    /// and grants run again, and after them.
+    /// </summary>
+    [Theory]
+    [InlineData("0.17.0")]
+    [InlineData("0.17.1")]
+    public async Task A_releases_hosts_calls_of_the_ledgers_are_answered_as_before_once_upgraded_and_again_once_granted(string release)
+    {
+        var owner = await InstalledByAnOwnerAsync(release);
         var app = AppOf(owner);
         async Task CallsAsync(string scope)
         {
@@ -293,40 +339,56 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     /// <summary>
-    /// An upgrade that fails while the ledgers' policies are unforced for the owner's fill leaves them forced and the keys as they
-    /// were; run again, it completes.
+    /// An upgrade that fails while a ledger's policies are unforced for the owner's fill, the first ledger's or the second's once
+    /// the first's key is rebuilt, leaves both keyed as they were, forced, and answered as before; run again, it completes.
     /// </summary>
-    [Fact]
-    public async Task An_upgrade_failing_inside_the_ledgers_fill_leaves_their_policies_forced_and_completes_run_again()
+    [Theory]
+    [InlineData("0.17.0", "idempotency")]
+    [InlineData("0.17.0", "once")]
+    [InlineData("0.17.1", "idempotency")]
+    [InlineData("0.17.1", "once")]
+    public async Task An_upgrade_failing_inside_a_ledgers_fill_leaves_both_as_they_were_forced_and_completes_run_again(string release, string ledger)
     {
-        var owner = await InstalledByAnOwnerAsync("0.17.0");
+        var owner = await InstalledByAnOwnerAsync(release);
         var app = AppOf(owner);
         await AppStepsAsync(app, Unheld, KeptAs("k", "kept"));
-        await OwnerAsync(owner, """
+        await AppStepsAsync(app, Unheld, Landed("acme", "e-1"));
+        const string keyed = """
+            select concat_ws('|',
+              (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'levee_idempotency'::regclass and contype = 'p'),
+              (select pg_get_constraintdef(oid) from pg_constraint where conname = 'levee_once_effect'),
+              (select relforcerowsecurity from pg_class where oid = 'levee_idempotency'::regclass),
+              (select relforcerowsecurity from pg_class where oid = 'levee_once'::regclass),
+              (select count(*) from pg_attribute where attname = 'ledger_key' and attrelid in ('levee_idempotency'::regclass, 'levee_once'::regclass)))
+            """;
+        var before = await OwnerScalarAsync(owner, keyed);
+        await OwnerAsync(owner, $"""
             create function fill_refused() returns trigger language plpgsql as $$ begin raise exception 'fill refused'; end $$;
-            create trigger a_fill_refused before update on levee_idempotency for each row execute function fill_refused();
+            create trigger a_fill_refused before update on levee_{ledger} for each row execute function fill_refused();
             """);
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.Upgrade()));
         Assert.Equal("fill refused", refused.MessageText);
-        Assert.Equal("true|0", await OwnerScalarAsync(owner, """
-            select (select relforcerowsecurity from pg_class where oid = 'levee_idempotency'::regclass)::text || '|'
-              || (select count(*) from pg_attribute where attrelid = 'levee_idempotency'::regclass and attname = 'holder_key')
-            """));
+        Assert.Equal(before, await OwnerScalarAsync(owner, keyed));
+        Assert.EndsWith("|t|t|0", (string)before!, StringComparison.Ordinal);
         Assert.Equal("""{"state": "kept", "result": "kept"}""", await AppStepsAsync(app, Unheld, Claimed("k")));
+        Assert.Equal("landed", await AppStepsAsync(app, Unheld, Found("acme", "e-1")));
 
-        await OwnerAsync(owner, "drop trigger a_fill_refused on levee_idempotency");
+        await OwnerAsync(owner, $"drop trigger a_fill_refused on levee_{ledger}");
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         Assert.Equal("""{"state": "kept", "result": "kept"}""", await AppStepsAsync(app, Unheld, Claimed("k")));
-        Assert.Equal(true, await OwnerScalarAsync(owner, "select relforcerowsecurity from pg_class where oid = 'levee_idempotency'::regclass"));
+        Assert.Equal("landed", await AppStepsAsync(app, Unheld, Found("acme", "e-1")));
+        Assert.Equal("PRIMARY KEY (ledger_key)|UNIQUE NULLS NOT DISTINCT (ledger_key)|t|t|2", await OwnerScalarAsync(owner, keyed));
     }
 
-    /// <summary>A letter sent once through a 0.17.0 installation is landed through it upgraded: asked again, it's read, never sent.</summary>
-    [Fact]
-    public async Task A_letter_landed_on_0_17_0_is_never_sent_again_once_upgraded()
+    /// <summary>A letter sent once through a release's installation is landed through it upgraded: asked again, it's read, never sent.</summary>
+    [Theory]
+    [InlineData("0.17.0")]
+    [InlineData("0.17.1")]
+    public async Task A_letter_landed_on_a_release_is_never_sent_again_once_upgraded(string release)
     {
-        var owner = await InstalledByAnOwnerAsync("0.17.0");
+        var owner = await InstalledByAnOwnerAsync(release);
         var app = AppOf(owner);
         var jobs = new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
         using var wire = new PostWire();
