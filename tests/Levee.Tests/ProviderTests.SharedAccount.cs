@@ -119,6 +119,19 @@ public sealed partial class ProviderTests
         Assert.Equal("26e0ad3a-a249-8817-9d5f-6035614bd125", VendorKey.Of(secret, new WorkScope(null, ReadOnly: false), "order-paid:7"));
     }
 
+    [Fact]
+    public void A_send_holding_none_one_holder_and_every_holder_are_three_keys()
+    {
+        byte[] secret = [.. Enumerable.Range(0, 32).Select(b => (byte)b)];
+        var none = VendorKey.Of(secret, new WorkScope("acme", ReadOnly: false), "order-paid:7");
+        var held = VendorKey.Of(secret, new WorkScope("acme", ReadOnly: false) { Holder = "agent-7" }, "order-paid:7");
+        var every = VendorKey.Of(secret, new WorkScope("acme", ReadOnly: false) { EveryHolder = true }, "order-paid:7");
+
+        Assert.Equal("9e9a1a96-869b-895e-98e3-9ea1c0f1b650", none);
+        Assert.Equal(3, new[] { none, held, every }.Distinct().Count());
+        Assert.Equal("0080d909-9c53-859b-8c06-8c6f79182666", every);
+    }
+
     private static string KeyIn(string scope, string sendId) => VendorKey.Of(FixedVendorKeyring.Testing.Secret, new WorkScope(scope, ReadOnly: false), sendId);
 
     /// <summary>In the handler of an operation that acts outside the platform, in <paramref name="scope"/>.</summary>
