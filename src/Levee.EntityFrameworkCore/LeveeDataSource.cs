@@ -240,7 +240,7 @@ public static class LeveeDataSource
         {
             foreach (var each in hosts.Split(',', StringSplitOptions.TrimEntries))
             {
-                var pool = new NpgsqlConnectionStringBuilder(built.ConnectionString);
+                var pool = new NpgsqlConnectionStringBuilder(settings.ConnectionString);
                 if (NpgsqlRoute.Split(each) is ({ } host, { } port))
                 {
                     (pool.Host, pool.Port) = (host, port);
@@ -249,7 +249,6 @@ public static class LeveeDataSource
                 {
                     pool.Host = each;
                 }
-                pool.Password = null;
                 DevStatements.Named(pool.ToString(), login);
             }
         }

@@ -216,8 +216,8 @@ internal sealed record DevProviderCall(string Provider, string Action, DevDispos
 internal sealed record DevSql(string? Text, double DurationMs, int? Rows)
 {
     /// <summary>
-    /// The database role it ran as: its connection's user, as the name of its data source says; absent where that name
-    /// says none. Not a constructor member, so a record from a Host without it reads.
+    /// The login it ran as: the one its data source signs in as, where Levee built that data source; absent otherwise. Not a
+    /// constructor member, so a record from a Host without it reads.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Role { get; init; }
