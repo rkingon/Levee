@@ -43,8 +43,8 @@ public sealed class PlansTests
     }
 
     /// <summary>
-    /// Returns once the server's clock is far enough from the end of an hour's quota window that a test's calls all count in
-    /// one: windows are cut from the epoch, so calls straddling one's end are counted in two.
+    /// Returns once the server's clock has at least a minute left in the hour's quota window its plans count in, far longer than
+    /// a test's calls take: windows are cut from the epoch, so calls straddling one's end are counted in two.
     /// </summary>
     private static async Task InOneQuotaWindowAsync(LeveePostgres postgres)
     {
@@ -52,10 +52,10 @@ public sealed class PlansTests
         await using var source = NpgsqlDataSource.Create(postgres.App);
         await using var read = source.CreateCommand("select (extract(epoch from clock_timestamp()) * 1000)::int8 % $1");
         read.Parameters.AddWithValue((long)window.TotalMilliseconds);
-        var into = TimeSpan.FromMilliseconds((long)(await read.ExecuteScalarAsync(Ct))!);
-        if (window - into < TimeSpan.FromSeconds(30))
+        TimeSpan left;
+        while ((left = window - TimeSpan.FromMilliseconds((long)(await read.ExecuteScalarAsync(Ct))!)) < TimeSpan.FromMinutes(1))
         {
-            await Task.Delay(window - into + TimeSpan.FromSeconds(1), Ct);
+            await Task.Delay(left + TimeSpan.FromMilliseconds(100), Ct);
         }
     }
 

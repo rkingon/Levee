@@ -231,11 +231,13 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
         var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        IAsyncEnumerator<string>? watch = null;
+        Exception? failed = null;
         try
         {
             var (tenant, ada) = NewTenant();
-            using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            var watch = await Within(WatchAsync(host, tenant, ada, watching.Token), "opening the watch");
+            watch = await Within(WatchAsync(host, tenant, ada, watching.Token), "opening the watch");
             Assert.Equal("ready", await Next(watch));
 
             await Within(postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{name}' and query = 'listen levee_signals'"),
@@ -243,13 +245,35 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
 
             Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct));
             Assert.Equal("*", watch.Current);
-            await watching.CancelAsync();
-            await Within(watch.DisposeAsync().AsTask(), "letting the watch go");
+        }
+        catch (Exception e)
+        {
+            failed = e;
+            throw;
         }
         finally
         {
-            await Within(((IAsyncDisposable)host).DisposeAsync().AsTask(), "disposing the Host");
+            await watching.CancelAsync();
+            var released = ReleaseAsync(watch, host);
+            // A step that failed above is what the test reports, not a release that then hangs behind it.
+            if (failed is null)
+            {
+                await Within(released, "letting the watch and the Host go");
+            }
+            else
+            {
+                await Task.WhenAny(released, Task.Delay(TimeSpan.FromSeconds(30), CancellationToken.None));
+            }
         }
+    }
+
+    private static async Task ReleaseAsync(IAsyncEnumerator<string>? watch, IHost host)
+    {
+        if (watch is not null)
+        {
+            await watch.DisposeAsync();
+        }
+        await ((IAsyncDisposable)host).DisposeAsync();
     }
 
     /// <summary>
