@@ -39,6 +39,8 @@ public sealed class QuotaAcrossTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, AcrossAccess>();
         builder.Services.AddSingleton<IAdmission, MovesMidRead>();
+        // Every probe here counts in an hour's window.
+        await postgres.InOneQuotaWindowAsync(TimeSpan.FromHours(1));
         return builder.Build();
     }
 

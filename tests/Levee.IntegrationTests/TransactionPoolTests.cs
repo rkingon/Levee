@@ -230,17 +230,45 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     {
         var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
-        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
-        var (tenant, ada) = NewTenant();
-        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var watch = await WatchAsync(host, tenant, ada, watching.Token);
-        Assert.Equal("ready", await Next(watch));
+        var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = name));
+        try
+        {
+            var (tenant, ada) = NewTenant();
+            using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var watch = await Within(WatchAsync(host, tenant, ada, watching.Token), "opening the watch");
+            Assert.Equal("ready", await Next(watch));
 
-        await postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{name}' and query = 'listen levee_signals'");
+            await Within(postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{name}' and query = 'listen levee_signals'"),
+                "ending the listener's backend");
 
-        Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct));
-        Assert.Equal("*", watch.Current);
-        await watching.CancelAsync();
+            Assert.True(await watch.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct));
+            Assert.Equal("*", watch.Current);
+            await watching.CancelAsync();
+            await Within(watch.DisposeAsync().AsTask(), "letting the watch go");
+        }
+        finally
+        {
+            await Within(((IAsyncDisposable)host).DisposeAsync().AsTask(), "disposing the Host");
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="step"/>, failed naming <paramref name="what"/> once it has taken 30 seconds: a step that never ends
+    /// would otherwise hold the run until its hang timeout, naming only the test.
+    /// </summary>
+    private static async Task Within(Task step, string what)
+    {
+        if (await Task.WhenAny(step, Task.Delay(TimeSpan.FromSeconds(30), Ct)) != step)
+        {
+            Assert.Fail($"{what} didn't end in 30 seconds");
+        }
+        await step;
+    }
+
+    private static async Task<T> Within<T>(Task<T> step, string what)
+    {
+        await Within((Task)step, what);
+        return await step;
     }
 
     [Fact]

@@ -232,6 +232,19 @@ public class PostgresFixture : IAsyncLifetime
         }
         return (long)(await command.ExecuteScalarAsync())!;
     }
+
+    /// <summary>
+    /// Returns once the server's clock is far enough from the end of a quota window <paramref name="window"/> long that a test's
+    /// calls all count in one: windows are cut from the epoch, so calls straddling one's end are counted in two.
+    /// </summary>
+    public async Task InOneQuotaWindowAsync(TimeSpan window)
+    {
+        var into = TimeSpan.FromMilliseconds(await CountAsync("select (extract(epoch from clock_timestamp()) * 1000)::int8 % $1", (long)window.TotalMilliseconds));
+        if (window - into < TimeSpan.FromSeconds(30))
+        {
+            await Task.Delay(window - into + TimeSpan.FromSeconds(1));
+        }
+    }
 }
 
 /// <summary>A server of the class's own: for a class that changes its roles, settings or backends, or waits out its transactions.</summary>
