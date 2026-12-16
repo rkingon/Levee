@@ -456,8 +456,8 @@ says how it's made, in the order it's made:
 
 - `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. The app's first
   migration adds it all the same, as production needs ([Migrations](postgres.md#migrations)), and either makes only
-  what's missing, so the scaffold's fixture leaves it on until that migration exists; off, the test proves the migration
-  adds it.
+  what's missing; off, the test proves the migration adds it, as the scaffold's fixture has it, its first migration
+  making Levee's schema.
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
   does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and

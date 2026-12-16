@@ -8,7 +8,7 @@ namespace Levee.Cli.Tests;
 /// <summary>
 /// A fresh scaffold with two webs, run by <c>dotnet levee dev</c> with nothing configured: dev provisions its database in
 /// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, in a tenant the owner
-/// made them a member of, on Levee's packages packed from this build; and serves an operation generated into a new folder
+/// made them a member of, on Levee's packages packed from this build, its first migration applied by dotnet ef; and serves an operation generated into a new folder
 /// while it runs. Skipped without Docker.
 /// </summary>
 public sealed partial class ScaffoldDevTests : IDisposable
@@ -38,10 +38,24 @@ public sealed partial class ScaffoldDevTests : IDisposable
             """);
     }
 
+    /// <summary>
+    /// The app's dotnet ef, which dev runs as the owner to apply its first migration where it has no Tool. The CLI's own entry
+    /// is taken out first: this test runs dev in-process, and the version the scaffold pinned it at is no feed's.
+    /// </summary>
+    private async Task RestoreDotnetEf(string app)
+    {
+        var manifest = Path.Combine(app, ".config", "dotnet-tools.json");
+        var tools = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(manifest, Ct))!;
+        tools["tools"]!.AsObject().Remove("levee.cli");
+        await File.WriteAllTextAsync(manifest, tools.ToJsonString(), Ct);
+        var restored = await Processes.DotnetAsync(app, ["tool", "restore"], _steps.Next("tool restore"), Ct);
+        Assert.True(restored.Code == 0, restored.Output);
+    }
+
     internal const int Timeout = 35 * 60_000;
 
     // dev's own steps: the webs' install, the solution's build on a cold cache, three watches building and starting.
-    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(15)), ("operation", TimeSpan.FromMinutes(1)),
+    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("tool restore", TimeSpan.FromMinutes(2)), ("dev", TimeSpan.FromMinutes(15)), ("operation", TimeSpan.FromMinutes(1)),
         ("watch", TimeSpan.FromMinutes(4)));
 
     private readonly Steps _steps = Plan();
@@ -92,6 +106,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
         await RestoreApart(app);
+        await RestoreDotnetEf(app);
         // A member's operation, scoped to their tenant, answering from its transaction on the database.
         await File.WriteAllTextAsync(Path.Combine(app, "src", $"{_name}.Contracts", "Health", "Greeting.cs"),
             $"namespace {_name}.Contracts.Health;\n\npublic sealed record Greeting(string Text, DateTimeOffset At);\n", Ct);
@@ -283,7 +298,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
     [GeneratedRegex(@"\n  Host +(http://localhost:\d+)")]
     private static partial Regex HostUrl();
 
-    [GeneratedRegex(@"Postgres: (?<container>\S+) on 127\.0\.0\.1:(?<port>\d+), database (?<database>\S+), made, migrated \(Levee's schema made, Oxbow's tables installed")]
+    [GeneratedRegex(@"Postgres: (?<container>\S+) on 127\.0\.0\.1:(?<port>\d+), database (?<database>\S+), made, migrated \(Oxbow's tables installed, 1 migration applied")]
     private static partial Regex Provisioned();
 
     /// <summary>Why Docker can't run a container here, or null when it can.</summary>
