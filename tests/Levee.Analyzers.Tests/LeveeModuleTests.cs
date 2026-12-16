@@ -350,4 +350,84 @@ public sealed class LeveeModuleTests
 
         Assert.Contains("LEVEE020", composition.Ids);
     }
+
+    /// <summary>ASP.NET Core's authentication builder, which sign-in answers and API keys extend.</summary>
+    private static readonly Lazy<Task<MetadataReference>> Authentication = new(async () => (await Probe.CompileAsync("",
+        "namespace Microsoft.AspNetCore.Authentication { public class AuthenticationBuilder { } }", "Microsoft.AspNetCore.Authentication")).Reference());
+
+    private const string HostSideCalls = """
+        namespace Acme.Host;
+        internal static class Program
+        {
+            public static void Run(Microsoft.Extensions.DependencyInjection.IServiceCollection services, WebApplication app)
+            {
+                services.AddLeveeIdentity(null!, null!).AddLeveeApiKeys();
+                app.MapLeveeIdentity();
+                app.MapLeveeWebhook<object>("/hooks/acme");
+            }
+        }
+        """;
+
+    /// <summary>A Host or Tool left on a module's package calls what its Host side declares: the compiler can't name the package, so LEVEE235 does.</summary>
+    [Fact]
+    public async Task What_a_modules_Host_side_declares_without_it_is_told_the_reference()
+    {
+        var host = await HostPartTests.Compile("Host", "Acme.Host", HostSideCalls, await Authentication.Value);
+        var tool = await HostPartTests.Compile("Tool", "Acme.Tool", """
+            namespace Acme.Tool;
+            internal static class Program { public static object Run() => LeveeIdentitySetup.MigrateAsync(null!, default); }
+            """);
+
+        Assert.Equal(
+            ["Acme.Host calls AddLeveeApiKeys, which Levee.ApiAccess.Host declares, the Host side of Levee's module in Levee.ApiAccess",
+                "Acme.Host calls AddLeveeIdentity, which Levee.Identity.Host declares, the Host side of Levee's module in Levee.Identity",
+                "Acme.Host calls MapLeveeIdentity, which Levee.Identity.Host declares, the Host side of Levee's module in Levee.Identity",
+                "Acme.Host calls MapLeveeWebhook, which Levee.Inbound.Host declares, the Host side of Levee's module in Levee.Inbound"],
+            host.Errors.Where(d => d.Id == "LEVEE235").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split(", and doesn't")[0]).Order(StringComparer.Ordinal));
+        Assert.Contains("CS1061", host.Ids);
+        var refused = Assert.Single(tool.Errors, d => d.Id == "LEVEE235");
+        Assert.StartsWith("Acme.Tool calls LeveeIdentitySetup, which Levee.Identity.Host declares", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        Assert.Contains("CS0103", tool.Ids);
+    }
+
+    [Fact]
+    public async Task What_a_Host_side_declares_with_it_referenced_or_a_call_of_another_type_is_the_compilers()
+    {
+        var authentication = await Authentication.Value;
+        var identity = (await HostPartTests.Compile("", "Levee.Identity.Host", """
+            namespace Levee.Identity;
+            public static class LeveeIdentityHost
+            {
+                public static Microsoft.AspNetCore.Authentication.AuthenticationBuilder AddLeveeIdentity(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, object configuration, object environment) => new();
+                public static IEndpointRouteBuilder MapLeveeIdentity(this IEndpointRouteBuilder endpoints) => endpoints;
+            }
+            """, authentication)).Reference();
+        var unrelated = await HostPartTests.Compile("Host", "Acme.Host", """
+            namespace Acme.Host;
+            internal static class Program { public static void Run(string app) => app.MapLeveeIdentity(); }
+            """);
+
+        var host = await HostPartTests.Compile("Host", "Acme.Host", "using Levee.Identity;\n" + HostSideCalls, authentication, identity);
+
+        Assert.DoesNotContain(host.Errors, d => d.Id == "LEVEE235" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Levee.Identity.Host", StringComparison.Ordinal));
+        Assert.Equal(2, host.Errors.Count(d => d.Id == "LEVEE235"));
+        Assert.DoesNotContain("LEVEE235", unrelated.Ids);
+        Assert.Contains("CS1061", unrelated.Ids);
+    }
+
+    [Fact]
+    public async Task A_root_composing_sign_in_apart_from_the_context_is_told_the_Host_side_takes_its_place()
+    {
+        var identity = await Compile("", "Levee.Identity", """
+            [assembly: LeveeModule(typeof(Levee.Identity.IdentityModule), "identity", 1)]
+            namespace Levee.Identity;
+            public sealed class IdentityModule : LeveeModule { }
+            """);
+        var composition = await Compile("Composition", "Acme.Composition", Root, identity.Reference(), (await Compile("Adapter", "Acme.Adapters", Context)).Reference());
+
+        var refused = Assert.Single(composition.Errors, d => d.Id == "LEVEE210");
+        Assert.Contains("not from Acme.Composition; where Acme.Composition calls what Levee.Identity.Host declares (AddLeveeIdentity, MapLeveeIdentity, LeveeIdentitySetup), "
+            + "it references Levee.Identity.Host, the module's Host side, in Levee.Identity's place", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
 }

@@ -4293,7 +4293,9 @@ start, its schema missing. So the module's package is referenced where an app's 
 Adapter project that declares the app's context, whose generated code publishes it as composed. Wherever
 `AddLeveePostgres<T>()` makes `T` the unit of work, `T`'s project publishes every module with tables the project composes;
 and a composition root composing one with tables that no project of the app's context publishes fails the build. A module
-with no tables may be referenced from the root alone.
+with no tables may be referenced from the root alone. A module's Host side (`Levee.Identity.Host`, `Levee.ApiAccess.Host`,
+`Levee.Inbound.Host`) is what a Host or the Tool references in the module's place, where it calls what that declares
+(`AddLeveeIdentity`, `MapLeveeIdentity`, `LeveeIdentitySetup`, `AddLeveeApiKeys`, `MapLeveeWebhook<TSource>`).
 
 ```xml
 <!-- Wrong: the Composition references the module's package, and the context's project doesn't (LEVEE210) -->
@@ -4408,7 +4410,10 @@ CS1061 that names no package. So the build asks the same of each, by what the mo
   `IInvitations`: Levee's core decides the join as the write opens, and the module holds the invitations it's decided
   against;
 - a module's options configured where its package isn't referenced say which package declares them, beside the
-  compiler's CS1061.
+  compiler's CS1061; and what a module's Host side declares, called from a Host or the Tool that doesn't reference it
+  (`AddLeveeIdentity`, `MapLeveeIdentity` and `LeveeIdentitySetup` without `Levee.Identity.Host`, `AddLeveeApiKeys`
+  without `Levee.ApiAccess.Host`, `MapLeveeWebhook<TSource>` without `Levee.Inbound.Host`), names the Host side, beside
+  the compiler's CS1061 or CS0103.
 
 The module is referenced where every module of Levee's own with tables is, from the Adapter project that declares the
 app's context, and the Tool installs it with `LeveeSchema.Modules(LeveeComposition.Modules)` before the grants

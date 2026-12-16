@@ -245,7 +245,8 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    (LEVEE210 names it), its Host side from each Host that serves it (LEVEE196 holds what the Host calls of it, LEVEE198
    its module composed):
    - sign-in: `Levee.Identity` there, and `Levee.Identity.Host` in place of `Levee.Identity` in the Host that signs people
-     in and in the Tool, for `LeveeIdentitySetup` ([its decision](decisions/levee-identity-as-a-module.md));
+     in and in the Tool, for `AddLeveeIdentity`, `MapLeveeIdentity` and `LeveeIdentitySetup`, which LEVEE235 names where
+     the compiler can't (CS1061, CS0103) ([its decision](decisions/levee-identity-as-a-module.md));
    - API keys, registered clients or credential leads: `Levee.ApiAccess`, and `Levee.ApiAccess.Host` in a Host calling
      `AddLeveeApiKeys()` ([its decision](decisions/api-access-as-a-module.md));
    - a vendor's deliveries (`AddLeveeInbound`): `Levee.Inbound`, and `Levee.Inbound.Host` in a Host calling
@@ -274,10 +275,14 @@ the holder is refused). Every table, row and queued job is kept; a module's inst
    `migrationBuilder.UpgradeLeveeSchema()`, which records the modules and carries the holder.
 5. **The Tool, as the owner, every step of every deploy, in this order:** the app's migrations; Oxbow's schema, with jobs;
    the roles; the modules the app composes, `LeveeSchema.Modules(LeveeComposition.Modules)`, which a Tool from before
-   0.17 adds (`dotnet levee dev` refuses one that doesn't); the credential leads, with API access
-   (`LeveeSchema.CredentialLeads`); then Levee's grants, Oxbow's after them with jobs (`LeveeJobsSchema.Grants`), and a
-   drain's (`LeveeSchema.DrainGrants`) with drains, its role made with the others; then sign-in's store, with
-   Levee.Identity.Host ([the Tool, whole](postgres.md#the-tool-whole)). A drain's role from 0.16 holds the same grants, so
+   0.17 adds; the credential leads, with API access (`LeveeSchema.CredentialLeads`); then Levee's grants, Oxbow's after
+   them with jobs (`LeveeJobsSchema.Grants`), and a drain's (`LeveeSchema.DrainGrants`) with drains, its role made with
+   the others; then sign-in's store, with Levee.Identity.Host ([the Tool, whole](postgres.md#the-tool-whole)). Nothing reads the Tool for the modules' call;
+   the database is what's checked. A Host doesn't start until each module it composes is installed at its package's
+   version and granted, and `dotnet levee dev`, once the Tool ran, refuses a module the app composes that isn't installed
+   at that version. So a Tool without the call is refused where the modules aren't installed yet (except a module
+   another step installs, as `LeveeSchema.CredentialLeads` does API access), and passes unnoticed where an earlier run
+   installed them, until a release raises a module's version. A drain's role from 0.16 holds the same grants, so
    it's granted again as it was; a Host whose drain's role lacks them doesn't start, naming the step. A pipeline test's
    database installs the same: `Modules = LeveeComposition.Modules` on `LeveePostgresOptions`, which makes and grants the
    drains' role with the events module, and `CredentialLeads` where the app declares them.

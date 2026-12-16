@@ -14,8 +14,8 @@ bump: major
   the drains' tables with every row; a drain in the middle of a pass carries on where it was. An app's migrations alone
   (`UpgradeLeveeSchema()`) don't install it: until the owner's step does, a Host composing the module doesn't start, naming
   the fix, and `DrainGrants` refuses a role that reaches those tables and changes nothing, so a drain still working keeps
-  its grants and its cursor. An app's own Tool from before 0.17.0 adds the call (`dotnet levee dev` refuses one that
-  doesn't) ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
+  its grants and its cursor. An app's own Tool from before 0.17.0 adds the call: nothing reads the Tool for it, and
+  `dotnet levee dev` refuses, once the Tool ran, a module not installed at its version ([from 0.16 to 0.17](docs/deploying.md#from-016-to-017)).
 - **A test's database installs it too:** `Modules = LeveeComposition.Modules` on `LeveePostgresOptions` ([deploying](docs/deploying.md#from-016-to-017)).
 
 ## Levee.Events
