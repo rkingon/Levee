@@ -789,8 +789,9 @@ internal sealed class DevSignInWire(DevSignIn provider) : HttpMessageHandler
 }
 
 /// <summary>
-/// The collector's armed identity, taken as a Host's dev provider is about to show its page: over loopback, with the run's
-/// token, never through a proxy or a redirect, and never waited on long. A collector gone, slow or refusing arms nothing.
+/// The collector's armed identity, taken as a Host's dev provider is about to show its page: over loopback, with the
+/// credential dev handed the Host, never through a proxy or a redirect, and never waited on long. A collector gone, slow
+/// or refusing arms nothing.
 /// </summary>
 internal class DevSignInCollector(Uri collector, string token)
 {

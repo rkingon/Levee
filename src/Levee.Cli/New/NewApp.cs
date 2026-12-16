@@ -56,7 +56,6 @@ internal static partial class NewApp
             return code;
         }
         var name = choices.Name!;
-        var jobs = choices.Shape.Jobs ? " --jobs" : "";
         output.WriteLine($"""
 
             {name} is ready{(choices.Build == false ? ", not yet restored or built (--no-build)" : ", built, its tool pinned at " + Cli.Version)}. Next:
@@ -67,11 +66,18 @@ internal static partial class NewApp
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
                   : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site     # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
-              dotnet levee db schema{jobs,-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>){(choices.Shape.ApiAccess ? "\n  dotnet levee db leads              # the app's credential leads, as its Host declares them, which it doesn't start without" : "")}
-              dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
+              {(choices.Shape.Tool ? Owner(name) : Database(choices.Shape))}
             """);
         return 0;
     }
+
+    // A database the app deploys to, set up as its owner: by its Tool, which runs the definitions of the Levee it builds with.
+    private static string Owner(string name) =>
+        $"dotnet run --project src/{name}.Tool  # as the database's owner (Postgres:Host, Postgres:Logins:owner): its migrations, roles and grants";
+
+    private static string Database(NewAppShape shape) =>
+        $"dotnet levee db schema{(shape.Jobs ? " --jobs" : ""),-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)"
+        + $"\n  dotnet levee db grants <app_role>{(shape.Jobs ? " --jobs-role <jobs_role>" : "")}";
 
     /// <summary>Where the app goes: a new directory, or one in use whose files the app's don't collide with (<see cref="Place"/>).</summary>
     private static string Root(NewAppChoices choices, string workingDirectory)
@@ -93,8 +99,8 @@ internal static partial class NewApp
 
     /// <summary>
     /// The manifest the app's tools go in: the repository's own, where it has one (<c>dotnet new tool-manifest</c> writes it at
-    /// the root), so there's never two; or why it can't take them (two already, one that isn't a manifest, a tool of the app's
-    /// pinned there at another version).
+    /// the root), so there's never two; or why it can't take them (two already, one that isn't a manifest, the CLI pinned there
+    /// at another version).
     /// </summary>
     internal static (string Path, string? Refused) Manifest(string root, string staged)
     {
@@ -112,7 +118,9 @@ internal static partial class NewApp
         {
             return (found, $"{relative} (it isn't a tool manifest)");
         }
-        var pinned = Tools(File.ReadAllText(staged))!.Select(t => (t.Key, Version: (string?)t.Value?["version"]))
+        // The CLI moves with the packages, so it's held to this one's version; a dotnet ef the repository pins already is its own.
+        var pinned = Tools(File.ReadAllText(staged))!.Where(t => string.Equals(t.Key, "levee.cli", StringComparison.OrdinalIgnoreCase))
+            .Select(t => (t.Key, Version: (string?)t.Value?["version"]))
             .Where(t => theirs.FirstOrDefault(o => string.Equals(o.Key, t.Key, StringComparison.OrdinalIgnoreCase)).Value?["version"] is { } version && (string?)version != t.Version)
             .ToList();
         return (found, pinned.Count > 0 ? $"{relative} (it pins {string.Join(", ", pinned.Select(t => t.Key))} at another version than this one's)" : null);
@@ -352,6 +360,9 @@ internal static partial class NewApp
         ];
     }
 
+    /// <summary>dotnet ef and its design package, at the EF Core Levee is built on.</summary>
+    internal const string EfVersion = "10.0.15";
+
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$")]
     private static partial Regex AppName();
 
@@ -427,7 +438,7 @@ internal static partial class NewApp
                     <PackageVersion Include="Levee.Testing" Version="{{version}}" />
                     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
                     <!-- dotnet ef's, at the EF Core Levee is built on: unpinned, it resolves a release net10.0 can't run. -->
-                    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+                    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="{{EfVersion}}" />
                     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
@@ -447,6 +458,11 @@ internal static partial class NewApp
                     "levee.cli": {
                       "version": "{{version}}",
                       "commands": ["dotnet-levee"],
+                      "rollForward": false
+                    },
+                    "dotnet-ef": {
+                      "version": "{{EfVersion}}",
+                      "commands": ["dotnet-ef"],
                       "rollForward": false
                     }
                   }
@@ -693,6 +709,8 @@ internal static partial class NewApp
                     {
                         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
                         {
+                            // The app's first migration makes Levee's schema (AddLeveeSchema), as it does for production's owner.
+                            LeveeSchema = false,
                             Migrate = async (owner, ct) =>
                             {
                                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
@@ -786,6 +804,7 @@ internal static partial class NewApp
 
                     """;
         }
+        Migrations(files, name);
         Processes(files, name, shape);
         if (packageSource is not null)
         {

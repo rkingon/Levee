@@ -217,14 +217,14 @@ internal sealed class DevCapture
     /// <summary>A call to a vendor's API this call made, as dev saw it: captured, let through, or refused before the network.</summary>
     public void Provider(long since, DevProviderCall call) => Step(DevStepName.Provider, since, null, call);
 
-    /// <summary>A statement this call ran, its text as <see cref="DevSqlText"/> kept it (null where it couldn't be stripped).</summary>
-    public void Sql(string? text, double milliseconds, int? rows)
+    /// <summary>A statement this call ran, its text as <see cref="DevSqlText"/> kept it (null where it couldn't be stripped), and the role it ran as.</summary>
+    public void Sql(string? text, double milliseconds, int? rows, string? role)
     {
         lock (_gate)
         {
             if (!_ended && _sql.Count < DevShapes.Statements)
             {
-                _sql.Add(new DevSql(text, milliseconds, rows));
+                _sql.Add(new DevSql(text, milliseconds, rows) { Role = role });
             }
         }
     }

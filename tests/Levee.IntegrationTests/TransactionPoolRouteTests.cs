@@ -50,6 +50,18 @@ public sealed class TransactionPoolRouteTests
     [InlineData("Host=/Var/Run/Pooler;Username=app")]
     [InlineData("Host=pool1,pool2:6433;Port=6432;Username=app")]
     [InlineData("Host=pool1, POOL2 ;Username=app")]
+    [InlineData("Host=[::1];Username=app")]
+    [InlineData("Host=[::1]:6432,DB:6433;Username=app")]
+    [InlineData("Host=::1:6432;Username=app")]
+    [InlineData("Host=@abstract;Username=app")]
+    [InlineData("Host=pool1 : 6433, pool2;Port=6432;Username=app")]
+    [InlineData("Host=\" db \";Username=app")]
+    [InlineData("Host=a,,b;Username=app")]
+    // Each Npgsql builds, and 0.17.0's read refused or mistook: a socket's path with a colon in it, one of the abstract
+    // namespace with a port-like end, its spelling kept.
+    [InlineData("Host=/run/Pg:sock;Username=app")]
+    [InlineData("Host=@Pool:6432;Username=app")]
+    [InlineData("Host=/run/pg:6432,pool2;Username=app")]
     public void A_routes_hosts_and_ports_are_those_Npgsql_builds_its_data_source_with(string connection)
     {
         using var built = NpgsqlDataSource.Create(connection);
@@ -61,9 +73,22 @@ public sealed class TransactionPoolRouteTests
         {
             var settings = typeof(NpgsqlDataSource).GetProperty("Settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pool)!;
             var host = (string)settings.GetType().GetProperty("Host")!.GetValue(settings)!;
-            return (host.StartsWith('/') ? host : host.ToLowerInvariant(), (int)settings.GetType().GetProperty("Port")!.GetValue(settings)!);
+            return (host.StartsWith('/') || host.StartsWith('@') ? host : host.ToLowerInvariant(), (int)settings.GetType().GetProperty("Port")!.GetValue(settings)!);
         });
 
         Assert.Equal(expected, NpgsqlRoute.Of(connection).Select(r => (r.Host, r.Port)));
+    }
+
+    [Theory]
+    [InlineData("Host=db.internal:port;Username=app")]
+    [InlineData("Host=pool1,pool2:;Username=app")]
+    [InlineData("Host=\"   \";Username=app")]
+    [InlineData("Host=db.internal:0;Username=app")]
+    [InlineData("Host=pool1,db.internal:-1;Username=app")]
+    public void A_host_naming_a_port_Npgsql_refuses_has_no_route_as_Npgsql_builds_it_no_data_source(string connection)
+    {
+        Assert.ThrowsAny<Exception>(() => NpgsqlDataSource.Create(connection).Dispose());
+
+        Assert.Empty(NpgsqlRoute.Of(connection));
     }
 }

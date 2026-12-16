@@ -3,6 +3,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -14,7 +15,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A dev trace against Postgres, as the app's role: the statements Npgsql runs for EF and for Levee itself, read from its own
-/// spans; a job's enqueuer named in its row (<c>levee:call</c>) and each attempt linked to it.
+/// spans, each naming the role it ran as; a job's enqueuer named in its row (<c>levee:call</c>) and each attempt linked to it.
 /// </summary>
 public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -40,6 +41,77 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains(trace.Sql, s => s.Text?.Contains("commit", StringComparison.OrdinalIgnoreCase) == true);
         // The commit is the transaction's, from its opening, so it's ordered where the transaction began.
         Assert.Contains(trace.Steps, s => s.Name == DevStepName.Commit && s.Detail == "committed");
+    }
+
+    [Fact]
+    public async Task Each_statement_names_the_login_it_ran_as_whatever_name_the_app_gives_its_data_source_and_from_any_host_of_a_list()
+    {
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner);
+        // A host list: Npgsql keeps a pool for each host, each named for its own.
+        var settings = Settings(("Postgres:Logins:jobs:Host", $"{owner.Host},{owner.Host}"));
+        // A name that reads as another login's connection string: the login is the one the connection signs in as.
+        await using var app = LeveeDataSource.Create(settings, Development, "app", o => o.Builder = b => b.Name = "Host=db;Username=reporting");
+        await using var jobs = LeveeDataSource.Create(settings, Development, "jobs");
+        using var sink = new TraceSink();
+
+        var capture = DevCapture.Run(sink, DevCallKind.Operation, "probe.roles", "app", null, null, DateTimeOffset.UtcNow)!;
+        using (DevCapture.Enter(capture))
+        {
+            foreach (var source in new[] { app, jobs, app })
+            {
+                await using var command = source.CreateCommand("select 1");
+                await command.ExecuteScalarAsync(Ct);
+            }
+        }
+        capture.EndRun(DevRunEnding.Completed);
+
+        Assert.Equal(["app", "jobs", "app"], Assert.Single(sink.Traces).Sql.Select(s => s.Role));
+    }
+
+    [Fact]
+    public async Task Only_a_data_source_built_in_Development_and_held_to_its_checks_names_its_login()
+    {
+        var (production, refused) = ($"production-{Guid.NewGuid():N}", $"refused-{Guid.NewGuid():N}");
+        var unpooled = Settings(("Postgres:Logins:jobs:MaxConnections", "5"));
+
+        await using (LeveeDataSource.Create(Settings(), new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Production }, "app",
+            o => o.Builder = b => b.Name = production))
+        {
+        }
+        await using (LeveeDataSource.Create(Settings(), Development, "app", o => o.Builder = b => b.Name = refused))
+        {
+        }
+        // The same name for another login, refused as it's built (its ceiling unheld with pooling off): the first's login stands.
+        Assert.Throws<InvalidOperationException>(() => LeveeDataSource.Create(unpooled, Development, "jobs", o => o.Builder = b =>
+        {
+            b.Name = refused;
+            b.ConnectionStringBuilder.Pooling = false;
+        }));
+
+        Assert.Equal((null, "app"), (DevStatements.RoleOf(production), DevStatements.RoleOf(refused)));
+    }
+
+    private static readonly Microsoft.Extensions.Hosting.Internal.HostingEnvironment Development = new() { EnvironmentName = Environments.Development };
+
+    private IConfiguration Settings(params (string Key, string? Value)[] more)
+    {
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner);
+        var settings = new Dictionary<string, string?>
+        {
+            ["Postgres:Host"] = owner.Host,
+            ["Postgres:Port"] = owner.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Postgres:Database"] = owner.Database,
+            ["Postgres:RootCertificate"] = postgres.RootCertificate,
+            ["Postgres:Logins:app:Username"] = "app",
+            ["Postgres:Logins:app:Password"] = "app",
+            ["Postgres:Logins:jobs:Username"] = "jobs",
+            ["Postgres:Logins:jobs:Password"] = "jobs",
+        };
+        foreach (var (key, value) in more)
+        {
+            settings[key] = value;
+        }
+        return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
     }
 
     [Fact]

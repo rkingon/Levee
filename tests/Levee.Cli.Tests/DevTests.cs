@@ -561,7 +561,7 @@ public sealed class DevTests : IDisposable
     /// An app of a Host, a web, a Tool, a library they share, a migrations project nothing references and a PipelineTest
     /// project whose build fails, as one LEVEE127 fails: in an .slnx of folders, or an .sln as Visual Studio writes it.
     /// </summary>
-    private async Task<string> UnassertedAsync(string kind)
+    private string Unasserted(string kind)
     {
         void Project(string folder, string name, string role, string references = "", string source = "public static class Marker { }")
         {
@@ -606,9 +606,26 @@ public sealed class DevTests : IDisposable
                 """);
             return Path.Combine(_dir, "Acme.slnx");
         }
-        var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(0, (await Child.RunAsync(Child.Dotnet(["new", "sln", "-n", "Acme", "--format", "sln"], _dir), Child.Build, ct)).Code);
-        Assert.Equal(0, (await Child.RunAsync(Child.Dotnet(["sln", "Acme.sln", "add", .. projects], _dir), Child.Build, ct)).Code);
+        // As Visual Studio writes one: backslashes, a configuration for each project.
+        var ids = projects.Select(_ => Guid.NewGuid().ToString("B").ToUpperInvariant()).ToList();
+        File.WriteAllText(Path.Combine(_dir, "Acme.sln"), string.Join("\r\n",
+        [
+            "Microsoft Visual Studio Solution File, Format Version 12.00",
+            .. projects.Zip(ids).SelectMany(p => new[]
+            {
+                $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{Path.GetFileNameWithoutExtension(p.First)}\", \"{p.First.Replace('/', '\\')}\", \"{p.Second}\"",
+                "EndProject",
+            }),
+            "Global",
+            "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution",
+            "\t\tDebug|Any CPU = Debug|Any CPU",
+            "\tEndGlobalSection",
+            "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution",
+            .. ids.SelectMany(id => new[] { $"\t\t{id}.Debug|Any CPU.ActiveCfg = Debug|Any CPU", $"\t\t{id}.Debug|Any CPU.Build.0 = Debug|Any CPU" }),
+            "\tEndGlobalSection",
+            "EndGlobal",
+            "",
+        ]));
         return Path.Combine(_dir, "Acme.sln");
     }
 
@@ -640,9 +657,9 @@ public sealed class DevTests : IDisposable
     [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]
-    public async Task Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
+    public void Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
     {
-        var solution = await UnassertedAsync(kind);
+        var solution = Unasserted(kind);
 
         var filter = Dev.BuildFilter(_dir, solution);
 
@@ -661,7 +678,7 @@ public sealed class DevTests : IDisposable
     [InlineData("sln")]
     public async Task A_test_project_that_fails_its_build_keeps_nothing_dev_runs_from_starting_clean_or_again_and_still_fails_the_solutions(string kind)
     {
-        var solution = await UnassertedAsync(kind);
+        var solution = Unasserted(kind);
         var ct = TestContext.Current.CancellationToken;
         async Task<(int Code, string Said)> DevAsync()
         {

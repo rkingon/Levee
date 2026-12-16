@@ -6,8 +6,11 @@ namespace Levee.Cli;
 
 internal static partial class Dev
 {
-    /// <summary>What dev hands each Host it runs in Development: where the checkout's collector listens, and its token.</summary>
-    internal sealed record Handoff(string Url, string Token);
+    /// <summary>
+    /// Where the checkout's collector listens, the run's token, and this run's launch: each Host run in Development is handed
+    /// its own credential, derived from the token for its launch and project (<see cref="DevCollector.HostCredential"/>).
+    /// </summary>
+    internal sealed record Handoff(string Url, string Token, string Launch);
 
     /// <summary>
     /// Sets the collector's variables on a process dev starts where it's a Host run in Development, and removes them from
@@ -18,7 +21,7 @@ internal static partial class Dev
         if (collector is not null && runnable is { Web: false } && EnvironmentOf(runnable, inherited).Development)
         {
             start.Environment[DevShapes.CollectorVariable] = collector.Url;
-            start.Environment[DevShapes.TokenVariable] = collector.Token;
+            start.Environment[DevShapes.TokenVariable] = DevCollector.HostCredential(collector.Token, collector.Launch, runnable.Project);
             return;
         }
         start.Environment.Remove(DevShapes.CollectorVariable);
@@ -75,7 +78,7 @@ internal static partial class Dev
                 ports.FirstOrDefault(p => p.Runnable == r)?.Url, r.AssemblyName,
                 // As the web will read it, from what dev starts it with: a file's value an environment variable overrides isn't it.
                 r.Web ? DevDatabase.ClientId(r, inherited) : null)),
-        ], jobsRole);
+        ], jobsRole, OwnCredentials: true);
 
     /// <summary>The checkout's collector for this run: its own, or the one a dev already running in the checkout started.</summary>
     internal sealed class Collecting : IAsyncDisposable
@@ -106,16 +109,37 @@ internal static partial class Dev
             if (await DevDiscovery.LiveAsync(root, ct) is { } live)
             {
                 var client = new DevClient(DevClient.Http(live, TimeSpan.FromSeconds(10)));
-                await client.PostAsync("/run/launches", launch, ct);
-                return new Collecting(root, new Handoff(live.Url, live.Token), launch.Id, null, client,
+                var joined = await client.PostAsync("/run/launches", launch, ct);
+                // An earlier tool's collector takes the launch but none of the credentials this one would hand its Hosts.
+                if (!OwnCredentials(joined))
+                {
+                    await client.DeleteAsync($"/run/launches/{launch.Id}", ct);
+                    client.Dispose();
+                    throw new CliException(DevCollector.EarlierTool);
+                }
+                return new Collecting(root, new Handoff(live.Url, live.Token, launch.Id), launch.Id, null, client,
                     $"Collector: the one dotnet levee dev (pid {live.Owner.Pid}) runs for this checkout, at {live.Url}; this run's Hosts send it what they do, until it stops.");
             }
             var run = new DevRun(root);
             run.Add(launch);
             var collector = await DevCollector.StartAsync(root, run, ct);
             DevDiscovery.Publish(root, new DevCollectorFile(collector.Url.ToString(), collector.BrowserOrigin, collector.Token, DevProcess.Current));
-            return new Collecting(root, new Handoff(collector.Url.ToString(), collector.Token), launch.Id, collector, null,
+            return new Collecting(root, new Handoff(collector.Url.ToString(), collector.Token, launch.Id), launch.Id, collector, null,
                 $"Collector: {collector.Url} (each Host run in Development sends it what it does): dotnet levee dev trace, inbox and ui read it.");
+        }
+
+        private static bool OwnCredentials(string joined)
+        {
+            try
+            {
+                using var answer = JsonDocument.Parse(joined);
+                return answer.RootElement.ValueKind == JsonValueKind.Object
+                    && answer.RootElement.TryGetProperty("ownCredentials", out var own) && own.ValueKind == JsonValueKind.True;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         public async ValueTask DisposeAsync()

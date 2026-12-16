@@ -21,6 +21,11 @@ namespace Levee.Cli.Tests;
 public sealed class DevInboxTests : IAsyncLifetime
 {
     private const string Token = "run-token";
+
+    private const string Launched = "one";
+
+    /// <summary>The credential dev hands the Host of that name, of <see cref="Launch"/>'s launch.</summary>
+    private static string Credential(string host) => DevCollector.HostCredential(Token, Launched, $"src/{host}/{host}.csproj");
     private static readonly DateTimeOffset Now = new(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
     private readonly string _root = Directory.CreateTempSubdirectory("levee-inbox-").FullName;
     private DevCollector _collector = null!;
@@ -155,7 +160,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_replay_goes_once_to_the_Host_that_proves_it_holds_the_token_with_a_mark_it_can_check()
     {
-        await using var host = await FakeHost.StartAsync(Token);
+        await using var host = await FakeHost.StartAsync(Credential("Api"));
 
         var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
 
@@ -167,7 +172,7 @@ public sealed class DevInboxTests : IAsyncLifetime
         Assert.Equal("{}", post.Body);
         var mark = DevReplay.Parse(post.Mark)!.Value;
         Assert.False(mark.Fixture);
-        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "signed", "{}"u8, []));
+        Assert.Equal(mark.Mac, DevReplay.Mac(Credential("Api"), mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "signed", "{}"u8, []));
         Assert.Null(post.Authorization);
         Assert.Equal(Assert.Single(host.Hellos).Connection, post.Connection);
     }
@@ -175,7 +180,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_replay_rides_the_connection_the_hello_proved_and_none_other()
     {
-        await using var host = await FakeHost.StartAsync(Token, closesAfterHello: true);
+        await using var host = await FakeHost.StartAsync(Credential("Api"), closesAfterHello: true);
 
         var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
 
@@ -189,8 +194,8 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_hello_or_an_answer_is_read_to_its_cap_and_no_further()
     {
-        await using var padded = await FakeHost.StartAsync(Token, helloPadding: DevHostConnection.MaxHello);
-        await using var endless = await FakeHost.StartAsync(Token, refusal: Refusal.Endless);
+        await using var padded = await FakeHost.StartAsync(Credential("Api"), helloPadding: DevHostConnection.MaxHello);
+        await using var endless = await FakeHost.StartAsync(Credential("Api"), refusal: Refusal.Endless);
 
         var (status, message, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", padded.Url))], Token, TimeProvider.System, Ct);
         // A refusal whose body never ends is answered by its status, not waited out.
@@ -198,7 +203,7 @@ public sealed class DevInboxTests : IAsyncLifetime
             .WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         Assert.Equal(502, status);
-        Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
+        Assert.Contains("doesn't hold the credential this run handed it", message, StringComparison.Ordinal);
         Assert.Empty(padded.Posts);
         Assert.Equal((400, null, null), (refused!.Status, refused.Webhook, refused.Message));
     }
@@ -206,7 +211,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_refusal_whose_message_stalls_is_answered_by_the_status_it_sent()
     {
-        await using var stalled = await FakeHost.StartAsync(Token, refusal: Refusal.Stalls);
+        await using var stalled = await FakeHost.StartAsync(Credential("Api"), refusal: Refusal.Stalls);
 
         // Its message waited for a few seconds, never the replay's whole deadline, and the 400 kept.
         var (status, message, refused) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), [Launch(("Api", stalled.Url))], Token, TimeProvider.System, Ct)
@@ -219,7 +224,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task A_fixtures_headers_go_as_they_are_each_under_the_mark()
     {
-        await using var host = await FakeHost.StartAsync(Token);
+        await using var host = await FakeHost.StartAsync(Credential("Api"));
 
         await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header("Stripe-Signature", "t=1,v1=ab")), [Launch(("Api", host.Url))], Token,
             TimeProvider.System, Ct);
@@ -228,7 +233,7 @@ public sealed class DevInboxTests : IAsyncLifetime
         var mark = DevReplay.Parse(post.Mark)!.Value;
         Assert.True(mark.Fixture);
         Assert.Equal("t=1,v1=ab", post.Signature);
-        Assert.Equal(mark.Mac, DevReplay.Mac(Token, mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "fixture", "{}"u8,
+        Assert.Equal(mark.Mac, DevReplay.Mac(Credential("Api"), mark.Seconds, mark.Nonce, host.Authority, "/webhooks/acme/c1", "fixture", "{}"u8,
             [KeyValuePair.Create("Stripe-Signature", "t=1,v1=ab")]));
     }
 
@@ -241,7 +246,7 @@ public sealed class DevInboxTests : IAsyncLifetime
 
         Assert.Equal(502, status);
         Assert.Null(replayed);
-        Assert.Contains("doesn't hold the run's token", message, StringComparison.Ordinal);
+        Assert.Contains("doesn't hold the credential this run handed it", message, StringComparison.Ordinal);
         Assert.Empty(impostor.Posts);
         // Nothing of the route or its connection reaches a listener before it proves it's the Host.
         Assert.StartsWith("/?c=", Assert.Single(impostor.Hellos).Path, StringComparison.Ordinal);
@@ -250,8 +255,8 @@ public sealed class DevInboxTests : IAsyncLifetime
     [Fact]
     public async Task Several_Hosts_take_a_host_named_before_anything_is_sent()
     {
-        await using var api = await FakeHost.StartAsync(Token);
-        await using var partners = await FakeHost.StartAsync(Token);
+        await using var api = await FakeHost.StartAsync(Credential("Api"));
+        await using var partners = await FakeHost.StartAsync(Credential("Partners"));
         IReadOnlyList<DevLaunch> launches = [Launch(("Api", api.Url), ("Partners", partners.Url))];
 
         var ambiguous = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), launches, Token, TimeProvider.System, Ct);
@@ -265,6 +270,59 @@ public sealed class DevInboxTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("another Host's credential")]
+    [InlineData("the run's token")]
+    public async Task A_Host_holding_another_Hosts_credential_or_the_runs_token_is_sent_nothing(string holds)
+    {
+        // What answers at Partners' URL holds Api's credential (a Host of the run on a port Partners held), or the run's own.
+        await using var impostor = await FakeHost.StartAsync(holds == "the run's token" ? Token : Credential("Api"));
+        IReadOnlyList<DevLaunch> launches = [Launch(("Partners", impostor.Url))];
+
+        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1") with { Host = "Partners" }, launches, Token, TimeProvider.System, Ct);
+
+        Assert.Equal(502, status);
+        Assert.Null(replayed);
+        Assert.Contains("isn't Partners as this run started it", message, StringComparison.Ordinal);
+        Assert.Empty(impostor.Posts);
+    }
+
+    [Fact]
+    public async Task A_Host_two_launches_list_is_sent_nothing_at_one_url_or_two()
+    {
+        await using var api = await FakeHost.StartAsync(Credential("Api"));
+        IReadOnlyList<DevLaunch> launches =
+        [
+            Launch(("Api", api.Url)),
+            new("joined", DevProcess.Current, [new DevRunnable("Api", "src/Api/Api.csproj", false, true, false, true, api.Url)]),
+        ];
+
+        var (status, message, replayed) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1"), launches, Token, TimeProvider.System, Ct);
+
+        Assert.Equal(409, status);
+        Assert.Null(replayed);
+        Assert.Contains("Fix: stop the second dotnet levee dev", message, StringComparison.Ordinal);
+        Assert.Empty(api.Hellos);
+    }
+
+    [Fact]
+    public async Task A_Host_of_a_joined_launch_proves_with_the_credential_its_launch_handed_it()
+    {
+        await using var api = await FakeHost.StartAsync(Credential("Api"));
+        await using var joined = await FakeHost.StartAsync(DevCollector.HostCredential(Token, "joined", "src/Partners/Partners.csproj"));
+        IReadOnlyList<DevLaunch> launches =
+        [
+            Launch(("Api", api.Url)),
+            new("joined", DevProcess.Current, [new DevRunnable("Partners", "src/Partners/Partners.csproj", false, true, false, true, joined.Url)]),
+        ];
+
+        var replayed = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1") with { Host = "Partners" }, launches, Token, TimeProvider.System, Ct);
+
+        Assert.Equal(("Partners", 202), (replayed.Replayed!.Host, replayed.Replayed.Status));
+        Assert.Single(joined.Posts);
+        Assert.Empty(api.Hellos);
+    }
+
+    [Theory]
     [InlineData("webhooks/acme/c1")]
     [InlineData("//evil.example/x")]
     [InlineData("http://127.0.0.1:5100/x")]
@@ -272,7 +330,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [InlineData("/webhooks\\acme")]
     public async Task A_route_thats_not_a_path_on_the_Host_is_refused(string route)
     {
-        await using var host = await FakeHost.StartAsync(Token);
+        await using var host = await FakeHost.StartAsync(Credential("Api"));
 
         var (status, _, _) = await DevInbound.ReplayAsync(Replay(route), [Launch(("Api", host.Url))], Token, TimeProvider.System, Ct);
 
@@ -287,7 +345,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     [InlineData("Bad Header")]
     public async Task A_fixture_header_that_frames_or_marks_the_request_is_refused(string name)
     {
-        await using var host = await FakeHost.StartAsync(Token);
+        await using var host = await FakeHost.StartAsync(Credential("Api"));
 
         var (status, _, _) = await DevInbound.ReplayAsync(Replay("/webhooks/acme/c1", new DevInbound.Header(name, "x")), [Launch(("Api", host.Url))], Token,
             TimeProvider.System, Ct);
@@ -308,7 +366,7 @@ public sealed class DevInboxTests : IAsyncLifetime
         new(null, route, Convert.ToBase64String("{}"u8), headers.Length > 0 ? headers : null);
 
     private static DevLaunch Launch(params (string Name, string Url)[] hosts) =>
-        new(DevShapes.NewId(), DevProcess.Current, [.. hosts.Select(h => new DevRunnable(h.Name, $"src/{h.Name}/{h.Name}.csproj", false, true, false, true, h.Url))]);
+        new(Launched, DevProcess.Current, [.. hosts.Select(h => new DevRunnable(h.Name, $"src/{h.Name}/{h.Name}.csproj", false, true, false, true, h.Url))]);
 
     internal sealed record Hello(string Path, string Connection);
 

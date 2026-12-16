@@ -220,6 +220,7 @@ internal sealed partial class ProviderDev
             if (attempt.Replayed is { } replayed)
             {
                 call.DevDisposition = DevDisposition.Captured;
+                call.Replayed();
                 return replayed;
             }
             call.DevDisposition = DevDisposition.PassedThrough;
@@ -268,6 +269,7 @@ internal sealed partial class ProviderDev
             if (RecordingFile(call) is { } file && await ReplayAsync(file, request, ct) is { } recorded)
             {
                 call.DevDisposition = DevDisposition.Captured;
+                call.Replayed();
                 return recorded;
             }
             call.DevDisposition = DevDisposition.Refused;

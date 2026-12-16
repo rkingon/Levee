@@ -253,6 +253,30 @@ public sealed class DevUiBrowserTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_call_shows_the_role_each_statement_ran_as_and_a_recordings_answer_as_replayed()
+    {
+        const string Id = "0190a3c4d5e6f708192a3b4c5d6e7f90";
+        var at = DateTimeOffset.UtcNow;
+        _collector.Traces.Add(new cli::Levee.DevTrace(Id, null, null, null, "notes.create", cli::Levee.DevCallKind.Operation, "http",
+            new cli::Levee.DevPrincipal("ada", cli::Levee.DevPrincipalKind.Member, "acme"), at, 5,
+            [
+                new(cli::Levee.DevStepName.Provider, at, 1, null, new cli::Levee.DevProviderCall("Zips", "lookup", cli::Levee.DevDisposition.Captured, 200) { Replayed = true }),
+                new(cli::Levee.DevStepName.Provider, at, 1, null, new cli::Levee.DevProviderCall("Mail", "send", cli::Levee.DevDisposition.Captured, 200)),
+            ],
+            [new cli::Levee.DevSql("select ?", 1, 1) { Role = "notes_app" }, new cli::Levee.DevSql("select ?", 1, 1)], [],
+            new cli::Levee.DevOutcome(cli::Levee.DevStatus.Ok, null, null, null, null)));
+        var (page, _, _) = await OpenAsync();
+        // The list the page opens on, rendered first, so it can't land over the call.
+        await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Traces" })).ToBeVisibleAsync();
+
+        await page.GotoAsync($"{_collector.BrowserOrigin}/#/traces/{Id}");
+
+        await Assertions.Expect(page.GetByText("Zips.lookup replayed 200")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Mail.send captured 200")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText(", as notes_app")).ToHaveCountAsync(1);
+    }
+
+    [Fact]
     public async Task Mermaid_draws_under_the_pages_policy_from_the_tools_own_copy()
     {
         var (page, outside, console) = await OpenAsync();

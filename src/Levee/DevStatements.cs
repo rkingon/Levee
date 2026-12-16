@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace Levee;
@@ -6,6 +7,9 @@ namespace Levee;
 /// Each statement a captured call runs, the app's through EF and Levee's own on Npgsql alike, read from Npgsql's own spans:
 /// Npgsql traces every command it sends (its source <c>Npgsql</c>, the text as <c>db.query.text</c>, rows as
 /// <c>db.npgsql.rows</c>), so nothing of EF's or of the unit of work's is wrapped. Listened to only while a dev sink lives.
+/// The role each ran as is the login its connection signed in as, known only for a data source Levee built in Development
+/// (<see cref="Named"/>), by the name Npgsql tags the span with (<c>db.npgsql.data_source</c>): Levee sets no role at run
+/// time, so that login is the role a statement runs as unless the statement itself sets another.
 /// </summary>
 /// <remarks>
 /// A span is asked for (<see cref="ActivitySamplingResult.AllData"/>, never recorded) only while a captured call runs where
@@ -20,6 +24,11 @@ internal static class DevStatements
     internal const string Source = "Npgsql";
 
     private const string Bound = "levee.dev.call";
+
+    /// <summary>About the most data sources' names kept (not held exactly under concurrent builds): a process builds a few, two a login.</summary>
+    private const int MostSources = 1024;
+
+    private static readonly ConcurrentDictionary<string, string?> Logins = new(StringComparer.Ordinal);
 
     private static readonly Lock Gate = new();
     private static ActivityListener? _listener;
@@ -78,11 +87,26 @@ internal static class DevStatements
                 long n and >= 0 and <= int.MaxValue => (int)n,
                 _ => (int?)null,
             };
-            call.Sql(DevSqlText.Strip(text), span.Duration.TotalMilliseconds, rows);
+            call.Sql(DevSqlText.Strip(text), span.Duration.TotalMilliseconds, rows, RoleOf(span.GetTagItem("db.npgsql.data_source") as string));
         }
         catch (Exception)
         {
             // A statement that can't be read is left out: the command it traced has already run.
         }
     }
+
+    /// <summary>
+    /// A data source Levee built: the name Npgsql tags its commands' spans with, and the login its connections sign in as.
+    /// Two of one name signing in as different logins (an app naming both alike) name neither.
+    /// </summary>
+    internal static void Named(string name, string? login)
+    {
+        if (Logins.Count < MostSources || Logins.ContainsKey(name))
+        {
+            Logins.AddOrUpdate(name, login, (_, known) => known == login ? known : null);
+        }
+    }
+
+    /// <summary>The login a data source of this name signs in as; null for one Levee didn't build, or whose name says two.</summary>
+    internal static string? RoleOf(string? source) => source is not null && Logins.TryGetValue(source, out var login) ? login : null;
 }
