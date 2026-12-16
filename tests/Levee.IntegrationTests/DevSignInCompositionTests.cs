@@ -106,6 +106,37 @@ public sealed class DevSignInCompositionTests
     }
 
     [Fact]
+    public async Task A_schemes_options_built_again_for_a_request_leave_the_monitors_held_stood_in()
+    {
+        using var services = Composed(_ => { });
+        var held = Google(services);
+
+        using (var request = services.CreateScope())
+        {
+            var snapshot = request.ServiceProvider.GetRequiredService<IOptionsSnapshot<GoogleOptions>>().Get(GoogleDefaults.AuthenticationScheme);
+            Assert.NotSame(held, snapshot);
+            Assert.True(StoodIn(services, GoogleDefaults.AuthenticationScheme, snapshot));
+        }
+
+        Assert.True(StoodIn(services, GoogleDefaults.AuthenticationScheme, held));
+        Assert.Empty(await StartAsync(services));
+    }
+
+    [Fact]
+    public void One_registration_of_the_authentication_service_in_the_collection_twice_is_decorated_where_it_answers()
+    {
+        var once = ServiceDescriptor.Scoped<IAuthenticationService, AuthenticationService>();
+        using var services = Composed(s =>
+        {
+            s.Add(once);
+            s.Add(once);
+        });
+        using var request = services.CreateScope();
+
+        Assert.IsType<DevChallenges>(request.ServiceProvider.GetRequiredService<IAuthenticationService>());
+    }
+
+    [Fact]
     public void An_apps_own_authentication_service_is_decorated_as_it_was_registered_one_for_the_process_disposed_with_it_and_none_beside_it_dropped()
     {
         var saw = new AppSaw();
