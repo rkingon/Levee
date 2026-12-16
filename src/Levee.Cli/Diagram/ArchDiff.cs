@@ -141,7 +141,17 @@ internal sealed class ArchDiff
 
     private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
-    private List<string> Tables(ArchModel @base, ArchModel head) => Keyed(@base.Tables, head.Tables, t => $"{t.Context}\n{t.Name}\n{t.Assembly}",
+    /// <summary>
+    /// The tables of each context whose list is proved on both sides: one unknown on either says so in <see cref="Inventories"/>
+    /// alone, so a table it left out is never read as added or removed, nor counted.
+    /// </summary>
+    private List<string> Tables(ArchModel @base, ArchModel head)
+    {
+        var unproved = @base.Inventories.Concat(head.Inventories).Where(i => !i.Tables.Known).Select(i => (i.Context, i.Assembly)).ToHashSet();
+        return Compared(@base.Tables.Where(t => !unproved.Contains((t.Context, t.Assembly))), head.Tables.Where(t => !unproved.Contains((t.Context, t.Assembly))));
+    }
+
+    private List<string> Compared(IEnumerable<TableNode> before, IEnumerable<TableNode> after) => Keyed(before, after, t => $"{t.Context}\n{t.Name}\n{t.Assembly}",
         t => $"{Table(t)}: isolation {Isolation(t)}"
             + (t.Child is { Known: true, Value: null } ? "" : $" · child {Fact(t.Child, Child)}")
             + (t.Parents is { Known: true, Value: null } ? "" : $" · parents {Fact(t.Parents, Parents)}")

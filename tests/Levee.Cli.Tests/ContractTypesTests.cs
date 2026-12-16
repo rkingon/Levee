@@ -41,6 +41,19 @@ public sealed class ContractTypesTests : IDisposable
     }
 
     [Fact]
+    public void A_directive_after_a_comment_a_bare_carriage_return_ends_is_one()
+    {
+        // To C#, the comment ends at the \r and #if RETIRED is a directive: ListNotes isn't built.
+        var types = Read("namespace App;\n// retired below\r#if RETIRED\n[Operation(\"notes.retired\", \"member\")]\npublic sealed record ListNotes(string Text) : IOperation<Unit>;\n#endif\n");
+
+        var list = Assert.Single(types.Types);
+        Assert.Null(list.Operation);
+        Assert.Contains("its file has a preprocessor directive", Assert.Throws<CliException>(() => list.Served).Message, StringComparison.Ordinal);
+        // And the comment's blanked to its \r alone, the directive after it kept.
+        Assert.Equal("    \r#if X\n", ContractTypes.Code("// a\r#if X\n"));
+    }
+
+    [Fact]
     public void A_type_declared_twice_has_no_one_operation_read()
     {
         var types = Read("""

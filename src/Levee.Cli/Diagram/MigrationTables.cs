@@ -47,6 +47,9 @@ internal static partial class MigrationTables
         public Evidence<bool> Feed { get; set; } = Evidence.Of(false, "none of its migrations enables its feed");
         public Evidence<bool> AppendOnly { get; set; } = Evidence.Of(false, "none of its migrations makes it append-only");
 
+        /// <summary>Whether it's still there isn't proved: something unread since it was made may have dropped or renamed it.</summary>
+        public bool Unlisted { get; set; }
+
         /// <summary>Why a policy installed on it now proves nothing alone: what came before may have left another.</summary>
         public string? Taint { get; set; }
 
@@ -78,7 +81,26 @@ internal static partial class MigrationTables
                 table.Unknown(Opaque ?? $"made where its migrations don't show, first named in {migration}");
             }
             table.Migration = migration;
+            // A call read that acts on it fails its migration where it isn't there: it's there again, whatever ran unread before.
+            table.Unlisted = false;
             return table;
+        }
+
+        /// <summary>Why which tables it has isn't proved (raw SQL, a helper, a branch, a name at run time): its first reason.</summary>
+        public string? Unproved { get; private set; }
+
+        /// <summary>
+        /// Something may have made, dropped or renamed a table unseen: no count of its tables is proved, and none it has now is
+        /// proved still there. One made after this, by a call read, is.
+        /// </summary>
+        public void Unlist(string why)
+        {
+            Unproved ??= why;
+            All(why);
+            foreach (var table in Tables.Values)
+            {
+                table.Unlisted = true;
+            }
         }
 
         public void All(string why)
@@ -165,9 +187,12 @@ internal static partial class MigrationTables
                     Apply(image, metadata, migration, body, context, installers);
                 }
             }
-            tables.AddRange(context.Tables.Values.Select(t => new TableNode(t.Name, context.Name, assembly, t.Migration, t.Isolation, t.Declared, t.Child,
-                t.Parents, t.Feed, t.AppendOnly, Evidence.Unknown<IReadOnlyList<string>>("what writes a table isn't published: handlers write through the unit of work"))));
-            inventories.Add(new(chain.Key, assembly, Evidence.Of(context.Tables.Count, "every migration of it read, its builder never copied")));
+            // A table something unread may have dropped since it was made isn't listed, as if it were still there; where any such
+            // thing ran, how many tables the context has isn't known either.
+            tables.AddRange(context.Tables.Values.Where(t => !t.Unlisted).Select(t => new TableNode(t.Name, context.Name, assembly, t.Migration, t.Isolation, t.Declared,
+                t.Child, t.Parents, t.Feed, t.AppendOnly, Evidence.Unknown<IReadOnlyList<string>>("what writes a table isn't published: handlers write through the unit of work"))));
+            inventories.Add(new(chain.Key, assembly, context.Unproved is { } unproved ? Evidence.Unknown<int>(unproved)
+                : Evidence.Of(context.Tables.Count, "every migration of it read, every table it makes, drops or renames proved")));
         }
         return new([.. tables.OrderBy(t => t.Context, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal)],
             [.. inventories.OrderBy(i => i.Context, StringComparer.Ordinal)]);
@@ -207,7 +232,7 @@ internal static partial class MigrationTables
             // The builder handed to anything else (an app's own helper): it may install or undo anything.
             if (args.Any(a => a.Is(Kind.Parameter)))
             {
-                context.All($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
+                context.Unlist($"{id} hands its MigrationBuilder to {callee.Type}.{callee.Name}, which the reader doesn't read");
             }
         }
     }
@@ -228,11 +253,11 @@ internal static partial class MigrationTables
             case "DropTable":
                 if (Qualified(1, 2) is not { } dropped)
                 {
-                    context.All($"{id} drops a table it names at run time");
+                    context.Unlist($"{id} drops a table it names at run time");
                 }
                 else if (branched is not null)
                 {
-                    context.Seen(dropped, id).Unknown(branched);
+                    context.Unlist(branched);
                 }
                 else
                 {
@@ -246,7 +271,7 @@ internal static partial class MigrationTables
                     : null;
                 if (from is null || to is null || branched is not null)
                 {
-                    context.All(branched ?? $"{id} renames a table it names at run time");
+                    context.Unlist(branched ?? $"{id} renames a table it names at run time");
                     return;
                 }
                 if (context.Tables.Remove(from, out var moved))
@@ -263,7 +288,7 @@ internal static partial class MigrationTables
                 }
                 else
                 {
-                    context.All($"raw SQL in {id}, which the reader doesn't read");
+                    context.Unlist($"raw SQL in {id}, which the reader doesn't read");
                 }
                 return;
             case var neutral when Neutral.Contains(neutral):
@@ -286,7 +311,7 @@ internal static partial class MigrationTables
                 }
                 return;
             default:
-                context.All($"{id}'s {name}, which the reader doesn't read");
+                context.Unlist($"{id}'s {name}, which the reader doesn't read");
                 return;
         }
     }
@@ -295,12 +320,12 @@ internal static partial class MigrationTables
     {
         if (name is null)
         {
-            context.Opaque = $"{id} makes a table it names at run time";
+            context.Unlist($"{id} makes a table it names at run time");
             return;
         }
         if (branched is not null || context.Tables.ContainsKey(name))
         {
-            context.Seen(name, id).Unknown(branched ?? $"{id} makes it again without dropping it");
+            context.Unlist(branched ?? $"{id} makes {name} again without dropping it");
             return;
         }
         context.Tables[name] = new Table(name, id);

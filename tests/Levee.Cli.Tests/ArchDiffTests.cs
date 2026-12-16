@@ -78,8 +78,15 @@ public sealed class ArchDiffTests
         };
 
         var diff = Diff(head);
+        var reversed = ArchDiff.Markdown(head, Base, "a", "b");
 
         Assert.Contains("- changed context `App.AppDb` (migrations in `App.Adapters`): tables 2 → unknown[^1]\n", diff, StringComparison.Ordinal);
+        Assert.Contains("- changed context `App.AppDb` (migrations in `App.Adapters`): tables unknown[^1] → 2\n", reversed, StringComparison.Ordinal);
+        // Neither way is a table it left out read as removed or added, nor counted.
+        Assert.DoesNotContain("removed `notes`", diff, StringComparison.Ordinal);
+        Assert.DoesNotContain("added `notes`", reversed, StringComparison.Ordinal);
+        Assert.Contains(": 0 added, 0 removed, 1 changed.", diff, StringComparison.Ordinal);
+        Assert.Contains(": 0 added, 0 removed, 1 changed.", reversed, StringComparison.Ordinal);
     }
 
     [Fact]
