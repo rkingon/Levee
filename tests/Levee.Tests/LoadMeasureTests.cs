@@ -63,10 +63,10 @@ public sealed class LoadMeasureTests
         var ms = Stopwatch.Frequency / 1000;
         Sample[] samples =
         [
-            new(0, "notes.list", 2 * ms, null),
-            new(1, "notes.list", 4 * ms, null),
-            new(2, "notes.list", 40 * ms, "store.stale"),
-            new(3, "notes.list", 6 * ms, null),
+            new(0, 0, "notes.list", 2 * ms, null),
+            new(0, 1, "notes.list", 4 * ms, null),
+            new(0, 2, "notes.list", 40 * ms, "store.stale"),
+            new(0, 3, "notes.list", 6 * ms, null),
         ];
 
         var summary = Summary.Of("notes.list", samples, TimeSpan.FromSeconds(2));
@@ -81,7 +81,8 @@ public sealed class LoadMeasureTests
     public void A_run_is_cut_into_windows_from_its_start()
     {
         var second = Stopwatch.Frequency;
-        var run = new Run([new(0, "a", 1, null), new(second / 2, "a", 1, null), new(second, "a", 1, null), new(2 * second + 1, "a", 1, "x")], 0, TimeSpan.FromSeconds(2.5));
+        var run = new Run([new(0, 0, "a", 1, null), new(0, second / 2, "a", 1, null), new(0, second, "a", 1, null), new(0, 2 * second + 1, "a", 1, "x")], 0,
+            TimeSpan.FromSeconds(2.5));
 
         var windows = run.Windows(TimeSpan.FromSeconds(1));
 
@@ -107,6 +108,33 @@ public sealed class LoadMeasureTests
         Assert.Equal(["even", "odd"], run.Summaries().Select(s => s.Op));
         Assert.All(run.Summaries().Single(s => s.Op == "odd").Errors.Keys, k => Assert.Equal("refused", k));
     }
+
+    [Fact]
+    public async Task A_group_of_workers_counts_every_call_they_sent_one_that_threw_included()
+    {
+        var run = await Driver.RunAsync(2, TimeSpan.Zero, TimeSpan.FromMilliseconds(100), async (worker, _, ct) =>
+        {
+            await Task.Delay(5, ct);
+            return worker == 1 ? throw new TimeoutException() : new Outcome("notes.edit, hot");
+        }, Ct);
+
+        var (hotCalls, hotOk) = run.SentBy(w => w == 0);
+        var (coldCalls, coldOk) = run.SentBy(w => w == 1);
+        Assert.True(hotCalls > 0 && coldCalls > 0);
+        Assert.Equal((hotCalls, 0), (hotOk, coldOk));
+        Assert.Equal(run.Samples.Count, hotCalls + coldCalls);
+    }
+
+    [Theory]
+    [InlineData(2, 0.9)]
+    [InlineData(64, 0.001)]
+    [InlineData(1, 0.5)]
+    public void A_hot_share_that_leaves_either_group_without_a_worker_is_refused(int concurrency, double share) =>
+        Assert.StartsWith($"--hot-share {share} of {concurrency} workers puts", Assert.Throws<ArgumentException>(() => Arguments.HotWorkers(concurrency, share)).Message,
+            StringComparison.Ordinal);
+
+    [Fact]
+    public void A_hot_share_splits_the_workers() => Assert.Equal(58, Arguments.HotWorkers(64, 0.9));
 
     [Fact]
     public async Task A_burst_releases_every_caller_at_once_and_times_its_wall_clock()

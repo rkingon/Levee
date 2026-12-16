@@ -95,6 +95,16 @@ internal sealed record Run(IReadOnlyList<Sample> Samples, long From, TimeSpan Du
 {
     public IReadOnlyList<Summary> Summaries() => Summarize(Samples, Duration);
 
+    /// <summary>
+    /// The steps the workers <paramref name="among"/> sent, and those that succeeded: by the worker that sent each, never its
+    /// operation's name, so a step that threw (named for nothing a scenario says) is its worker's too.
+    /// </summary>
+    public (int Calls, int Ok) SentBy(Func<int, bool> among)
+    {
+        var sent = Samples.Where(s => among(s.Worker)).ToList();
+        return (sent.Count, sent.Count(s => s.Error is null));
+    }
+
     /// <summary>The run cut into windows from its start: each window's own summaries, for drift over a long run.</summary>
     public IReadOnlyList<(TimeSpan Start, IReadOnlyList<Summary> Summaries)> Windows(TimeSpan width)
     {
