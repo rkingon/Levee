@@ -232,6 +232,14 @@ routed pages inside it:
 ```
 <!-- end-snippet -->
 
+### From 0.17.0 to 0.17.1
+
+The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
+keys and once markers by a holder's key in place of the holder whole, so a holder of any length fits
+([the decision](decisions/a-holder-of-any-length-in-the-ledgers.md)). It adds a column to each, fills it by an update and
+rebuilds each key, holding both tables until the migration commits, for as long as their rows take. 0.17.0 Hosts keep
+serving through it and after it, so the Hosts roll as any release's do.
+
 ### From 0.16 to 0.17
 
 0.17.0 moves features out of Levee's core into modules of Levee's own, each a package the app references where it uses
