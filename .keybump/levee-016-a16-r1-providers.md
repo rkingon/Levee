@@ -10,9 +10,10 @@ bump: patch
   methods and the instance methods it inherits, as a send finds them by its method's name: never a base's static, nor an
   explicit interface implementation.
 - **`--record` keys a request by the request as it was sent, never its record read again:** its method, its request
-  target as resolved (the provider's base included, no fragment, a credential left out only where it was placed), the headers its action sets
-  (`Accept-Language`), its connection, its key and its body as written (a time's offset as sent) with each value its
-  record marks `[Secret]` blanked, hashed so none of it is kept. Two requests differing in a member merely named like a
+  target as resolved (the provider's base included, a tenant's endpoint as it resolves, no fragment, a credential left
+  out only where it was placed), the headers its action sets (`Accept-Language`), its connection, its key and its body
+  as written (a time's offset as sent) with each value its record marks `[Secret]` blanked, hashed so none of it is
+  kept. Two requests differing in a member merely named like a
   credential (`productKey`), or in a query that a header's credential shares a name with, are two recordings; one whose
   only change is a `[Secret]` that rotates finds the old.
 - **A recorded answer is kept from the bytes the vendor sent, held to the record its action reads:** never written again
@@ -22,8 +23,10 @@ bump: patch
   saying why. One past the provider's cap fails as it would unrecorded; a replay is traced as captured, not passed
   through. A value its record marks is its marker wherever the vendor wrote it, the whole of one a converter writes
   included (a list's element, a dictionary's value, the body itself); a value whose marks its record can't tell (a
-  declared type a marked derived one stands in for) is neither kept nor shown. A dropped send's log is written from its
-  bytes the same way.
+  declared type a marked derived one stands in for, an object or a list a converter of the app's reads as it will) is
+  neither kept nor shown. A dropped send's log is written from its bytes the same way, and shows "a body, not shown"
+  where the record handed isn't its declared type, or holds a value its declared type can't be sure of (one not sealed),
+  so an override's mark is never missed.
 - **A recorded send that fails before it leaves takes its credential off the request,** as any other send does.
 
 ## Levee.Analyzers
