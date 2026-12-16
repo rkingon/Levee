@@ -78,7 +78,7 @@ public sealed class DevTraceTests(PostgresFixture postgres) : IClassFixture<Post
         var input = System.Text.Json.JsonSerializer.SerializeToElement(new CreateNote(Guid.CreateVersion7(), tenant, "after"), LeveeJson.Options);
 
         // As a discard's path runs it: who it runs as told only to the call it dispatches, and a failure after that call.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Run.TracedAsync(dispatcher, metadata.RootElement, 1, 1, "notes.create", process: false, tenant,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run.TracedAsync(dispatcher, host.Services.GetRequiredKeyedService<Npgsql.NpgsqlDataSource>(LeveeOxbow.JobsDataSource), metadata.RootElement, 1, 1, "notes.create", process: false, tenant,
             async (dev, _) =>
             {
                 Assert.True((await dispatcher.SendJsonAsync(Entry.Job, "notes.create", input, new Member($"ada@{tenant}", tenant), tenant, default,

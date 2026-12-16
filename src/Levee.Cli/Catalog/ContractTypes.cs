@@ -21,8 +21,9 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     /// A declared type: its positional members (null when it has none in parentheses), every member (positional, then public
     /// properties), its bases, the [Operation] before it, an enum's members, its modifiers and the attributes before it.
     /// </summary>
+    /// <param name="Unread">Why its [Operation] isn't read from its source (<see cref="Unreadable"/>): what it names isn't guessed.</param>
     internal sealed record Type(string Name, string Namespace, string Kind, IReadOnlyList<Member>? Positional, IReadOnlyList<Member> Members, string Bases,
-        string Attribute, IReadOnlyList<string> Values, string Body, string Modifiers = "", string Attributes = "")
+        string Attribute, IReadOnlyList<string> Values, string Body, string Modifiers = "", string Attributes = "", string? Unread = null)
     {
         public string? FirstValue => Values.Count > 0 ? Values[0] : null;
 
@@ -54,17 +55,20 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
 
         /// <summary>
         /// The operation's name as the platform serves it, which a generated test stubs it by; refused, writing nothing, where
-        /// its [Operation] names it otherwise than by a literal.
+        /// its [Operation] isn't read here or names it otherwise than by a literal.
         /// </summary>
-        public string Served => Operation ?? throw new CliException($"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
-            + $"can't be read here; nothing was written. Fix: name it with a literal on {Name}, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].");
+        public string Served => Operation ?? throw new CliException(Unread is { } why
+            ? $"{Name}'s [Operation] isn't read from its source alone ({why}), so what the platform serves it as isn't guessed; nothing was written. "
+                + $"Fix: write one [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", ...)] of plain literals on {Name}, with nothing but attributes between it and {Name}."
+            : $"{Name}'s [Operation] names it otherwise than by a literal, so what the platform serves it as "
+                + $"can't be read here; nothing was written. Fix: name it with a literal on {Name}, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")].");
 
         /// <summary>What the caller needs, its [Operation]'s second positional argument where it's a literal without an escape.</summary>
         public string? Access => Literal("second");
 
         private string? Literal(string argument) =>
-            Arguments().Match(Attribute) is { Success: true } m && m.Groups[argument] is { Success: true } literal && !literal.Value.Contains('\\', StringComparison.Ordinal)
-            && !literal.Value.Contains('"', StringComparison.Ordinal) ? literal.Value : null;
+            Unread is null && Arguments().Match(Attribute) is { Success: true } m && m.Groups[argument] is { Success: true } literal
+            && !literal.Value.Contains('\\', StringComparison.Ordinal) && !literal.Value.Contains('"', StringComparison.Ordinal) ? literal.Value : null;
 
         /// <summary>The member its scope key reads, for a record that's an IScopedOperation.</summary>
         public string? ScopeKey => Regex.Match(Body, @"ScopeKey\s*=>\s*(\w+)") is { Success: true } key ? key.Groups[1].Value : null;
@@ -168,7 +172,7 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
                 var properties = Property().Matches(body).Select(p => new Member(Regex.Replace(p.Groups["type"].Value, @"\s+", ""), p.Groups["name"].Value));
                 IReadOnlyList<string> values = kind == "enum" ? [.. EnumMember().Matches(body).Select(e => e.Groups[1].Value)] : [];
                 found.Add(new(declared.Groups["name"].Value, ns, kind, positional, [.. positional ?? [], .. kind == "enum" ? [] : properties], bases, attribute, values, body,
-                    declared.Groups["mods"].Value, attributes));
+                    declared.Groups["mods"].Value, attributes, Unreadable(before)));
                 from = end + 1;
             }
         }
@@ -252,6 +256,63 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
         return source.Length;
     }
 
+    /// <summary>
+    /// Why the [Operation] in <paramref name="before"/> (a declaration's source back to the one before it, its comments blanked)
+    /// can't be told for the declaration's own from text alone; null where it can, or there's none. It's read only as one
+    /// [Operation] of plain literals, followed by nothing but attribute lists: where it's one of several, conditional on a
+    /// symbol, or holds a string whose text a pattern can't bound, which attribute the compiler took isn't knowable here.
+    /// </summary>
+    internal static string? Unreadable(string before)
+    {
+        var openings = OperationOpening().Matches(before);
+        if (openings.Count == 0)
+        {
+            return null;
+        }
+        if (openings.Count > 1)
+        {
+            return "more than one [Operation] is written before it";
+        }
+        if (Conditional().IsMatch(before))
+        {
+            return "a conditional block (#if) is before it";
+        }
+        var opening = openings[0].Index;
+        if (ListEnd(before, opening + 1) is not { } end)
+        {
+            return "its attribute list doesn't close";
+        }
+        if (Unbounded().IsMatch(before[opening..end]))
+        {
+            return "a raw or interpolated string, or a verbatim one with an escape, is in it";
+        }
+        return OnlyAttributes().IsMatch(before[(end + 1)..]) ? null : "something other than attributes is between it and the declaration";
+    }
+
+    /// <summary>Where the attribute list open at <paramref name="from"/> closes: its brackets counted, a plain literal's text skipped.</summary>
+    private static int? ListEnd(string text, int from)
+    {
+        var depth = 1;
+        for (var i = from; i < text.Length; i++)
+        {
+            switch (text[i])
+            {
+                case '"':
+                    for (i++; i < text.Length && text[i] != '"'; i++)
+                    {
+                        i += text[i] == '\\' ? 1 : 0;
+                    }
+                    break;
+                case '[':
+                    depth++;
+                    break;
+                case ']' when --depth == 0:
+                    return i;
+            }
+        }
+        return null;
+    }
+
     /// <summary>Whether a member's type is a list of something, shown joined.</summary>
     public static bool IsList(string type) => type.EndsWith("[]", StringComparison.Ordinal) || ListType().IsMatch(type);
 
@@ -326,6 +387,19 @@ internal sealed partial class ContractTypes(IReadOnlyList<ContractTypes.Type> ty
     // [Operation( however C# lets it be written: qualified, with its suffix, spaced, or after another attribute in its list.
     [GeneratedRegex(@"[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(")]
     private static partial Regex OperationOpening();
+
+    // A directive that makes what follows it conditional on a symbol.
+    [GeneratedRegex(@"^[ \t]*#[ \t]*(?:if|elif|else)\b", RegexOptions.Multiline)]
+    private static partial Regex Conditional();
+
+    // A raw (""") or interpolated ($") string, or a verbatim one holding a backslash or a doubled quote: text a plain
+    // literal's pattern doesn't bound. A verbatim one without either reads as the plain literal it equals.
+    [GeneratedRegex(@"""""""|\$@?""|@\$""|@""[^""]*(?:\\|"""")")]
+    private static partial Regex Unbounded();
+
+    // Attribute lists alone, each of plain literals and no nested list.
+    [GeneratedRegex(@"^\s*(?:\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")*\]\s*)*$")]
+    private static partial Regex OnlyAttributes();
 
     // An attribute's first two positional arguments, each a literal or not: a named argument (Summary = "...") is neither.
     [GeneratedRegex(@"^[[,]\s*(?:global::)?(?:Levee\.)?Operation(?:Attribute)?\s*\(\s*(?:@?""(?<first>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)]))(?:\s*,\s*(?:@?""(?<second>(?:[^""\\]|\\.)*)""(?=\s*[,)])|[^,()=""]+(?=\s*[,)])))?")]

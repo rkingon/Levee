@@ -74,7 +74,7 @@ public sealed class DevJobsDockerTests : IAsyncLifetime
     {
         var id = await DeadJobAsync();
         await using var queues = Queues("jobs");
-        var client = await queues.OpenAsync(Ct);
+        var client = (await queues.OpenAsync(Ct)).Client;
 
         var dead = await DevJobs.ListAsync(client, DevJobs.Asked("dead"), 50, DateTimeOffset.UtcNow, Ct);
         var one = await client.GetAsync(id, Ct);
@@ -83,7 +83,7 @@ public sealed class DevJobsDockerTests : IAsyncLifetime
         Assert.Equal(id, Assert.Single(dead.Jobs).Id);
         Assert.Equal("internal", Assert.Single(DevJobs.Shown(one!, DateTimeOffset.UtcNow, attempts: true).Attempts!).Code);
         Assert.Equal(JobState.Available, retried!.State);
-        Assert.Same(client, await queues.OpenAsync(Ct));
+        Assert.Same(client, (await queues.OpenAsync(Ct)).Client);
     }
 
     [Fact(Timeout = 10 * 60_000)]

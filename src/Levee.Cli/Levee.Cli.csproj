@@ -47,6 +47,7 @@
     <Compile Include="../Shared/ProviderActionSet.cs" Link="ProviderActionSet.cs" />
     <Compile Include="../Levee/AppPaths.cs" Link="AppPaths.cs" />
     <Compile Include="../Shared/JobFailures.cs" Link="JobFailures.cs" />
+    <Compile Include="../Shared/JobQueue.cs" Link="JobQueue.cs" />
     <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->
     <Compile Include="../Shared/PackageManager.cs" Link="PackageManager.cs" />
   </ItemGroup>

@@ -52,6 +52,54 @@ public sealed class ContractTypesTests : IDisposable
         Assert.Contains("names it otherwise than by a literal", Assert.Throws<CliException>(() => create.Served).Message, StringComparison.Ordinal);
     }
 
+    public static TheoryData<string, string> Unreadable => new()
+    {
+        {
+            "[Operation(\"notes.create\", \"member\", Summary = \"\"\"Was [Operation(\"notes.old\", \"staff\")].\"\"\")]",
+            "more than one [Operation] is written before it"
+        },
+        { "[Operation(\"notes.create\", \"member\", Summary = \"\"\"Writes a note.\"\"\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
+        { "[Operation(\"notes.create\", \"member\", Summary = $\"Writes {Kind} notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
+        { "[Operation(\"notes.create\", \"member\", Summary = @\"Writes C:\\notes.\")]", "a raw or interpolated string, or a verbatim one with an escape, is in it" },
+        { "#if OLD\n[Operation(\"notes.old\", \"staff\")]\n#else\n[Operation(\"notes.create\", \"member\")]\n#endif", "more than one [Operation] is written before it" },
+        { "#if NEW\n[Operation(\"notes.create\", \"member\")]\n#endif", "a conditional block (#if) is before it" },
+        { "[Operation(\"notes.old\", \"staff\")]\ninternal sealed record Old(string Text);", "something other than attributes is between it and the declaration" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Unreadable))]
+    public void An_operation_whose_attribute_text_cant_settle_is_refused_never_guessed(string before, string why)
+    {
+        var types = Read($$"""
+            namespace App;
+
+            {{before}}
+            public sealed record CreateNote(string Text) : IOperation<Unit>;
+            """);
+
+        var create = Assert.Single(types.Types, t => t.Name == "CreateNote");
+        Assert.Null(create.Operation);
+        Assert.Contains($"CreateNote's [Operation] isn't read from its source alone ({why})", Assert.Throws<CliException>(() => create.Served).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Operation(\"notes.create\", \"member\", Errors = [\"notes.missing\"], Summary = \"Writes [one] note.\")]")]
+    [InlineData("[Levee.OperationAttribute(\"notes.create\", \"member\")]\n[JsonDerivedType(typeof(CreateNote), \"create\")]")]
+    [InlineData("[Obsolete(\"use notes.write\"), Operation(\"notes.create\", \"member\")]")]
+    [InlineData("[Operation(@\"notes.create\", \"member\", Summary = @\"Writes a note.\")]")]
+    public void One_attribute_of_plain_literals_is_read(string before)
+    {
+        var types = Read($$"""
+            #nullable enable
+            namespace App;
+
+            {{before}}
+            public sealed record CreateNote(string Text) : IOperation<Unit>;
+            """);
+
+        Assert.Equal("notes.create", Assert.Single(types.Types).Served);
+    }
+
     [Fact]
     public void A_literal_keeps_what_looks_like_a_comment_in_it()
     {

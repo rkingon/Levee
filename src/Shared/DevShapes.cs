@@ -172,9 +172,10 @@ internal sealed record DevTrace(
     public DevJobRun? Job { get; init; }
 }
 
-/// <param name="Id">The job's id in Oxbow's queue.</param>
+/// <param name="Queue">The queue it's in, as <c>JobQueue.Of</c> names it: a job's id is one queue's, and a checkout's runs can each have their own.</param>
+/// <param name="Id">The job's id in that queue.</param>
 /// <param name="Attempt">Which attempt of it, as Oxbow numbers them (from 1) and its row's errors record them.</param>
-internal sealed record DevJobRun(long Id, int Attempt);
+internal sealed record DevJobRun(string Queue, long Id, int Attempt);
 
 internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);
 

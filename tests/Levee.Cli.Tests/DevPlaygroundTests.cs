@@ -264,6 +264,19 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_Host_that_never_answers_its_hello_is_sent_nothing_and_said_so()
+    {
+        var host = await HostAsync(Hello.Stalls);
+
+        var (status, message, _) = await SendAsync(Ask(), Run(Api(host.Url)));
+
+        Assert.Equal(502, status);
+        Assert.Contains($"didn't answer at {host.Url}", message, StringComparison.Ordinal);
+        Assert.Contains("nothing was sent", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Requests, r => r.Method == "POST");
+    }
+
+    [Fact]
     public async Task A_connection_closed_after_its_proof_is_never_replaced()
     {
         var host = await HostAsync(Hello.ProvesThenCloses);
@@ -340,6 +353,7 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         Missing,
         Wrong,
         ProvesThenCloses,
+        Stalls,
     }
 
     public enum Found
@@ -385,11 +399,15 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
                     Header(http, DevCollector.Antiforgery), body));
                 await next(http);
             });
-            app.MapMethods(path, [DevReplay.HelloMethod], (string c, HttpContext http) =>
+            app.MapMethods(path, [DevReplay.HelloMethod], async (string c, HttpContext http) =>
             {
                 if (hello == Hello.ProvesThenCloses)
                 {
                     http.Response.Headers.Connection = "close";
+                }
+                if (hello == Hello.Stalls)
+                {
+                    await Task.Delay(Timeout.Infinite, http.RequestAborted);
                 }
                 return hello == Hello.Missing ? Results.NotFound()
                     : Results.Json(new { proof = hello == Hello.Wrong ? "nope" : DevReplay.OperationsHello(token, c, http.Request.Host.Value!, http.Request.Path) });

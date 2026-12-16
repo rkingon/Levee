@@ -233,12 +233,12 @@ public sealed class DevTraceTests
         var record = Assert.Single(sink.Traces, t => t.Operation == "probe.dev_check");
         Assert.Equal((DevCallKind.Job, LeveeErrors.Internal, "System.InvalidOperationException"), (record.Kind, record.Outcome.ErrorCode, record.Outcome.Thrown));
         // What the collector joins its row's error by: the job and attempt, never a trace id that can be absent or shared.
-        Assert.Equal(new DevJobRun(42, 3), record.Job);
+        Assert.Equal(new DevJobRun("127.0.0.1:5432/app", 42, 3), record.Job);
     }
 
     private static (DevCapture Traced, DevAttempt Attempt) Attempt(RecordingSink sink, string operation = "probe.dev_outer")
     {
-        var traced = DevCapture.Run(sink, DevCallKind.Job, operation, "job", principal: null, scope: "acme", DateTimeOffset.UtcNow, linked: "enqueuer", new DevJobRun(42, 3))!;
+        var traced = DevCapture.Run(sink, DevCallKind.Job, operation, "job", principal: null, scope: "acme", DateTimeOffset.UtcNow, linked: "enqueuer", new DevJobRun("127.0.0.1:5432/app", 42, 3))!;
         return (traced, new DevAttempt(traced));
     }
 
