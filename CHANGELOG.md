@@ -1,5 +1,429 @@
 # Changelog
 
+## 0.16.0 (2026-12-15)
+
+Developer experience: what an agent built, seen and run on a developer's machine. Under `dotnet levee dev`, everything outside the app's own processes and its database is a stand-in by default, Postgres always real, with a collector beside the app's processes that the CLI and one page read. Each call is traced: who called, each step, its SQL with every literal stripped, what it queued and how it ended, a refusal with its code and `Fix:`, never its input. Every provider declares what its sends reach in development (a stand-in, the vendor's sandbox, a local emulator, the real vendor with its reason, off or dropped), with record and replay, or the build stops (LEVEE205). A dev inbox captures every delivery, sign-in codes read on request; Levee's own dev provider stands in for every external scheme, a tenant's single sign-on included, signing in as anyone through the app's real callback, provisioning and admission. The queue in dev shows what's stuck and what failed, each attempt linked to the call that queued it, with a retry or a rescue. `dotnet levee diagram` draws the architecture from the build, what it can't prove shown as unknown, and `diagram diff` shows what a change does to it in its pull request. `dotnet levee dev ui` reads what the CLI reads (traces, inbox, jobs, catalog, diagrams) with a playground that runs an operation as anyone. Load is measured under a pool and PgBouncer, row-level security over tenants, sustained writes, a hot tenant and sign-in bursts; and a login behind a transaction pooler is declared, its sessions reaching Postgres itself.
+
+**Upgrading:**
+
+- **Under `dotnet levee dev`, a start scheme Levee's dev provider can't stand in for refuses the start:** one that's
+  neither OAuth 2.0 nor OpenID Connect is named in `Identity:Dev:Real` in the Host's `appsettings.Development.json`, its
+  own settings then used. Outside dev, a scheme's handler still needs what it asks for (`Google:ClientId` and
+  `Google:ClientSecret` in a Host that registers `.AddGoogle(...)`, else every request is 500), a pipeline fixture's
+  placeholders among them ([deploying](docs/deploying.md#from-015-to-016)).
+- **Every provider says what it uses in development, or the build stops:** LEVEE205 names each `[Provider]` of a project
+  that ships with neither a stand-in nor a `Dev =`, which is every provider written for 0.15: a
+  `[StandIn(typeof(<YourApi>))]` class beside it, a `Dev =` of the other five, or, for one whose every action delivers, each
+  marked `[Delivers]` with its capture. A pipeline test's Host, run as Development, then answers a provider whose wire it
+  doesn't fake as the provider declares ([deploying](docs/deploying.md#from-015-to-016)).
+- **Oxbow 1.2.0:** `Levee.Oxbow` and `Levee.Testing` take it; an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or
+  `Oxbow.DataProtection` pins 1.2.0. No schema change ([deploying](docs/deploying.md#from-015-to-016)).
+- **From 0.15:** [From 0.15 to 0.16](docs/deploying.md#from-015-to-016) has what an app changes, in order: the tool and
+  the packages, Oxbow's pin, what each provider uses in development (LEVEE205), its pipeline tests, then
+  `dotnet levee dev`. No table changes; sessions and data carry over.
+
+### Levee
+- **A Host under `dotnet levee dev` records each call it makes** for the checkout's collector: who called, each step
+  (scope, authorize, admission, handler, audit, enqueue, commit, rollback), its SQL with every literal stripped, what it
+  enqueued and how it ended, a refusal's code and who refused it, and a bug that was one of Levee's checks with its
+  `Fix:` ([trace](docs/dev.md#trace)). Never its input, a failure's own message or a literal; nothing in a Host without
+  the collector.
+- **A job's attempt ends in its trace as its worker told the queue:** a failure after the call it dispatched (its discard
+  not kept or delivered) is the attempt's outcome, not the call's earlier one; where the call's refusal or failure is why
+  the attempt ended, its code, rule and fix stay.
+- **A job's attempt says who it ran as and its span on every path,** a discard's included: the call it dispatches tells
+  the attempt's record, its id and start kept.
+- **A job's attempt ends in its trace as the queue was told: done, ended for good, put back, failed or stopped:** one
+  refused and put back as its discard waited is no refusal yet; one whose discard was delivered is the refusal.
+- **An attempt that resumes a pending discard runs as its caller in its trace,** as every attempt is once its caller is
+  restored; the discard is still a call of its own.
+- **A job's attempt is one record from its worker's first look to what Oxbow is told:** the call it dispatches is recorded
+  into it, so what the worker ran before dispatching and how long the whole attempt took are the attempt's, not dropped.
+  An inbound delivery's attempt is recorded from the worker's first look too, so one whose delivery couldn't be read is
+  still a call.
+- **A delivery sent by an operation that a code-bearing one sent is code-bearing:** a sign-in code handed to an operation
+  of the app's own to deliver is listed without its subject or bodies, as one the sending operation delivers itself is.
+- **A trace quotes no internal failure's words but those of a bug the call threw:** an internal failure a handler returns
+  (a remote's, or one it forwarded in words of its own) is recorded by its code alone.
+- **A Host's SQL is still listened for when a dev sink is made as the last one is disposed.**
+- **The escape character of a quoted identifier's `UESCAPE` is a `?` in a trace's SQL,** as every other literal is.
+- **A trace's kind is one a call is recorded as:** `event` is gone; an event a drain delivers isn't dispatched, and what it
+  leads to is traced as its own call.
+
+### Levee.EntityFrameworkCore
+- **A Host handed dotnet levee dev's collector sends it what each call did**, with nothing to register; one handed it
+  outside Development, or handed half of it, refuses to start.
+- **A login behind a pooler in transaction mode:** `Postgres:Logins:<login>:Host` and `:Port` say where a login is
+  reached when it isn't `Postgres:Host` (the pooler), and `Postgres:Logins:<login>:PoolMode=Transaction` declares the
+  pooler; its pools then leave the reset on close to it.
+- **`AddLeveePostgres<TContext>(listen: ...)`:** change signals are listened for on a data source of the app's own,
+  reaching Postgres itself, while the operations go through the pooler; unset, on the context's connection as before.
+  The listener is held to its login's ceiling (a second data source of the login's refused at start naming each holder,
+  the listener among them), judged for TLS and probed for readiness on its own. A Host that declares
+  a subscription and would listen on a declared transaction pool is refused at start
+  ([behind a pooler](docs/deploying.md#behind-a-pooler)).
+- **A host list is held to every route it may take:** a connection whose `Host` lists several (`pool1,pool2`) is refused
+  where any of them, with its own port or the string's, takes a declared transaction pool's route.
+- **A subscription's start check reads the context's own connection by its route:** a context whose connection no data
+  source Levee made made (a connection string) is refused where its route (host, port, database and user) is one a
+  declared transaction pool the Host holds takes, as a listener handed to `AddLeveePostgres` already was.
+- **A route is read as Npgsql reads it:** a connection taking a declared transaction pool's route is told by Npgsql's own
+  reading of both connection strings: every alias of a key (`Server`, `User ID`), a host's own port (`db:6432`) split from
+  it, its default port, the database named for the user where none is, and a socket's directory in its own case. Levee's
+  core compares them and reads no provider's settings.
+- **A pipeline fixture from before 0.15.0 is told to write the credential leads:** the Host's refusal where its leads
+  aren't the database's names the fixture's write, `LeveePostgresOptions.Sql = LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads, "<schema>")`,
+  beside the Tool's and a migration's; [From 0.14 to 0.15](docs/deploying.md) says it too.
+
+### Levee.Oxbow
+- **Each attempt of a job, a process or an inbound delivery is a call of its own** in the dev trace, a retry a new one;
+  a job's row names the call that enqueued it (`levee:call` in its metadata, only under `dotnet levee dev`), and each
+  attempt is linked to it.
+- **Refused at start on a declared transaction pool:** Oxbow working a queue on it without `o.PollOnly`, and a drain on
+  it where the process works the drain's queue.
+
+### Levee.AspNetCore
+- **A webhook's route takes `dotnet levee dev inbound`'s replay** in a Host run under `dotnet levee dev`: signed for its
+  connection inside the Host by the first scheme its source's verifier accepts (Standard Webhooks, Stripe, GitHub, Slack,
+  Shopify), or a fixture's headers as the vendor signed them; a Host outside dev has nothing that reads it.
+- **`MapLeveeOperations` proves the Host to dev's playground:** under `dotnet levee dev` alone, its group answers
+  the `LEVEE-DEV-HELLO` method at the operations' own path with the run's token, so the collector sends a call only to the
+  Host it started; it takes no path of the app's.
+- **A Host dev handed its collector says where it maps its operations:** `MapLeveeOperations` on the app answers
+  `LEVEE-DEV-OPERATIONS` at the root with the paths of its operations, proved with the run's token over them, so the
+  playground needs no path typed for a Host that moved them ([the UI](docs/dev.md#ui)).
+
+### Levee.Identity
+- **Under `dotnet levee dev`, Levee's dev provider stands in for every external scheme**: those added at start
+  (Google, Microsoft, any OAuth 2.0 or OpenID Connect handler) and those the app supplies. Its page, `/dev/sign-in` unless
+  `o.Paths.DevSignIn` moves it, names who signs in, and the scheme's own handler and callback bring them back, so provisioning, vouched addresses,
+  routing, a guest's merge and `Decides` run as they would; nothing is registered with the real provider: a scheme
+  added at start needs no client id or secret, and one the app supplies names its client id as before
+  ([sign in](docs/dev.md#sign-in)). `Identity:Dev:Real` names a scheme that stays the real provider. Composed only where
+  dev handed the Host its collector, in Development; a start scheme that's neither OAuth 2.0 nor OpenID Connect, and not
+  named real, refuses the start.
+- **A sign-in code's delivery captured in Development is code-bearing**, read only by `dotnet levee dev inbox --code --to`;
+  an invitation's too.
+- **Refused at start on a declared transaction pool:** sign-in's login, whose sweep and consents hold session locks.
+- **The dev provider holds a challenge to the options its handler is handed:** the client and callback the picker checks a
+  stood-in scheme's challenge against are read from its options as the start checks them, so a callback the app moves
+  after `AddLeveeIdentity` is the one expected; an OpenID Connect scheme whose flow is no longer a code by query refuses
+  the start.
+- **A dev sign-in's log names its scheme alone:** who signed in is no longer written to the Host's log.
+- **The dev provider stands a scheme in by post-configuring its options:** under `dotnet levee dev`, a stood-in scheme's
+  options are pointed at the dev provider by a post-configuration, so whatever options factory or monitor the app
+  registers builds them as it would, and nothing of the app's is replaced. The app's own authentication service is
+  decorated in place, its lifetime and the container's ownership kept, and every other registration of it kept. The
+  start reads each stood-in scheme's options as its handler is handed them and refuses where they don't reach the dev
+  provider alone (its endpoints, and the backchannel and discovery it gave them): a factory or monitor that skips the
+  post-configuration, or a post-configuration of the app's after `AddLeveeIdentity` that points them back.
+- **The dev provider's start check holds each options instance to what it was given:** a scheme's options built again
+  (a request's snapshot beside the monitor's) are each checked against what the dev provider put in that instance, so
+  neither is refused for the other.
+- **The authentication service is decorated where it answers:** the last registration of it, by its place, even where
+  one registration is in the collection twice.
+- **The dev provider's page signs people in from a browser:** it sends no referrer, so a browser posts its form as `Origin: null`,
+  which the page refused, every choice a 403. The form now carries a token of the page's own, derived from its challenge's
+  binding, and a post is refused without it or from another origin; `Origin: null` is taken with the token
+  ([sign in](docs/dev.md#sign-in)).
+
+### Levee.Web
+- **A web's host forwards no cookie to its Vite in Development:** the site's cookies grown large no longer have Vite
+  answer `431` for every module.
+
+### Levee.Http
+- **Every provider says what it uses in development:** a stand-in by default, `[StandIn(typeof(<YourApi>))]` on a class
+  implementing the generated `I<YourApi>StandIn`, one member per action that isn't a delivery (an action without an
+  answer doesn't build), answering a value or a vendor's failure (`Vendor.NotFound()`, `RateLimited`, `Timeout`,
+  `Down`, `BadAnswer`, `Refuses`, `Recorded`); or `[Provider(..., Dev = DevUses.Sandbox)]`, `Local`, `Off` (every
+  action fails as the vendor down), `Drop` (every action answered as sent, nothing sent, logged with its secrets left out) or `Real` with a `Because`
+  ([in development](docs/providers.md#in-development)). Answered at the transport's edge, so timeouts, retries, once
+  markers, billed records and logs run as they do for the vendor; named scenarios per run. In a Host whose environment
+  is Development alone: a Host handed a run's choices anywhere else refuses to start.
+- **A pipeline test's Host run as Development answers each provider as it declares**, its stand-in by default;
+  `AddLeveeVendorWire` still fakes a provider's wire, and nothing of Development's meets a faked one.
+- **`[Delivers(DeliveryChannel.Email)]` on a provider action, and its capture,
+  `services.AddLeveeDelivery<TClient, TBody>(nameof(TClient.Action), body => new DevDelivery([...]) { Subject = ..., Text = ... })`**
+  (a third argument, the vendor's record, for an action that reads one): in Development each send is answered at the
+  transport's edge, never sent, and offered to `dotnet levee dev`'s inbox; its retries, once marker, billed record and logs
+  run as against the vendor. A declared delivery with no capture, or one sent through the vendor's SDK, is refused before
+  anything leaves ([the inbox](docs/dev.md#inbox)).
+- **Each provider call is a step of its call's dev trace:** captured, passed through or refused, with the vendor's status.
+- **A provider's way in Development is held alike by the build and the Host's start:** a test project's provider (any
+  of `UnitTest`, `PipelineTest`, `BrowserTest`, `TestSupport`) is sent to its vendor where it declares nothing and has
+  no stand-in, as the build holds it to nothing; a provider declaring `DevUses.StandIn` whose every action is a
+  `[Delivers]` starts, as it builds; a `Dev` none of the six name stops the registration. A provider's actions are its own
+  methods and the instance methods it inherits, as a send finds them by its method's name: never a base's static, nor an
+  explicit interface implementation.
+- **`--record` keys a request by the request as it was sent, never its record read again:** its method, its request
+  target as resolved (the provider's base included, a tenant's endpoint as it resolves, no fragment, a credential left
+  out only where it was placed), the headers its action sets (`Accept-Language`), its connection, its key and its body
+  as written (a time's offset as sent) with each value its record marks `[Secret]` blanked, hashed so none of it is
+  kept. Two requests differing in a member merely named like a
+  credential (`productKey`), or in a query that a header's credential shares a name with, are two recordings; one whose
+  only change is a `[Secret]` that rotates finds the old.
+- **A recorded answer is kept from the bytes the vendor sent, held to the record its action reads:** never written again
+  from the record, so no getter of its runs, and only where the action's own read takes it before and after its secrets
+  are replaced. Anything else (an empty body for a record, a secret its record's constructor refuses the marker of, a
+  number named like a token, a keeping that fails anyhow) is passed through for the action to read as sent, the log
+  saying why. One past the provider's cap fails as it would unrecorded; a replay is traced as captured, not passed
+  through. A value its record marks is its marker wherever the vendor wrote it, the whole of one a converter writes
+  included (a list's element, a dictionary's value, the body itself); a value whose marks its record can't tell (a
+  declared type a marked derived one stands in for, an object or a list a converter of the app's reads as it will) is
+  neither kept nor shown. A dropped send's log is written from its bytes the same way, and shows "a body, not shown"
+  where the record handed isn't its declared type, or holds a value its declared type can't be sure of (one not sealed),
+  so an override's mark is never missed.
+- **A recorded send that fails before it leaves takes its credential off the request,** as any other send does.
+- **A delivery's capture says its shape whole:** `AddLeveeDelivery<TClient, TBody, TAnswer>` for an action that reads the
+  vendor's answer, every type argument written, and no member for a delivery on the provider's stand-in.
+
+### Levee.Cli
+- **`dotnet levee dev signin [WEB] --as EMAIL|SUBJECT [--scheme] [--tenant] [--client] [--path]`:** arms the next
+  sign-in through the dev provider, good once for two minutes, and opens the web's sign-in (`/sign-in` unless `--path`
+  names where the web moved it).
+- **`dotnet levee dev --real|--off|--record <provider>` and `--scenario <provider>=<name>`** choose per run, without
+  code; `--record` sends through once with a development credential and keeps the answers in the checkout (gitignored,
+  no credential kept) for the stand-in to replay ([providers in dev](docs/dev.md#providers)).
+- **`dotnet levee generate adapter`** scaffolds the provider's stand-in.
+- **`dotnet levee diagram diff <BASE.json> <HEAD.json>` and `dotnet levee diagram --diff <ref>`:** what a change does to
+  the app's architecture, as markdown for its pull request: operations and subscriptions, tables and their isolation,
+  ports, vendors and what each uses in development, references, modules, clients; only what changed, an unknown said as
+  unknown with its reason. `--diff` builds the Host at the ref in a temporary git worktree and compares it with the
+  working tree ([what a change does to the architecture, shown before its files](docs/decisions/what-a-change-does-to-the-architecture-shown-before-its-files.md)).
+- **`diagram` builds and evaluates in the directory it's run from** (`--diff`: each side's Host directory), so the SDK
+  that checkout's `global.json` names builds it.
+- **A model `diagram diff` reads is refused unless it's a whole v 1 model**, naming what's wrong and how to write it again.
+- **`dotnet levee diagram [HOST] [--json | --mermaid | --c4] [--view modules|roles|operations|data]`:** a Host's
+  architecture read from its build, as `catalog` reads it: its projects by role and their references, its modules, the
+  operations and subscriptions it serves, its ports, adapters and vendors (each with what it uses in development), the tables its migrations make and the
+  isolation each installs (read from each migration's `Up` as compiled), and the clients and Tool its solution lists
+  beside it. `--json` is the model (v 1), in a fixed order; what the build doesn't prove is unknown, saying why
+  ([a diagram of the app, read from its build](docs/decisions/a-diagram-of-the-app-read-from-its-build.md)).
+- **`catalog`'s read of a build directory takes its assemblies in name order**, so which of two copies wins is the same
+  on every machine.
+- **`dotnet levee dev` runs the checkout's collector** on 127.0.0.1, with a token new each run, and hands each Host it
+  runs in Development its URL and token (`LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`), removing both from every other
+  process it starts; a second `dotnet levee dev` of the checkout joins it ([the collector](docs/dev.md#the-collector)).
+- **`dotnet levee dev trace` and `dotnet levee dev inbox`** read what the Hosts did and the deliveries they captured;
+  **`dotnet levee dev ui`** opens the collector in a browser at its checkout's own origin, through a URL good once.
+- **`dotnet levee dev --named-origins`:** each web at its own name under localhost (`http://site.localhost:<port>`),
+  so its cookies are its own ([origins and cookies](docs/dev.md#origins-and-cookies)).
+- **`dotnet levee dev inbox [--to] [--channel] [--last N] [--json]`** lists the captured deliveries, and
+  **`--code --to <address>`** the newest code sent to that recipient.
+- **`dotnet levee dev inbound <route> --file <payload> [--header "Name: value"]... [--host]`** replays a vendor's webhook
+  through the Host's own route ([replayed](docs/dev.md#a-vendors-webhook-replayed)).
+- **`dotnet levee dev jobs retry <id>` rescues a stuck job:** a running one quiet for two minutes is asked of Oxbow's
+  rescuer for the attempt read (`POST /jobs/{id}/retry?attemptedAt=`, answered 202), and the app's leader applies it on
+  its next pass; one heard from lately, or on a newer attempt, is still refused. A job shows `rescueRequestedAt` while
+  the request stands ([jobs](docs/dev.md#jobs)).
+- **`dotnet levee dev jobs [--failed] [--stuck]`** lists the checkout's queue newest first, read by the collector from
+  dev's database as the jobs role through Oxbow's own client; **`dotnet levee dev jobs <id>`** shows one job's attempts
+  (how each ended, what it threw by type, Levee's own code) and the call that enqueued it; **`dotnet levee dev jobs retry
+  <id>`** runs one that isn't running again ([jobs](docs/dev.md#jobs)).
+- **`dotnet levee dev trace [--last N] [--operation NAME] [--refused] [--json] [CALL]`:** a line a call, newest first,
+  a refusal's rule and fix beneath it; one call whole by its id, with the attempts of the jobs it enqueued. The
+  collector's `/traces` takes `operation=`, `status=` and `linked=`.
+- **`dotnet levee dev ui`** opens the collector's page: traces, the inbox (a delivery's HTML in a sandboxed frame, a code
+  only when asked for), jobs and a retry (a stuck one rescued, for the attempt shown), the running Host's catalog and its Mermaid diagrams (drawn offline from the
+  tool's own copy), a web's sign-in, and a playground that runs an operation on a Host through its own operations'
+  route (`/ops`, or the path named beside the Host and kept), as the claims given or a token the Host issued ([the UI](docs/dev.md#ui)).
+- **`dotnet levee dev signin` always holds its arm to the web's client:** `--client`, else the `Identity:ClientId` the web's
+  appsettings name; a client kept in user secrets or the environment takes `--client`, and with neither nothing is armed
+  (the collector refuses an arm without a client too), so another web's sign-in can't take it.
+- **No process dev starts but a Host it runs in Development inherits the shell's handoff:** the solution's build, a
+  package install, git and docker are started without `LEVEE_DEV_COLLECTOR`, `LEVEE_DEV_TOKEN`, `LEVEE_DEV_PROVIDERS` or
+  `LEVEE_DEV_RECORDINGS`, whatever the shell that ran it holds.
+- **`dotnet levee dev inbound` waits out the collector's own wait on the Host,** so a Host that answers in 12 seconds is
+  answered as it answered; where the collector took the replay and its answer is lost, it says the delivery may have been
+  taken, not that no collector runs.
+- **`generate` reads no `[Operation]` from a file with a conditional block, or of a type declared twice,** and says so,
+  rather than guess which declaration builds.
+- **`dotnet levee diagram` proves nothing of a migration that keeps its `MigrationBuilder` in a local or a field:** what
+  calls through that copy make, drop or change isn't read, so its context's tables are unknown from there, not listed as
+  they were.
+- **The collector's `/model?host=` takes a Host's assembly name as its build names it** (an `AssemblyName` of its own
+  included), and its answer to several Hosts lists each by it.
+- **`dotnet levee dev` reads a Host's environment file as the Host spells it:** `DOTNET_ENVIRONMENT=development` reads
+  `appsettings.development.json`, as the Host does on a file system whose names have a case, in every read that decides
+  the Host's database and its logins.
+- **A rescue never runs a finished job again:** `POST /jobs/{id}/retry?attemptedAt=` (the UI's retry of a running job, and
+  `dotnet levee dev jobs retry` of one) asks Oxbow's rescuer for that attempt and nothing else, so a job that completed
+  between its read and the retry is answered 409, not made available again. The UI names the attempt only for a running
+  job ([jobs](docs/dev.md#jobs)).
+- **A webhook's replay rides the connection its Host proved itself on:** as the playground's call does, so a process that
+  takes the Host's port after the `LEVEE-DEV-HELLO` never receives the delivery; a replay whose answer never comes is
+  said to have maybe been taken, and isn't sent again.
+- **`dotnet levee dev signin <web> --as <email>` arms the collector:** the CLI wrote the arm without the members it left
+  null, which the collector refused; it now writes every member, as a Host does.
+- **The playground sends an operation's input as it's written:** a number past what JavaScript holds exactly (an id past
+  2^53) went as another.
+- **`dotnet levee diagram <assembly>` refuses an assembly that isn't a Host's,** as a project or a build's directory
+  already did.
+- **`dotnet levee diagram diff` refuses a model v1 never writes:** a dev choice it doesn't know, a reason on a choice
+  other than `real`, or a fact that says neither what proves it nor why nothing does.
+- **The collector keeps no connection pool for a queue it couldn't verify,** however often the UI polls it.
+- **`dotnet levee dev` reads where a login is reached as the Host does:** a Host whose login has a `Host` or `Port` of its
+  own under `Postgres:Logins` (a pooler in front of the database) keeps its database, as one naming `Postgres:Host` does.
+  Dev gave it the database it provisions, whose settings that login's own then overrode, so the Host connected to its
+  own server with the provisioned database's name and roles.
+- **The playground shows an answer as the Host sent it:** indented from its own text, so an id past 2^53 shows as
+  itself, not another.
+- **A webhook's replay reads its Host's answers only to a cap:** the hello's proof and a refusal's message are read as
+  they come, as the playground's are, so an answer that's large or never ends is answered by its status, not waited out.
+- **A diagram's fact can't lose its source however it's made:** a `with` is held to the same rule as the constructor,
+  so the model `dotnet levee diagram --json` prints is always one `diagram diff` reads back.
+- **What a job's attempt threw is found by its job and attempt:** a job attempt's trace names both (`job`), and
+  `dotnet levee dev jobs <id>` joins its row's errors by them. A trace id joined them before, which is absent where nothing
+  listens and can be shared by attempts, so the type went missing or another attempt's was shown.
+- **An operation's name is read from its `[Operation]`, never a comment:** the tool reads a Contracts project's source
+  with its comments blanked, so an old name in a comment beside the attribute, or a declaration commented out, isn't
+  read. A name written other than as a plain literal is still refused.
+- **A replay keeps the status its Host sent:** a refusal whose body stalls is answered by its status after a few seconds,
+  its message left unread, not by a 504 at the replay's deadline.
+- **The playground's answer pane stays linear:** indentation is built in one pass, and an answer nested so deep its
+  indentation would pass 2 MiB is shown as it was sent.
+- **`dotnet levee dev` reads a Host's settings from its configuration, composed as its default builder composes it:**
+  `appsettings.json`, `appsettings.<environment>.json`, its user secrets in Development, the variables it inherits and its
+  launch profile's, each read by the configuration's own provider. A key in any case, a number (`"Port": 6432`), a blank
+  that wins over the value beneath it, and a login of any name are read as the Host reads them, and a login's `Host` and
+  `Port` by `LeveeDataSource`'s own rule. A Host whose server is its own keeps its database.
+- **An operation's name is read from its source only where the text settles it:** one `[Operation]` of plain literals,
+  with nothing but attributes between it and its record. Where there's more than one, a conditional block (`#if`), a
+  raw or interpolated string (or a verbatim one with an escape) in it, or anything else between it and the record,
+  `generate` refuses and says which, rather than guess the name a generated test stubs.
+- **What a job's attempt threw is taken only from its own queue:** a job attempt's trace names the queue (server and
+  database) with the job and the attempt, and `dotnet levee dev jobs <id>` joins only records of the queue it reads, so
+  another run's database can't lend its job 9's exception. Where two records match, neither is taken.
+- **The playground starts with an empty claim, `sub` suggested:** a form left as it starts calls as anyone, rather than
+  being refused for a claim with no value.
+- **A playground call whose Host never answers its proof says nothing was sent,** within its deadline.
+- **`dotnet levee dev` reads a Host's host configuration and the user secrets its build names:** the variables prefixed
+  `DOTNET_` (and `ASPNETCORE_`, for a Host on the Web SDK) are read beneath its settings files, as its default builder
+  reads them, so `DOTNET_Postgres__Logins__reports__Host` names a server of its own. Its user secrets are those of the id
+  MSBuild evaluates for it (`UserSecretsId`, set in its project, the app's Directory.Build.props or an import), the one
+  the SDK compiles into the Host, read where the Host reads them.
+- **`dotnet levee dev inbox --code --to` shows the newest code sent,** whichever Host's push reached the collector first:
+  `/codes` answers newest sent first.
+- **`dotnet levee dev` never chooses again a port Docker refused:** where Docker refused the port a checkout's database was
+  made on (another container bound it between dev's look and Docker's bind), dev tried the next with that refused port
+  still preferred, so a host probe that called it free sent dev back to it until its tries ran out. Every port Docker
+  refused in a start is now passed over.
+- **`dotnet levee dev --off|--real|--record|--scenario` is held to the providers the Hosts' builds compiled,** read
+  once the run has built (or from the build there is under `--no-build`): never a declaration's source text.
+- **`dotnet levee diagram` lists a provider's inherited actions,** as its sends find them, and says `captured` for a
+  provider declaring a stand-in whose every action is a delivery, as Development answers it.
+- **`dotnet levee dev ui --no-browser` and `dotnet levee dev signin --no-browser`** print the URL and open nothing, for a
+  browser of your own: an agent driving one no longer loses the one-time URL to the system's browser.
+- **The playground calls as anyone:** without claims or a token, the call carries no credential, so an operation anyone may
+  call runs on any Host, a Host on Levee.Identity too, which refused every call without a token.
+- **The playground calls where the Host says its operations are,** unless the call names a path, `/ops` for a Host that
+  can't say; the answer names the path it went to.
+- **A `dotnet levee dev` started in the background stops on SIGINT:** a shell without job control starts it with SIGINT
+  ignored, which the runtime then left ignored, so SIGTERM alone stopped it. `$!` is the SDK's process that runs the
+  tool, which passes on SIGTERM alone: `kill $!` ([the collector](docs/dev.md#the-collector)).
+- **`dotnet levee dev --help` reads in sections:** its processes, ports, settings, environment, failures, database,
+  collector, origins, providers and stopping, each a paragraph.
+- **A web's generated tests start it with its identity provider's settings:** `generate form`, `generate action`,
+  `generate live` and `generate web` give every web test factory `Identity:Authority`, `ClientId` and `ClientSecret`,
+  which a web that signs in through the Host (Levee.Identity) reads as it starts, one moved to it after its tests were
+  written included; their tests answered 500 without them.
+- **`--operation` takes the operation as the catalog spells it,** `notes.create`, or its type, `CreateNote`; one that
+  isn't declared is told the `generate operation` that writes it, with the name where it goes. An operation whose
+  `[Operation]` names it by a constant is refused, writing nothing, rather than its test stubbed under another name.
+- **The generated `StubPlatform` reads the operation off the path's end,** so it serves a web whose platform moved
+  `o.Paths.Operations` (and its client's `Prefix`). One written before keeps reading `/ops/`: replace its
+  `Replace("/ops/", ...)` line with the one `generate web` writes now.
+- **A job's attempt that failed as a bug names the type its operation threw,** as the attempt's own trace in the
+  collector records it, never read from the attempt's error text; `dotnet levee dev trace` shows it (`threw`).
+- **A provider whose every action delivers is `captured` in development,** not `standin`, in `diagram`, the dev page's
+  catalog and `diagram diff`; a saved model with it is read only by this CLI or later.
+
+### Levee.Analyzers
+- **LEVEE205, LEVEE206, LEVEE207:** a provider declares what it uses in dev; `Drop` only where every action answers
+  nothing; `Real` says why.
+- **LEVEE020 refuses a stand-in registered by hand** (`StandInRegistry.Add`): the generated registration adds each
+  `[StandIn]` class.
+- **[LEVEE208](docs/rules.md#levee208-a-deliverys-capture-names-a-delivery):** a delivery's capture names an action marked
+  `[Delivers]`.
+- **[LEVEE209](docs/rules.md#levee209-a-delivery-is-a-provider-action):** `[Delivers]` is on a provider action.
+- **LEVEE205 refuses a `Dev` none of the six name** (`(DevUses)42`), stand-in or not, and counts a provider's actions as
+  the Host does: inherited instance methods, never a base's static or an explicit interface implementation.
+- **LEVEE020 refuses the generated `I<YourApi>StandIn.AddStandIn` called by hand,** as it does `StandInRegistry.Add`.
+- **A provider's stand-in interface names only what it can:** internal where a record it names is, an answer read as a
+  record it can't name (a private nested one, a file-local one, or one nested in a type constructed of either) taken in
+  the wire's form, and none for a provider it can't name, so the provider builds. An inherited action has its member too.
+- **Generated code is stamped with the release that generated it,** `GeneratedCode("Levee", "<version>")`, not `0.0.1`.
+- **LEVEE127 says how a test sends a webhook's operation:** as the connection the delivery came for,
+  `InboundCallers.InScope(...)` (or `UnderParent`); a test posting the delivery to its route still credits none
+  ([why](docs/decisions/a-route-test-credits-a-hooks-operations.md)), and [Testing it](docs/inbound.md#testing-it)
+  shows both.
+
+### Docs
+- **[Developing locally](docs/dev.md#sign-in):** signing in under dev, and which schemes stay real
+  ([the decision](docs/decisions/a-dev-provider-stands-in-for-every-external-scheme.md)).
+- **[In a pull request](docs/shape.md#in-a-pull-request):** `--diff`, and a GitHub Actions job that posts it as a comment.
+- **[The examples' architecture](docs/reference/architecture.md):** the docs' examples, drawn by `dotnet levee diagram`
+  from their build. [The shape of an app](docs/shape.md#seen-whole) says how to draw your own.
+- **[Developing locally](docs/dev.md):** the collector, and what stands in under `dotnet levee dev` for what the app
+  doesn't own ([the decision](docs/decisions/local-development-stands-in-for-what-the-app-doesnt-own.md)).
+- **[Developing locally](docs/dev.md):** the inbox, and a vendor's webhook replayed
+  ([the decision](docs/decisions/a-providers-delivery-lands-in-the-dev-inbox.md)).
+- **[Developing locally](docs/dev.md#jobs):** the queue under `dotnet levee dev`
+  ([the decision](docs/decisions/dev-reads-the-queue-and-retries-a-job.md)).
+- **[Developing locally](docs/dev.md#trace):** the trace, and what it never holds
+  ([the decision](docs/decisions/a-trace-of-each-call-in-development.md)).
+- **[Developing locally](docs/dev.md#ui):** the UI, what each part reads, and the playground's caller
+  ([the decision](docs/decisions/dev-ui-reads-what-the-cli-reads.md)).
+- **Load results:** [Benchmarks](docs/benchmarks.md#load-results) has the load tests' first full run, on the machine it
+  names, and what each number means for an app: the pool's size, PgBouncer in transaction mode, the tenants and rows
+  row-level security reads, a hot tenant, sustained writes and bursts of sign-ins. Transaction-pool isolation held.
+- **[The scope's policy read once a statement](docs/decisions/the-scope-policy-read-once-a-statement.md):** open; the
+  policy reads the scope's settings for every row, which a statement over many of one tenant's rows pays for.
+- **Load tests:** [Benchmarks](docs/benchmarks.md#load) has how to run `benchmarks/Levee.LoadTests` against Postgres and
+  PgBouncer in transaction mode (its compose file beside it), what each scenario measures (the pool's size, row-level
+  security against tenants and rows, sustained writes, a hot tenant, sign-in bursts) and an empty results table until
+  the first run. Through PgBouncer only the operations are pooled: the app login is declared `PoolMode=Transaction`, and
+  Oxbow's queue, the drains' locks and `LISTEN` (`listen:`) stay on direct connections
+  ([load measured under a pool](docs/decisions/load-measured-under-a-pool-and-a-hot-tenant.md)).
+- **[Benchmarks](docs/benchmarks.md#load)' hot tenant is told by its workers:** `--hot-share` splits the workers, each
+  keeping to its tenant, not the calls; the run reported is 58 workers on the hot tenant and 6 on six of the others. The
+  sustained run's jobs are said to have none remaining failed at the drain, which is what its count reads.
+- **The sub-folder nginx config forwards the port:** `X-Forwarded-Host $http_host`, since `$host` drops a non-default one.
+- **[From 0.15 to 0.16](docs/deploying.md#from-015-to-016):** the upgrade, step by step.
+- **[Sign-in in development](docs/sign-in.md#in-development) is 0.16's:** a code is read in `dotnet levee dev`'s inbox,
+  the vendor's adapter captured; an outbox of the app's own is for a Host run without dev; external schemes are the dev
+  provider's under dev, and anywhere else need what their handler asks for.
+- **[What a pipeline fixture sets](docs/testing.md#you-write):** in a Host that registers Google, its client id and
+  secret, without which every request is 500.
+- **[Load](docs/benchmarks.md#load):** `--duration` is each cell's, how many cells each scenario runs, that nothing prints
+  until it's done, and a four-and-a-half-minute first look at the pool.
+
+### Repository
+- **`benchmarks/Levee.LoadTests`:** every scenario runs. The runner's database is marked by a comment Postgres takes, and
+  PgBouncer's version read as its console reports it. `rls` checks what each read returned and has the owner set the
+  scope as the app does, so the difference is the policy's. `sustained` runs Oxbow's default 100 workers (4 capped the
+  queue at about 40 jobs a second, below what it measures) and drains until nothing waits or runs. `signin` fails unless
+  an unreported first burst of each step succeeds, and holds its keys in memory (a certificate's key on macOS signed about
+  a hundred times a second for the whole process).
+- **`benchmarks/Levee.LoadTests`:** `dotnet run --project benchmarks/Levee.LoadTests -- <scenario>` for `isolation`,
+  `pool`, `rls`, `sustained`, `hot`, `signin` or `all`; it proves transaction-pool isolation before reporting any pooled
+  number, and exits 1 if it doesn't hold.
+- **The hot-tenant load scenario fails where its lock sampler fails:** a sampler's query or connection failure was
+  written as no session waiting.
+- **A replay through a webhook's own route is tested as the app's role:** signed with its connection's key and verified
+  by its source's own verifier, and refused where no scheme dev signs with verifies or no connection has the keys.
+- **Five tests that failed at random hold what they claim:** the dev trace's secret is one no timestamp or id is written
+  with; the two-checkout Docker test accepts a stopped database made again on another port when something took its own,
+  its data kept; the web's shared-refresh test holds the session's reads until five have read it, rather than waiting 100 ms,
+  and asks that each refresh token be presented once (a request reading the session after the refresh rightly refreshes
+  the next generation when it rechecks on every request); the Examples' Tool deploy, its web's client registered, runs once in the fixture before the Host
+  starts, not in the funnel's test on the database the other tests write in; and the snippet tests read the references of the configuration
+  they were built in, not the newest manifest.
+- **`hot` reports each group's workers, the tenants they kept to and the calls they completed,** and refuses a
+  `--hot-share` that leaves the hot tenant or the others without a worker.
+- **`sustained` names its count of failing jobs for what it reads:** those discarded or still failing at the drain.
+- **An installation of 0.15.0 is upgraded from in the tests:** its schema and grants as its own CLI prints them.
+
 ## 0.15.0 (2026-12-15)
 
 Hardening before a release candidate, and the docs written for who reads them. Every isolation compares its scope, partition and parent keys exactly, with an upgrade that moves installed policies and refuses what it can't. A guest's work moves exactly once, by its web's own sign-in, and stays the guest's on any refusal, lost or reordered answer or second tab, to a written guarantee a model-based test checks; a web's session is kept behind one credential with every update conditional on the session it read. An app owns every URL and every page its users see: each path Levee maps is a plain default the app moves, the sign-in pages are its own components, and everything works under a path base behind a proxy. An app's credentials carry its own prefix; tests split into unit, pipeline and browser projects; a queue's readiness comes from Oxbow's own status; the brief is a short index with each need fetched by `--need`; every need has a guide section saying what's held and what the app decides; and the front page says Levee is built for agents and governed by architecture, each guarantee linked to what holds it.
@@ -682,350 +1106,3 @@ Hardening before a release candidate, and the docs written for who reads them. E
   `AgentToolsTests` does, so CI's Postgres 16 leg runs them on 16; the feed tests read again while a page is held back
   by another test's transaction, then assert the note they wrote.
 - **An installation of 0.14.0 is upgraded from in the tests:** its schema, grants and drain as its own CLI prints them.
-
-## 0.14.0 (2026-12-12)
-
-What an app builds that Levee doesn't first-party, built as a module of its own and composed by one reference: its tables in the app's one context with their isolation and aggregate holds installed by a normal migration, its grants composed into the app's policy, its start checks and brief entries beside Levee's, its pages and callbacks a Host part the Host maps, and a web sending its operations beside the app's. Sign-in gains the seams a tenant's single sign-on builds on: providers the app supplies as it runs, a tenant's own confidential provider with its secret sealed and its reads held to that tenant, vouching judged per tenant domain, an address routed to its provider wherever a code would be issued, and a first sign-in that provisions the account once and for good. A Host answers liveness and readiness and emits the measures an operator watches; LEVEE178 and a third-party client's delegate record are judged by what a mapping can return; a call sent from inside another waits on a lock for a bounded time; a rendered region is refreshed on purpose; and a new fragment is served under hot reload.
-
-**Upgrading:**
-
-- **An app's own `MapHealthChecks` now runs Levee's checks too**: Levee.EntityFrameworkCore, Levee.Oxbow and
-  Levee.Identity register theirs with ASP.NET Core's health checks as they're added, so an endpoint the app already maps
-  answers Unhealthy (503) while a role the Host connects as can't reach the database. Map
-  `app.MapLeveeHealth().AllowAnonymous()` in its place ([a Host's health](docs/deploying.md#a-hosts-health)).
-- **`levee.operation.duration` gains `levee.entry`, and `levee.read_cache` on a `[Cached]` read** (with
-  `levee.handler.ran` on a miss): a dashboard or alert that matches its series by an exact tag set splits by them; one that
-  sums over them reads what it did.
-- **The app's context is registered scoped, refused at start otherwise:** `AddLeveePostgres<T>()` registers `DbContext` as
-  the scope's own `T`, which a transient `T` would make a second instance the unit of work never commits. Register it with
-  `AddDbContext<T>(...)` and no `contextLifetime` argument.
-- **Every `HxRegion` but a pushed one writes `levee:refresh consume` into its `hx-trigger`**, and a plain
-  `Rendered="true"` region now writes `hx-get` with that as its one trigger (a click inside still fetches nothing). A
-  test asserting a region's exact markup changes with it.
-- **A Host or test that takes third-party clients and maps its tokens by its `[SignedIn]` records, with none a delegate's
-  and its mapping (the generated one, or one that can return no delegate) unable to make one, fails to build
-  ([LEVEE180](docs/rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks))**, where its start refused it.
-  A Host that makes its delegates in a mapping of its own now starts.
-- **LEVEE178 refuses more:** a mapping that can return no guest (a fixture's anonymous-only delegate,
-  `LeveeSignIn.Principal(user) as Member`), a fixture's mapping read and never handed on, and `Guests(...)` called in a
-  Composition's or TestSupport's setup that the Host or test calls.
-- **A migration of the Users store, `identity.levee_provisionings`:** `LeveeIdentitySetup.MigrateAsync` adds it; the
-  identity role's grants cover it as they do every table of the schema.
-- **A confirmed phone number held in another form than a code's** (`+` and its digits) no longer counts as a way in when
-  a passkey or login is removed, since a code to it can't find its account: an existing account whose only other way
-  in is such a number can no longer remove its last passkey or login.
-- **The sign-in pages offer only the external schemes added at start, and those a source supplies:** one added to
-  ASP.NET's `IAuthenticationSchemeProvider` as the app runs is no longer offered or challenged by Login, Logins or
-  ExternalLogin. Its people's logins are kept in three steps, never by supplying its old name, which the source is refused
-  (its logins hold it with no issuer bound): add it at start under that name and the issuer its logins were made at,
-  called back outside `/signin-external/`, its discovery document refused unless it names that issuer before any endpoint
-  or key of it is used (the token endpoint is where its client secret goes), and its tokens held to that issuer by an
-  ordinal `IssuerValidator` (`ValidIssuer` alone also takes whatever issuer the provider's discovery names); supply the tenant's provider under a new name, which each person adds on the
-  Logins page while signed in by the old; take the old out once each has signed in by the new
-  ([A scheme 0.13.1 added as the app ran](docs/sign-in.md#a-scheme-0131-added-as-the-app-ran)).
-- **A migration of the Users store, `identity.levee_external_schemes`:** `LeveeIdentitySetup.MigrateAsync` adds it, and
-  `LeveeIdentitySetup.Grants(<identity-role>)`, run after it as the Tool runs every deploy, grants it to the identity role
-  alone.
-- **A web that references more than one Contracts project (the app's and a module's) types its client by
-  `LeveeWebCatalog.Catalog`, refused otherwise (LEVEE188):** write `using Levee.Generated;` and
-  `services.AddLeveeClient(LeveeWebCatalog.Catalog, http => ...)` in place of one Contracts project's
-  `LeveeCatalog.Catalog`; a shared Web project that registers the client takes the catalog as a parameter, each web
-  passing its own. A web referencing one Contracts project may keep its registration; `generate web` now writes the new one.
-- **A call sent from inside another's handler or check waits on a lock at most 5s** (or the session's shorter
-  `lock_timeout`), then fails `store.contention`, transient, where it used to wait. A call nothing sent waits as before.
-
-### Levee
-- **What an operator watches, on Levee's meter:** `levee.operation.duration` by how each call came (`levee.entry`: a
-  job's calls and their failures apart from a request's) and a kept read's `hit` or `miss`; `levee.quota.calls`, each
-  take of a quota (`counted`, `exceeded`, `uncounted`, `failed`); `levee.read_cache.writes`, what the store took of each
-  fill. Every tag a name the app declares or one of a fixed set, never a tenant, caller, key or input.
-- **A module's grants, composed into the app's one policy:** an `IAccessGrants` in a module's Application, composed with
-  it by its generated registration, answers who may run its operations, for the access words they alone declare; the dispatcher asks it for those words before the app's
-  `IAccessPolicy`, which reads its answer as `AccessRequest.ModuleGranted` and still decides every call. The app accepts
-  what its modules grant with one arm, `_ when request.ModuleGranted => null`, below what it refuses whatever a module
-  grants. Resolving the dispatcher refuses a grant answering a word an operation it doesn't handle declares, one two grants
-  answer, or one no operation declares. Scope, a credential's words, a member's role, the admissions, a job's enqueue and
-  run and a stream's recheck hold as before ([Security](docs/security.md#a-modules-grants)).
-- **A stream's recheck refuses a caller held to a parent, as its opening does:** the same subject, now an
-  `IParentScopedPrincipal`, no longer keeps open a stream it couldn't open.
-- **`IStartCheck` and `StartProblem(wrong, fix)`:** a check of the app's own, or a module's, refusing a Host set up
-  wrong as it starts, in Levee's voice (`<what's wrong> Fix: <what to write>`, both required). Composed with its project in
-  Application or Adapters, elsewhere registered where the part composes (`services.AddScoped<IStartCheck, YourCheck>()`),
-  and run by the start-check runner `AddLeveePostgres` installs, after
-  Levee's gating checks, in the same refusal ([Deploying](docs/deploying.md#a-start-check-of-the-apps-own)).
-- **`[Brief]` is public:** the app's own shape for a need, on the type it's written with, its `Doc` a file in the app.
-- **A tenant's own sign-in provider is named by its partition and its row (`SchemeName`):** `SchemeName.Of(tenant, id)`
-  writes `<partition>.<id>`, and `SchemeName.PartitionOf` and `ProviderOf` read it back, for an operation's `ScopeKey` and
-  its handler, in Contracts and Application alike.
-- **A Contracts project's catalog (and a web's) holds a public job whose discard is internal:** the discard, internal to
-  the platform, is in no client's catalog, and the catalog no longer refuses to be made for it; the platform's still
-  refuses a discard that isn't an operation.
-
-### Levee.EntityFrameworkCore
-- **Readiness for each role the Host connects as** (the app's context, a separate context, Oxbow's, a drain's): a
-  statement run as its login on each probe, its connection judged as an operation's is (verified TLS, its login's
-  ceiling). Unhealthy while it doesn't answer, healthy again once it does.
-- **A module's tables in the app's one context:** a module of the app's own declares its model in its Adapters,
-  `[ModuleModel] internal static void Map(ModelBuilder modelBuilder)`, and each table's isolation on its mapping,
-  `e.HasScopeIsolation(c => c.Tenant)`. The project that declares the app's context references the module's Adapters and
-  calls the generated `modelBuilder.MapModules()` in its `OnModelCreating`, so the Host's model, the Tool's, `dotnet ef`'s
-  and `HoldAggregates<T>()`'s are one. The module's repositories take `DbContext`, which `AddLeveePostgres<T>()` now
-  registers as the operation's own `T`. A migration `dotnet ef` writes has the module's tables;
-  `migrationBuilder.EnableDeclaredIsolation(TargetModel)` installs each declared table's isolation from that migration's
-  own model, and `HoldAggregates<T>()` its holds. A Guid scope is compared as its own text, so only the key
-  `Guid.ToString()` spells reads or writes its rows, never another spelling of it (upper case, braces). The Host's start
-  holds a declaring table to exactly that policy, and refuses one that casts the scope to a uuid. An OAuth grant kept on a
-  Guid-declared table is proven by the schema's own check once `migrationBuilder.UpgradeLeveeSchema()` has run. See
-  [Postgres](docs/postgres.md#a-modules-tables).
-- **A kept read's fill and a migration never wait on each other forever:** a call sent from inside another's handler or
-  check bounds its lock waits at 5s, or the session's own shorter `lock_timeout`. A fill that sends a read of the
-  credential table it locked, with a migration queued for that table between them, is answered `store.contention` once
-  the read's bound passes, where all three waited forever; returned by the fill, it ends the fill's transaction, the
-  migration commits, and the read tried again reads past it. See
-  [the decision](docs/decisions/a-fill-and-a-migration-never-wait-on-each-other.md).
-
-### Levee.Oxbow
-- **Readiness of the queue, in a process that works it:** Oxbow's worker grants and the worker policy as the jobs role
-  holds them, and each queue it works refreshed within 25 minutes (Unhealthy); the queue's leader lapsed past its
-  15-second lease (Degraded).
-
-### Levee.AspNetCore
-- **`app.MapLeveeHealth(prefix = "/health")`:** `/health/live` answers while the process does, running no check;
-  `/health/ready` runs every health check, Levee's and the app's. Each answers its status alone, never cached; it sets
-  no authorization, so an orchestrator's Host says `.AllowAnonymous()`.
-
-### Levee.Identity
-- **Readiness of sign-in:** its store's tables as the identity role reaches them (Unhealthy); its sweep failed here, and
-  not completed since, or ending no turn in 20 minutes (Degraded).
-- **The start no longer refuses third-party clients for a missing `[SignedIn(Caller.Delegate)]` record:** it can't see the
-  mapping; the build (LEVEE180) holds it.
-- **A first sign-in the app provisions:** a supplied scheme answered `ExternalScheme.ProvisionedIn(<partition>)`, and
-  `o.SignIn.Provisions(first => new <YourProvision>(first.Partition, first.Subject))`, an internal, idempotent write in that
-  partition, sent as the system once Identity holds the account's login, before the cookie. `FirstSignIn` carries the
-  partition, the subject, the provider's key and what the provider answered. Done once for that account and login for
-  good, under a claim of Levee's kept in the write's own transaction: concurrent callbacks, a retry after a lost answer,
-  or the operation changed since make one effect, and what the app revokes later isn't granted again. A write that fails
-  is sent again at the next sign-in or by the sweep; a login added on the Logins page or confirmed on an account is
-  provisioned too, a guest's once its promotion finished. It runs before `Decides`, so it's judged first: where the app
-  declares `EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`, its trust read must vouch now for the
-  address the provider answered at the login's attachment, the scheme still provisioned in that partition; otherwise,
-  or on the write's own `Forbidden`, nothing is granted, no one is signed in ("isn't admitted here"), and the login
-  waits for its next sign-in.
-- **`ProvisionedIn(partition, newWithoutAsking: true)`** skips "new here, or add to an account?" for that scheme: a
-  login no account holds makes the account, or keeps the guest's.
-- **What the provider answered is kept for a provisioned scheme's first sign-in**, as it is where the app decides, under
-  the same 2 KB bound.
-- **An address routed to its sign-in method:** `o.SignIn.RoutesAddresses(address => new <YourRouteAddress>(address))`
-  names the app's internal read (unscoped or platform, never `[Cached]`) answering the external scheme an address signs
-  in by, or null for none. It's asked wherever a code would be issued (the Code page's send, registering, a password's
-  second factor) and again where one is redeemed: only none issues or honors a code; a scheme sends the person to its
-  provider, so stock Login routes a tenant's address and keeps every declared method for any other; a read that fails,
-  or a scheme not offered now, issues none. A routed address counts as no way in when a passkey or login is removed.
-  The Host doesn't start with a route beside no code or no external login.
-- **A tenant's client secret, sealed and handed only to its provider's token request:** `ExternalScheme { Confidential = true }`
-  makes a supplied scheme a confidential client, its secret sealed on the provider's row (keyed by the id the scheme's name carries) in a
-  `[Credential]` record beside the issuer it was entered for, where the Composition's
-  `services.AddLeveeSchemeSecrets<TRoot, TCredential>(r => r.<YourColumn>, c => c.<YourIssuer>, c => c.<YourSecret>)` says.
-  Levee reads it as the code is redeemed, in the scope the scheme's read ran in, and sends it to the token endpoint of that
-  issuer's own discovery alone, the app's `ICredentialOpenings` told; a secret entered for another issuer, copied from another
-  row or out of the read's scope sends nothing. Refused at start without a supplied source, or with a column the app's store
-  doesn't read.
-- **A supplied provider is reached as a tenant's endpoint is:** its discovery, keys and tokens over https alone, each
-  connection's addresses judged (no private address, the cloud's metadata or this machine), no proxy, cookie or redirect,
-  whatever the app configures for every OpenID Connect handler; Levee redeems the code itself, the provider's words on a
-  refusal never logged. `o.SignIn.ReachesLocalhost(builder.Environment.IsDevelopment())` reaches a provider on this machine,
-  at its own authority alone, refused at start outside Development. The app's events, its `EventsType` too, run inside
-  Levee's checks.
-- **External logins the app supplies as it runs:** `o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> p) => new ExternalScheme(...))`
-  names the app's internal read of one scheme by name, sent as the system wherever sign-in needs that scheme (challenge,
-  callback, a login added, the last way in), on any replica and after a restart; the Host makes an OpenID Connect
-  `ExternalScheme` (name, display name, issuer, client id) from its answer, called back at `/signin-external/<name>`. A
-  third argument names the read of those the Login and Logins pages list; unlisted, one is reached by its name. The start
-  counts the source as a scheme offered.
-- **A supplied scheme's name is one issuer's for good:** its first login binds it, in `identity.levee_external_schemes`
-  (a migration of the Users store), never moved or freed; a name answered by another issuer, or a token naming another,
-  signs no one in and counts as no way in.
-- **The Login and Logins pages offer the schemes the composition added at start**, never one added to ASP.NET's registry
-  later; where a source is declared, adding one as the app runs throws.
-- **A tenant's provider vouches as its tenant does:** `o.SignIn.EmailVouchedBy((scheme, login) => ..., (scheme, address) => new <YourTrust>(...))`
-  is one trust for every scheme the app supplies. The first reads the address the provider's last answer says; the second
-  makes the app's internal read (a read, never `[Cached]`, of no one's scope or in the scope its scheme says), sent as the
-  system each time a verified address is read, answering whether that scheme vouches for it now. What it vouches for is
-  `Vouched`, matched by invitations and staff grants and nothing else; a scheme with no tenant, a failed read, an address
-  outside its tenant's domains or a name no longer resolving to its login's provider vouches for nothing. Declared with
-  no source, or with a read sign-in can't send, the Host refuses to start, with the fix.
-- **A refusal in a supplied provider's handler events lands on the sign-in's own page:** an app's `context.Fail` (an
-  `OnTokenValidated` of every OpenID Connect handler) shows that the sign-in didn't finish, as Levee's own refusals do,
-  where it went back to Login.
-- **A write at a parent's level reading its caller's addresses** where a supplied scheme's login would be judged is
-  refused with the fix (it can't send the read that judges it), never answered without the address.
-- **A tenant configures its own confidential provider:** a supplied scheme named `SchemeName.Of(tenant, id)` is read, its
-  trust read and its sealed secret opened, in that tenant's partition alone, so the provider's row is the tenant's, in a
-  table isolated by it, written by its owner. A scheme read or trust read the app makes for any other scope is refused
-  before its handler runs, and so is any read its handler sends to another partition or across every scope; the secret opens only in a table isolated by scope, from the row whose owner is that partition
-  byte for byte; a scheme answered `ProvisionedIn` another partition than its name's isn't offered. A name of no partition
-  (a row's Guid) is read as before.
-- **A tenant-named scheme or trust read holds all it reaches to its partition:** a stream its handler opens, or reads
-  (one opened before it too), runs in that partition or in no one's scope, and so does what that stream's admissions send;
-  a read its handler sends for a partition of its own narrows the hold, never moves it. A stream's cleanup, run as a held
-  read's pull is refused or as it disposes the stream, is held as that read is and as the stream's last pull was (both
-  partitions' holds at once leave it no one's scope alone). A read kept across scopes that ends a stream keeps nothing,
-  since that cleanup reads for the stream's last reader, not for it. Nothing it sends is answered from a
-  `[Cached]` read's kept result, joins a fill in flight, or is kept.
-- **A provisioning is judged before its write, whichever path sends it:** the sign-in, a login linked or added, the
-  sweep. The scheme must still resolve to its provider, provisioned in the partition its login was recorded in; where
-  `EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)` is declared, its trust read must vouch now for the
-  address the provider answered at the sign-in that attached the login (kept with the waiting provisioning until it's
-  done). Otherwise nothing is written; a write committed before whose acknowledgement was lost is still recorded done,
-  even where the write the app makes now reads back, as it's sent, in another partition or in none: the login's claim is
-  read in the partition its provisioning was recorded in, and while that can't be read the provisioning waits.
-- **A login whose provisioning hasn't committed isn't counted as a way in** when another login or passkey is removed.
-- **Readiness holds the identity role to what each declared sign-in feature writes:** `SELECT` on
-  `identity.levee_external_schemes` where external logins are declared, `INSERT` there too where a source supplies schemes,
-  and `SELECT`, `INSERT` and `UPDATE` on `identity.levee_provisionings` where `o.SignIn.Provisions` is declared.
-- **A name the app's source can't make a read of is a scheme not offered:** the factory passed to
-  `ExternalLogins(name => ...)` runs where the read's own failure is handled, so one that throws (a name it parses as a
-  Guid) sends the challenge back to Login, logged, never a 500.
-- **A scheme name that says no partition, made into a read scoped by the partition a name says, is offered nowhere,
-  quietly:** anyone may post one (a bare Guid) to ExternalLogin or its callback, so it goes back to Login with no Error
-  and no Fix blaming the app's read. A read whose own scope is missing for a name that does say its partition, or a scope
-  missing further in, is still the app's to fix, logged as before.
-- **The Logins page says when a login doesn't sign you in:** beside it, "waiting to be admitted here" while its
-  provisioning hasn't committed, or "not offered here now" when its provider doesn't resolve, as removing another way in
-  counts them. Adding a login whose provisioning is refused or doesn't finish, on the Logins page or by confirming it on an
-  account, says so instead of going on as if it worked.
-
-### Levee.Web
-- **A region refreshed on purpose ([decision](docs/decisions/a-rendered-region-refreshed-on-purpose.md)):** a write's
-  answer names the regions it changed, `Http.Response.RefreshRegion(NoteActivity.For(Tenant))`, each refreshed wherever
-  the page shows it, a 204's answer and a requester gone included; the page fires `htmx.trigger(element, 'levee:refresh')`
-  on a region or inside it, and the nearest region refreshes. A pushed region is left to its stream.
-- **A region whose requests overlapped a write into it is read once more** after the last write ends, so a refresh in
-  flight as a button posts, or two buttons' answers crossing, leave it as the platform is now.
-- **A fragment answers as soon as it hot-reloads:** a web maps its `[Fragment]` components again on each hot reload, the
-  way its start does, so one `dotnet watch` adds, or a route or parameter it changes, answers without a restart. A change
-  the start would refuse is logged with its `Fix:` and maps nothing; the last mapping that held stays in service. See
-  [the decision](docs/decisions/a-new-fragment-mapped-as-it-hot-reloads.md).
-- **A fragment route ASP.NET's routing refuses is refused as the web starts:** one it can't parse, or a constraint it
-  doesn't know or can't make (`{id:nosuch}`, `{id:min(1,2)}`), or a regex pattern that doesn't parse
-  (`{id:regex((a)}`), fails `MapLeveeWeb` naming the fragment, where it was
-  mapped and failed every request; on a hot reload it's logged and the last mapping serves on.
-
-### Levee.Http
-- **`levee.billed.sends`:** each billed send's end by provider, action, outcome and whether the vendor may have received
-  it, never its connection or origin.
-
-### Levee.Cli
-- **`levee new`'s Host maps `app.MapLeveeHealth().AllowAnonymous()`** in every shape, Levee.AspNetCore referenced by an
-  MCP-only Host too.
-- **`levee new`'s access policy accepts what a module grants:** `_ when request.ModuleGranted => null`, below its owner arm.
-- **`dotnet levee new`'s context calls `modelBuilder.MapModules()`:** a first module's reference takes no edit to it.
-- **`dotnet levee brief [HOST] [--no-build]`, run in an app, lists the app's own shapes beside Levee's:** each `[Brief]`
-  in the projects and packages its Hosts build with (a module's operations, its Host part), under the same needs,
-  marked with its project. It builds each Host first; a Host that doesn't build is named above the index with its fix
-  ([Quickstart](docs/quickstart.md#the-brief)). The scaffold's `AGENTS.md` says where an app's entry points.
-- **`generate web` registers the web's client with `LeveeWebCatalog.Catalog`,** so a module's Contracts the web
-  references is sent through it too.
-
-### Levee.Analyzers
-- **A module's grant is held as a policy is:** it reads the scope's key in `GrantsAsync` or what it calls (LEVEE113), and
-  holds nothing that acts (LEVEE117). A policy's branch that grants only what a module granted (`request.ModuleGranted`) is
-  credited by LEVEE113.
-- **A module's Host part, `<LeveeRole>HostPart</LeveeRole>`:** its pages, callbacks, endpoints and middleware, on ASP.NET
-  Core, seeing Kernel and Contracts alone. A Host alone references it: a Composition, a Tool, a Projection or a web
-  referencing it fails the build (LEVEE002), as does one referencing anything but Kernel and Contracts, or Levee.Http.
-  It makes no principal, holds none, and binds none from a request as an endpoint's, a controller action's or a Razor
-  Page handler's parameter (its own or one it inherits), alone or in a collection (a class deriving from `List<T>` too):
-  its mapping takes the caller as a delegate the Host supplies, as `MapLeveeOperations` does (LEVEE021), and that
-  delegate, and a sign-in its setup declares, are judged at the Host by what they can return (LEVEE178, LEVEE180).
-- **LEVEE196:** a Host that references a Host part calls one of its mappings, a public `Map…` extension on
-  `IEndpointRouteBuilder` (or `IApplicationBuilder`); registering its services or calling another of its helpers isn't
-  mapping it.
-- **LEVEE197:** a grant or start check its project's registration can't name (private to its type, file-local, generic)
-  or compose (a struct) is refused, rather than never asked.
-- **LEVEE198:** a Host referencing a Host part composes the module it sends: every public operation of each Contracts
-  project the part sends is served where the Host composes.
-- **A module is composed by one reference:** each project's generated registration now registers an Application's
-  `IAccessGrants` and an Application's or Adapter's `IStartCheck`s, as it does its handlers and adapters, once however
-  many roots run it. A grant or check there is registered by nothing else.
-- **`MapModules()` is generated in every project declaring the app's context**, none before its first module, so the
-  context calls it from the start.
-- **LEVEE185:** a `[ModuleModel]` is an internal static method of an Adapter project taking the one `ModelBuilder`.
-- **LEVEE186:** a module's model is mapped by the app's context: each context of the project that references the
-  module calls `MapModules()` on its `OnModelCreating`'s `ModelBuilder`, the context `AddLeveePostgres<T>()` makes the
-  unit of work maps every module its project sees, and a composition root refuses a module no context it composes maps.
-- **LEVEE002** admits an Adapter's reference to a module's Adapters (one that declares a model), and refuses the app's
-  code naming anything of them.
-- **LEVEE178 judged by what a mapping can return:** a delegate returning only what no guest's could be is judged as the
-  generated mapping where it's installed or reaches it; a user-defined conversion, a cast or pattern to a guest's record,
-  or a mapping handed on from a Composition or fixture is left alone; a Composition's or TestSupport's member that
-  declares guests is published, and the Host calling it is judged.
-- **LEVEE180: third-party clients act as a record the app marks**, judged as LEVEE178 judges guests.
-- **A web's client sends a module's operations beside the app's:** a Web project that runs is generated
-  `LeveeWebCatalog.Catalog` (`Levee.Generated`), the public operations of every Contracts project it references,
-  composed from the catalog each publishes; an operation two of them name fails the web's build (LEVEE103). A client
-  given one Contracts project's catalog where the web references several is refused (LEVEE188), and LEVEE002, LEVEE008
-  and LEVEE012 tell a web to register `LeveeWebCatalog.Catalog`, a shared Web project the catalog its web passes. See
-  [Webs](docs/web.md#a-modules-operations).
-- **LEVEE021 refuses a collection of principals held where a principal isn't:** a field, property or constructor
-  parameter of a class deriving from a collection of one (`class Callers : List<SystemPrincipal>`) in Kernel, Contracts,
-  Domain, Application, an Adapter, a Projection or a Host part, as it refused a `List<SystemPrincipal>` or an array; and
-  a factory of them however deep (`Func<Factory>` where `Factory` returns `Func<SystemPrincipal[]>`), read from each
-  delegate's and collection's definition, so one that hands back itself, or a larger instance of itself, still ends.
-
-### Docs
-- **[Deploying](docs/deploying.md#a-hosts-health):** a Host's health: what liveness and readiness ask, Unhealthy and
-  Degraded, the orchestrator's probes, and keeping them off the public address.
-- **[Telemetry](docs/telemetry.md#what-an-operator-watches):** what an operator watches, beside a Host's readiness: each
-  measure, its tags and what it says, Oxbow's queue metrics for jobs waiting.
-- **[A module](docs/modules.md):** a part of the app built apart, its projects composed by one reference, its Host part
-  mapped by the Host, linking each of its parts' pages.
-- **[Deploying](docs/deploying.md#a-start-check-of-the-apps-own):** a start check of the app's own.
-- **[Postgres](docs/postgres.md#a-modules-tables):** a module's tables, from its mapping to the migration; the docs'
-  example app composes a module of its own (Onboarding) and scaffolds its migration with `dotnet ef`.
-- **[Web](docs/web.md#a-region-refreshed-on-purpose):** a region refreshed on purpose, from a write's answer and from the page.
-- **[A first sign-in the app provisions](docs/sign-in.md#a-first-sign-in-the-app-provisions).**
-- **[An address routed to its provider](docs/sign-in.md#an-address-routed-to-its-provider):** the read, what each answer
-  does, and why it routes by a verified domain.
-- **[Its client secret](docs/sign-in.md#its-client-secret):** where a confidential scheme's secret is sealed and when it's
-  sent; [security](docs/security.md#footholds): what a tenant's say over its provider can and can't reach.
-- **[External logins the app supplies](docs/sign-in.md#external-logins-the-app-supplies):** the read, its answer, listing,
-  and what holds a name to its issuer.
-- **[An invitation's first sign-in](docs/sign-in.md#an-invitations-first-sign-in):** a tenant's provider vouching for its
-  tenant's domains, and refusing an out-of-domain answer as the app's admission.
-- **[A tenant's own provider](docs/sign-in.md#its-client-secret):** the example's `sign_on.configure` refuses, before
-  anything's kept, an issuer sign-in can't reach (not https, user info, a query or fragment) and a blank client id or
-  entered secret (`sign_on.client_invalid`), since the issuer is the row's for good.
-- **[A module's tables](docs/postgres.md#a-modules-tables):** the module's mapping keys its rows by the id the module
-  assigns (`ValueGeneratedNever()`), which a row keeping a sealed credential needs to migrate.
-- **[Its client secret](docs/sign-in.md#its-client-secret):** the provider's mapping keys it the same way.
-- **[From the scaffold](docs/sign-in.md#from-the-scaffold), [A module](docs/modules.md#its-parts):** what the app keeps for
-  sign-in, or a module's tables, needs the migration setup the scaffold doesn't make: `dotnet ef`, the design-time
-  factory and a first migration with `AddLeveeSchema()`.
-- **[The dev loop](docs/web.md#the-dev-loop):** an app that exits after it was up waits on its watch for the next save.
-- **[Webs](docs/web.md#a-modules-operations):** a module's operations sent through the web's one client, and the shared
-  Web project's registration taking the catalog from each web; LEVEE188 in [the rules](docs/rules.md).
-- **[Postgres](docs/postgres.md#per-operation):** a sent call's lock waits, bounded, and why.
-- **[Roadmap](docs/roadmap.md):** 0.14.0 takes a module of the app's own: what an app's part needs to compose as one
-  (its policy grants, tables, start checks, brief entries and entry point), each contract opened against a real module.
-- **[Roadmap](docs/roadmap.md):** 0.14.0's module of the app's own takes what a trial building one found: a web sending
-  a module's operations and a module's Host part, beside its tables, grants, checks and brief. Sign-in's seams a module
-  builds on are open decisions: external schemes an app supplies as it runs and whom each vouches for, an address
-  routed to its sign-in method, and a first sign-in by a login the app provisions.
-- **[Sign-in](docs/sign-in.md):** "From the scaffold" says the Tool registers a web once it knows the web's URL.
-- **[Roadmap](docs/roadmap.md):** 0.14.0 takes a Host's health and what it measures, and what 0.13's releases left open: LEVEE178 judged by what a mapping can
-  return, a Host's delegate record judged at build, a kept read's fill and a migration that never wait on each other, and
-  a rendered region refreshed on purpose. Each is an open decision.
-- **[A first sign-in the app provisions](docs/sign-in.md#a-first-sign-in-the-app-provisions):** the judgment before the
-  write; the example's write no longer checks the domain itself.
-- **[An address routed to its provider](docs/sign-in.md#an-address-routed-to-its-provider):** one tenant verifies a
-  domain, held by a unique index over verified claims across every tenant's rows; the verification written through
-  `IFlush` answers its declared `sign_on.domain_taken`. The example's domains are claimed, verified and read from that
-  table; two first claims of a domain in one tenant at once are taken in turn, the second answered the first's proof or
-  `sign_on.domain_claimed`, never the unique key's `conflict`.
-- **[Its client secret](docs/sign-in.md#its-client-secret):** the tenant's first owner is its founder (`Join.Found`).
-- **[A first sign-in the app provisions](docs/sign-in.md#a-first-sign-in-the-app-provisions):** what the person sees
-  while a login's provisioning waits.
-
-### Repository
-- **An installation of 0.13.1 is upgraded from in the tests:** its schema, grants and drain as its own CLI prints them.
