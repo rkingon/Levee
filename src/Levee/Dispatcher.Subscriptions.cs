@@ -69,6 +69,9 @@ public sealed partial class Dispatcher
             Context = end.Context!,
             Resumes = Resumes(descriptor),
             View = view.Value,
+            // As it was received, never read and written again: a converter that writes something new each time can't make
+            // the same stream another.
+            Input = input.ValueKind == JsonValueKind.Undefined ? "" : Convert.ToHexString(Hash(scoped.Value, input)),
         };
     }
 
@@ -79,13 +82,11 @@ public sealed partial class Dispatcher
     /// </summary>
     internal static string ResumeBinding(OpenedSubscription opened, Principal caller)
     {
-        var input = ContractWire.Snapshot(opened.Descriptor, opened.Subscription);
         var facts = JsonSerializer.Serialize(new object?[]
         {
             opened.Descriptor.Name, opened.Subject, (caller as IDelegatePrincipal)?.Client,
             CredentialLimits.Of(caller)?.Order(StringComparer.Ordinal).ToArray(), opened.Held?.Scope, opened.Held?.Holder,
-            opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View.Role, opened.View.ParentRole,
-            input.IsSuccess ? Convert.ToHexString(Hash(opened.Scope, input.Value.Wire)) : null,
+            opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View.Role, opened.View.ParentRole, opened.Input,
         });
         return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(facts)));
     }

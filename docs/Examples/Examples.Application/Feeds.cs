@@ -30,7 +30,7 @@ internal sealed class NotesNowHandler(INoteFeed feed) : IOperationHandler<NotesN
 // begin-snippet: resumable-handler
 internal sealed class FollowNotesHandler(IChangeSignals signals, Dispatcher dispatcher) : IResumableSubscriptionHandler<FollowNotes, NoteView>
 {
-    // Opened anew: watch, then every note the feed holds, then the position past them, then each note posted since.
+    // Watched before the feed is read, so a note committed between the read and the first signal is still heard.
     public async IAsyncEnumerable<Resumable<NoteView>> SubscribeAsync(FollowNotes follow, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
     {
         var changes = await signals.WatchAsync("notes.changed", ct);
@@ -40,7 +40,6 @@ internal sealed class FollowNotesHandler(IChangeSignals signals, Dispatcher disp
         }
     }
 
-    // Resumed past a position it handed out; one it can't read is none, and the stream reads whole.
     public async Task<IAsyncEnumerable<Resumable<NoteView>>?> ResumeAsync(FollowNotes follow, string after, SubscriptionContext context, CancellationToken ct)
     {
         var changes = await signals.WatchAsync("notes.changed", ct);
@@ -57,37 +56,50 @@ internal sealed class FollowNotesHandler(IChangeSignals signals, Dispatcher disp
     private async IAsyncEnumerable<Resumable<NoteView>> FollowAsync(FollowNotes follow, IAsyncEnumerable<ChangeSignal> changes, FeedCursor at,
         SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
     {
-        await using var signalled = changes.GetAsyncEnumerator(ct);
+        // Its own token, so a read of the watch still waiting as the reader stops is ended before the watch is let go.
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var signalled = changes.GetAsyncEnumerator(reading.Token);
         Task<bool>? next = null;
-        while (true)
+        try
         {
-            NotesPage page;
-            do
+            while (true)
             {
-                var read = await dispatcher.SendAsync(new NotesSince(follow.Tenant, at), context.Principal, ct);
-                page = read.IsSuccess ? read.Value : throw new InvalidOperationException($"{read.Error.Code}: {read.Error.Message}");
-                foreach (var note in page.Notes)
+                NotesPage page;
+                do
                 {
-                    yield return note;
+                    var read = await dispatcher.SendAsync(new NotesSince(follow.Tenant, at), context.Principal, ct);
+                    page = read.IsSuccess ? read.Value : throw new InvalidOperationException($"{read.Error.Code}: {read.Error.Message}");
+                    foreach (var note in page.Notes)
+                    {
+                        yield return note;
+                    }
+                    at = page.Next;
+                    yield return Resumable.At(Prefix + at);
                 }
-                at = page.Next;
-                yield return Resumable.At(Prefix + at);
-            }
-            while (page.Notes.Count > 0);
-            next ??= signalled.MoveNextAsync().AsTask();
-            if (page.Pending)
-            {
-                await Task.WhenAny(next, Task.Delay(TimeSpan.FromMilliseconds(200), ct));
-                if (!next.IsCompleted)
+                while (page.Notes.Count > 0);
+                next ??= signalled.MoveNextAsync().AsTask();
+                if (page.Pending)
                 {
-                    continue;
+                    await Task.WhenAny(next, Task.Delay(TimeSpan.FromMilliseconds(200), ct));
+                    if (!next.IsCompleted)
+                    {
+                        continue;
+                    }
                 }
+                if (!await next)
+                {
+                    yield break;
+                }
+                next = null;
             }
-            if (!await next)
+        }
+        finally
+        {
+            await reading.CancelAsync();
+            if (next is not null)
             {
-                yield break;
+                await next.ContinueWith(_ => { }, TaskScheduler.Default);
             }
-            next = null;
         }
     }
 }

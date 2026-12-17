@@ -317,29 +317,37 @@ internal sealed class SubscriptionDescriptor<TSubscription, TItem> : OperationDe
         follow.Watches = true;
         if (context.ResumeAfter is { } after)
         {
-            // Its own token, so the watches an abandoned replay made are let go before the stream opens anew.
+            // Its own token, cancelled however the attempt ends (gone, thrown, done), so the watches it made are let go: a
+            // watch is registered as it's asked for, read or not.
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var replay = await resumable.ResumeAsync(subscription, after, context, attempt.Token);
-            var gone = replay is null;
-            if (replay is not null)
+            var gone = false;
+            try
             {
-                yield return StreamMark.Resumed;
-                follow.Start();
-                await foreach (var each in replay.WithCancellation(attempt.Token))
+                var replay = await resumable.ResumeAsync(subscription, after, context, attempt.Token);
+                gone = replay is null;
+                if (replay is not null)
                 {
-                    if (each.Kind == ResumableKind.Reset)
+                    yield return StreamMark.Resumed;
+                    follow.Start();
+                    await foreach (var each in replay.WithCancellation(attempt.Token))
                     {
-                        gone = true;
-                        break;
+                        if (each.Kind == ResumableKind.Reset)
+                        {
+                            gone = true;
+                            break;
+                        }
+                        yield return Mapped(each);
                     }
-                    yield return Mapped(each);
                 }
+            }
+            finally
+            {
+                await attempt.CancelAsync();
             }
             if (!gone)
             {
                 yield break;
             }
-            await attempt.CancelAsync();
             yield return StreamMark.Reset;
         }
         await foreach (var each in resumable.SubscribeAsync(subscription, context, ct).WithCancellation(ct))

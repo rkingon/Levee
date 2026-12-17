@@ -9,7 +9,7 @@ namespace Levee;
 /// </summary>
 [Brief("A live screen a reader resumes where it was",
     Shape = "IResumableSubscriptionHandler<TSubscription, TItem>: SubscribeAsync watches, reads what is and the position read with it in one read-only operation, yields each item then Resumable.At(position), then each change and its position; ResumeAsync watches, answers null when it no longer keeps the position, else the changes past it. Positions from a feed (FeedCursor), never \"where id > last\".",
-    Index = "an `IResumableSubscriptionHandler` yielding `Resumable<TItem>.At(position)` after what it read",
+    Index = "an `IResumableSubscriptionHandler` yielding `Resumable.At(position)` after what it read",
     Doc = "docs/subscriptions.md#Resuming a stream")]
 public interface IResumableSubscriptionHandler<in TSubscription, TItem>
     where TSubscription : ISubscription<TItem>

@@ -177,12 +177,18 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// </summary>
     public async Task<Result<LeveeSubscription<ResumableEvent<TItem>>>> ResumeAsync<TItem>(ISubscription<TItem> subscription, string? after, CancellationToken ct)
     {
-        var opened = await OpenAsync(subscription, string.IsNullOrEmpty(after) ? null : after, ct);
+        // Only what a platform hands out is sent back: anything else (a browser's URL can carry anything) opens anew.
+        var held = Position(after) ? after : null;
+        var opened = await OpenAsync(subscription, held, ct);
         return opened.IsSuccess
             ? new LeveeSubscription<ResumableEvent<TItem>>(opened.Value.Response, opened.Value.Descriptor, item => new ResumableEvent<TItem>(ResumableEventKind.Item, (TItem)item!, null),
-                (kind, position) => new ResumableEvent<TItem>(kind, default!, position), resuming: !string.IsNullOrEmpty(after))
+                (kind, position) => new ResumableEvent<TItem>(kind, default!, position), resuming: held is not null)
             : opened.Error;
     }
+
+    /// <summary>Whether <paramref name="text"/> can be a position a platform handed out: sealed, URL-safe and at most 2,048 characters.</summary>
+    internal static bool Position([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? text) =>
+        text is { Length: > 0 and <= 2048 } && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private async Task<Result<(HttpResponseMessage Response, OperationDescriptor Descriptor)>> OpenAsync(IOperation subscription, string? after, CancellationToken ct)
     {
@@ -381,7 +387,7 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
         _item = item;
         _control = control;
         _resuming = resuming;
-        Resumes = response.Headers.Contains(SubscriptionResuming.Header);
+        Resumes = response.Headers.TryGetValues(SubscriptionResuming.Header, out var resumes) && resumes.SequenceEqual(["1"]);
     }
 
     /// <summary>

@@ -111,8 +111,10 @@ const noPosition = 'levee';
  * subscription's opening read, as it does for a page just rendered, and carries the position it last read, so a resumable
  * one goes on from there. Every one says the runtime reads a resumable stream's runs (`levee-resumes`).
  */
+/** The live streams' URLs opened on this page, so opening one again says so; one whose element went opens anew. */
+const opened = new Set<string>();
+
 export function reopenedStreams(): (url: string) => EventSource {
-  const opened = new Set<string>();
   return (url) => {
     const again = opened.has(url);
     opened.add(url);
@@ -173,9 +175,11 @@ function signInAgain(source: EventSource, path: string): void {
  * subscription done (`levee/completed`), it's closed with nothing to say. Ended otherwise, the browser opens it again and
  * the page reads it whole.
  */
+/** The streams followed already: configured again (a test's each time), a stream is still followed once. */
+const followed = new WeakSet<EventSource>();
+
 function followLive(): void {
   (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
-  const followed = new WeakSet<EventSource>();
   document.addEventListener('htmx:sseOpen', (event) => {
     const source = (event as CustomEvent<{ source: EventSource }>).detail.source;
     const element = event.target;
@@ -219,7 +223,9 @@ function followLive(): void {
   // A live element taken off the page takes its stream's position with it: one mounted later at that URL starts afresh.
   document.addEventListener('htmx:beforeCleanupElement', (event) => {
     const url = (event.target as Element | null)?.getAttribute?.('sse-connect');
-    if (url) positions.delete(url);
+    if (!url) return;
+    positions.delete(url);
+    opened.delete(url);
   });
   if (import.meta.env.DEV) {
     document.addEventListener('DOMContentLoaded', () => {

@@ -66,15 +66,16 @@ public sealed partial class ResumingTests : IAsyncDisposable
         return app.GetTestClient();
     }
 
-    private static Uri Events(string tenant = "acme") => new($"/ops/probe.log/events?input={Uri.EscapeDataString($$"""{"tenant":"{{tenant}}"}""")}", UriKind.Relative);
+    private static Uri Events(string tenant = "acme", string? filter = null) =>
+        new($"/ops/probe.log/events?input={Uri.EscapeDataString(filter is null ? $$"""{"tenant":"{{tenant}}"}""" : $$"""{"tenant":"{{tenant}}","filter":"{{filter}}"}""")}", UriKind.Relative);
 
     /// <summary>What the stream says until <paramref name="until"/> is said, its lines; <paramref name="after"/> sent as <c>Last-Event-ID</c>.</summary>
     private static async Task<(List<string> Said, HttpResponseMessage Response)> ReadAsync(HttpClient http, Func<List<string>, bool> until, string? after = null,
-        string tenant = "acme")
+        string tenant = "acme", string? filter = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        var request = new HttpRequestMessage(HttpMethod.Get, Events(tenant));
+        var request = new HttpRequestMessage(HttpMethod.Get, Events(tenant, filter));
         if (after is not null)
         {
             request.Headers.TryAddWithoutValidation("Last-Event-ID", after);
@@ -145,10 +146,12 @@ public sealed partial class ResumingTests : IAsyncDisposable
         _caller = new Member("ada", "acme2");
         var elsewhere = await ReadAsync(http, Positions(1), after: token, tenant: "acme2");
         _caller = new Member("ada", "acme");
+        // The same caller, subscription and scope, another input.
+        var filtered = await ReadAsync(http, Positions(1), after: token, filter: "other");
         _time.Advance(TimeSpan.FromHours(2));
         var expired = await ReadAsync(http, Positions(1), after: token);
 
-        foreach (var (said, _) in new[] { tampered, other, elsewhere, expired })
+        foreach (var (said, _) in new[] { tampered, other, elsewhere, filtered, expired })
         {
             Assert.Equal("event: reset", said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
             Assert.Equal(["one"], Items(said));
@@ -292,12 +295,18 @@ public sealed partial class ResumingTests : IAsyncDisposable
             read.Add(entry.Text);
             if (read.Count == 2)
             {
+                // Past the position it yielded after what is: the next item is the change, no mark between.
+                _log.Append("three");
+                await _signals.Writer.WriteAsync(new ChangeSignal("probe.logged", null, "acme"), Ct);
+            }
+            if (read.Count == 3)
+            {
                 await reading.CancelAsync();
                 break;
             }
         }
 
-        Assert.Equal(["one", "two"], read);
+        Assert.Equal(["one", "two", "three"], read);
     }
 
     [Fact]
@@ -310,18 +319,18 @@ public sealed partial class ResumingTests : IAsyncDisposable
         _log.Append([.. Enumerable.Range(0, 50).Select(i => $"n{i}")]);
         _log.Slow = TimeSpan.FromMilliseconds(20);
 
+        // Read to its end: the refusal is the last thing it says.
         var (replayed, _) = await ReadAsync(http, said =>
         {
             if (Items(said).Length == 2)
             {
                 access.Revoked = true;
             }
-            return said.Contains("event: error");
+            return false;
         }, after: LastId(opened));
 
-        var error = replayed.IndexOf("event: error");
-        Assert.True(error > 0);
-        Assert.DoesNotContain(replayed.Skip(error + 2), l => l.StartsWith("id:", StringComparison.Ordinal) || l.StartsWith("data: {\"text", StringComparison.Ordinal));
+        Assert.Equal("event: error", replayed[^2]);
+        Assert.Contains("access.revoked", replayed[^1], StringComparison.Ordinal);
         Assert.True(Items(replayed).Length < 51);
     }
 
@@ -343,14 +352,13 @@ public sealed partial class ResumingTests : IAsyncDisposable
             {
                 _store.Role = "viewer";
             }
-            return said.IndexOf("event: error") is >= 0 and var at && said.Count > at + 1;
+            return false;
         }, after: LastId(opened));
         _log.Slow = TimeSpan.Zero;
         var (again, _) = await ReadAsync(http, Positions(1), after: LastId(opened));
 
-        var error = replayed.IndexOf("event: error");
-        Assert.Contains("stream.view_changed", replayed[error + 1], StringComparison.Ordinal);
-        Assert.DoesNotContain(replayed.Skip(error + 2), l => l.StartsWith("id:", StringComparison.Ordinal) || l.StartsWith("data: {\"seq", StringComparison.Ordinal));
+        Assert.Equal("event: error", replayed[^2]);
+        Assert.Contains("stream.view_changed", replayed[^1], StringComparison.Ordinal);
         Assert.Equal("event: reset", again.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
     }
 
@@ -414,7 +422,7 @@ internal sealed class ChangeLog
 public sealed record LogEntry(int Sequence, string Text);
 
 [Operation("probe.log", "member")]
-public sealed record FollowLog(string Tenant) : ISubscription<LogEntry>, IScopedOperation
+public sealed record FollowLog(string Tenant, string? Filter = null) : ISubscription<LogEntry>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }

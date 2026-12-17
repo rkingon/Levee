@@ -1449,6 +1449,9 @@ internal sealed record OpenedSubscription(IAsyncEnumerable<StreamEvent> Items, O
     /// <summary>Whether its handler resumes (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>).</summary>
     public bool Resumes { get; init; }
 
+    /// <summary>The canonical digest of its input as the wire carried it, which a resumable stream's positions are bound to.</summary>
+    public string Input { get; init; } = "";
+
     /// <summary>The caller's roles where it reads as it opened, which a resumable stream's recheck holds it to.</summary>
     public (string? Role, string? ParentRole) View { get; init; }
 

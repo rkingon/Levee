@@ -597,13 +597,36 @@ describe("a live page's stream", () => {
       source.dispatchEvent(new MessageEvent('levee/run', { data: '[]', lastEventId: 'levee' }));
       htmx.createEventSource('/acme/feed/live');
 
-      // Each test configures htmx again, so each listener it added unpacks it: what's heard, in its order, not how often.
-      assert.deepEqual([...new Set(heard.map((h) => h.join(' ')))], ['notes <p>1</p> p1', 'count 1 p1', 'notes <p>2</p> p1']);
+      assert.deepEqual(heard.map((h) => h.join(' ')), ['notes <p>1</p> p1', 'count 1 p1', 'notes <p>2</p> p1']);
       assert.deepEqual(opened, [
         '/acme/feed/live?levee-resumes=1',
         '/acme/feed/live?levee-resumes=1&levee-reopened=1&levee-after=p1',
         '/acme/feed/live?levee-resumes=1&levee-reopened=1',
       ]);
+    } finally {
+      globalThis.EventSource = EventSource;
+    }
+  });
+
+  it('opens a stream anew, from no position, once the element that followed it went', () => {
+    const opened = [];
+    const EventSource = globalThis.EventSource;
+    globalThis.EventSource = class extends EventTarget {
+      constructor(url) {
+        super();
+        opened.push(url);
+      }
+    };
+    try {
+      configureHtmx();
+      render('<div id="live" sse-connect="/acme/gone/live"></div>');
+      const source = htmx.createEventSource('/acme/gone/live');
+      document.getElementById('live').dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      source.dispatchEvent(new MessageEvent('levee/run', { data: '[]', lastEventId: 'p1' }));
+      document.getElementById('live').dispatchEvent(new CustomEvent('htmx:beforeCleanupElement', { bubbles: true }));
+      htmx.createEventSource('/acme/gone/live');
+
+      assert.deepEqual(opened, ['/acme/gone/live?levee-resumes=1', '/acme/gone/live?levee-resumes=1']);
     } finally {
       globalThis.EventSource = EventSource;
     }

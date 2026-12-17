@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: the 0.17.2 trial
+from: a trial
 ---
 
 # A stream resumed from its position

@@ -156,7 +156,7 @@ public sealed class LiveTests
         var runs = Regex.Matches(body, "event: levee/run\ndata: (.*)\nid: (.*)\n");
         Assert.True(runs.Count == 2, body);
         Assert.Equal(("P0", 2), (runs[0].Groups[2].Value, Regex.Count(runs[0].Groups[1].Value, "\"event\":\"notes\"")));
-        Assert.Contains("\\u003Cp\\u003E3", runs[1].Groups[1].Value, StringComparison.Ordinal);
+        Assert.Contains("<p>3", runs[1].Groups[1].Value, StringComparison.Ordinal);
         Assert.Equal("P1", runs[1].Groups[2].Value);
     }
 
@@ -170,11 +170,49 @@ public sealed class LiveTests
 
         Assert.Equal("P0", platform.Sent.Single().Headers.GetValues("Last-Event-ID").Single());
         Assert.Single(Regex.Matches(resumed, "event: levee/run"));
-        Assert.DoesNotContain("\\u003Cp\\u003E1", resumed, StringComparison.Ordinal);
+        Assert.DoesNotContain("<p>1", resumed, StringComparison.Ordinal);
         Assert.Contains("event: levee/reset", reset, StringComparison.Ordinal);
         Assert.DoesNotContain("levee/run", reset, StringComparison.Ordinal);
         // Reopened with no position (broken off before its first): what it adds can't be told from what it showed.
         Assert.Contains("event: levee/reset", fresh, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_resumable_stream_reopened_keeps_the_browsers_position_until_a_run_moves_it_and_drops_what_no_position_covers()
+    {
+        var (brokenAgain, _) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following + Note("3"), Feed, r => r.Headers["Last-Event-ID"] = "P0");
+        var (refused, _) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following + Note("4")
+            + "event: error\ndata: " + FakePlatform.Problem(Error.Unavailable(LeveeErrors.ViewChanged, "Read as another role.")) + "\n\n", Feed,
+            r => r.Headers["Last-Event-ID"] = "P0");
+
+        // Broken off again before a position: the browser holds P0 still, and the run it was in the middle of isn't shown.
+        Assert.Contains("id: P0", brokenAgain, StringComparison.Ordinal);
+        Assert.DoesNotContain("id: levee", brokenAgain, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee/run", brokenAgain, StringComparison.Ordinal);
+        // Read as another role: what it held for the old one is never sent.
+        Assert.DoesNotContain("levee/run", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_resumable_run_past_its_bound_goes_at_once_with_no_position_however_fast_its_items_come()
+    {
+        var items = string.Concat(Enumerable.Range(0, 60).Select(_ => Note(new string('é', 3000))));
+        var (body, _) = await ResumableStream(items + Position0, Feed);
+
+        var runs = Regex.Matches(body, "event: levee/run\ndata: (.*)\nid: (.*)\n");
+        Assert.True(runs.Count >= 2, body.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("levee", runs[0].Groups[2].Value);
+        Assert.Equal("P0", runs[^1].Groups[2].Value);
+        Assert.All(runs.Take(runs.Count - 1), r => Assert.Equal("levee", r.Groups[2].Value));
+    }
+
+    [Fact]
+    public async Task A_resumed_stream_with_nothing_since_signals_its_fetching_regions_once_at_the_position_the_browser_holds()
+    {
+        var (body, _) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following,
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)), r => r.Headers["Last-Event-ID"] = "P0");
+
+        Assert.Matches("event: levee/run\ndata: \\[\\{\"event\":\"notes\",\"data\":\"notes\"\\}\\]\nid: P0\n", body);
     }
 
     [Fact]
