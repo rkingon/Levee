@@ -87,8 +87,10 @@ app.MapLeveeHealth().AllowAnonymous();
 // end-snippet
 // begin-snippet: mcp-http-resource
 // A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
-// metadata served, a token for it taken here alone.
-app.MapMcp("/mcp").LeveeResource("Examples", "member").LeveeStaffAccess("platform-admin");
+// metadata served, a token for it taken here alone. Staff found an organization or invite to one only holding every word of the
+// role they make (access.beyond_issuer), so the top role's are offered beside the administration's.
+app.MapMcp("/mcp").LeveeResource("Examples", "member")
+    .LeveeStaffAccess("platform-admin", "levee.directory.read", "levee.directory.write", "owner", "member");
 // end-snippet
 // begin-snippet: public-api-map
 app.MapNotesApi(http => LeveeSignIn.Principal(http.User)); // the public API, as the same caller

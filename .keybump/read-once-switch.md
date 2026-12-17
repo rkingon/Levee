@@ -5,8 +5,9 @@ bump: major
 ## Upgrading
 - **Every reader of the database on 0.17.2 first:** each Host, worker and the image a rollback would deploy runs 0.17.2
   before the 0.18 owner's migration runs. The migration moves the tables' policies to a form 0.17.2 reads and 0.17.0 doesn't:
-  a 0.17.0 Host refuses its own tables at its start, and binds no sealed row, OAuth grant or child to its root on a moved
-  database. No Tool can see the fleet, so this is the deployment's to hold.
+  on a moved database a 0.17.0 Host refuses its own tables at its start, and one already running fails closed where it
+  reads a table's policy, binding a sealed row, an OAuth grant or a child to its root, while what reads none (a consent
+  begun) still runs. No Tool can see the fleet, so this is the deployment's to hold.
 - **A new migration of the app's runs `migrationBuilder.UpgradeLeveeSchema()`:** it moves each policy one of Levee's
   installers wrote (0.15.0 to 0.17.2) to read each of Levee's calls once a statement, in the migration's transaction, so a
   failure leaves every policy as it was (applied as a script, `psql -1 -v ON_ERROR_STOP=1`, never statement by statement). The

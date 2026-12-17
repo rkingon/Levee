@@ -201,6 +201,65 @@ public sealed class ScaffoldToolTests : IDisposable
         await LogsInAsync(port, "app", AppPassword);
     }
 
+    internal const int PlainTimeout = 30 * 60_000;
+
+    internal static Steps PlainPlan() => new(PlainTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)),
+        ("postgres", TimeSpan.FromMinutes(2)), ("tool", TimeSpan.FromMinutes(2)), ("tool in production", TimeSpan.FromMinutes(2)));
+
+    /// <summary>
+    /// The scaffold as <c>new --composition --tool</c> writes it, composing no module of Levee's: its Tool reads the owner's plan
+    /// of the registration (granting no drain), as <c>dotnet levee dev</c> runs it, in Development to an empty database
+    /// migrated, and in Production on to the connection, which verified TLS refuses on a server that offers none.
+    /// </summary>
+    [Fact(Timeout = PlainTimeout)]
+    public async Task A_scaffold_that_composes_no_module_runs_its_Tool_in_Development_and_Production()
+    {
+        if (ScaffoldDevTests.Docker() is { } why)
+        {
+            Assert.Skip($"The database is Postgres in Docker: {why}.");
+        }
+        var steps = PlainPlan();
+        var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
+        using (var said = new StringWriter())
+        {
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Plain", "--composition", "--tool", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
+                said.ToString());
+        }
+        var app = Path.Combine(_dir, "Acme.Plain");
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+        var toolProject = Path.Combine(app, "src", "Acme.Plain.Tool");
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Plain.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers],
+            steps.Next("build"), Ct, new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
+        Assert.True(build.Code == 0, build.Output);
+
+        var started = await Processes.RunAsync(new ProcessStartInfo("docker", ["run", "--detach", "--name", _container, "--env", $"POSTGRES_PASSWORD={Owner}",
+            "--publish", "127.0.0.1::5432", "postgres:17-alpine"]), steps.Next("postgres"), Ct);
+        Assert.True(started.Code == 0, started.Output);
+        var port = await PortAsync();
+        var owner = new NpgsqlConnectionStringBuilder { Host = "127.0.0.1", Port = port, Database = "postgres", Username = "postgres", Password = Owner, Pooling = false }.ConnectionString;
+        await ReadyAsync(owner);
+
+        var tool = Path.Combine(toolProject, "bin", Configuration, "net10.0", "Acme.Plain.Tool.dll");
+        var development = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
+        Assert.True(development.Code == 0, development.Output);
+        Assert.Contains("Migrated.", development.Output, StringComparison.Ordinal);
+
+        var settings = Logins(port, owner: true, AppPassword);
+        settings["DOTNET_ENVIRONMENT"] = "Production";
+        settings["ASPNETCORE_ENVIRONMENT"] = "Production";
+        settings.Remove("Postgres__SslMode");
+        var production = await RunAsync(tool, settings, steps.Next("tool in production"));
+        Assert.NotEqual(0, production.Code);
+        Assert.DoesNotContain("no owner's plan", production.Output, StringComparison.Ordinal);
+        Assert.Contains("SSL", production.Output, StringComparison.Ordinal);
+    }
+
     /// <summary>The settings a deployment gives the Tool (with the owner's login) or the Host (without), each login's password its own.</summary>
     private static Dictionary<string, string> Logins(int port, bool owner, string appPassword)
     {

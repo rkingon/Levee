@@ -156,6 +156,22 @@ public sealed class CatalogDiffTests
         { "an error, newly declared", false, true, "declares orders.empty" },
     };
 
+    /// <summary>
+    /// An app's word beginning levee., which LEVEE261 refuses since 0.18, renamed: the fix grants the new word as the old was,
+    /// never keeping the old, which no build accepts. A module's own operation keeps the usual fix.
+    /// </summary>
+    [Fact]
+    public void An_apps_word_LEVEE261_refuses_renamed_is_fixed_by_granting_the_new_one_never_by_keeping_it()
+    {
+        var renamed = Assert.Single(Between([Op() with { Access = "levee.tagger" }], [Op() with { Access = "tagger" }]));
+        var modules = Assert.Single(Between([Op() with { Access = "levee.directory.read", Module = "organizations" }], [Op() with { Access = "levee.directory.write", Module = "organizations" }]));
+
+        Assert.True(renamed.Breaking);
+        Assert.Contains("Fix: keep the app's own 'tagger', granted in the access policy wherever 'levee.tagger' was", renamed.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("keep 'levee.tagger'", renamed.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: keep 'levee.directory.read' while its callers keep their access", modules.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_member_added_with_a_default_to_what_no_process_sends_as_a_write_is_compatible()
     {

@@ -13,7 +13,9 @@ bump: major
   `<PostForm To="@State.Connect">` (or, where `State.Connect` is null, a link to `State.Continue`); a Host naming none
   gets Levee's plain form. A second form beginning the same consent is `.Form<YourOtherFormPage>(path, begin)` on the
   first call. A Host's begin and callback take the session's scheme and mapper only: a Host that passed a delegate
-  (`Func<HttpContext, Principal?>`) names its cookie's scheme and maps its `ClaimsPrincipal`.
+  (`Func<HttpContext, Principal?>`) names its cookie's scheme and maps its `ClaimsPrincipal`. A refusal is answered by the
+  app's page, which the start requires: a web's `o.Pages.ConsentRefused<YourConsentRefusedPage>()` where it composes (as
+  since 0.17), a Host's `services.AddAntiforgery()` or `services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>())`.
 - **The form moves to the page's own address:** its begin is a `POST` to the form's path (no `/connect` beneath it), and
   a consent with no `returnUrl` comes back to the form's page, no longer the mount's root.
 - **A consent's callback is one literal path of its own:** a template callback (`/vendors/{vendor}/callback`), one under

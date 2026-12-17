@@ -29,6 +29,12 @@ internal static class InvitationChecks
         "{0} declares {1} to deliver each invitation, and no jobs are registered to enqueue it with the invitation. "
         + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take {2}(...) out and let invitees find theirs (IInvitations.MineAsync).");
 
+    public static readonly StartupCheck ParentUndelivered = new(Area,
+        "{0} invites to an organization, and LeveeOptions.Invitations declares Deliver ({1}) for a partition's invitations alone, so an "
+        + "organization's is made and never sent. Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(invite => "
+        + "new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), "
+        + "an operation declared as Deliver's is.");
+
     public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
         "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
         + "Fix: invite in the handler of the partition's write, awaited before it returns.");

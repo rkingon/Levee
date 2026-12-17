@@ -46,7 +46,8 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
             var (web, host) = (referenced.Contains("Levee.Web"), referenced.Contains("Levee.AspNetCore"));
             if (web || host)
             {
-                start.RegisterSyntaxNodeAction(c => OnApart(c, web, host), SyntaxKind.InvocationExpression);
+                var fix = Fix(web, host, referenced.Contains("Levee.Identity.Host"));
+                start.RegisterSyntaxNodeAction(c => OnApart(c, web, host, fix), SyntaxKind.InvocationExpression);
             }
             if (start.Compilation.GetTypeByMetadataName(Consents) is { } consents)
             {
@@ -175,7 +176,7 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     /// took for the package referenced (a web's: the callback and its finish; a Host's: those and its caller, or its scheme and
     /// mapper) and none of the new call's. A new call written wrong (its page or its caller missing) is the compiler's.
     /// </summary>
-    private static void OnApart(SyntaxNodeAnalysisContext context, bool web, bool host)
+    private static void OnApart(SyntaxNodeAnalysisContext context, bool web, bool host, string fix)
     {
         var call = (InvocationExpressionSyntax)context.Node;
         if (Known.IsLeveeGenerated(call.SyntaxTree) || call.Expression is not MemberAccessExpressionSyntax member)
@@ -186,7 +187,7 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         var ct = context.CancellationToken;
         if (member.Name.Identifier.ValueText == "Begin" && RemovedConsent(member.Expression, model, ct))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentBegunApart, call.GetLocation(), Where(context.ContainingSymbol), Fix(host && !web)));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentBegunApart, call.GetLocation(), Where(context.ContainingSymbol), fix));
             return;
         }
         if (member.Name is not IdentifierNameSyntax { Identifier.ValueText: "MapLeveeConsent" } || model.GetSymbolInfo(call, ct).Symbol is not null)
@@ -213,7 +214,7 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentMappedApart, call.GetLocation(), Where(context.ContainingSymbol), Fix(host && !web)));
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentMappedApart, call.GetLocation(), Where(context.ContainingSymbol), fix));
     }
 
     /// <summary>
@@ -270,9 +271,25 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     private const string RouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
 
     /// <summary>The one call, as the package referenced writes it: a Host's after its finish names the session's scheme and mapper.</summary>
-    private static string Fix(bool host) => host
-        ? "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
-        : "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback))";
+    private const string OneCall = "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)";
+
+    /// <summary>
+    /// The one call as the package referenced takes it: a web's (Levee.Web) reads the web's session; a Host's (Levee.AspNetCore)
+    /// names its session's scheme and mapper, Levee.Identity's where the Host serves it, else its own cookie's.
+    /// </summary>
+    private static string Fix(bool web, bool host, bool identity)
+    {
+        var inWeb = OneCall + ")";
+        var inHost = identity
+            ? OneCall + ", LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
+            : OneCall + ", \"<your-cookie-scheme>\", <YourCaller>), the scheme of the Host's session cookie and what makes its ClaimsPrincipal the app's Principal (LeveeSignIn.Principal)";
+        return (web, host) switch
+        {
+            (true, true) => $"in a web (Levee.Web), {inWeb}; in a Host (Levee.AspNetCore), {inHost}",
+            (false, true) => inHost,
+            _ => inWeb,
+        };
+    }
 
     private static string Where(ISymbol? symbol) => symbol switch
     {

@@ -761,7 +761,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         LeveeSchema.ParentMovedState => Error.Forbidden(LeveeErrors.ScopeViolation, "It made, moved or removed a partition in a write that isn't the "
                             + "platform's: a member's at its parent's level changes a partition's other columns alone. Fix: make, move or remove it from a platform write (Platform = true)."),
                         PostgresErrorCodes.InsufficientPrivilege when RowSecurityRefused(pg) =>
-                            Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
+                            Error.Forbidden(LeveeErrors.ScopeViolation, StoreRefusals.OutsideScope),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
                         _ when pg.SqlState.StartsWith("23", StringComparison.Ordinal) || pg.SqlState == PostgresErrorCodes.RaiseException =>
                             Error.Conflict(LeveeErrors.ConstraintViolation, $"The database refused it ({pg.ConstraintName ?? pg.MessageText})."),

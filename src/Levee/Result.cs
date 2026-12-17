@@ -101,6 +101,12 @@ public sealed record Error
     }
 }
 
+/// <summary>What the store answers for a write its row-level security refused, worded again for the operation that sent it.</summary>
+internal static class StoreRefusals
+{
+    public const string OutsideScope = "It tried to write outside its scope.";
+}
+
 /// <summary>The codes Levee fails with itself. Any operation may fail with these, besides those it declares.</summary>
 public static class LeveeErrors
 {

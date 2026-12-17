@@ -4666,7 +4666,10 @@ begin acts for (its token then held for no one), and a return address built by h
 maps all three: `MapLeveeConsent<TPage>(path, begin, callback, finish)` in a web, the session's scheme and mapper after it
 in a Host. `LeveeConsent.Begin` and the callback-only `MapLeveeConsent` are gone, so a call to either no longer binds;
 the compiler says only that (CS0103, CS0234, CS1501), and this rule names the shape it moved to, however the call was
-spelled: bare, under `Levee.Web` or `Levee.AspNetCore`, through an alias, or as the extension's static call.
+spelled: bare, under `Levee.Web` or `Levee.AspNetCore`, through an alias, or as the extension's static call; and as the
+project's package takes it: a web's (Levee.Web), or a Host's (Levee.AspNetCore) with `LeveeIdentitySession.Scheme,
+LeveeSignIn.Principal` where it serves Levee.Identity, else its own session cookie's scheme and mapper; each, where a
+project references both.
 
 Wrong: 0.17's three pieces.
 

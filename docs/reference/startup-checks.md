@@ -1353,6 +1353,12 @@ The Host is handed dotnet levee dev's collector (…) in …, outside Developmen
 The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
 ```
 
+### Parent undelivered
+
+```text wrap
+… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), an operation declared as Deliver's is.
+```
+
 ### Provisions unsupplied
 
 ```text wrap

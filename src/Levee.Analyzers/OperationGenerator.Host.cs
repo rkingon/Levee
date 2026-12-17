@@ -142,6 +142,9 @@ public sealed partial class OperationGenerator
             .AppendLine("            var options = new LeveeHostOptions();")
             .AppendLine("            configure?.Invoke(options);")
             .AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(builder.Services, options);")
+            // MapLeveeHost runs after UseAuthentication and UseAuthorization, which a Host serving no scheme of its own wouldn't otherwise register for.
+            .AppendLine("            global::Microsoft.Extensions.DependencyInjection.AuthenticationServiceCollectionExtensions.AddAuthentication(builder.Services);")
+            .AppendLine("            global::Microsoft.Extensions.DependencyInjection.PolicyServiceCollectionExtensions.AddAuthorization(builder.Services);")
             .Append(add)
             .AppendLine("            return builder;")
             .AppendLine("        }")

@@ -240,8 +240,9 @@ start until the database holds it at its package's version, naming the fix. In o
 
 1. **Every reader of the database on 0.17.2 first.** Each Host, each queue worker and the image a rollback would deploy
    runs 0.17.2 before 0.18's migration runs: the migration moves each table's policies to a form 0.17.2 reads and 0.17.0
-   doesn't, and a 0.17.0 Host refuses its own tables at its start, and binds no sealed row, OAuth grant or child to its
-   root, on a moved database ([the decision](decisions/the-scope-policy-read-once-a-statement.md#the-rollout)). No Tool
+   doesn't. On a moved database a 0.17.0 Host refuses its own tables at its start, and one already running fails closed
+   where it reads a table's policy, binding a sealed row, an OAuth grant or a child to its root, while what reads none (a
+   consent begun) still runs ([the decision](decisions/the-scope-policy-read-once-a-statement.md#the-rollout)). No Tool
    can see the fleet, so this is the deployment's to hold. From 0.17.0 or 0.17.1, every reader moves to 0.17.2 first
    ([From 0.17.1 to 0.17.2](#from-0171-to-0172)). Its migration may run then, or be left to 0.18's, which fills the
    ledgers' keys too and holds both ledgers, reads included, until it commits: a million idempotency keys and a million
@@ -300,7 +301,10 @@ start until the database holds it at its package's version, naming the fix. In o
      `State.Continue`), Levee's plain form where a Host names none. A second form on the same callback is
      `.Form<YourOtherFormPage>(path, begin)`. A Host that passed a delegate (`Func<HttpContext, Principal?>`) names its
      cookie's scheme and maps its `ClaimsPrincipal`. A callback that isn't one literal path of its own (a template, under
-     a group whose prefix has a parameter, or mapped by two consents) refuses the start.
+     a group whose prefix has a parameter, or mapped by two consents) refuses the start. So does a refusal with no page to
+     answer it: a web names its page where it composes, `o.Pages.ConsentRefused<YourConsentRefusedPage>()` (as since
+     0.17), and a Host registers antiforgery, `services.AddAntiforgery()`, or names its pages,
+     `services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>())`.
    - **A Host that adds an external sign-in scheme declares external logins** (LEVEE280, where the build sees the scheme
      added; the start refuses one added out of its sight): `builder.AddLeveeHost(host => host.Identity(o =>
      o.SignIn.ExternalLogins(), auth => auth.AddGoogle(…)))`, or the scheme taken out

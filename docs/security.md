@@ -1315,7 +1315,9 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   accepting write that grants or invites fails, at a tenant's level too). `MineAsync` lists invitations to both, each with
   its `Level`. Its email is the app's, declared apart, `o.Invitations(i => i.DeliverToParents(invite => new
   <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization. It's the one job a write
-  at the organization's level may enqueue, and only as the invitations' own sender.
+  at the organization's level may enqueue, and only as the invitations' own sender. With `Deliver` declared and not this,
+  an organization's invitation is refused rather than made unsent, and a Host serving the staff's `levee.invitations.invite`
+  doesn't start.
 - **Its own, apart from a tenant's.** `MineAsync` lists the caller's organizations beside their tenants, each with its
   `Level` (`ScopeLevel.Parent`), so an organization and a tenant with the same key are told apart; a project reached
   through an organization is listed once, as the organization.

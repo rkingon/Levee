@@ -16,6 +16,7 @@ internal sealed class BrowserPlatform : HttpMessageHandler
     private readonly Lock _gate = new();
     private readonly List<NoteView> _notes = [new(Guid.Parse("5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10"), "Ship it", DateTimeOffset.Parse("2026-11-29T09:00:00Z", CultureInfo.InvariantCulture))];
     private readonly List<Pipe> _streams = [];
+    private readonly List<string> _changes = [];
 
     private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _watching = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -39,6 +40,18 @@ internal sealed class BrowserPlatform : HttpMessageHandler
     /// <summary>Whom each stream opened was for.</summary>
     public System.Collections.Concurrent.ConcurrentQueue<string> WatchedFor { get; } = [];
 
+    /// <summary>
+    /// Its streams resumable, as a Host with a key ring answers them: each change a run closed by its position (<c>P</c> and how
+    /// many changes there were), and a stream opened from a position sent only the changes since.
+    /// </summary>
+    public bool Resumable { get; init; }
+
+    /// <summary>Each position it's asked to resume from it can't bring forward: it answers a reset.</summary>
+    public bool ForgetsPositions { get; set; }
+
+    /// <summary>The position each stream opened from ("" for none), in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> OpenedFrom { get; } = [];
+
     /// <summary>Each stream's opening held until <see cref="ReleaseStreams"/>: what changes meanwhile, no stream hears.</summary>
     public void HoldStreams() => _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -56,20 +69,33 @@ internal sealed class BrowserPlatform : HttpMessageHandler
         {
             case "/ops/notes.watch/events":
                 WatchedFor.Enqueue(request.Headers.Authorization?.Parameter ?? "");
+                var from = request.Headers.TryGetValues("Last-Event-ID", out var sent) ? sent.Single() : "";
+                OpenedFrom.Enqueue(from);
                 _watching.TrySetResult();
                 if (_held is { } held)
                 {
                     await held.Task.WaitAsync(cancellationToken);
                 }
                 var pipe = new Pipe();
+                string opening;
                 lock (_gate)
                 {
                     _streams.Add(pipe);
+                    // The page shows what's there already, so the subscription follows at once.
+                    opening = !Resumable ? Following
+                        : from == "" ? Position(_changes.Count) + Following
+                        : ForgetsPositions ? "event: reset\ndata: reset\nid:\n\n" + Position(_changes.Count) + Following
+                        : "event: resumed\ndata: resumed\n\n" + Following + string.Concat(_changes.Skip(int.Parse(from[1..], CultureInfo.InvariantCulture)))
+                            + Position(_changes.Count);
                 }
-                // The page shows what's there already, so the subscription follows at once.
-                await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("event: following\ndata:\n\n"), cancellationToken);
+                await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes(opening), cancellationToken);
                 _opened.TrySetResult();
-                return new(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } };
+                var answer = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } };
+                if (Resumable)
+                {
+                    answer.Headers.Add("Levee-Resumes", "1");
+                }
+                return answer;
             case "/ops/notes.list":
                 ListedFor.Enqueue(request.Headers.Authorization?.Parameter ?? "");
                 Interlocked.Increment(ref _listed);
@@ -101,7 +127,9 @@ internal sealed class BrowserPlatform : HttpMessageHandler
         {
             change(_notes);
             streams = [.. _streams];
-            changed = Encoding.UTF8.GetBytes($"data: {JsonSerializer.Serialize(_notes[^1], LeveeJson.Options)}\n\n");
+            var item = $"data: {JsonSerializer.Serialize(_notes[^1], LeveeJson.Options)}\n\n";
+            _changes.Add(item);
+            changed = Encoding.UTF8.GetBytes(Resumable ? item + Position(_changes.Count) : item);
         }
         foreach (var stream in streams)
         {
@@ -137,6 +165,10 @@ internal sealed class BrowserPlatform : HttpMessageHandler
             _streams.Clear();
         }
     }
+
+    private const string Following = "event: following\ndata:\n\n";
+
+    private static string Position(int changes) => $"event: position\ndata: position\nid: P{changes}\n\n";
 
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

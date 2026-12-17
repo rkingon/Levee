@@ -70,6 +70,14 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
 }
 // end-snippet
 
+internal sealed class SendOrganizationInvitationEmailHandler(IMailer mailer) : IOperationHandler<SendOrganizationInvitationEmail, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SendOrganizationInvitationEmail operation, OperationContext context, CancellationToken ct) =>
+        mailer.SendAsync(new Mail(operation.Organization, $"You're invited to {operation.Organization}",
+                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
+            operation.SendId, ct);
+}
+
 internal static class Invitations
 {
     public static TenantInvitation View(Invitation invitation) =>

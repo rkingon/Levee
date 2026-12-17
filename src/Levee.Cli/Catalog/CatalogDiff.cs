@@ -190,8 +190,13 @@ internal static class CatalogDiff
         }
         if (was.Access != now.Access)
         {
+            // LEVEE261 refuses an app's own word beginning levee., so the old one can't be kept: the rename is the fix, granted as the old was.
+            var reserved = now.Module is null && (was.Access == "levee" || was.Access.StartsWith("levee.", StringComparison.Ordinal));
             Change(true, $"access is '{now.Access}', was '{was.Access}'. The access policy decides by it, so a caller it allowed may be refused, and so may a job one queued, "
-                + $"authorized again as it runs. Fix: keep '{was.Access}' while its callers keep their access; other access is an operation of its own.");
+                + "authorized again as it runs. " + (reserved
+                    ? $"'{was.Access}' is a word of Levee's own modules, which LEVEE261 refuses the app, so it isn't kept. Fix: keep the app's own '{now.Access}', "
+                        + $"granted in the access policy wherever '{was.Access}' was, in the same deploy, and give '{now.Access}' to each key, client and consent that held '{was.Access}'."
+                    : $"Fix: keep '{was.Access}' while its callers keep their access; other access is an operation of its own."));
         }
         if (was.Scope != now.Scope)
         {

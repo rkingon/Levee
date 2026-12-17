@@ -146,7 +146,7 @@ public sealed class ConsentRuleTests
     /// <paramref name="body"/> in a method mapping on <c>app</c>, in a project referencing Levee.Web (<paramref name="host"/> false)
     /// or Levee.AspNetCore: LEVEE253 alone, whatever else the compiler says of a call that doesn't bind.
     /// </summary>
-    private static async Task<IReadOnlyList<string>> MappedAsync(bool host, string body, string usings = "")
+    private static async Task<IReadOnlyList<string>> MappedAsync(bool host, string body, string usings = "", params MetadataReference[] more)
     {
         var (routing, web, aspNetCore) = await Packages.Value;
         var output = await Probe.CompileAsync(host ? "Host" : "Web", $$"""
@@ -183,7 +183,7 @@ public sealed class ConsentRuleTests
                     {{body}}
                 }
             }
-            """, "App", Levee, routing, host ? aspNetCore : web);
+            """, "App", [Levee, routing, host ? aspNetCore : web, .. more]);
         return [.. output.Errors.Where(d => d.Id == "LEVEE253").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
     }
 
@@ -207,7 +207,26 @@ public sealed class ConsentRuleTests
 
         Assert.Contains("as before 0.18", message, StringComparison.Ordinal);
         Assert.Contains("Fix: map all three at once", message, StringComparison.Ordinal);
-        Assert.Equal(host, message.Contains("LeveeIdentitySession.Scheme, LeveeSignIn.Principal", StringComparison.Ordinal));
+        // A Host serving no Levee.Identity names its own cookie's scheme and mapper; a web, neither.
+        Assert.Equal(host, message.Contains("callback => new <YourFinish>(callback), \"<your-cookie-scheme>\", <YourCaller>)", StringComparison.Ordinal));
+        Assert.Equal(!host, message.Contains("callback => new <YourFinish>(callback)); then", StringComparison.Ordinal));
+        Assert.DoesNotContain("LeveeIdentitySession", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Host serving Levee.Identity is told its session's scheme and mapper; a project referencing both packages, each one's call.</summary>
+    [Fact]
+    public async Task A_consent_mapped_apart_is_told_the_one_call_of_the_package_it_maps_with()
+    {
+        var (_, web, _) = await Packages.Value;
+        var identity = (await Probe.CompileAsync("", "namespace Levee.Identity { public static class LeveeIdentitySession { public const string Scheme = \"Levee.Session\"; } }",
+            "Levee.Identity.Host", Levee)).Reference();
+        var served = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), "Session", p => null);""", "", identity));
+        var both = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), http => (Principal?)null);""", "", web));
+
+        Assert.Contains("callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)", served, StringComparison.Ordinal);
+        Assert.Contains("Fix: map all three at once, the form's page at your form's path, its POST the begin, in a web (Levee.Web), app.MapLeveeConsent<<YourFormPage>>(", both,
+            StringComparison.Ordinal);
+        Assert.Contains("callback => new <YourFinish>(callback)); in a Host (Levee.AspNetCore), app.MapLeveeConsent<<YourFormPage>>(", both, StringComparison.Ordinal);
     }
 
     [Theory]
