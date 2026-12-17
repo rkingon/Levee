@@ -101,6 +101,8 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("with g as (select public.levee_parent_membership_admin_" + "grant('acme', 'ada', 'reader', 'owner')) select 1 from g");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("do $$ begin perform levee_parent_invitation_admin_revoke('acme', gen_random_uuid()); end $$");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("values (levee_parent_invitation_admin_list('acme'))");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select parent from levee_parent_directory_keys(null, 100)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select * from levee_parent_directory(array['acme'], 'owner')");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_parent_membership_admin_grant() refused the grant");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.parent_member', true)");""", null)]
     // A once marker is IExternalEffects' and Levee.Http's alone: the app's SQL would land, take over or settle one no read or operator spoke for.

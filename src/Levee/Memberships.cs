@@ -43,7 +43,9 @@ public interface IMemberships
     /// <summary>
     /// Makes <paramref name="subject"/> the first member of <paramref name="parent"/> (an organization), as the top role: from
     /// the platform's write that makes the parent's row (<c>Platform = true</c>), so its first owner commits with it. A parent
-    /// with a member already fails the operation with <see cref="LeveeErrors.Taken"/>.
+    /// with a member already fails the operation with <see cref="LeveeErrors.Taken"/>; a caller whose credential doesn't hold
+    /// every word the top role grants, or is bound to a scope key, fails it with <see cref="LeveeErrors.AccessBeyondIssuer"/>, as
+    /// a grant of that role does.
     /// </summary>
     Task FoundParentAsync(string parent, string subject, CancellationToken ct);
 
@@ -68,6 +70,34 @@ public interface IMemberships
     /// <see cref="LeveeErrors.LastOwner"/>.
     /// </summary>
     Task<bool> RevokeAsync(string parent, string subject, CancellationToken ct);
+
+    /// <summary>
+    /// The membership directory: every parent with a member, a partition under it, or (Levee.Invitations composed) a pending,
+    /// unexpired invitation, in the order of their keys past <paramref name="after"/> (none: from the first), at most
+    /// <paramref name="limit"/> (1 to <see cref="ParentsPage.Most"/>) of them: from a platform operation (<c>Platform = true</c>),
+    /// never kept. Levee's own alone: a parent with only a registered client, or an organization only the app's tables hold, isn't
+    /// one, and what the app keeps of an organization (its name, its plan) is the app's to read beside it.
+    /// </summary>
+    Task<ParentsPage> ParentsAsync(string? after, int limit, CancellationToken ct) =>
+        throw new NotSupportedException(MembershipChecks.Unimplemented.Format(GetType().Name, nameof(ParentsAsync)));
+}
+
+/// <summary>A parent in the membership directory (<see cref="IMemberships.ParentsAsync"/>), as Levee holds it.</summary>
+/// <param name="Parent">Its key, as the declared parent column spells it.</param>
+/// <param name="Members">How many members it has.</param>
+/// <param name="Owners">Some of the holders of the top role, the first by subject, at most 10: a sample, never the whole list.</param>
+/// <param name="Partitions">How many partitions are under it.</param>
+public sealed record ParentListing(string Parent, int Members, IReadOnlyList<string> Owners, int Partitions)
+{
+    /// <summary>Its pending invitations, unexpired; null where Levee.Invitations isn't composed.</summary>
+    public int? PendingInvitations { get; init; }
+}
+
+/// <summary>A page of the membership directory, and the key to list past for the next; null for the last.</summary>
+public sealed record ParentsPage(IReadOnlyList<ParentListing> Parents, string? Next)
+{
+    /// <summary>The most parents a page lists.</summary>
+    public const int Most = 100;
 }
 
 /// <summary>A member of a partition, or of a parent.</summary>
@@ -329,6 +359,14 @@ internal static class MembershipChecks
     public static readonly RunTimeCheck ParentTurnHeldSend = new(Area,
         "{0} changed a parent's membership or invitations by naming it, which holds the parent's turn and the rows it changed until {0} commits, and it sends {1}, a write, whose own transaction could wait on them forever. "
         + "Fix: send {1} from the caller once {0} has committed, or before {0} names the parent.");
+
+    public static readonly RunTimeCheck DirectoryOutsidePlatform = new(Area,
+        "{0} asked IMemberships for the membership directory, every parent's, which is the platform's to read, from an operation across every scope (Platform = true). "
+        + "Fix: list the parents from a platform operation, [Operation(..., Platform = true)]; a member lists their own with MineAsync, from an unscoped read.");
+
+    public static readonly RunTimeCheck Unimplemented = new(Area,
+        "{0} implements {1} without it: Levee's own is registered where the app composes its store (AddLeveePostgres). "
+        + "Fix: implement {1} in {0}, or take Levee's IMemberships in place of the app's own.");
 
     public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
         "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "

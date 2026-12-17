@@ -1,1 +1,37 @@
 #nullable enable
+Levee.IMemberships.ParentsAsync(string? after, int limit, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ParentsPage!>!
+Levee.ParentListing
+Levee.ParentListing.<Clone>$() -> Levee.ParentListing!
+Levee.ParentListing.Deconstruct(out string! Parent, out int Members, out System.Collections.Generic.IReadOnlyList<string!>! Owners, out int Partitions) -> void
+Levee.ParentListing.Equals(Levee.ParentListing? other) -> bool
+Levee.ParentListing.Members.get -> int
+Levee.ParentListing.Members.init -> void
+Levee.ParentListing.Owners.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.ParentListing.Owners.init -> void
+Levee.ParentListing.Parent.get -> string!
+Levee.ParentListing.Parent.init -> void
+Levee.ParentListing.ParentListing(string! Parent, int Members, System.Collections.Generic.IReadOnlyList<string!>! Owners, int Partitions) -> void
+Levee.ParentListing.Partitions.get -> int
+Levee.ParentListing.Partitions.init -> void
+Levee.ParentListing.PendingInvitations.get -> int?
+Levee.ParentListing.PendingInvitations.init -> void
+Levee.ParentsPage
+Levee.ParentsPage.<Clone>$() -> Levee.ParentsPage!
+Levee.ParentsPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>! Parents, out string? Next) -> void
+Levee.ParentsPage.Equals(Levee.ParentsPage? other) -> bool
+Levee.ParentsPage.Next.get -> string?
+Levee.ParentsPage.Next.init -> void
+Levee.ParentsPage.Parents.get -> System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>!
+Levee.ParentsPage.Parents.init -> void
+Levee.ParentsPage.ParentsPage(System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>! Parents, string? Next) -> void
+const Levee.ParentsPage.Most = 100 -> int
+override Levee.ParentListing.Equals(object? obj) -> bool
+override Levee.ParentListing.GetHashCode() -> int
+override Levee.ParentListing.ToString() -> string!
+override Levee.ParentsPage.Equals(object? obj) -> bool
+override Levee.ParentsPage.GetHashCode() -> int
+override Levee.ParentsPage.ToString() -> string!
+static Levee.ParentListing.operator !=(Levee.ParentListing? left, Levee.ParentListing? right) -> bool
+static Levee.ParentListing.operator ==(Levee.ParentListing? left, Levee.ParentListing? right) -> bool
+static Levee.ParentsPage.operator !=(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool
+static Levee.ParentsPage.operator ==(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool

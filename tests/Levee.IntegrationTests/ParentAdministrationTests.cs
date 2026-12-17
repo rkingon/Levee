@@ -74,7 +74,7 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
 
     private static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db)
+    private static IHost Build(Database db, bool invitations = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
@@ -87,6 +87,12 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         builder.Services.AddLeveePostgres<OrgDb>();
         builder.Services.AddSingleton<IAccessPolicy, OrgAdminAccess>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        if (!invitations)
+        {
+            var composed = builder.Services.Single(d => d.ServiceType == typeof(ComposedModules));
+            builder.Services.Remove(composed);
+            builder.Services.AddSingleton(new ComposedModules(((ComposedModules)composed.ImplementationInstance!).All.Where(m => m is not Levee.Invitations.InvitationsModule)));
+        }
         return builder.Build();
     }
 
@@ -170,7 +176,7 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
     }
 
     [Fact]
-    public async Task A_credential_names_no_role_beyond_its_own_access_granted_or_invited()
+    public async Task A_credential_names_no_role_beyond_its_own_access_granted_invited_or_founded()
     {
         var db = await DatabaseAsync();
         using var host = Build(db);
@@ -183,9 +189,19 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         var grantReader = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "reader"), limited, Ct);
         var inviteReader = await dispatcher.SendAsync(new PlatformInvite(Acme, "dee@example.test", "reader"), limited, Ct);
         var staffOwner = await dispatcher.SendAsync(new PlatformGrant(Acme, "eve", "owner"), new OrgStaff("sam"), Ct);
+        // Founding makes its subject the top role: held to the same ceiling, and refused with nothing written.
+        var foundBeyond = await dispatcher.SendAsync(new PlatformFound(Globex, "fay"), limited, Ct);
+        var owning = new BackOffice("crm", new HashSet<string>(["org.platform", "org.read", "org.admin", "project.read", "project.write", "member.read"], StringComparer.Ordinal));
+        var foundHeld = await dispatcher.SendAsync(new PlatformFound(Initech, "gus"), owning, Ct);
+        var foundByStaff = await dispatcher.SendAsync(new PlatformFound(Globex, "hal"), new OrgStaff("sam"), Ct);
 
         Assert.Equal(LeveeErrors.AccessBeyondIssuer, grantOwner.Error?.Code);
         Assert.Equal(LeveeErrors.AccessBeyondIssuer, inviteOwner.Error?.Code);
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, foundBeyond.Error?.Code);
+        Assert.True(foundHeld.IsSuccess, foundHeld.Error?.Message);
+        Assert.True(foundByStaff.IsSuccess, foundByStaff.Error?.Message);
+        Assert.Equal("gus:owner", await OrgMembersAsync(db, Initech));
+        Assert.Equal("hal:owner", await OrgMembersAsync(db, Globex));
         Assert.True(grantReader.IsSuccess, grantReader.Error?.Message);
         Assert.True(inviteReader.IsSuccess, inviteReader.Error?.Message);
         Assert.True(staffOwner.IsSuccess, staffOwner.Error?.Message);
@@ -439,5 +455,117 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
     {
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>
+    /// The membership directory: every parent with a member, a partition under it, or a pending invitation, once each, by key a
+    /// page at a time; an expired or ended invitation, and an organization only the app's table holds, list none.
+    /// </summary>
+    [Fact]
+    public async Task The_platform_lists_every_parent_with_a_member_a_partition_or_a_pending_invitation_a_page_at_a_time()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+        await dispatcher.SendAsync(new PlatformInvite(Acme, "cy@example.test", "reader"), staff, Ct);
+        await dispatcher.SendAsync(new PlatformInvite(Globex, "gia@example.test", "owner"), staff, Ct);
+        await OwnerAsync(db.Owner, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('zephyr', 'umbrella');
+            insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
+              values (gen_random_uuid(), '{Initech}', 'x@example.test', 'x@example.test', 'owner', 'sam', now() - interval '1 minute'),
+                     (gen_random_uuid(), 'hooli', 'y@example.test', 'y@example.test', 'owner', 'sam', now() + interval '1 day');
+            update levee_parent_invitation set state = 'revoked', ended_at = now() where parent = 'hooli';
+            """);
+
+        var all = await dispatcher.SendAsync(new PlatformDirectory(null, 100), staff, Ct);
+        var first = await dispatcher.SendAsync(new PlatformDirectory(null, 1), staff, Ct);
+        var second = await dispatcher.SendAsync(new PlatformDirectory(Acme, 1), staff, Ct);
+        var last = await dispatcher.SendAsync(new PlatformDirectory(Globex, 1), staff, Ct);
+        var full = await dispatcher.SendAsync(new PlatformDirectory(null, 3), staff, Ct);
+        var system = await dispatcher.SendAsync(new PlatformDirectory(null, 100), new SystemPrincipal("ops"), Ct);
+
+        Assert.Equal(["acme:2:ada:1:1", "globex:0::0:1", "umbrella:0::1:0", "next:"], all.Value);
+        Assert.Equal(["acme:2:ada:1:1", "next:acme"], first.Value);
+        Assert.Equal(["globex:0::0:1", "next:globex"], second.Value);
+        Assert.Equal(["umbrella:0::1:0", "next:"], last.Value);
+        Assert.Equal(["acme:2:ada:1:1", "globex:0::0:1", "umbrella:0::1:0", "next:"], full.Value);
+        Assert.Equal(all.Value, system.Value);
+    }
+
+    [Fact]
+    public async Task The_directory_is_the_platforms_read_alone_and_without_invitations_composed_lists_none_of_theirs()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await dispatcher.SendAsync(new PlatformInvite(Globex, "gia@example.test", "owner"), new OrgStaff("sam"), Ct);
+        using var bare = Build(db, invitations: false);
+
+        var outside = await dispatcher.SendAsync(new DirectoryOutside(Rocket), new Person("ada"), Ct);
+        var uninvited = await bare.Services.GetRequiredService<Dispatcher>().SendAsync(new PlatformDirectory(null, 100), new OrgStaff("sam"), Ct);
+
+        Assert.Equal(MembershipChecks.DirectoryOutsidePlatform.Format("org_admin.directory_outside"), outside.Value);
+        Assert.Equal(["acme:2:ada:1:-", "next:"], uninvited.Value);
+    }
+
+    /// <summary>The directory's functions taken back from the app's role are refused with the fix, while a parent's members still answer.</summary>
+    [Fact]
+    public async Task The_directory_ungranted_is_refused_with_its_fix_and_a_parents_members_still_answer()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        await OwnerAsync(db.Owner, $"revoke execute on function {LeveeSchema.InvitationDirectoryFunctions("public")[0]} from app");
+        var ungranted = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+        var members = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var regranted = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, ungranted.Error?.Code);
+        Assert.Contains(Logged.Entries, e => e.Exception?.Message is { } m && m.StartsWith(PostgresChecks.DirectoryNotInstalled.Format("org_admin.directory", "public")[..60], StringComparison.Ordinal));
+        Assert.True(members.IsSuccess, members.Error?.Message);
+        Assert.True(regranted.IsSuccess, regranted.Error?.Message);
+    }
+
+    /// <summary>
+    /// An install of the invitations from before the directory (version 2) is refused at start until the owner installs the modules
+    /// again; its pending invitations are listed then, rows and all, and a second install changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task Invitations_from_before_the_directory_list_their_parents_once_the_owner_installs_them_again()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+        await dispatcher.SendAsync(new PlatformInvite(Globex, "gia@example.test", "owner"), staff, Ct);
+        await OwnerAsync(db.Owner, $"""
+            drop function {LeveeSchema.InvitationDirectoryFunctions("public")[0]};
+            drop function {LeveeSchema.InvitationDirectoryFunctions("public")[1]};
+            update levee_module set version = 2 where name = 'invitations';
+            """);
+        async Task<string> AtStartAsync()
+        {
+            using var scope = host.Services.CreateScope();
+            var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<OrgDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+            return string.Join(" ", problems.Where(p => p.Contains("module invitations", StringComparison.Ordinal)));
+        }
+
+        var older = await AtStartAsync();
+        var refused = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+        await OwnerAsync(db.Owner, PostgresFixture.Modules);
+        await OwnerAsync(db.Owner, PostgresFixture.Modules);
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var started = await AtStartAsync();
+        var listed = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+
+        Assert.StartsWith($"Levee's module invitations in public's schema is version 2, and the package the app runs is version {Levee.Invitations.InvitationsSchema.Version}", older, StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Assert.Empty(started);
+        Assert.Equal(["acme:2:ada:1:0", "globex:0::0:1", "next:"], listed.Value);
     }
 }

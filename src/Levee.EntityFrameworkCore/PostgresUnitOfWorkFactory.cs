@@ -64,6 +64,15 @@ internal sealed class NotAMemberException() : Exception("The caller holds no mem
 
 internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
 
+/// <summary>
+/// A call that fails its operation with a refusal of the caller's (its credential's ceiling), where the call answers no result to
+/// carry it: answered as <see cref="Refusal"/>, the write rolled back.
+/// </summary>
+internal sealed class OperationRefusedException(Error refusal) : Exception(refusal.Message)
+{
+    public Error Refusal { get; } = refusal;
+}
+
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
@@ -761,6 +770,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     return Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.");
                 case ParentElsewhereException:
                     return Error.Forbidden(LeveeErrors.ParentElsewhere, "The caller is held to a parent this isn't under.");
+                case OperationRefusedException refused:
+                    return refused.Refusal;
                 case DbUpdateConcurrencyException:
                     return Error.Conflict(LeveeErrors.Stale, "There was no row to change: another write changed it first, or it isn't this scope's.");
                 // Npgsql's own timeouts come wrapped in it; a bare timeout is the handler's dependency's, not the store's.

@@ -42,6 +42,18 @@ internal sealed class PlatformGrantHandler(IMemberships memberships) : IOperatio
         memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct);
 }
 
+[Operation("org_admin.found", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformFound(string Organization, string Owner) : IOperation<Unit>;
+
+internal sealed class PlatformFoundHandler(IMemberships memberships) : IOperationHandler<PlatformFound, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PlatformFound operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.FoundParentAsync(operation.Organization, operation.Owner, ct);
+        return Unit.Value;
+    }
+}
+
 [Operation("org_admin.revoke", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record PlatformRevoke(string Organization, string Subject) : IOperation<bool>;
 

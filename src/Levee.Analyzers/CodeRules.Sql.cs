@@ -204,12 +204,12 @@ public sealed partial class CodeRules
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.
     // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
     // A membership, a partition's or a parent's, is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise
-    // pin a member anywhere, or grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
+    // pin a member anywhere, grant a role no declaration names past the top role's hold, or list every parent from a partition's transaction. An invitation is IInvitations' and a joining write's alone: SQL
     // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
     // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for. A webhook is
     // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key and a
     // registered client are IApiKeys' and IRegisteredClients' alone: SQL of the app's could otherwise issue one beyond its caller's words.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).
