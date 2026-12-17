@@ -9,7 +9,7 @@ namespace Levee;
 /// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder.",
+    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder. The platform names the target from its own write: IssueAsync(CredentialTarget.Scope(\"<scopeKey>\") or CredentialTarget.HolderIn(\"<scopeKey>\", \"<your-holder>:<id>\"), operation.Id, access words, expiresAt).",
     Index = "`IApiKeys` in the scope's write",
     Doc = "docs/sign-in.md#API keys")]
 [ProvidedByModule("Levee.ApiAccess")]
