@@ -192,7 +192,7 @@ internal sealed record TableNode(
     Evidence<bool> AppendOnly,
     Evidence<IReadOnlyList<string>> Writers);
 
-/// <param name="Kind"><c>scope</c>, <c>partition</c>, <c>partition-read-only</c>, <c>parent</c>, <c>shared</c> or <c>platform</c>.</param>
+/// <param name="Kind"><c>scope</c>, <c>partition</c>, <c>partition-read-only</c>, <c>parent</c>, <c>parent-writes</c>, <c>shared</c> or <c>platform</c>.</param>
 internal sealed record IsolationView(
     string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Column);

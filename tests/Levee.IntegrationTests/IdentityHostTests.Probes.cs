@@ -2,6 +2,8 @@
 [assembly: Levee.AccessWord("integration", "Read and touch the tenant's integration probes.")]
 [assembly: Levee.AccessWord("keys", "Issue the tenant's keys and hand its clients over.")]
 [assembly: Levee.AccessWord("member.read", "Read the tenant's members.")]
+[assembly: Levee.AccessWord("ops.read", "Look at the platform's operations probe.")]
+[assembly: Levee.AccessWord("ops.write", "Change the platform's operations probe.")]
 
 namespace Levee.IntegrationTests;
 
@@ -59,6 +61,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             (_, Person) => null,
             // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
             (_, Connector or MappedConnector) => null,
+            // Staff's own work, whether they send it or a client they connected does, which Levee narrows to the words they selected.
+            ("ops.read" or "ops.write", StaffMember or StaffConnection) when request.Scope.Platform => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 
@@ -450,6 +454,8 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
             ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
             ({ } client, _) when client.StartsWith("staff-cli", StringComparison.Ordinal) => staff ? SignInAs.Staff : SignInAs.Refused,
+            // A client someone connects: staff under the platform's grant connect as staff, everyone else as a member.
+            _ when operation.ThirdParty && operation.Granted => SignInAs.Staff,
             _ => staff ? SignInAs.Staff : SignInAs.Person,
         };
     }
@@ -498,6 +504,28 @@ public sealed record Connector(string Subject, string ScopeKey, string Client, I
 
 /// <summary>A delegate a Host's own mapping makes, unmarked: the start doesn't refuse a Host whose mapping it can't see.</summary>
 public sealed record MappedConnector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>What staff look at, and who's looking: the client a connection acts through among it.</summary>
+[Operation("identity.ops_look", "ops.read", Platform = true)]
+public sealed record OpsLook : IOperation<OpsSeen>;
+
+public sealed record OpsSeen(string Kind, string Subject, SubjectKind Recorded, bool Staff);
+
+internal sealed class OpsLookHandler : IOperationHandler<OpsLook, OpsSeen>
+{
+    // Staff as a module's staff-only operation's gate judges them.
+    public Task<Result<OpsSeen>> HandleAsync(OpsLook operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<OpsSeen>>(new OpsSeen(context.Principal.GetType().Name, context.Principal.Subject, context.Principal.Kind, StaffCallers.Are(context.Principal)));
+}
+
+/// <summary>What staff change, audited as whoever sent it.</summary>
+[Operation("identity.ops_change", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record OpsChange(string Note) : IOperation<Unit>;
+
+internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
 
 /// <summary>A tenant's write, audited as whoever sent it.</summary>
 [Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

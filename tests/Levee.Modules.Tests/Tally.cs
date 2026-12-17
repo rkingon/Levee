@@ -106,6 +106,13 @@ public sealed record Staff(string Subject) : Principal(Subject)
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
+/// <summary>A third-party client staff connected: staff, held to the words they selected, while bound to its connection.</summary>
+[SignedIn(Caller.StaffDelegate)]
+public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
 /// <summary>The platform's own client, holding the tally's words: a machine, never staff.</summary>
 [SignedIn(Caller.Platform)]
 public sealed record PlatformClient(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;

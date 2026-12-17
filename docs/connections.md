@@ -1221,5 +1221,5 @@ envelope it's sent as, and what's done with an endpoint that keeps failing.
   its configuration reads from the vault.
 - [A sealed credential judged before its send](decisions/a-sealed-credential-judged-before-its-send.md): held; the send
   answers `provider.credential_unreadable` or `provider.credential_unavailable`, which is the judgement.
-- [An organization's own connection](decisions/a-scope-at-the-parent-level.md): held; a parent's rows are the platform's,
-  and a member's writes a partition's.
+- [An organization's own connection](decisions/a-scope-at-the-parent-level.md): built on a table its members write
+  (`EnableScopeParentWrites`); a table holding a vendor's credential stays the platform's to write unless the app opens it.

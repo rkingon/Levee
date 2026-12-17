@@ -334,27 +334,28 @@ internal static class DrainSql
         var installation = $"{connection.ConnectionString}|{schema}";
         if (Upgraded.ContainsKey(installation))
         {
-            return Columns(schema, "a.ui::text", "a.holder");
+            return Columns(schema, "a.ui::text", "a.holder", "a.parent");
         }
         await using var has = new NpgsqlCommand($"""
             select coalesce(array_agg(attname::text), array[]::text[]) from pg_catalog.pg_attribute
-              where attrelid = to_regclass('{schema}.levee_audit') and attname in ('ui', 'holder') and not attisdropped
+              where attrelid = to_regclass('{schema}.levee_audit') and attname in ('ui', 'holder', 'parent') and not attisdropped
             """, connection, transaction);
         var columns = (string[])(await has.ExecuteScalarAsync(ct))!;
-        if (columns.Length == 2)
+        if (columns.Length == 3)
         {
             Upgraded.TryAdd(installation, true);
         }
-        return Columns(schema, columns.Contains("ui") ? "a.ui::text" : "null", columns.Contains("holder") ? "a.holder" : "null");
+        return Columns(schema, columns.Contains("ui") ? "a.ui::text" : "null", columns.Contains("holder") ? "a.holder" : "null",
+            columns.Contains("parent") ? "a.parent" : "null");
     }
 
-    private static string Columns(string schema, string ui, string holder) => $"""
+    private static string Columns(string schema, string ui, string holder, string parent) => $"""
         select a.id, a.txid::text, a.at, a.scope, a.subject, a.operation, a.input::text, a.result::text, a.subject_kind, a.entry, a.credential,
           a.trace_id, a.app_version, a.events::text,
           (select jsonb_agg(jsonb_build_object('schema', g.root_schema, 'table', g.root_table, 'id', g.root_id,
              'version_from', g.version_from, 'version_to', g.version_to) order by g.root_schema, g.root_table, g.root_id)
            from {schema}.levee_audit_aggregate g where g.audit_id = a.id)::text,
-          a.http::text, {ui}, {holder}
+          a.http::text, {ui}, {holder}, {parent}
         from {schema}.levee_audit a
         """;
 
@@ -394,7 +395,7 @@ internal static class DrainSql
         {
             string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
             rows.Add(new AuditRow(reader.GetGuid(0), Text(1), reader.GetFieldValue<DateTimeOffset>(2), Text(3), reader.GetString(4), reader.GetString(5),
-                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14), Text(15), Text(16), Text(17)));
+                reader.GetString(6), Text(7), Text(8), Text(9), Text(10), Text(11), Text(12), Text(13), Text(14), Text(15), Text(16), Text(17), Text(18)));
         }
         return rows;
     }
@@ -623,7 +624,7 @@ internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid,
 
 internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
     string? SubjectKind, string? Entry, string? Credential, string? TraceId, string? AppVersion, string? Events, string? Aggregates, string? Http,
-    string? Ui, string? Holder)
+    string? Ui, string? Holder, string? Parent)
 {
     /// <summary>
     /// The record's events: the operation's, unless it declares it's none, then each it tracked, in order. A record from before
@@ -642,6 +643,7 @@ internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string
             At = At,
             Operation = Operation,
             Scope = Scope,
+            Parent = Parent,
             Holder = Holder,
             Subject = Subject,
             SubjectKind = SubjectKind,

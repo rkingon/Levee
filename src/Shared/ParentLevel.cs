@@ -11,9 +11,9 @@ internal static class ParentLevel
         {
             (true, _, _, _, _) => ("streams, and a subscription opens no transaction for the database to hold to the parent",
                 "subscribe in one partition (IScopedOperation), and read the parent's rows with a parent-level read the stream sends"),
-            (_, true, _, false, _) => ("writes, and its input names no parent: a write at a parent's level is a member's, of the parent its input names, and changes its memberships alone",
-                "write in the partition the work goes to (IScopedOperation), which the database holds to the caller's parent, and keep this a read; a member's write of an organization's memberships names it (IParentScopedOperation)"),
-            (_, true, _, true, true) => ("acts on a vendor (Effects.External), and a write at a parent's level changes the parent's memberships and invitations alone",
+            (_, true, _, false, _) => ("writes, and its input names no parent: a caller held to a parent by its credentials reads at its level, and a write there is a member's, of the parent its input names",
+                "name the parent in its input (IParentScopedOperation) for a member's write of its own rows, or keep this a read; work in one of its partitions is that partition's write (IScopedOperation), which the database holds to the caller's parent"),
+            (_, true, _, true, true) => ("acts on a vendor (Effects.External), and a send is kept under a partition's scope, which a write at a parent's level has none of",
                 "do the vendor's work in a partition's write, and declare this Effects = Effects.Write"),
             (_, _, true, _, _) => ("is [Cached], and a kept read is counted by partition, which a parent's read has none of",
                 "remove [Cached]; a parent's read is answered each time it's asked"),

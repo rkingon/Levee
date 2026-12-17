@@ -60,6 +60,7 @@ jobs and `LeveeClient` try it again.
 | `scope.undeclared` | Forbidden | 403 | no | No scope declared, or several: the contract is wrong (LEVEE106). |
 | `scope.uninvited` | Forbidden | 403 | no | An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read. |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
+| `staff.connection_queued` | Forbidden | 403 | no | A client staff connected asked for work that runs later (a job): nothing was queued. A staff connection is held to its consent and its grant as each call is made, and queued work would run where neither is read. |
 | `store.constraint` | Conflict | 409 | no | A check, foreign key or trigger refused the change: repeating it can't help. |
 | `store.contention` | Unavailable | 503 | yes | Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again. |
 | `store.invalid_value` | Validation | 400 | no | A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug. |

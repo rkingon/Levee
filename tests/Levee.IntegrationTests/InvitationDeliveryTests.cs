@@ -49,7 +49,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
             ValueTask.FromResult(request.Operation.Access == "member.deliver"
                 ? sender && request.ModuleGranted ? null : Error.Forbidden("access.denied", "No.")
-                : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff) ? null : Error.Forbidden("access.denied", "No."));
+                : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff or StaffConnection) ? null : Error.Forbidden("access.denied", "No."));
     }
 
     private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true)
@@ -142,6 +142,35 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
         Assert.Equal(new SendOrgInvitation(invited.Value, address, organization, "owner", "sam"), sent.Sent);
         Assert.Equal((InvitationSender.Subject, SubjectKind.System), (sent.By, sent.Kind));
+    }
+
+    [Fact]
+    public async Task An_invitation_sent_through_a_client_staff_connected_is_delivered_as_the_platform_whatever_becomes_of_the_connection()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
+        // Its words cover the role it invites to: a credential grants no more than it holds.
+        var connected = new StaffConnection("sam", "https://client.example/oauth/client.json", new HashSet<string> { "org.platform", "member.read" });
+        StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/mcp", connected.Client));
+
+        // Sent before the queue's workers start, as a connection that's gone by the time they do: its delivery is the platform's.
+        var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "reader"), connected, Ct);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        await host.StartAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendOrgInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal(("sam", "reader", InvitationSender.Subject, SubjectKind.System), (sent.Sent.InvitedBy, sent.Sent.Role, sent.By, sent.Kind));
+        Assert.Equal(1L, await CountAsync(db, $"select count(*) from levee_audit where client = '{connected.Client}' and subject = 'sam'"));
     }
 
     [Fact]

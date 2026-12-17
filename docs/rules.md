@@ -657,7 +657,8 @@ The dispatcher trusts what a descriptor says: whether the operation is platform-
 writes descriptors only from `[Operation(...)]`, after LEVEE104–106 have checked it. A descriptor, catalog or catalog part
 built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePart`) skips every one of those checks, so
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
-`LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
+`LeveeRegistration_*`, `PortSelection`, and `LeveeDelegation.Bound`, which binds a staff delegate's record to the
+connection its token carries): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same
@@ -1759,9 +1760,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
 client registered for a scope key or at an organization's level, the platform's own, a guest, a third-party client acting
-for a member) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
+for a member or for staff) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
 from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`,
-`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
+`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]`, `[SignedIn(Caller.Delegate)]`
+and `[SignedIn(Caller.StaffDelegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1784,6 +1786,10 @@ couldn't make the record or couldn't choose one:
   (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
   person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
   made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
+  A client staff connected is an `IStaffDelegatePrincipal` made from `(string Subject, string Client, IReadOnlySet<string>
+  Access)`, its `Client` and `Access` the positional parameters' own, an operator's (`Kind => SubjectKind.Operator`) as
+  staff are, and none of `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal` or `IDelegatePrincipal`; the
+  mapping binds it to the connection its token carries, which Levee holds it to as it's used.
   A client's record may take the holder a key was issued for, `string Holder`, after its access words, and is then an
   `IHeldPrincipal` too, its `ScopeKey` and `Holder` each the positional parameter's own, so no record holds the caller to
   another scope or holder than its key's; a key of the scope's own makes it holding none (`""`). A record that's an
@@ -1851,6 +1857,14 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+// A third-party client (an MCP connector) the platform's staff connected: no membership and no tenant, the words they
+// selected, and the client; recorded as an operator, as they are.
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
@@ -2770,38 +2784,56 @@ public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End
 ```
 <!-- end-snippet -->
 
-## LEVEE124: A parent's level reads, and writes only its memberships
+## LEVEE124: A parent's level reads, or writes the parent its input names
 
 `Level = ScopeLevel.Parent` runs an operation at a parent's level, with no partition: the parent an
 `IParentScopedPrincipal` is held to (an organization, for its webhook), or the one its input names
 (`IParentScopedOperation`), which only a member of that parent reaches ([Security](security.md#membership-at-a-parents-level)).
-It reads the parent's own rows (`EnableScopeParentIsolation`) and what every scope shares, and no partition's:
+It reads the parent's own rows (`EnableScopeParentIsolation`, `EnableScopeParentWrites`) and what every scope shares, and no
+partition's:
 
-- **A write only where its input names the parent:** a member's write of the parent's memberships and invitations, its
-  records kept as no one's, never under a key a partition's records could share. Any other write at a parent's level has no
-  partition its audit, idempotency keys, billed sends and jobs are kept under
-  ([held](decisions/a-scope-at-the-parent-level.md)): write in the partition the work goes to, which the database holds to
-  the caller's parent.
-- **Never a vendor's action:** a write at a parent's level acts on nothing outside its memberships (`Effects.External`).
+- **A write only where its input names the parent:** a member's, held to their role there, of the parent's own rows on a
+  table opened to its members (`EnableScopeParentWrites`) and its memberships and invitations
+  ([Security](security.md#an-organizations-own-rows)), its records kept under the parent in columns of their own, never under
+  a key a partition's records could share ([built](decisions/a-scope-at-the-parent-level.md)). A caller held to the parent by
+  its credentials reads there and writes nothing: name the parent in the input for a member's write, or write in the
+  partition the work goes to, which the database holds to the caller's parent.
+- **Never a vendor's action:** a billed send is kept under a partition's scope, which a write at a parent's level has none of
+  (`Effects.External`).
 - **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
 - **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database and the
 dispatcher hold the rest (a read's transaction is read-only and its parent pinned by the unit of work alone; a write at a
-parent's level saves, signals, sends, enqueues and starts nothing).
+parent's level signals, sends, enqueues and starts nothing, and makes, moves or removes no partition).
 
-Wrong: an organization's own write, at its level.
+Wrong: an organization's own write by its webhook, whose input names no organization.
 
 <!-- snippet: levee124-wrong -->
 ```csharp
-// An organization's own write, run at its level: no project's audit, keys or jobs to keep it under.
+// An organization's own write at its level, sent by its webhook's hold on it: its input names no organization, so no member's
+// membership there holds it, and a caller held by its credentials only reads at the organization's level.
 [Operation("keywords.add", "webhook", Summary = "Adds a keyword route.", Level = ScopeLevel.Parent, Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
 public sealed record AddKeyword(string Keyword, string Project) : IOperation<Unit>;
 ```
 <!-- end-snippet -->
 
-Right: the routing read at the organization's level, then the write in the project it chose.
+Right: a member's write naming the organization, its role there granting it; and the webhook's routing read at the
+organization's level, then the write in the project it chose.
+
+<!-- snippet: organization-rename-contract -->
+```csharp
+// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// only the rows of the organization their membership pins.
+[Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RenameOrganization(string Organization, string Name) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
 
 <!-- snippet: parent-level-read -->
 ```csharp
@@ -3822,8 +3854,25 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
     : Principal(Subject), IDelegatePrincipal;
 ```
 
+A Host that takes staff's connections (`t.Staff()`) is judged the same way for the staff delegate's record,
+`[SignedIn(Caller.StaffDelegate)]`, an `IStaffDelegatePrincipal`: without it, a client staff connect is consented and refused
+every call.
+
+```csharp
+// Wrong: staff's connections taken, and no record is a staff delegate's
+o.ThirdPartyClients(t => t.Staff());
+
+// Right: the staff delegate's record beside the others, an operator's
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+```
+
 The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
-what a client may do, [Third-party clients](sign-in.md#third-party-clients).
+what a client may do, [Third-party clients](sign-in.md#third-party-clients) and
+[Staff through any MCP client](sign-in.md#staff-through-any-mcp-client).
 
 ## LEVEE185: A module's model is its Adapters' to declare
 

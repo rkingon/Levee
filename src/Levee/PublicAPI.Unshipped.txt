@@ -1,4 +1,12 @@
 #nullable enable
+Levee.Caller.StaffDelegate = 7 -> Levee.Caller
+Levee.IStaffDelegatePrincipal
+Levee.IStaffDelegatePrincipal.Client.get -> string!
+Levee.LeveeDelegation
+static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!
+const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
+Levee.Consent.Staff.get -> bool
+Levee.Consent.Staff.init -> void
 Levee.SettingsAttribute.KeyOf.get -> System.Type?
 Levee.SettingsAttribute.KeyOf.set -> void
 Levee.SettingsRecord.KeyOf.init -> void
@@ -15,3 +23,5 @@ const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
 Levee.LeveeOwnerPlan
 Levee.LeveeOwnerPlan.DrainLogins.get -> System.Collections.Generic.IReadOnlyList<string!>!
 static Levee.LeveeOwnerPlan.Of(System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>! modules, System.Action<Levee.LeveeOptions!>? configure = null) -> Levee.LeveeOwnerPlan!
+Levee.ProductEvent.Parent.get -> string?
+Levee.ProductEvent.Parent.init -> void

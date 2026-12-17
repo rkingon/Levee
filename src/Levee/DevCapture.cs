@@ -413,7 +413,7 @@ internal sealed class DevCapture
         Caller.Platform => DevPrincipalKind.Platform,
         Caller.Delegate => DevPrincipalKind.Delegate,
         Caller.Guest => DevPrincipalKind.Guest,
-        Caller.Staff => DevPrincipalKind.Staff,
+        Caller.Staff or Caller.StaffDelegate => DevPrincipalKind.Staff,
         Caller.Person => DevPrincipalKind.Member,
         _ => null,
     };

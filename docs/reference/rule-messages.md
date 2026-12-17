@@ -755,7 +755,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 …'s discard … …: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare … [Operation("<your-area>.<your-verb>", "<your-access>", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent…)]…, as … is, its handler recording the end through its ports and sending nothing else
 ```
 
-## LEVEE124: A parent's level reads, and writes only its memberships
+## LEVEE124: A parent's level reads, or writes the parent its input names
 
 ```text wrap
 … runs at a parent's level (Level = ScopeLevel.Parent) and …. Fix: …
@@ -1027,6 +1027,18 @@ AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the a
 
 ```text wrap
 AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] … sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
+```
+
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
 ## LEVEE185: A module's model is its Adapters' to declare
