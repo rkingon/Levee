@@ -1,1 +1,4 @@
 #nullable enable
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void

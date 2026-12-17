@@ -296,24 +296,26 @@ internal sealed partial class ProviderCall
     /// takes, so a hand-off is started within its attempt, its call, its SDK call and before the vendor began answering, or
     /// never. Its task is awaited outside the gates.
     /// </summary>
-    private Task<HttpResponseMessage> Leave(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken token)
+    private Task<HttpResponseMessage> Leave(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, Action? place, CancellationToken token)
     {
         lock (Send.Gate)
         {
             if (Scope is not { } scope)
             {
-                return Leaving(attempt, send, token);
+                return Leaving(attempt, send, place, token);
             }
             lock (scope.Gate)
             {
-                return Leaving(attempt, send, token);
+                return Leaving(attempt, send, place, token);
             }
         }
     }
 
-    private Task<HttpResponseMessage> Leaving(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken token)
+    /// <param name="place">What goes on only as the attempt leaves (the provider's key), after its last hold and before it's told it may have reached the vendor.</param>
+    private Task<HttpResponseMessage> Leaving(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, Action? place, CancellationToken token)
     {
         Hold(attempt, token);
+        place?.Invoke();
         attempt.Leaving();
         Interlocked.Increment(ref _everReached);
         return send(token);
@@ -329,11 +331,11 @@ internal sealed partial class ProviderCall
         /// <summary>Whether it was handed to the transport: a failure after is the wire's.</summary>
         public bool Left { get; private set; }
 
-        public Task<HttpResponseMessage> LeaveAsync(Func<CancellationToken, Task<HttpResponseMessage>> send) => call.Leave(attempt, t =>
+        public Task<HttpResponseMessage> LeaveAsync(Func<CancellationToken, Task<HttpResponseMessage>> send, Action? place = null) => call.Leave(attempt, t =>
         {
             Left = true;
             return send(t);
-        }, _token);
+        }, place, _token);
 
         public void Dispose() => linked.Dispose();
     }

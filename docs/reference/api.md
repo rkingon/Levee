@@ -1538,6 +1538,7 @@ there to write it with.
 **`Levee.SettingsAttribute`**: A record of settings, its parameters its schema: each read from `Section:Parameter`, required unless nullable or defaulted, converted to its type, and a `SecretAttribute` one never printed. The project's generated registration binds it and registers it as itself, so whatever needs it takes the record by constructor; every record is checked as a Host starts, every problem named at once.
 
 - `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several or a set's offers some: the record is bound and checked only where that adapter is the one chosen, or offered (`PortAttribute.OfferedBy`), so a deployment that doesn't use the vendor needn't set its key.
+- `KeyOf { get; set; } -> System.Type?`: The provider (its typed client, marked `[Provider]`) whose key this record is: read only by that provider's registration (`AddLeveeKey`, `AddLeveeClientCredentials`) and put on its sends that reach the vendor, never taken by constructor (LEVEE260). Where Development answers every send of the provider itself, it's neither bound nor asked for. It may share its section with the provider's other settings, its keys its own.
 - `Section { get; } -> string!`
 - `SettingsAttribute(string! section) -> void`
 
@@ -1547,6 +1548,7 @@ there to write it with.
 
 **`Levee.SettingsRecord`**: Generated: a settings record, its members, and how it's made from their values. Not `chosen`, it's the settings of an adapter its port's setting didn't choose: nothing here needs it, so it's neither bound nor checked.
 
+- `KeyOf { init; }`: The provider whose key it is (`SettingsAttribute.KeyOf`): bound only where that provider's sends may reach its vendor.
 - `SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void`
 
 **`Levee.SignInAs`**: What the app's sign-in decision answers for an attempt to sign into one of its clients (Levee.Identity's `o.SignIn.Decides`): refused, or the kind of caller the tokens it issues name. A person's attempt is admitted as a `SignInAs.Person` or `SignInAs.Staff`, a guest's only as a `SignInAs.Guest`; any other answer refuses it.
@@ -2599,9 +2601,11 @@ there to write it with.
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
 - `static AddLeveeAuthorizationCode<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.AuthorizationCodeClient!>! client, System.Action<Levee.Http.AuthorizationCodeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+- `static AddLeveeClientCredentials<TSettings, TKey>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeEndpointProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Http.ProviderOptions!>? options = null, bool localhost = false) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+- `static AddLeveeKey(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Levee.Http.ProviderKey! key) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: The provider's own key, put on each of its sends that reaches the vendor: read from the provider's key record (`[Settings("Section", KeyOf = typeof(TheProvider))]`) by the members `key` names, by Levee alone, as the send is handed to the wire, and to the address the registration made alone. A send Development answers itself (a delivery captured, a stand-in, `Off`, `Drop`) never has it, so a Host there starts without it: `AddLeveeProvider<AcmeMailApi, AcmeMailSettings>(s => s.Url).AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key))`. A send with a credential of its own (`WithCredential`) carries that one instead. Call it on what `AddLeveeProvider` returns, in place of an authentication handler.
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
@@ -2668,6 +2672,14 @@ there to write it with.
 - `Read<T>() -> Levee.Http.EventRead<T>`
 - `Skip() -> Levee.Http.EventRead`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
 - `Unexpected(string? why = null) -> Levee.Error!`: An event the action doesn't read: `LeveeErrors.ProviderUnexpectedResponse`, ending the stream.
+
+**`Levee.Http.ProviderKey`**: Where a provider's own key goes on each send that reaches its vendor, read from the provider's key record (`[Settings("Section", KeyOf = typeof(TheProvider))]`) by the members it names: Levee reads them itself, from the values the record was bound with, as the send is handed to the wire, so no code of the app's runs with the key and a send Development answers itself never has it. Handed to `AddLeveeKey`.
+
+- `static Basic<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! password) -> Levee.Http.ProviderKey!`
+- `static Bearer<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! token) -> Levee.Http.ProviderKey!`
+- `static Header<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!`
+- `static Headers<TKey>(params (string! Name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! Value)[]! parts) -> Levee.Http.ProviderKey!`
+- `static Query<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!`
 
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 

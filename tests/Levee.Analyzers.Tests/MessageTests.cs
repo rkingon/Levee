@@ -1316,6 +1316,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_providers_key_taken_from_the_container_is_told_the_registration_that_sends_it()
+    {
+        var fix = Fix("LEVEE260");
+
+        Assert.Contains("services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>))", fix, StringComparison.Ordinal);
+        Assert.Contains("(Header, Headers, Basic or Query where the vendor reads it there)", fix, StringComparison.Ordinal);
+        Assert.Contains("from the provider's settings record", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()
     {
         Assert.Contains("reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Invitations\" />)",

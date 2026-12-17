@@ -60,6 +60,12 @@ internal sealed class ProviderClientCredentials
         _events = ObservedEvents.In(services);
     }
 
+    /// <summary>
+    /// The provider's one client read from its key record as an exchange starts (<c>AddLeveeClientCredentials&lt;TSettings, TKey&gt;</c>),
+    /// so a token held fresh, or a provider Development answers itself, never reads it.
+    /// </summary>
+    public Func<ClientCredentials>? Keyed { get; init; }
+
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
     public string Provider { get; }
 
@@ -91,7 +97,7 @@ internal sealed class ProviderClientCredentials
             {
                 return held;
             }
-            exchange = _exchange ??= Exchange(client?.Invoke() ?? _client!);
+            exchange = _exchange ??= Exchange(client?.Invoke() ?? _client ?? Keyed!());
         }
         return await exchange.WaitAsync(ct);
     }

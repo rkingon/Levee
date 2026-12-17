@@ -1341,6 +1341,18 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 
 ## Settings
 
+### Key shared
+
+```text wrap
+… is a secret, and Development answers … here without the vendor: if it's only a key one of those sends, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<<YourProviderKey>>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
+```
+
+### Key unread
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and no registration of … reads it, so no send carries it. Fix: send it where … is registered, services.AddLeveeProvider<…>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<…>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there); or take KeyOf off if it isn't a key.
+```
+
 ### No configuration
 
 ```text wrap
@@ -1462,6 +1474,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
 ```
 
+### Endpoint keyed
+
+```text wrap
+… sends to tenants' endpoints, where nothing of the platform's goes: a provider's key would reach a host a tenant chose. Fix: authenticate each send by its endpoint's own credential, ProviderCredential.Signed([<yourEndpoint>.<YourSecret>], c => c.<YourSecret>), or a credential sealed on the endpoint's row.
+```
+
 ### Endpoint tokened
 
 ```text wrap
@@ -1486,6 +1504,30 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … is registered with both its users' grants (AddLeveeAuthorizationCode) and client credentials, so a send couldn't be told which token it carries. Fix: one per provider; a second typed client, a provider of its own, for the vendor's calls made as the app.
 ```
 
+### Header twice
+
+```text wrap
+…'s key names the header … twice: each header carries one part. Fix: name each header once, ProviderKey.Headers<…>(("<Your-Account-Header>", key => key.<YourAccount>), ("<Your-Key-Header>", key => key.<YourKey>)).
+```
+
+### Header unsendable
+
+```text wrap
+…'s key names the header …, which no key goes in: the last handler before the wire takes a trace header off every request, and Host names another site on the vendor's address. Fix: the header the vendor reads its key from, ProviderKey.Header<…>("<Your-Key-Header>", key => key.<YourKey>).
+```
+
+### Key as address
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and … reads … from it: what every send needs (an address) is read wherever the provider is, so a key record holds the key alone. Fix: keep … in the provider's settings record, [Settings("<YourSection>")] internal sealed record <YourProviderSettings>(Uri Url), the key in its own under the same section.
+```
+
+### Key beside tokens
+
+```text wrap
+…'s own sends are authenticated by AddLeveeKey and by …, and they carry one credential. Fix: keep the one the vendor documents, AddLeveeKey for a key it issues, … for a token it exchanges or a user's grant.
+```
+
 ### Key header propagated
 
 ```text wrap
@@ -1498,10 +1540,34 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ….… acts … and names where a key goes, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take … off.
 ```
 
+### Key of a callback
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and AddLeveeClientCredentials hands it to a function of the app's, which could keep the secret. Fix: name its members, AddLeveeClientCredentials<<YourProviderSettings>, …>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).
+```
+
+### Key of a grant
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and AddLeveeAuthorizationCode reads it: a grant's client is read wherever a user consents or a grant is refreshed, and its provider is never answered in Development. Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<<YourProviderSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).
+```
+
+### Key of another
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and it's registered for …: a key is one provider's, so another's sends never carry it. Fix: give … a key record of its own, [Settings("<YourSection>", KeyOf = typeof(…))], or register this one where … is.
+```
+
 ### Key placed twice
 
 ```text wrap
 ….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
+```
+
+### Keyed twice
+
+```text wrap
+…'s key is registered twice: a provider's own sends carry one key. Fix: call AddLeveeKey once, where its typed client is registered.
 ```
 
 ### Localhost outside development
@@ -1526,6 +1592,18 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 
 ```text wrap
 … by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>() in every Host that sends to ….
+```
+
+### Not a key
+
+```text wrap
+… is read as a provider's key, and it isn't one: a key's record says whose it is, so nothing but that provider's sends reads it. Fix: mark it [Settings("<YourSection>", KeyOf = typeof(<YourProviderApi>))], the section its keys are under (the provider's other settings' may be the same).
+```
+
+### Not a member
+
+```text wrap
+… doesn't select one of …'s settings as itself: Levee reads the member it names from the record's bound values, never running code of the app's with the key. Fix: select the member alone, key => key.<YourKey>.
 ```
 
 ### Not durable
@@ -1630,6 +1708,18 @@ The Host is handed … in …, outside Development: a provider would be answered
 … is answered by a stand-in in Development (Dev = DevUses.StandIn), and … has none. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).
 ```
 
+### Token handled
+
+```text wrap
+…'s token endpoint takes a handler of the app's, …, and its client is read from a key record: the handler would see the client's secret. Fix: remove the handler from …'s token client; Levee sends the exchange itself.
+```
+
+### Unbound
+
+```text wrap
+… is read as a provider's key, and no registration of the app's binds it: its project's generated registration binds each settings record. Fix: compose the project that declares it, services.AddLeveeOperations(configuration), as every root that composes the app does.
+```
+
 ### Unknown scenario
 
 ```text wrap
@@ -1648,10 +1738,22 @@ The run chooses the scenario '…' for …, and … declares …. Fix: dotnet le
 …'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
 ```
 
+### Unmade
+
+```text wrap
+…'s … can't be sent as the provider's key: …. Fix: set it, in the environment or the secret store the configuration reads (in Development with dotnet user-secrets), as the vendor issued it.
+```
+
 ### Unreadable
 
 ```text wrap
 The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
+```
+
+### Unsecret
+
+```text wrap
+….… is what a provider's key sends, and it isn't a [Secret], so it would print and could be committed. Fix: mark it, [property: Secret] string …, in …'s parameters.
 ```
 
 ## Webhooks

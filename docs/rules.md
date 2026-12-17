@@ -2557,7 +2557,10 @@ So the build holds a record to what its registration can bind:
 - **Where a composition binds it:** Application (what a handler takes), the Adapter or Infrastructure project whose code
   takes it, or Composition (never a Projection, whose records a Host might reference past its Composition); a Host or a Tool only when it composes itself, since a Composition's registration doesn't
   reach a Host's records, and not in one that composes no application, where no `AddLeveeOperations` is written.
-- **One record per section**, across everything the root composes.
+- **One record per section**, across everything the root composes, but for a provider's key
+  (`KeyOf = typeof(<YourProviderApi>)`, which names a class marked `[Provider]`): it shares its section with the provider's
+  other settings, so its key stays where a deployment sets it (`Acme:Key`), as long as no key is both records'
+  ([LEVEE260](#levee260-a-providers-key-is-read-by-its-registration-alone)).
 - **`Adapter`, when it's given, names an adapter of its own Adapter project:** the record is then bound and checked only
   where that adapter's port's setting chose it, so a deployment without the vendor sets none of its keys. While the port's
   setting is unset none is chosen, and its own refusal names the setting first.
@@ -2575,10 +2578,15 @@ Right: partial, its adapter named.
 
 <!-- snippet: provider-settings -->
 ```csharp
-// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+// Acme's address, and its key: each checked as the Host starts, and asked for only where Providers:ShippingRates chooses
+// Acme. The key is Acme's alone (KeyOf), under the same section (Acme:Key), read by Levee for the sends that reach Acme, so
+// Development, which answers Acme with its stand-in, never asks for it. A secret, it prints as one and no committed file may
+// set it (LEVEE037).
 [Settings("Acme", Adapter = typeof(AcmeShippingRates))]
-internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+internal sealed record AcmeSettings(Uri Url);
+
+[Settings("Acme", KeyOf = typeof(AcmeApi), Adapter = typeof(AcmeShippingRates))]
+internal sealed partial record AcmeKey([property: Secret] string Key);
 ```
 <!-- end-snippet -->
 
@@ -4233,6 +4241,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
+
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
@@ -4273,6 +4285,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 }
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
 
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
@@ -4579,3 +4595,50 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE260: A provider's key is read by its registration alone
+
+A provider's own key is a record of its own, marked whose it is: `[Settings("Acme", KeyOf = typeof(AcmeApi))]`. Levee
+reads it for that provider's registration alone (`.AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key))`, or
+`AddLeveeClientCredentials<TSettings, TKey>` for a client it exchanges), from the values the record was bound with, as a
+send that reaches the vendor is handed to the wire, and puts it on that send alone. That's what lets Development start
+without it: a provider whose every send Development answers itself (a delivery captured, a stand-in, `Off`, `Drop`)
+never has a send that reaches the vendor, so the record is neither bound nor asked for
+([In development](providers.md#in-development)). A key the app's code could take would be a key Levee can't say where
+it goes, so the container refuses the record to anything else, and the build refuses a constructor's parameter or a
+service lookup of it. What else the provider needs (its address, a limit) is its settings record, taken as ever.
+
+Wrong: an authentication handler that takes the provider's key.
+
+<!-- snippet: levee260-wrong -->
+```csharp
+// An authentication handler that takes the provider's key: it would run, and hold the key, for a send Development captures.
+public sealed class AcmeMailAuth(AcmeMailKey key) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", key.Key);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+```
+<!-- end-snippet -->
+
+Right: the key sent by the registration, from its own record.
+
+<!-- snippet: provider-setup -->
+```csharp
+// Called by the project's generated registration wherever the app composes (LEVEE118).
+[AdapterSetup]
+internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
+{
+    services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
+        // Every attempt that reaches Acme carries its key, read by Levee from the record as the attempt leaves: no handler.
+        .AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key));
+}
+```
+<!-- end-snippet -->
+
+A vendor that reads a signature of its own making (a request signed by a scheme Levee doesn't know) still takes a
+handler, from its settings record: Levee can't then say where its key goes, and Development asks for it.
+

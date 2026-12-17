@@ -15,7 +15,8 @@ namespace Levee.Http;
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
 /// the call's total timeout on retries of its own.
 /// </summary>
-internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time, ProviderDev dev) : IHttpMessageHandlerBuilderFilter
+internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time, ProviderDev dev, ProviderKeys keys,
+    IEnumerable<KeyRegistration> keyed) : IHttpMessageHandlerBuilderFilter
 {
     private readonly Dictionary<string, ProviderRegistration> _providers = providers.ToDictionary(p => p.ClientName, StringComparer.Ordinal);
 
@@ -37,8 +38,13 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         {
             throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(provider.Client.Name, $"a handler of the app's, {added.GetType().Name}, would see each send"));
         }
+        // A client read from a key record goes into the exchange's form or header, where a handler would see it.
+        if (provider.Owner is { } owner && keyed.Any(k => k.Key is null && k.Provider.Name == owner) && builder.AdditionalHandlers.FirstOrDefault() is { } handling)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.TokenHandled.Format(owner, handling.GetType().Name));
+        }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options, time)));
-        builder.AdditionalHandlers.Add(new ProviderWire(dev));
+        builder.AdditionalHandlers.Add(new ProviderWire(dev, keys));
     };
 
     public static ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options, TimeProvider time)
@@ -182,7 +188,7 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 /// test's fake) is sent the request as held; what it writes itself is its own.
 /// </para>
 /// </summary>
-internal sealed class ProviderWire(ProviderDev? dev = null) : DelegatingHandler
+internal sealed class ProviderWire(ProviderDev? dev = null, ProviderKeys? keys = null) : DelegatingHandler
 {
     private readonly Lock _holding = new();
     private volatile bool _held;
@@ -269,7 +275,8 @@ internal sealed class ProviderWire(ProviderDev? dev = null) : DelegatingHandler
                 case HttpClientHandler:
                     throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(call.Provider.Name));
             }
-            edge.InnerHandler = new TransportEdge(dev) { InnerHandler = transport };
+            // A provider Development answers itself never reaches its transport: one that would is refused, never connected.
+            edge.InnerHandler = new TransportEdge(dev, keys) { InnerHandler = dev?.InProcess(call.Provider) == true ? new AnsweredInProcess(call.Provider.Name) : transport };
             _held = true;
         }
     }
@@ -285,7 +292,7 @@ internal sealed class ProviderWire(ProviderDev? dev = null) : DelegatingHandler
 /// propagation copying a caller's, a handler of the app's): a vendor is a third party, the trace's id would join its logs
 /// to the platform's, and baggage is whatever a caller or the app put there.
 /// </summary>
-internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
+internal sealed class TransportEdge(ProviderDev? dev = null, ProviderKeys? keys = null) : DelegatingHandler
 {
     private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
 
@@ -359,6 +366,10 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
         // Begun before the admission that leaves: a recorded request's reservation is had first, and the send starts at once.
         // Before the credential is placed, so nothing that fails in it leaves the credential on the request.
         await using var developing = dev is { } d && d.Answers(call.Provider) ? await d.BeginAsync(call, request, ct) : null;
+        // Only a send that reaches the vendor carries the provider's key; one with a credential of its own carries that.
+        var key = (developing is null || developing.PassesThrough) && call.Request.Credential is null && keys?.Of(call.Provider) is { } own
+            ? Keyed(call, request, own)
+            : null;
         try
         {
             // Inside what takes it off again: a placement that fails part way (a signed body's buffering cancelled) leaves nothing.
@@ -384,7 +395,8 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
             try
             {
                 // Admitted again after everything awaited since: the attempt, its call, its cancellation, its time and the send's opening as they are now.
-                response = await admitted.LeaveAsync(t => developing is null ? base.SendAsync(request, t) : developing.SendAsync(w => base.SendAsync(request, w), t));
+                response = await admitted.LeaveAsync(t => developing is null ? base.SendAsync(request, t) : developing.SendAsync(w => base.SendAsync(request, w), t),
+                    key is null ? null : () => key.Place(request));
             }
             catch (Exception failure) when (admitted.Left)
             {
@@ -399,6 +411,7 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
         finally
         {
             call.Request.Unplace(request);
+            key?.Unplace(request);
         }
         attempt.WireAnswered(response.StatusCode);
         if (developing is not null)
@@ -425,6 +438,27 @@ internal sealed class TransportEdge(ProviderDev? dev = null) : DelegatingHandler
             throw;
         }
         return response;
+    }
+
+    /// <summary>
+    /// The provider's key as this attempt will carry it, held before anything marks the attempt as leaving: to the address its
+    /// registration made alone, and where nothing on the request already is. Made from the record's bound values as it's put on.
+    /// </summary>
+    private PlacedKey Keyed(ProviderCall call, HttpRequestMessage request, ProviderKey key)
+    {
+        if (keys!.Registered(call.Provider) is not { } registered || !ProviderSnapshot.OnOrigin(request.RequestUri, registered))
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyMoved.Format(call.Provider.Name, call.Action.Name, call.Request.Origin,
+                keys.Registered(call.Provider)?.GetLeftPart(UriPartial.Authority) ?? "none"));
+        }
+        var taken = key.Place == CredentialPlace.Query
+            ? ProviderSnapshot.Queried(request.RequestUri, key.Parts[0].Name).Length > 0
+            : key.Parts.Any(p => request.Headers.Contains(p.Name));
+        if (taken)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyTaken.Format(call.Provider.Name, call.Action.Name, key.Where));
+        }
+        return new PlacedKey(key, () => key.Made(keys.Values(key.Record)));
     }
 
     /// <summary>The store's answer whether the attempt's consent stands; a store that doesn't answer is no proof it does.</summary>

@@ -130,15 +130,23 @@ deployment's value, and the router that picks from a set per call.
 
 ### Its settings
 
-Its address and key are a settings record of the Adapter project, checked with every other setting as the Host starts,
-and asked for only where the port's setting chose the adapter (`Adapter = typeof(...)`):
+Its address is a settings record of the Adapter project, checked with every other setting as the Host starts, and asked
+for only where the port's setting chose the adapter (`Adapter = typeof(<YourAdapter>)`). Its key is a record of its own,
+the provider's alone (`KeyOf = typeof(<YourProviderApi>)`), under the same section, so the key keeps its place
+(`Acme:Key`): Levee reads it for the provider's sends that reach the vendor and for nothing else, so a Host that
+answers every send itself (Development, below) starts without it:
 
 <!-- snippet: provider-settings -->
 ```csharp
-// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+// Acme's address, and its key: each checked as the Host starts, and asked for only where Providers:ShippingRates chooses
+// Acme. The key is Acme's alone (KeyOf), under the same section (Acme:Key), read by Levee for the sends that reach Acme, so
+// Development, which answers Acme with its stand-in, never asks for it. A secret, it prints as one and no committed file may
+// set it (LEVEE037).
 [Settings("Acme", Adapter = typeof(AcmeShippingRates))]
-internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+internal sealed record AcmeSettings(Uri Url);
+
+[Settings("Acme", KeyOf = typeof(AcmeApi), Adapter = typeof(AcmeShippingRates))]
+internal sealed partial record AcmeKey([property: Secret] string Key);
 ```
 <!-- end-snippet -->
 
@@ -155,7 +163,8 @@ internal sealed record TrialSettings(int Days, string? Banner = null);
 <!-- end-snippet -->
 
 **Held:** a sealed record, one value per parameter, bound by its project's generated registration
-([LEVEE120](rules.md#levee120-settings-are-a-record-the-apps-composition-binds)); no setting read by name outside an
+([LEVEE120](rules.md#levee120-settings-are-a-record-the-apps-composition-binds)); a provider's key taken by nothing but its
+registration ([LEVEE260](rules.md#levee260-a-providers-key-is-read-by-its-registration-alone)); no setting read by name outside an
 `[AdapterSetup]` or what composes ([LEVEE039](rules.md#levee039-a-setting-is-read-from-its-record-never-by-name)); no
 `[Secret]` set in a committed `appsettings*.json` ([LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed));
 every key unset or unconverted named at once as the Host starts ([startup checks](reference/startup-checks.md#settings)).
@@ -172,28 +181,24 @@ calls it wherever the app composes, so no Host or Composition is edited:
 [AdapterSetup]
 internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
 {
-    services.AddTransient<AcmeKey>();
     services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
-        .AddHttpMessageHandler<AcmeKey>();
+        // Every attempt that reaches Acme carries its key, read by Levee from the record as the attempt leaves: no handler.
+        .AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key));
 }
 ```
 <!-- end-snippet -->
 
-Its authentication takes the record, as every attempt sends it:
-
-<!-- snippet: provider-key -->
-```csharp
-// Every attempt's authentication, from the settings record: never read from the configuration where it's sent.
-internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
-{
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        request.Headers.Authorization = new("Bearer", settings.Key);
-        return base.SendAsync(request, cancellationToken);
-    }
-}
-```
-<!-- end-snippet -->
+Its key goes on each attempt that reaches the vendor, where the vendor reads it: `ProviderKey.Bearer<AcmeKey>(key =>
+key.Key)` (`Authorization: Bearer`), `.Header<AcmeKey>("X-Api-Key", key => key.Key)`, `.Headers<AcmeKey>(("X-Account",
+key => key.Account), ("X-Key", key => key.Key))`, `.Basic<AcmeKey>(key => key.Account, key => key.Key)` or
+`.Query<AcmeKey>("api_key", key => key.Key)`, each member one of the record's settings selected as itself, the key a
+`[Secret]`. Levee reads the members from the values the record was bound with, never the record itself, so no code of the
+app's runs with the key; puts them on only as the attempt is handed to the wire, after every handler, and takes them off
+again before control returns; sends them to the address the registration made alone (a client configured after it to
+point elsewhere is refused, nothing sent); and leaves them off a send that carries a credential of its own
+(`WithCredential`). A request that already carries the key's header (a handler's, the action's `WithHeader`) is refused,
+since the vendor would read two. A vendor that signs each request by a scheme of its own still takes a handler, from its
+settings record; Levee can't then say where that key goes, and asks for it wherever the Host starts.
 
 **Held:** a setup is an internal static method of an Adapter project taking `(IServiceCollection, IConfiguration)`,
 called by its project's generated registration alone, never by hand
@@ -1003,8 +1008,9 @@ SDK's answer and its exceptions.
 ## Authentication
 
 Configured once, where the client is registered: the base address in `AddLeveeProvider`'s `configure` (ending in `/`, so
-an action's path goes under it), and authentication as a `DelegatingHandler` on what it returns, or OAuth 2.0 client
-credentials ([below](#oauth-20-client-credentials)). The app's handlers run inside Levee's retries, each attempt a
+an action's path goes under it), and authentication on what it returns: the provider's key, `AddLeveeKey`
+([its setup](#its-setup)); OAuth 2.0 client credentials ([below](#oauth-20-client-credentials)); or, for a signature of
+the vendor's own making, a `DelegatingHandler`. The app's handlers run inside Levee's retries, each attempt a
 message of its own, so what one attempt's handler adds doesn't carry into the next. A handler that needs a token from
 another endpoint gets it through that endpoint's own typed client; an `HttpClient` of its own is refused (LEVEE023). A
 handler that points a request away from its provider's origin, or changes its key, is thrown at the wire.
@@ -1084,6 +1090,13 @@ they're two sends, each recorded where the action is billed, the first answered 
 `provider.credential_refused` and the second as a retry of it, `BilledSend.RetryOf`
 ([the decision](decisions/a-resend-after-a-refused-credential-names-the-send-it-follows.md)). A 401 to the token had
 afresh is the client refused: `provider.credential_refused`, answered without the action's read.
+
+A client kept as the provider's key, `[Settings("AcmeLedger", KeyOf = typeof(AcmeLedgerApi))]` beside the record its token
+endpoint is read from, is registered by naming its members, `AddLeveeClientCredentials<AcmeLedgerSettings,
+AcmeLedgerClient>(settings => settings.TokenUrl, client => client.ClientId, client => client.ClientSecret)`, the secret a
+`[Secret]`: Levee reads them from the record's bound values only as an exchange starts, and its token endpoint's client
+takes no handler of the app's, which would see the secret. Where Development answers the provider itself, no token is
+had and the client isn't asked for.
 
 Where each tenant brings its own client, the provider is registered with `AddLeveeConnectionClientCredentials` and an
 action sends `ProviderCredential.ClientCredentials(sealed)`: the same exchange, its token kept per connection
@@ -1344,8 +1357,18 @@ A provider that isn't stood in says what it uses instead:
 
 `Off` and `Drop` stay two choices on purpose: they promise opposite things to the caller (`Off` fails, as an outage
 would; `Drop` succeeds), and which one a provider takes is seen where it's declared. A Sandbox, Local or Real provider's
-settings in `appsettings.Development.json` are what point it there; Levee chooses no settings. A stood-in provider's
-settings are still checked as the Host starts: its Development values are placeholders the vendor never sees.
+settings in `appsettings.Development.json` are what point it there; Levee chooses no settings.
+
+A provider Development answers itself (a stand-in, `Off`, `Drop`, a delivery captured) has no credential had for it:
+its key (`AddLeveeKey`) is never read, so its record isn't asked for as the Host starts, and no client-credentials token
+is had. Its transport is one that refuses every send, never connected: nothing of it leaves, whatever reached it. Its
+other settings (its address) are checked as ever, their Development values placeholders the vendor never sees. A key the
+app keeps elsewhere (in the settings record beside the address, read by a handler) is one Levee can't say goes to that
+provider alone, so it's asked for, and the start's message says how to make it the provider's. Where a send may reach the
+vendor, the key is asked for as the Host starts: `--real`, `--record` (a request nothing was saved for is sent with it;
+a replay never has it), `Sandbox`, `Local` or `Real`, a test that fakes its wire, and any environment but Development.
+What's Levee's to say is what Levee holds and sends for the provider: an exchange of the app's (`WithCredential(exchange)`)
+or a handler that sends through another provider is that provider's send, answered as its own `Dev =` says.
 
 A run chooses per provider without code, `dotnet levee dev --off acme` (the outage drill), `--real acme`, `--record acme`
 and `--scenario acme=rate_limited` ([providers in dev](dev.md#providers)). `--record` sends through once per request with
@@ -1360,8 +1383,7 @@ its vendor, and a Host handed a run's choices refuses to start.
 A provider whose sends are authorized by a user's OAuth grant isn't stood in: the grant's refresh would spend a real
 token for a send that never leaves, so `Sandbox`, `Local` or `Real` is its choice, and a stand-in, `Off` or `Drop` is refused
 before its token is had. An SDK's call is answered as its vendor's wire (`StandInAnswer.Body`), which the SDK reads; such
-a vendor is usually `Local`. A provider authenticated by client credentials is handed a development token by Levee's own
-token endpoint stand-in, so none is had from the vendor.
+a vendor is usually `Local`.
 
 **Held:** a provider with neither a stand-in nor a `Dev =` doesn't build
 ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)), nor one dropped whose action reads an answer
@@ -1393,6 +1415,7 @@ public AcmePaymentsTests()
         ["Providers:ShippingRates"] = "embedded",
         ["Providers:Payments"] = "acme",
         ["Providers:Mail"] = "acme",
+        ["AcmeMail:Key"] = "mail-key-1",
         ["AcmePay:Url"] = "https://pay.acme.test/",
         ["AcmePay:Key"] = "key-1",
         ["AcmePay:Calls:RetryDelay"] = "00:00:00",

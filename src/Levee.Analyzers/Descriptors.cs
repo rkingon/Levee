@@ -1194,6 +1194,13 @@ internal static class Descriptors
         "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
         + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
 
+    public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
+        "LEVEE260", "A provider's key is read by its registration alone",
+        "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
+        + "so Development, which answers {2} itself, never asks for it; the container refuses it to anything else. "
+        + "Fix: send it with the provider, services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), "
+        + "in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1225,5 +1232,6 @@ internal static class Descriptors
         "LEVEE235",
         "LEVEE240",
         "LEVEE250", "LEVEE251", "LEVEE252",
+        "LEVEE260",
     ];
 }

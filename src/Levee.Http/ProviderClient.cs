@@ -28,7 +28,7 @@ public sealed class ProviderClient<TClient>
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private readonly IBilledSendLedger? _ledger;
-    private readonly ProviderClientCredentials? _tokens;
+    private readonly Lazy<ProviderClientCredentials>? _tokens;
     private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _protection;
     private readonly ConnectionClients? _connections;
     private readonly Func<Uri?>? _registered;
@@ -43,7 +43,7 @@ public sealed class ProviderClient<TClient>
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
-        ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
+        Lazy<ProviderClientCredentials>? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
         ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null, IVendorKeyring? keyring = null,
         ProviderDev? dev = null)
@@ -337,7 +337,7 @@ public sealed class ProviderClient<TClient>
             {
                 throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
             }
-            return await TokenedAsync(request, action, read, _tokens, client: null, ct);
+            return await TokenedAsync(request, action, read, () => _tokens.Value, client: null, ct);
         }
         if (request.Credential is { Source: not null } held)
         {
@@ -381,17 +381,23 @@ public sealed class ProviderClient<TClient>
             return judged.Error;
         }
         var (slot, id, secret) = judged.Value;
-        return await TokenedAsync(request.Connected(slot.Connection), action, read, connections.For(slot, client.Source.Ciphertext!),
+        return await TokenedAsync(request.Connected(slot.Connection), action, read, () => connections.For(slot, client.Source.Ciphertext!),
             () => new ClientCredentials(connections.TokenEndpoint, id, secret), ct, connections.Resource);
     }
 
     /// <summary>
     /// A send authenticated by a client-credentials token: had before anything is recorded or sent, and when the vendor answers
-    /// 401 to it, had again and sent once more, as a retry of the first.
+    /// 401 to it, had again and sent once more, as a retry of the first. Where Development answers the provider itself, none
+    /// is had: nothing it sends leaves, and no stand-in reads a credential.
     /// </summary>
     private async Task<Result<TResponse>> TokenedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
-        ProviderClientCredentials tokens, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
+        Func<ProviderClientCredentials> held, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
     {
+        if (_dev?.InProcess(_provider) == true)
+        {
+            return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
+        }
+        var tokens = held();
         HoldResource(action, resource ?? tokens.Resource);
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);

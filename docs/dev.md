@@ -117,6 +117,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
+
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
@@ -161,17 +165,34 @@ refused before anything is claimed, recorded or sent, never passed to the vendor
 call's trace: `captured` (answered in Development without the vendor: a stand-in's answer, a drop, a delivery, which
 lands in the inbox), `replayed` (answered from a recording, below), `passedThrough` to the vendor, or `refused`.
 
-A provider's settings are checked as the Host starts whatever answers its sends, so one whose every action is captured
-still needs its key: without the vendor's account, set a value of your own in user secrets
-(`dotnet user-secrets set AcmeMail:Key <your-dev-value> --project <YourHost>`), never in a committed file. Levee can't yet prove a key is
-used by that provider's sends alone ([its decision](decisions/a-captured-providers-key-in-development.md)).
+Its key is the provider's alone (`KeyOf`, in the record above), sent by its registration on each send that reaches the
+vendor:
+
+<!-- snippet: mail-key -->
+```csharp
+// Its key on each send that reaches Acme Mail, none in Development, which captures every one.
+services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(configuration["AcmeMail:Url"] ?? "https://mail.acme.example/"),
+        options => configuration.GetSection("AcmeMail:Calls").Bind(options))
+    .AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key));
+```
+<!-- end-snippet -->
+
+So a Host whose every send of the provider Development captures starts without the key: nothing asks for it, nothing reads
+it, and the provider's transport refuses every send, so nothing of it leaves. A developer without the vendor's account sets
+nothing. Where a send may reach the vendor (`--real`, `--record`, any environment but Development) the key is asked for as
+the Host starts. A key kept in a record of the app's other settings, or read by a handler, is still asked for: Levee can't
+say it goes to that provider alone, and the start's message shows the record to move it into
+([its decision](decisions/a-captured-providers-key-in-development.md)). A webhook's signing secret is never the
+provider's key, and is always asked for: a value Levee stood in would verify a forged delivery.
 
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
 ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
 ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), which a Host also refuses as it registers; in
 Development a delivery with no capture, sent through an SDK, or whose capture can't read its body is refused before
-anything is claimed, recorded or sent. **You decide:** which actions deliver and on which channel, what the inbox shows
-of each and the answer it's given, and `CodeBearing` on a code the app sends outside Levee's own operations.
+anything is claimed, recorded or sent; a provider's key taken by anything but its registration doesn't build
+([LEVEE260](rules.md#levee260-a-providers-key-is-read-by-its-registration-alone)). **You decide:** which actions deliver
+and on which channel, what the inbox shows of each and the answer it's given, and `CodeBearing` on a code the app sends
+outside Levee's own operations.
 
 ## A vendor's webhook, replayed
 
