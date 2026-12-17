@@ -13,7 +13,7 @@ internal sealed class ListJobsHandler(JobsAdmin jobs) : IOperationHandler<ListJo
             return take.Error;
         }
         var rows = await jobs.ListAsync(operation.States?.Select(s => (Queue.AdminJobState)(int)s).ToList(), operation.Queue, operation.Scope, operation.Before,
-            take.Value, context.Descriptor.Name, ct);
+            take.Value, ct);
         return new AdminJobsPage([.. rows.Select(JobsShown.Of)], rows.Count == take.Value ? rows[^1].Id : null);
     }
 }
@@ -21,19 +21,19 @@ internal sealed class ListJobsHandler(JobsAdmin jobs) : IOperationHandler<ListJo
 internal sealed class InspectJobHandler(JobsAdmin jobs) : IOperationHandler<InspectJob, AdminJobInspected>
 {
     public async Task<Result<AdminJobInspected>> HandleAsync(InspectJob operation, OperationContext context, CancellationToken ct) =>
-        new AdminJobInspected(await jobs.InspectAsync(operation.Job, context.Descriptor.Name, ct) is { } row ? JobsShown.Of(row) : null);
+        new AdminJobInspected(await jobs.InspectAsync(operation.Job, ct) is { } row ? JobsShown.Of(row) : null);
 }
 
 internal sealed class RetryJobHandler(JobsAdmin jobs) : IOperationHandler<RetryJob, JobRetryOutcome>
 {
     public async Task<Result<JobRetryOutcome>> HandleAsync(RetryJob operation, OperationContext context, CancellationToken ct) =>
-        (JobRetryOutcome)(int)await jobs.RetryAsync(operation.Job, operation.AttemptedAt, context.Descriptor.Name, ct);
+        (JobRetryOutcome)(int)await jobs.RetryAsync(operation.Job, operation.AttemptedAt, ct);
 }
 
 internal sealed class CancelJobHandler(JobsAdmin jobs) : IOperationHandler<CancelJob, JobCancelOutcome>
 {
     public async Task<Result<JobCancelOutcome>> HandleAsync(CancelJob operation, OperationContext context, CancellationToken ct) =>
-        (JobCancelOutcome)(int)await jobs.CancelAsync(operation.Job, operation.AttemptedAt, context.Descriptor.Name, ct);
+        (JobCancelOutcome)(int)await jobs.CancelAsync(operation.Job, operation.AttemptedAt, ct);
 }
 
 internal sealed class QueryAuditHandler(IAuditAdmin audit) : IOperationHandler<QueryAudit, AdminAuditPage>
@@ -66,7 +66,7 @@ internal sealed class QueryAuditHandler(IAuditAdmin audit) : IOperationHandler<Q
             : (AuditBucket.Platform, (string?)null);
         var to = operation.To < context.Now ? operation.To : context.Now;
         var rows = await audit.QueryAsync(bucket, key, operation.From, to, operation.Operation, operation.Subject, below.Value?.At,
-            below.Value is { } at ? Guid.Parse(at.Id) : null, take.Value, context.Descriptor.Name, ct);
+            below.Value is { } at ? Guid.Parse(at.Id) : null, take.Value, ct);
         return new AdminAuditPage([.. rows.Select(r => new AdminAuditRecord(r.Id, r.At, r.Scope, r.Parent, r.Holder, r.Subject, r.SubjectKind, r.Operation,
                 r.Entry, r.Client, r.CredentialKind, r.TraceId, r.AppVersion, r.Events))],
             rows.Count == take.Value ? StaffAdmin.Cursor(rows[^1].At, rows[^1].Id.ToString()) : null);

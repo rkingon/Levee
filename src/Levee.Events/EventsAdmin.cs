@@ -18,11 +18,14 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
 {
     private const string Area = "the drains";
 
+    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
+    private const string Operations = "levee.events.drains, .rejected or .replay";
+
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<IReadOnlyList<AdminDrain>> DrainsAsync(string operation, CancellationToken ct)
+    public async Task<IReadOnlyList<AdminDrain>> DrainsAsync(CancellationToken ct)
     {
-        var rows = (await CallAsync(operation, write: false, $"select r::text from {Schema}.levee_event_admin_drains() r", _ => { }, ct)).Select(Drain).ToList();
+        var rows = (await CallAsync(write: false, $"select r::text from {Schema}.levee_event_admin_drains() r", _ => { }, ct)).Select(Drain).ToList();
         // A drain declared here whose job hasn't yet run has no cursor: shown as not started.
         foreach (var name in declared.Select(d => d.Name).Where(n => rows.All(r => r.Drain != n)))
         {
@@ -32,10 +35,9 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
         return [.. rows.Select(r => r with { Declared = names.Contains(r.Drain) }).OrderBy(r => r.Drain, StringComparer.Ordinal)];
     }
 
-    public async Task<IReadOnlyList<AdminRejectedEvent>> RejectedAsync(string? drain, DateTimeOffset? beforeAt, string? beforeEvent, int take, string operation,
-        CancellationToken ct)
+    public async Task<IReadOnlyList<AdminRejectedEvent>> RejectedAsync(string? drain, DateTimeOffset? beforeAt, string? beforeEvent, int take, CancellationToken ct)
     {
-        var rows = await CallAsync(operation, write: false,
+        var rows = await CallAsync(write: false,
             $"select r::text from {Schema}.levee_event_admin_rejected(@drain, @before_at, @before_event, @take) r", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter("drain", NpgsqlDbType.Text) { Value = (object?)drain ?? DBNull.Value });
@@ -46,11 +48,11 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
         return [.. rows.Select(Rejected)];
     }
 
-    public async Task<EventReplayOutcome> ReplayAsync(string drain, string eventId, string operation, CancellationToken ct)
+    public async Task<EventReplayOutcome> ReplayAsync(string drain, string eventId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(drain);
         ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
-        var rows = await CallAsync(operation, write: true, $"select {Schema}.levee_event_admin_replay(@drain, @event)", c =>
+        var rows = await CallAsync(write: true, $"select {Schema}.levee_event_admin_replay(@drain, @event)", c =>
         {
             c.Parameters.Add(new NpgsqlParameter<string>("drain", drain));
             c.Parameters.Add(new NpgsqlParameter<string>("event", eventId));
@@ -63,9 +65,9 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
         } : EventReplayOutcome.NotFound;
     }
 
-    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        StaffAdmin.Running(current, Area, operation, write);
+        var running = StaffAdmin.Running(current, Area, Operations, write);
         try
         {
             return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,
@@ -73,7 +75,7 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
         }
         catch (System.Data.Common.DbException e) when (StaffAdmin.Uninstalled(e))
         {
-            throw new InvalidOperationException(DrainChecks.AdminUninstalled.Format(operation), e);
+            throw new InvalidOperationException(DrainChecks.AdminUninstalled.Format(running.Descriptor.Name), e);
         }
     }
 

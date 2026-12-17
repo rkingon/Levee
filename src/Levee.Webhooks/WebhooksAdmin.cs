@@ -18,12 +18,15 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
 {
     private const string Area = "tenants' webhooks";
 
+    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
+    private const string Operations = "levee.webhooks.list or .replay";
+
     private string Schema => db.LeveeSchemaName();
 
     public async Task<IReadOnlyList<AdminWebhookDelivery>> ListAsync(string? scope, Guid? endpoint, WebhookDeliveryState? state, DateTimeOffset? beforeAt,
-        Guid? beforeId, int take, string operation, CancellationToken ct)
+        Guid? beforeId, int take, CancellationToken ct)
     {
-        var rows = await CallAsync(operation, write: false,
+        var rows = await CallAsync(write: false,
             $"select r::text from {Schema}.levee_webhook_admin_deliveries(@scope, @endpoint, @state, @before_at, @before_id, @take) r", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter("scope", NpgsqlDbType.Text) { Value = (object?)scope ?? DBNull.Value });
@@ -46,10 +49,10 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         return [.. rows.Select(Row)];
     }
 
-    public async Task<WebhookReplayOutcome> ReplayAsync(string scope, Guid delivery, string operation, CancellationToken ct)
+    public async Task<WebhookReplayOutcome> ReplayAsync(string scope, Guid delivery, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
-        var rows = await CallAsync(operation, write: true, $"select {Schema}.levee_webhook_admin_replay(@scope, @delivery)", c =>
+        var rows = await CallAsync(write: true, $"select {Schema}.levee_webhook_admin_replay(@scope, @delivery)", c =>
         {
             c.Parameters.Add(new NpgsqlParameter<string>("scope", scope));
             c.Parameters.Add(new NpgsqlParameter<Guid>("delivery", delivery));
@@ -63,9 +66,9 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         } : WebhookReplayOutcome.NotFound;
     }
 
-    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        StaffAdmin.Running(current, Area, operation, write);
+        var running = StaffAdmin.Running(current, Area, Operations, write);
         try
         {
             return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,
@@ -73,7 +76,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         }
         catch (System.Data.Common.DbException e) when (StaffAdmin.Uninstalled(e))
         {
-            throw new InvalidOperationException(WebhookChecks.AdminUninstalled.Format(operation), e);
+            throw new InvalidOperationException(WebhookChecks.AdminUninstalled.Format(running.Descriptor.Name), e);
         }
     }
 

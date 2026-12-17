@@ -17,14 +17,17 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
 {
     private const string Area = "vendors' deliveries";
 
+    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
+    private const string Operations = "levee.inbound.list or .replay";
+
     private string Schema => db.LeveeSchemaName();
 
     private string Windows() => JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.ReplayFor.TotalSeconds, StringComparer.Ordinal));
 
     public async Task<IReadOnlyList<AdminInboundDelivery>> ListAsync(string? source, string? scope, InboundState? state, DateTimeOffset? beforeAt, Guid? beforeId,
-        int take, string operation, CancellationToken ct)
+        int take, CancellationToken ct)
     {
-        var rows = await CallAsync(operation, write: false,
+        var rows = await CallAsync(write: false,
             $"select r::text from {Schema}.levee_inbound_admin_list(@source, @scope, @state, @before_at, @before_id, @take, @windows::jsonb) r", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter("source", NpgsqlDbType.Text) { Value = (object?)source ?? DBNull.Value });
@@ -38,12 +41,12 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         return [.. rows.Select(r => Row(r, name => sources.FirstOrDefault(s => s.Name == name)?.Options.ReplayFor))];
     }
 
-    public async Task<InboundReplayOutcome> ReplayAsync(Guid delivery, string source, string operation, CancellationToken ct)
+    public async Task<InboundReplayOutcome> ReplayAsync(Guid delivery, string source, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var queue = queues.FirstOrDefault()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format("any"));
         var routes = JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.Queue, StringComparer.Ordinal));
-        var rows = await CallAsync(operation, write: true,
+        var rows = await CallAsync(write: true,
             $"select {Schema}.levee_inbound_admin_replay(@receipt, @source, @windows::jsonb, @jobs::regclass, @queues::jsonb)", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter<Guid>("receipt", delivery));
@@ -63,9 +66,9 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         } : InboundReplayOutcome.NotFound;
     }
 
-    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        StaffAdmin.Running(current, Area, operation, write);
+        var running = StaffAdmin.Running(current, Area, Operations, write);
         try
         {
             return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,
@@ -73,7 +76,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         }
         catch (System.Data.Common.DbException e) when (StaffAdmin.Uninstalled(e))
         {
-            throw new InvalidOperationException(InboxChecks.AdminUninstalled.Format(operation), e);
+            throw new InvalidOperationException(InboxChecks.AdminUninstalled.Format(running.Descriptor.Name), e);
         }
     }
 

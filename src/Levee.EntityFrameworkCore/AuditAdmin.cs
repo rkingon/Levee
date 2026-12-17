@@ -17,13 +17,13 @@ internal sealed partial class AuditAdmin<TContext>(TContext db, CurrentOperation
     where TContext : DbContext
 {
     public async Task<IReadOnlyList<AdminAuditRow>> QueryAsync(AuditBucket bucket, string? key, DateTimeOffset from, DateTimeOffset to, string? operationName,
-        string? subject, DateTimeOffset? beforeAt, Guid? beforeId, int take, string operation, CancellationToken ct)
+        string? subject, DateTimeOffset? beforeAt, Guid? beforeId, int take, CancellationToken ct)
     {
-        var context = StaffAdmin.Running(current, "the audit", operation, write: false);
+        var context = StaffAdmin.Running(current, "the audit", "levee.audit.query", write: false);
         if (!context.Scope.EveryHolder)
         {
             throw new InvalidOperationException(StaffAdmin.NotAdmin.Format(context.Descriptor.Name, "the audit",
-                "it doesn't reach every holder's records (Holders = Holders.Any)", operation));
+                "it doesn't reach every holder's records (Holders = Holders.Any)", "levee.audit.query"));
         }
         var schema = db.LeveeSchemaName();
         var where = bucket switch

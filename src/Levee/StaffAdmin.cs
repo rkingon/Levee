@@ -33,18 +33,18 @@ internal static class StaffAdmin
     /// The running handler's context, where it may administer: one of Levee's admin operations, at the platform's scope, a write
     /// only from one that declares it.
     /// </summary>
-    public static OperationContext Running(CurrentOperation current, string what, string operation, bool write)
+    public static OperationContext Running(CurrentOperation current, string what, string operations, bool write)
     {
         if (AmbientOperation.Current is not OperationContext running || !ReferenceEquals(running, current.Context))
         {
-            throw new InvalidOperationException(OutsideHandler.Format(what, operation));
+            throw new InvalidOperationException(OutsideHandler.Format(what, operations));
         }
         var refusal = !running.Scope.Platform ? "it doesn't run at the platform's scope (Platform = true)"
             : write && !running.DeclaresWrite ? "it declares no write, and this changes what runs"
             : running.Descriptor.Cached is not null ? "it's [Cached], and what runs changes with no write of an app's"
             : !running.Descriptor.StaffOnly ? "it isn't one of Levee's modules' operations"
             : null;
-        return refusal is null ? running : throw new InvalidOperationException(NotAdmin.Format(running.Descriptor.Name, what, refusal, operation));
+        return refusal is null ? running : throw new InvalidOperationException(NotAdmin.Format(running.Descriptor.Name, what, refusal, operations));
     }
 
     /// <summary>
@@ -136,7 +136,7 @@ internal enum AuditBucket
 internal interface IAuditAdmin
 {
     Task<IReadOnlyList<AdminAuditRow>> QueryAsync(AuditBucket bucket, string? key, DateTimeOffset from, DateTimeOffset to, string? operationName, string? subject,
-        DateTimeOffset? beforeAt, Guid? beforeId, int take, string operation, CancellationToken ct);
+        DateTimeOffset? beforeAt, Guid? beforeId, int take, CancellationToken ct);
 }
 
 internal sealed record AdminAuditRow(Guid Id, DateTimeOffset At, string? Scope, string? Parent, string? Holder, string Subject, string? SubjectKind, string Operation,

@@ -455,5 +455,5 @@ public sealed record ProbeSneakAdminJobs : IOperation<string>;
 internal sealed class ProbeSneakAdminJobsHandler(JobsAdmin admin) : IOperationHandler<ProbeSneakAdminJobs, string>
 {
     public async Task<Result<string>> HandleAsync(ProbeSneakAdminJobs operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await admin.ListAsync(null, null, null, null, 10, context.Descriptor.Name, ct));
+        JsonSerializer.Serialize(await admin.ListAsync(null, null, null, null, 10, ct));
 }

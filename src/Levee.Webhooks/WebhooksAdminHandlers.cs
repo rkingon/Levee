@@ -17,7 +17,7 @@ internal sealed class ListWebhookDeliveriesHandler(WebhooksAdmin admin) : IOpera
             return below.IsSuccess ? StaffAdmin.NotACursor : below.Error;
         }
         var rows = await admin.ListAsync(operation.Scope, operation.Endpoint, operation.State, below.Value?.At, below.Value is { } at ? Guid.Parse(at.Id) : null,
-            take.Value, context.Descriptor.Name, ct);
+            take.Value, ct);
         return new AdminWebhookDeliveriesPage(rows, rows.Count == take.Value ? StaffAdmin.Cursor(rows[^1].RecordedAt, rows[^1].Id.ToString()) : null);
     }
 }
@@ -25,5 +25,5 @@ internal sealed class ListWebhookDeliveriesHandler(WebhooksAdmin admin) : IOpera
 internal sealed class ReplayWebhookDeliveryHandler(WebhooksAdmin admin) : IOperationHandler<ReplayWebhookDelivery, WebhookReplayOutcome>
 {
     public async Task<Result<WebhookReplayOutcome>> HandleAsync(ReplayWebhookDelivery operation, OperationContext context, CancellationToken ct) =>
-        await admin.ReplayAsync(operation.Scope, operation.Delivery, context.Descriptor.Name, ct);
+        await admin.ReplayAsync(operation.Scope, operation.Delivery, ct);
 }

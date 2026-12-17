@@ -17,7 +17,7 @@ internal sealed class ListInboundDeliveriesHandler(InboundAdmin admin) : IOperat
             return below.IsSuccess ? StaffAdmin.NotACursor : below.Error;
         }
         var rows = await admin.ListAsync(operation.Source, operation.Scope, operation.State, below.Value?.At, below.Value is { } at ? Guid.Parse(at.Id) : null,
-            take.Value, context.Descriptor.Name, ct);
+            take.Value, ct);
         return new AdminInboundDeliveriesPage(rows, rows.Count == take.Value ? StaffAdmin.Cursor(rows[^1].ReceivedAt, rows[^1].Id.ToString()) : null);
     }
 }
@@ -25,5 +25,5 @@ internal sealed class ListInboundDeliveriesHandler(InboundAdmin admin) : IOperat
 internal sealed class ReplayInboundDeliveryHandler(InboundAdmin admin) : IOperationHandler<ReplayInboundDelivery, InboundReplayOutcome>
 {
     public async Task<Result<InboundReplayOutcome>> HandleAsync(ReplayInboundDelivery operation, OperationContext context, CancellationToken ct) =>
-        await admin.ReplayAsync(operation.Delivery, operation.Source, context.Descriptor.Name, ct);
+        await admin.ReplayAsync(operation.Delivery, operation.Source, ct);
 }
