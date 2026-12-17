@@ -100,19 +100,18 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
             await http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", subject), new Claim("tenant", _tenant)], "session")));
             return Results.Ok();
         });
-        app.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
-        app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new RazorComponentResult<AppConsentForm>(new { Action = $"/{tenant}/links/{id}/connect" }));
-        app.MapPost("/{tenant}/links/{id:guid}/connect", (string tenant, Guid id, string? returnUrl) =>
-            LeveeConsent.Begin(new ConnectConsentLink(id, tenant), returnUrl, Session));
-        app.MapPost("/{tenant}/install/{id:guid}/connect", (string tenant, Guid id) =>
-            LeveeConsent.Begin(new InstallConsentLink(id, tenant), $"/{tenant}/install", Session));
-        app.MapLeveeConsent(Callback, callback => new FinishConsentLink(callback), Session);
+        // The member's link and the tenant's install, two forms beginning one consent, finished at its one callback.
+        (page
+            ? app.MapLeveeConsent<AppConsentForm>("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), Callback,
+                callback => new FinishConsentLink(callback), CookieAuthenticationDefaults.AuthenticationScheme, Session)
+            : app.MapLeveeConsent("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), Callback,
+                callback => new FinishConsentLink(callback), CookieAuthenticationDefaults.AuthenticationScheme, Session))
+            .Form("/{tenant}/install/{id:guid}", (string tenant, Guid id) => new InstallConsentLink(id, tenant));
         await app.StartAsync(Ct);
         return app;
     }
 
-    private static async ValueTask<Principal?> Session(HttpContext http) =>
-        (await http.AuthenticateAsync()).Principal is { } signedIn ? new Member(signedIn.FindFirst("sub")!.Value, signedIn.FindFirst("tenant")!.Value) : null;
+    private static Principal? Session(ClaimsPrincipal signedIn) => new Member(signedIn.FindFirst("sub")!.Value, signedIn.FindFirst("tenant")!.Value);
 
     /// <summary>A browser: its cookie jar, signed in as <paramref name="subject"/>.</summary>
     private async Task<HttpClient> BrowserAsync(WebApplication app, string subject)
@@ -122,11 +121,28 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         return browser;
     }
 
-    /// <summary>The form's POST, its antiforgery token as the form carries it: where the browser was sent.</summary>
+    /// <summary>
+    /// The form's page at <paramref name="path"/>, its same-site step taken where the browser holds no antiforgery cookie yet; then
+    /// its POST, the token the page rendered: where the browser was sent.
+    /// </summary>
     private static async Task<HttpResponseMessage> BeginAsync(HttpClient browser, string path)
     {
-        var token = await browser.GetStringAsync("form", Ct);
-        return await browser.PostAsync(path, new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token)]), Ct);
+        var (action, token) = await FormAsync(browser, path);
+        return await browser.PostAsync(action.TrimStart('/'), new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token)]), Ct);
+    }
+
+    /// <summary>The form's page as a browser reads it, one same-site step followed: its action and its token.</summary>
+    private static async Task<(string Action, string Token)> FormAsync(HttpClient browser, string path)
+    {
+        var page = await browser.GetStringAsync(path, Ct);
+        if (System.Text.RegularExpressions.Regex.Match(page, "url=([^\"]*)\"") is { Success: true } step)
+        {
+            page = await browser.GetStringAsync(WebUtility.HtmlDecode(step.Groups[1].Value).TrimStart('/'), Ct);
+        }
+        var form = System.Text.RegularExpressions.Regex.Match(page,
+            "<form[^>]* action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
+        Assert.True(form.Success, page);
+        return (WebUtility.HtmlDecode(form.Groups[1].Value), WebUtility.HtmlDecode(form.Groups[2].Value));
     }
 
     private static string StateOf(HttpResponseMessage begun) => Query(begun.Headers.Location!)["state"];
@@ -148,7 +164,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         var ada = await BrowserAsync(app, $"ada@{_tenant}");
         var link = Guid.CreateVersion7();
 
-        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}/connect?returnUrl=%2F{_tenant}%2Flinks");
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}?returnUrl=%2F{_tenant}%2Flinks");
         var code = Code();
         using var finished = await ada.GetAsync($"{Callback.TrimStart('/')}?code={code}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
         using var replayed = await ada.GetAsync($"{Callback.TrimStart('/')}?code={code}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
@@ -178,13 +194,13 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         var ada = await BrowserAsync(app, $"ada@{_tenant}");
         var link = Guid.CreateVersion7();
 
-        var form = System.Text.RegularExpressions.Regex.Match(await ada.GetStringAsync($"{_tenant}/links/{link}", Ct),
-            "<form method=\"post\" action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
-        using var begun = await ada.PostAsync(form.Groups[1].Value.TrimStart('/'),
-            new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", form.Groups[2].Value)]), Ct);
+        var (action, token) = await FormAsync(ada, $"{_tenant}/links/{link}");
+        var page = await ada.GetStringAsync($"{_tenant}/links/{link}", Ct);
+        using var begun = await ada.PostAsync(action.TrimStart('/'), new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token)]), Ct);
         using var finished = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
 
-        Assert.Equal($"/{_tenant}/links/{link}/connect", form.Groups[1].Value);
+        Assert.Equal($"/{_tenant}/links/{link}", action);
+        Assert.Contains("<p id=\"layout\">", page, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
         Assert.StartsWith("https://auth.drive.test/oauth/authorize", begun.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, finished.StatusCode);
@@ -198,8 +214,8 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
     {
         var app = await HostAsync();
         var ada = await BrowserAsync(app, $"ada@{_tenant}");
-        using var first = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}/connect");
-        using var second = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}/connect");
+        using var first = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}");
+        using var second = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}");
         var callbacks = new[] { first, second }.Select(b => $"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(b))}").ToArray();
         if (!firstFirst)
         {
@@ -227,7 +243,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         var adaElsewhere = await BrowserAsync(app, $"ada@{_tenant}");
         var grace = await BrowserAsync(app, $"grace@{_tenant}");
         var link = Guid.CreateVersion7();
-        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}/connect");
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}");
         var state = Uri.EscapeDataString(StateOf(begun));
 
         using var otherBrowser = await adaElsewhere.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={state}", Ct);
@@ -253,8 +269,8 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         ada.DefaultRequestHeaders.Accept.ParseAdd("text/html");
         var link = Guid.CreateVersion7();
 
-        using var expired = await ada.PostAsync($"{_tenant}/links/{link}/connect?returnUrl=%2F{_tenant}%2Flinks", new FormUrlEncodedContent([]), Ct);
-        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}/connect?returnUrl=%2F{_tenant}%2Flinks");
+        using var expired = await ada.PostAsync($"{_tenant}/links/{link}?returnUrl=%2F{_tenant}%2Flinks", new FormUrlEncodedContent([]), Ct);
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}?returnUrl=%2F{_tenant}%2Flinks");
         using var unknown = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state=not-{Guid.CreateVersion7():N}", Ct);
         // Grace, signed in on the browser that began Ada's: the attempt isn't hers to finish.
         (await ada.GetAsync($"sign-in/grace@{_tenant}", Ct)).EnsureSuccessStatusCode();
@@ -293,7 +309,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
     {
         var app = await HostAsync();
         var ada = await BrowserAsync(app, $"ada@{_tenant}");
-        using var begun = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}/connect?returnUrl={returnUrl}");
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{Guid.CreateVersion7()}?returnUrl={returnUrl}");
 
         using var finished = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
 

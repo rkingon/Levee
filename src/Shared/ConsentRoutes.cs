@@ -1,21 +1,22 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Levee.Web;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee;
 
 /// <summary>
 /// A user's consent at a vendor, as the browser takes it there and back, for a web (over <c>LeveeClient</c>) and a Host part
-/// (over the dispatcher) alike: the begin's POST, its antiforgery token checked, sent on to the vendor with a cookie of the
-/// attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
+/// (over the dispatcher) alike: the form's page, its token for the session; the begin's POST, that token checked, sent on to
+/// the vendor with a cookie of the attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
 /// anything is sent, on the path the attempt named, and the browser sent back to a local address beneath the mount alone.
 /// A refusal a browser reads is the app's page (<see cref="ConsentRefusedState"/>), where it named one.
 /// </summary>
@@ -29,48 +30,155 @@ internal static partial class ConsentRoutes
     public const string SignIn = "Sign in to connect it.";
 
     /// <summary>
-    /// The begin: a POST whose antiforgery token holds, the begin operation sent, and the browser sent on to the vendor. With
-    /// <paramref name="scheme"/>, the session it acts for is that scheme's, and the token is checked for it.
+    /// The query name the form's page takes its same-site step under: reserved, so the app's own query (a <c>step</c> its begin
+    /// binds) goes on as it came.
     /// </summary>
-    public static async Task<IResult> BeginAsync(HttpContext http, string? returnUrl, Func<Task<Result<OAuthConsentRequest>>> begin, string? scheme = null)
+    public const string StepMarker = "levee-consent-step";
+
+    /// <summary>
+    /// The form's page, for the session the begin acts for: its token rendered for that session, its action this page's own
+    /// address. A browser that came without its antiforgery cookie (from another site, which never sends the Strict cookie)
+    /// takes one same-site step first, proven by a nonce in a Strict cookie of its own, so a cookie it holds is never
+    /// replaced and one it doesn't hold is given its first; a step that didn't hold is the page with a link to take it.
+    /// </summary>
+    public static async Task FormAsync(HttpContext http, IConsentSide side, Type? page)
     {
-        if (!HttpMethods.IsPost(http.Request.Method))
+        var request = http.Request;
+        var address = Address(request);
+        if (MountedAddress.Beneath(address, request) != address)
         {
-            return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
+            await Results.Text("This address isn't a page of the app's.", "text/plain", Encoding.UTF8, StatusCodes.Status400BadRequest).ExecuteAsync(http);
+            return;
         }
-        var back = MountedAddress.Local(returnUrl, http.Request);
-        var antiforgery = http.RequestServices.GetService<IAntiforgery>()
-            ?? throw new InvalidOperationException("A consent is begun by a form's POST, its antiforgery token checked, and no antiforgery is registered here. "
-                + "Fix: register it where the Host composes, services.AddAntiforgery(), and render its token in the form that begins.");
-        if (scheme is not null)
+        if (await side.SessionAsync(http) is not { } session)
         {
-            // A token is good for the user it was rendered for: the session's, never the default scheme's (a bearer token's) caller.
-            if ((await http.AuthenticateAsync(scheme)).Principal is not { } session)
+            await side.ChallengeAsync(http);
+            return;
+        }
+        // The token is minted for whoever the request's user is: the session's, never another scheme's merged in.
+        http.User = session;
+        if (http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && !request.Cookies.ContainsKey(name))
+        {
+            var step = One(request.Query[StepMarker]);
+            var stepCookie = StepName(request);
+            var taken = step is not null && request.Cookies.TryGetValue(stepCookie, out var nonce) && nonce is not null
+                && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(nonce), Encoding.UTF8.GetBytes(step));
+            var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
+            if (!taken)
             {
-                return Refused(http, StatusCodes.Status401Unauthorized, SignIn, ConsentRefusal.SignInRequired, back);
+                var fresh = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+                http.Response.Cookies.Append(stepCookie, fresh, new CookieOptions
+                {
+                    HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path, MaxAge = TimeSpan.FromMinutes(1), IsEssential = true,
+                });
+                var again = $"{address}{(address.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{StepMarker}={fresh}";
+                // Never taken by itself once it didn't hold: a browser that keeps no cookie would refresh forever.
+                if (step is not null)
+                {
+                    await RenderFormAsync(http, page, new ConsentFormState(connect: null, again));
+                    return;
+                }
+                http.Response.ContentType = "text/html; charset=utf-8";
+                http.Response.Headers.CacheControl = "no-store";
+                await http.Response.WriteAsync($"""
+                    <!DOCTYPE html>
+                    <html lang="en"><head><meta charset="utf-8" /><meta http-equiv="refresh" content="0;url={WebUtility.HtmlEncode(again)}" /><title></title></head><body></body></html>
+                    """, http.RequestAborted);
+                return;
             }
-            http.User = session;
+            http.Response.Cookies.Delete(stepCookie, new CookieOptions { Path = path });
         }
+        await RenderFormAsync(http, page, new ConsentFormState(PostTarget.Form(http, address, []), @continue: null));
+    }
+
+    /// <summary>
+    /// The begin's admission, before anything of the request is bound: no one signed in for the session it acts for is 401, and
+    /// a token that doesn't hold for that session 400, each the app's page, with nothing begun.
+    /// </summary>
+    public static async Task<IResult?> AdmitAsync(HttpContext http, IConsentSide side)
+    {
+        var back = Return(http);
+        if (await side.SessionAsync(http) is not { } session)
+        {
+            return Refused(http, StatusCodes.Status401Unauthorized, SignIn, ConsentRefusal.SignInRequired, back);
+        }
+        // A token is good for the user it was rendered for: the session's, never the default scheme's (a bearer token's) caller.
+        http.User = session;
         try
         {
-            await antiforgery.ValidateRequestAsync(http);
+            await http.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(http);
         }
         catch (AntiforgeryValidationException e)
         {
-            FormRefused(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Consent"), $"{http.Request.PathBase}{http.Request.Path}", e.Message, Trace(http));
+            FormRefused(Logger(http), $"{http.Request.PathBase}{http.Request.Path}", e.Message, Trace(http));
             return Refused(http, StatusCodes.Status400BadRequest, Expired, ConsentRefusal.FormExpired, back);
         }
-        var begun = await begin();
+        return null;
+    }
+
+    /// <summary>
+    /// The begin, admitted: <paramref name="begin"/> sent, the vendor's callback held to the one this mapping answers at
+    /// (<paramref name="callback"/>, beneath the mount), and the browser sent on to the vendor with a cookie of the attempt's own.
+    /// </summary>
+    public static async Task<IResult> BegunAsync(HttpContext http, IOperation<OAuthConsentRequest>? begin, IConsentSide side, string? callback)
+    {
+        var back = Return(http);
+        if (begin is null)
+        {
+            return Refused(http, StatusCodes.Status500InternalServerError, "The connection couldn't be begun.", ConsentRefusal.NotBegun, back);
+        }
+        var begun = await side.BeginAsync(http, begin);
         if (!begun.IsSuccess)
         {
             return Refused(http, ProblemView.StatusOf(begun.Error.Code, begun.Error.Kind), "The connection couldn't be begun.",
                 Why(begun.Error, ConsentRefusal.NotBegun), back);
         }
         var request = begun.Value;
+        var here = $"{http.Request.PathBase.ToUriComponent()}{callback}";
+        if (callback is null || !string.Equals(request.Callback.AbsolutePath, here, StringComparison.Ordinal))
+        {
+            // The vendor would send the browser where this mapping isn't: nothing set, so nothing finishes there either.
+            CallbackElsewhere(Logger(http), $"{http.Request.PathBase}{http.Request.Path}", request.Callback.AbsolutePath, here, Trace(http));
+            return Refused(http, StatusCodes.Status500InternalServerError, "The connection couldn't be begun.", ConsentRefusal.NotBegun, back);
+        }
         var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, back);
         http.Response.Cookies.Append(Name(http, request.State), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
         return Results.Redirect(request.Authorize.AbsoluteUri);
     }
+
+    /// <summary>The form's page as the browser addresses it, beneath the mount: its path escaped as one, its query but the step's marker.</summary>
+    private static string Address(HttpRequest request)
+    {
+        var query = request.Query.ContainsKey(StepMarker)
+            ? QueryString.Create(request.Query.Where(q => !string.Equals(q.Key, StepMarker, StringComparison.OrdinalIgnoreCase)))
+            : request.QueryString;
+        return $"{request.PathBase.ToUriComponent()}{request.Path.ToUriComponent()}{query.ToUriComponent()}";
+    }
+
+    /// <summary>Where the browser comes back to: the begin's <c>returnUrl</c>, else the form's own page, held beneath the mount.</summary>
+    private static string Return(HttpContext http) => MountedAddress.Local(One(http.Request.Query["returnUrl"]) ?? Address(http.Request), http.Request);
+
+    private static Task RenderFormAsync(HttpContext http, Type? page, ConsentFormState state)
+    {
+        if (page is not null)
+        {
+            return LeveePages.RenderAsync(http, page, state, StatusCodes.Status200OK, linksAlone: state.Connect is null);
+        }
+        http.Response.ContentType = "text/html; charset=utf-8";
+        http.Response.Headers.CacheControl = "no-store";
+        var body = state.Connect is { } connect
+            ? $"""<form method="post" action="{WebUtility.HtmlEncode(connect.Action)}">{string.Concat(connect.Hidden.Select(h => $"""<input type="hidden" name="{WebUtility.HtmlEncode(h.Key)}" value="{WebUtility.HtmlEncode(h.Value)}" />"""))}<button type="submit">Connect</button></form>"""
+            : $"""<p><a href="{WebUtility.HtmlEncode(state.Continue)}">Continue</a></p>""";
+        return http.Response.WriteAsync($"""
+            <!DOCTYPE html>
+            <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Connect</title></head><body><main>{body}</main></body></html>
+            """, http.RequestAborted);
+    }
+
+    // __Secure- over https, as the attempt's; Strict, so only a navigation from the app's own page carries it back.
+    private static string StepName(HttpRequest request) => request.IsHttps ? "__Secure-Levee.ConsentStep" : ".Levee.ConsentStep";
+
+    private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Consent");
 
     /// <summary>
     /// The callback: refused, before anything is sent and with the cookie kept, unless it carries one state and one code or error,
@@ -82,7 +190,7 @@ internal static partial class ConsentRoutes
         var code = One(query["code"]);
         if (One(query["state"]) is not { } state || query["code"].Count + query["error"].Count != 1 || (code is null && One(query["error"]) is null)
             || Opened(http, state) is not { } correlation
-            || !string.Equals(correlation.Callback, $"{http.Request.PathBase}{http.Request.Path}", StringComparison.Ordinal)
+            || !string.Equals(correlation.Callback, $"{http.Request.PathBase.ToUriComponent()}{http.Request.Path.ToUriComponent()}", StringComparison.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(state), Encoding.UTF8.GetBytes(correlation.State)))
         {
             return Refused(http, StatusCodes.Status400BadRequest, "The connection didn't finish: this browser began no such consent, or it ended. Begin again.",
@@ -181,6 +289,12 @@ internal static partial class ConsentRoutes
     }
 
     private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? http.TraceIdentifier;
+
+    [LoggerMessage(LogLevel.Error, EventName = "ConsentCallbackElsewhere",
+        Message = "A consent's begin at {Path} was answered with the callback {Callback}, and this mapping's callback is {Mapped}: the vendor would send the browser "
+            + "where no check of this attempt answers, so nothing was set and the browser stays (trace {Trace}). "
+            + "Fix: the provider's redirect URI and the callback MapLeveeConsent maps name one path, https://<your-app>{Mapped}.")]
+    private static partial void CallbackElsewhere(ILogger logger, string path, string callback, string mapped, string trace);
 
     [LoggerMessage(LogLevel.Warning, EventName = "ConsentFormRefused",
         Message = "A consent's begin at {Path} was refused, nothing begun: its form's antiforgery token didn't hold ({Reason}) (trace {Trace}). "

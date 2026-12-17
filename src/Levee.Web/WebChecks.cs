@@ -121,4 +121,23 @@ internal static class WebChecks
         + "binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, "
         + "a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? {2} {{ get; set; }}; "
         + "what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.");
+
+    public static readonly StartupCheck ConsentBeginNotAConsent = new(Area,
+        "The consent's begin at {0} returns {1}, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. "
+        + "Fix: return the connect operation from what the route binds, app.MapLeveeConsent<<YourFormPage>>(\"{0}\", (string <yourKey>) => new <YourConnect>(<yourKey>), "
+        + "\"<your-callback>\", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.");
+
+    public static readonly StartupCheck ConsentNoAntiforgery = new(Area,
+        "A consent's callback is mapped at {0}, and its begin is a form's POST checked by antiforgery, which isn't registered here. "
+        + "Fix: compose the web before it maps, builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>()), which registers it.");
+
+    public static readonly StartupCheck ConsentCallbackNotLiteral = new(Area,
+        "A consent's callback is mapped at {0}, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. "
+        + "Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", "
+        + "(string <yourKey>) => new <YourConnect>(<yourKey>), \"/<your-provider>/callback\", callback => new <YourFinish>(callback)).");
+
+    public static readonly StartupCheck ConsentCallbackTwice = new(Area,
+        "Two consents map their callback at {0}, so the vendor's return would reach one of them, or neither. "
+        + "Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"{0}\", callback => new <YourFinish>(callback))"
+        + ".Form<<YourOtherFormPage>>(\"<your-other-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>)).");
 }

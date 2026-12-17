@@ -1,24 +1,20 @@
 using Examples.Contracts;
+using Examples.Web.Components;
 using Levee.Web;
 
 namespace Examples.Web;
 
-/// <summary>The member's browser's side of connecting their Acme Drive: the form that begins it, and the vendor's way back.</summary>
+/// <summary>The member's browser's side of connecting their Acme Drive: the page whose form begins it, and the vendor's way back.</summary>
 internal static class DriveConsentEndpoints
 {
     // begin-snippet: consent-web
-    // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+    // Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+    // form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+    // values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
     public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
     {
-        // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-        // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
-        // itself, so a form that expired is the app's page.
-        app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-            LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
-            .DisableAntiforgery();
-
-        // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
-        app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+        app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+            "/connections/drive/callback", callback => new ConsentDrive(callback));
         return app;
     }
     // end-snippet

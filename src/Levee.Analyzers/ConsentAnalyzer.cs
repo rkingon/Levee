@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -9,7 +11,8 @@ namespace Levee.Analyzers;
 /// The front half of a user's consent is Levee's. LEVEE250: an authorization request written by hand, its query text or its
 /// keys handed to what builds an outbound request (a redirect, a <c>Uri</c>, a query builder). LEVEE251: a PKCE verifier of the
 /// app's own handed to <c>AuthorizationCode&lt;T&gt;.ConsentAsync</c>. LEVEE252: an <c>OAuthConsentCallback</c> made anywhere
-/// but the mapping that checked its browser.
+/// but the mapping that checked its browser. LEVEE253: a consent's begin and callback mapped apart, as before 0.18, which the
+/// compiler names only as a call that doesn't bind.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ConsentAnalyzer : DiagnosticAnalyzer
@@ -22,7 +25,10 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     private static readonly ImmutableHashSet<string> QueryKeys = ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "response_type", "code_challenge", "code_challenge_method");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.AuthorizeByHand, Descriptors.VerifierByHand, Descriptors.CallbackByHand);
+        ImmutableArray.Create(Descriptors.AuthorizeByHand, Descriptors.VerifierByHand, Descriptors.CallbackByHand, Descriptors.ConsentMappedApart, Descriptors.ConsentBegunApart);
+
+    // The removed overloads' parameter names, which a call naming any other can't have been written against.
+    private static readonly ImmutableHashSet<string> RemovedNames = ImmutableHashSet.Create(StringComparer.Ordinal, "callback", "finish", "caller", "scheme");
 
     public override void Initialize(AnalysisContext context)
     {
@@ -36,6 +42,12 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
                 return;
             }
             start.RegisterOperationAction(c => Known.Unless(c, () => OnSink(c)), OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.SimpleAssignment);
+            var referenced = new HashSet<string>(start.Compilation.ReferencedAssemblyNames.Select(a => a.Name), StringComparer.Ordinal);
+            var (web, host) = (referenced.Contains("Levee.Web"), referenced.Contains("Levee.AspNetCore"));
+            if (web || host)
+            {
+                start.RegisterSyntaxNodeAction(c => OnApart(c, web, host), SyntaxKind.InvocationExpression);
+            }
             if (start.Compilation.GetTypeByMetadataName(Consents) is { } consents)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnConsent(c, consents)), OperationKind.Invocation);
@@ -155,6 +167,80 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CallbackByHand, context.Operation.Syntax.GetLocation(), Where(context.ContainingSymbol)));
         }
     }
+
+    /// <summary>
+    /// A call of a removed shape: <c>LeveeConsent.Begin(...)</c> where <c>LeveeConsent</c> names nothing, or a
+    /// <c>MapLeveeConsent(...)</c> that doesn't bind, on an endpoint builder, with the arguments the removed overloads took
+    /// for the package referenced (a web's: the callback and its finish; a Host's: those and its caller, or its scheme and
+    /// mapper) and none of the new call's. A new call written wrong (its page or its caller missing) is the compiler's.
+    /// </summary>
+    private static void OnApart(SyntaxNodeAnalysisContext context, bool web, bool host)
+    {
+        var call = (InvocationExpressionSyntax)context.Node;
+        if (Known.IsLeveeGenerated(call.SyntaxTree) || call.Expression is not MemberAccessExpressionSyntax member)
+        {
+            return;
+        }
+        var model = context.SemanticModel;
+        var ct = context.CancellationToken;
+        if (member is { Expression: IdentifierNameSyntax { Identifier.ValueText: "LeveeConsent" } receiver, Name.Identifier.ValueText: "Begin" }
+            && model.GetSymbolInfo(receiver, ct) is { Symbol: null, CandidateSymbols.Length: 0 })
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentBegunApart, call.GetLocation(), Where(context.ContainingSymbol), Fix(host && !web)));
+            return;
+        }
+        if (member.Name is not IdentifierNameSyntax { Identifier.ValueText: "MapLeveeConsent" } || model.GetSymbolInfo(call, ct).Symbol is not null
+            || !Routes(model.GetTypeInfo(member.Expression, ct).Type))
+        {
+            return;
+        }
+        var arguments = call.ArgumentList.Arguments;
+        if (arguments.Any(a => a.NameColon is { } named && !RemovedNames.Contains(named.Name.Identifier.ValueText))
+            || !Removed(arguments, model, web, host, ct))
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentMappedApart, call.GetLocation(), Where(context.ContainingSymbol), Fix(host && !web)));
+    }
+
+    /// <summary>
+    /// The removed overloads' shape: the callback a string, its finish one that takes the callback (never the new call's begin,
+    /// whose parameters are typed for binding), at an arity one of them took for the package referenced.
+    /// </summary>
+    private static bool Removed(SeparatedSyntaxList<ArgumentSyntax> arguments, SemanticModel model, bool web, bool host, CancellationToken ct)
+    {
+        var arity = arguments.Count;
+        if (!(web && !host && arity == 2) && !(host && !web && arity is 3 or 4) && !(web && host && arity is 2 or 3))
+        {
+            return false;
+        }
+        var (callback, finish) = (Argument(arguments, 0, "callback"), Argument(arguments, 1, "finish"));
+        if (callback is null || finish is null || model.GetTypeInfo(callback, ct).Type?.SpecialType is not (SpecialType.System_String or null))
+        {
+            return false;
+        }
+        if (finish is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters: var parameters }
+            && !(parameters.Count == 1 && (parameters[0].Type is null || parameters[0].Type!.ToString().EndsWith("OAuthConsentCallback", StringComparison.Ordinal))))
+        {
+            return false;
+        }
+        // A third argument that's a path is the new call's callback, its begin before it: never the removed scheme.
+        return arity < 4 || !(Argument(arguments, 2, "scheme") is LiteralExpressionSyntax literal && literal.Token.ValueText.StartsWith("/", StringComparison.Ordinal));
+    }
+
+    private static ExpressionSyntax? Argument(SeparatedSyntaxList<ArgumentSyntax> arguments, int position, string name) =>
+        (arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == name)
+            ?? (position < arguments.Count && arguments[position].NameColon is null ? arguments[position] : null))?.Expression;
+
+    private static bool Routes(ITypeSymbol? type) =>
+        type is not null && (type.ToDisplayString() == RouteBuilder || type.AllInterfaces.Any(i => i.ToDisplayString() == RouteBuilder));
+
+    private const string RouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
+
+    /// <summary>The one call, as the package referenced writes it: a Host's after its finish names the session's scheme and mapper.</summary>
+    private static string Fix(bool host) => host
+        ? "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
+        : "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback))";
 
     private static string Where(ISymbol? symbol) => symbol switch
     {

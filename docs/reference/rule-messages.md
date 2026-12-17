@@ -1194,7 +1194,7 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 ## LEVEE250: A user's authorization request is begun by Levee
 
 ```text wrap
-… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)
+… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and map the browser's side by one call, app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback))
 ```
 
 ## LEVEE251: A user's PKCE verifier is made and kept by Levee
@@ -1206,5 +1206,15 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 ## LEVEE252: A consent's callback is mapped by Levee
 
 ```text wrap
-… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the callback, app.MapLeveeConsent("<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
+… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the consent by one call, app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
+```
+
+## LEVEE253: A consent's form, begin and callback are mapped by one call
+
+```text wrap
+… maps a consent's callback alone, as before 0.18, and the call no longer binds: its form's page, its begin and its callback are mapped by one call, which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. Fix: map all three at once, the form's page at your form's path, its POST the begin, …; then delete the begin's route and the form page's route
+```
+
+```text wrap
+… answers a form's POST with LeveeConsent.Begin, as before 0.18, which no longer exists: its form's page, its begin and its callback are mapped by one call, which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. Fix: map all three at once, the form's page at your form's path, its POST the begin, …; then delete this route, the form page's route and the callback's MapLeveeConsent
 ```

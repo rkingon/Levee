@@ -4489,18 +4489,13 @@ Right: the connect operation begins the consent, and the web sends the browser o
 
 <!-- snippet: consent-web -->
 ```csharp
-// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-    // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
-    // itself, so a form that expired is the app's page.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
-        .DisableAntiforgery();
-
-    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
-    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
     return app;
 }
 ```
@@ -4563,18 +4558,50 @@ Right: the callback mapped, its operation carrying what the mapping checked.
 
 <!-- snippet: consent-web -->
 ```csharp
-// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-    // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
-    // itself, so a form that expired is the app's page.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
-        .DisableAntiforgery();
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
 
-    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
-    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+## LEVEE253: A consent's form, begin and callback are mapped by one call
+
+A user's consent at a vendor has three steps in the browser: the page whose form begins it, the begin that form posts to,
+and the vendor's callback. Before 0.18 an app wrote the first two itself and mapped the callback alone, and every app wrote
+the same traps: a begin route left to the host's own antiforgery (an expired form never reached the app's page, and a
+begin binding its form was checked against the bearer scheme's no one), a form page that didn't require the session the
+begin acts for (its token then held for no one), and a return address built by hand from the path base. One call now
+maps all three: `MapLeveeConsent<TPage>(path, begin, callback, finish)` in a web, the session's scheme and mapper after it
+in a Host. `LeveeConsent.Begin` and the callback-only `MapLeveeConsent` are gone, so a call to either no longer binds;
+the compiler says only that (CS0103, CS1501), and this rule names the shape it moved to.
+
+Wrong: 0.17's three pieces.
+
+```csharp
+// The form's page, its begin and the callback mapped apart (LEVEE253 on the begin and on the callback).
+app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+    LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
+    .DisableAntiforgery();
+app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+```
+
+Right: one call, at the form's path, its page the app's component.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
     return app;
 }
 ```

@@ -1207,6 +1207,21 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_consent_mapped_apart_is_told_the_one_call_and_what_of_its_own_to_delete()
+    {
+        var callback = Fix("LEVEE253", "maps a consent's callback alone");
+        var begin = Fix("LEVEE253", "LeveeConsent.Begin");
+
+        Assert.StartsWith("Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; ", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete the begin's route and the form page's route", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete this route, the form page's route and the callback's MapLeveeConsent", begin, StringComparison.Ordinal);
+        // What made the consent's request by hand, or its callback, is sent to the same one call.
+        Assert.All([Fix("LEVEE250"), Fix("LEVEE252")], fix =>
+            Assert.Contains("app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", "
+                + "callback => new <YourFinish>(callback))", fix, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void An_isolation_given_a_type_no_key_is_moves_out_of_the_migration_that_made_the_column()
     {
         var fix = Fix("LEVEE189");
