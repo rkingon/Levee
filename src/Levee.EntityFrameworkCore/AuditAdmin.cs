@@ -61,7 +61,7 @@ internal sealed partial class AuditAdmin<TContext>(TContext db, CurrentOperation
             string? Shaped(int i, Regex shape) => Text(i) is { } text && shape.IsMatch(text) ? text : null;
             var events = JsonSerializer.Deserialize<string?[]>(reader.GetString(13)) ?? [];
             rows.Add(new AdminAuditRow(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), Text(2) is { Length: > 0 } s ? s : null, Text(3), Text(4),
-                Text(5) ?? "", Shaped(6, Word()), Shaped(7, Name()) ?? "", Shaped(8, Word()), Shaped(9, Client()), Shaped(10, Word()), Shaped(11, Trace()), Shaped(12, Version()),
+                Text(5) ?? "", Shaped(6, Word()), Shaped(7, Name()) ?? "", Shaped(8, Word()), Text(9) is { } client && ClientIds.Readable(client) ? client : null, Shaped(10, Word()), Shaped(11, Trace()), Shaped(12, Version()),
                 [.. events.Where(e => e is not null && Name().IsMatch(e)).Select(e => e!)]));
         }
         return rows;
@@ -69,10 +69,6 @@ internal sealed partial class AuditAdmin<TContext>(TContext db, CurrentOperation
 
     [GeneratedRegex(@"^[A-Za-z0-9_.:\- ]{1,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex Name();
-
-    // A client's id as an MCP client names itself too: its metadata document's https URL.
-    [GeneratedRegex(@"^[!-~]{1,200}$", RegexOptions.CultureInvariant)]
-    private static partial Regex Client();
 
     [GeneratedRegex(@"^[a-z_]{1,40}$", RegexOptions.CultureInvariant)]
     private static partial Regex Word();

@@ -431,6 +431,9 @@ public sealed partial class IdentityHostTests
         using var scope = app.Services.CreateScope();
         var applications = scope.ServiceProvider.GetRequiredService<OpenIddict.Abstractions.IOpenIddictApplicationManager>();
         Assert.Null(await applications.FindByClientIdAsync("https://inside.example/client.json", Ct));
+        // An id that reads other than it's written (a direction override) is no client's: refused before anything is fetched.
+        using var reversed = await http.GetAsync(Start("https://client.example/oauth/\u202Enosj.tneilc").Authorize, Ct);
+        Assert.Contains("format", await reversed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         // A host that answers its headers and stalls its body holds the fetch no longer than its deadline.
         using var stalled = await http.GetAsync(Start("https://client.example/oauth/stalls.json").Authorize, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, stalled.StatusCode);

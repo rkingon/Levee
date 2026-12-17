@@ -131,6 +131,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IApprovals, StaffApprovals>();
         services.TryAddSingleton<StaffApprovalUnit>();
         services.AddScoped<StaffOnPages>();
+        services.AddScoped<StaffServed>();
         services.AddScoped<IGuestWrites, GuestWrites>();
         services.AddScoped<SessionEnds>();
         services.AddScoped<Provisionings>();

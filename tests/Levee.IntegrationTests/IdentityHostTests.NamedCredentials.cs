@@ -225,6 +225,34 @@ public sealed partial class IdentityHostTests
         Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
     }
 
+    /// <summary>
+    /// A destructive call is kept for approval only for staff the Approvals page serves: where the app recognizes its staff itself
+    /// and keeps no platform staff (no o.Staff()), or keeps it and no live grant holds the caller, it's refused naming no receipt,
+    /// and nothing is kept that no one could approve.
+    /// </summary>
+    [Fact]
+    public async Task A_destructive_call_is_kept_for_approval_only_for_staff_the_approvals_page_serves()
+    {
+        var db = await DatabaseAsync();
+        Result<Unit> appsOwn, ungranted;
+        await using (var app = await HostAsync(db))
+        {
+            appsOwn = await PlatformAsync(app, new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember("ada", "s1"));
+        }
+        await using (var app = await HostAsync(db, staff: true))
+        {
+            ungranted = await PlatformAsync(app, new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember("bea", "s2"));
+        }
+
+        Assert.All(new[] { appsOwn, ungranted }, refused =>
+        {
+            Assert.Equal(LeveeErrors.ApprovalRequired, refused.Error?.Code);
+            Assert.Contains("no one approves a call of this caller's", refused.Error!.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("receipt", refused.Error.Message, StringComparison.Ordinal);
+        });
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
     /// <summary>What a staff connection's consent answers as it's asked: set by the test, as the identity provider would read it.</summary>
     private sealed class ConsentStanding : IStaffStanding
     {

@@ -100,6 +100,10 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         }
     }
 
+    /// <summary>
+    /// A client is read as the audit recorded it whenever the provider would take it as an id: a registered id, or a metadata
+    /// document's URL, its path in any script; one that reads other than it's written (a direction override) is read as none.
+    /// </summary>
     [Fact]
     public async Task A_client_is_read_as_the_audit_recorded_it_a_metadata_documents_url_as_well_as_a_registered_id()
     {
@@ -107,10 +111,13 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         var tenant = $"t{Guid.NewGuid():N}";
         await RecordedAsync(tenant, At, client: "https://client.example/mcp/client.json");
         await RecordedAsync(tenant, At.AddMinutes(1), client: "lvs_ABCDEFGH");
+        await RecordedAsync(tenant, At.AddMinutes(2), client: "https://client.example/mcp/клиент.json");
+        await RecordedAsync(tenant, At.AddMinutes(3), client: "https://client.example/mcp/\u202Enosj.tneilc");
 
         var read = JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(At, At.AddDays(1), Scope: tenant))).Records);
 
-        Assert.Equal(["lvs_ABCDEFGH", "https://client.example/mcp/client.json"], Rows(read).Select(r => r.GetProperty("Client").GetString()));
+        Assert.Equal([null, "https://client.example/mcp/клиент.json", "lvs_ABCDEFGH", "https://client.example/mcp/client.json"],
+            Rows(read).Select(r => r.GetProperty("Client").GetString()));
     }
 
     [Fact]

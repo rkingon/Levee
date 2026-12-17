@@ -680,9 +680,9 @@ public sealed partial class IdentityHostTests
         var note = Guid.NewGuid().ToString("N");
         var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
 
-        // Another staff member, signed in on that browser now as they connected a client of theirs, sees none of kim's and approves none of them.
+        // Another staff member, signed in on this browser now, sees none of kim's and approves none of them.
         using var lee = Connector(app);
-        await StaffConnectAsync(lee, "lee.ops@example.test", "Correct-horse-74", "ops.read", "ops.read");
+        await PasswordAsync(lee, "lee.ops@example.test", "Correct-horse-74");
         var (leesPage, byLee) = await ApproveAsync(lee, receipt);
         // Kim's sign-in, half an hour old, approves nothing until kim signs in again.
         clock.Advance(TimeSpan.FromMinutes(30));
@@ -700,6 +700,26 @@ public sealed partial class IdentityHostTests
         Assert.Contains("answered=approved", byKim.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Single(both, b => !Failed(b.Body));
         Assert.Single(OpsForgetHandler.Ran, n => n == note);
+    }
+
+    /// <summary>
+    /// A staff member the platform grants by their address, who never connected a client, lands on the staff pages from a password
+    /// sign-in: the page matches them to the grant by the addresses the Host verifies for them, as signing in anywhere else does.
+    /// </summary>
+    [Fact]
+    public async Task A_staff_member_who_never_connected_a_client_lands_on_the_staff_pages_from_a_password_sign_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "ana.ops@example.test", "Correct-horse-81");
+        await PasswordAsync(http, "ana.ops@example.test", "Correct-horse-81");
+
+        using var approvals = await http.GetAsync("Identity/Account/Approvals", Ct);
+        using var credentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, approvals.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, credentials.StatusCode);
     }
 
     /// <summary>
