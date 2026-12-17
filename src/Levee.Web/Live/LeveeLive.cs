@@ -1,5 +1,6 @@
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Levee.Client;
 using Microsoft.AspNetCore.Http;
@@ -132,6 +133,27 @@ public static class LeveeLive
     /// <summary>What the runtime adds to a stream's URL when it opens one anew after it failed, as a browser's own reopening sends <c>Last-Event-ID</c>.</summary>
     internal const string Reopened = "levee-reopened";
 
+    /// <summary>What the runtime adds to every stream's URL it opens: it reads a resumable stream's runs and resets.</summary>
+    internal const string Resumes = "levee-resumes";
+
+    /// <summary>The position the runtime last read, on the URL of a stream it opens anew, as a browser's own reopening sends <c>Last-Event-ID</c>.</summary>
+    internal const string After = "levee-after";
+
+    /// <summary>The id a stream holding no position sends, which the browser sends back as it opens it again: reopened, from nowhere.</summary>
+    internal const string NoPosition = "levee";
+
+    /// <summary>A resumable stream's events up to a position, as one event the runtime unpacks: the browser has all of them or none.</summary>
+    internal const string Run = "levee/run";
+
+    /// <summary>A resumable feed's reset: what the page shows can't be brought forward, so it loads again.</summary>
+    internal const string Reset = "levee/reset";
+
+    /// <summary>How much a run holds back for its position before it's sent with none, the browser then holding no position.</summary>
+    internal const int MostRun = 256 * 1024;
+
+    /// <summary>What each event costs a run beside its data: its name and the JSON around them.</summary>
+    private const int Overhead = 64;
+
     private sealed class LiveResult<TItem>(LeveeClient client, ISubscription<TItem> subscription, IReadOnlyList<LiveEvent>? onChange,
         Func<TItem, CancellationToken, ValueTask<LiveEvent>>? each) : IResult
     {
@@ -152,10 +174,24 @@ public static class LeveeLive
             }
             // A push is sent with the session's token as the stream opened, which nothing refreshes while it's open.
             var due = await LeveeSignIn.PushDueAsync(httpContext) ?? DateTimeOffset.MaxValue;
-            Result<LeveeSubscription<TItem>> opened;
+            // A runtime that reads runs resumes from what the browser last held: its own reopening's Last-Event-ID, else the
+            // position the runtime put on the URL as it opened the stream anew.
+            var capable = httpContext.Request.Query[Resumes] == "1";
+            string? after = null;
+            if (capable)
+            {
+                after = httpContext.Request.Headers["Last-Event-ID"] is { Count: 1 } sent
+                    ? sent[0]
+                    : httpContext.Request.Query.TryGetValue(After, out var held) ? held.ToString() : null;
+                if (after == NoPosition || !LeveeClient.Position(after))
+                {
+                    after = null;
+                }
+            }
+            Result<LeveeSubscription<ResumableEvent<TItem>>> opened;
             try
             {
-                opened = await client.SubscribeAsync(subscription, ended.Token);
+                opened = await client.ResumeAsync(subscription, after, ended.Token);
             }
             // Answered as the platform answers a stream opening as it stops, rather than thrown into the server's log.
             catch (OperationCanceledException) when (stopping.IsCancellationRequested && !httpContext.RequestAborted.IsCancellationRequested)
@@ -168,7 +204,14 @@ public static class LeveeLive
                 return;
             }
             await using var stream = opened.Value;
-            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, time, due, ended.Token)).ExecuteAsync(httpContext);
+            // The browser holds a feed up to a position this platform can't resume from (a Host without a key ring, or a handler
+            // that reads whole): what it shows can't be brought forward, so the page loads again.
+            if (after is not null && !stream.Resumes && each is not null)
+            {
+                await TypedResults.ServerSentEvents(new[] { new SseItem<string>(NoPosition, Reset) { EventId = NoPosition } }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
+                return;
+            }
+            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, time, due, capable && stream.Resumes ? after ?? NoPosition : null, ended.Token)).ExecuteAsync(httpContext);
         }
 
         /// <param name="due">
@@ -178,35 +221,59 @@ public static class LeveeLive
         /// sent to sign in again) and the page brought up to date. A stream that pushes nothing (signals, a feed) goes on past
         /// it, since what it sends doesn't carry the token.
         /// </param>
-        private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<TItem> stream, HttpContext http, LeveeWebOptions options,
-            TimeProvider time, DateTimeOffset due, [EnumeratorCancellation] CancellationToken ct)
+        /// <param name="held">
+        /// The position the browser holds (<see cref="NoPosition"/> for none) where its runtime reads runs and the platform
+        /// resumes this stream, null otherwise: what it sends up to each position goes
+        /// as one run carrying the position, what the browser sends back as it opens the stream again, so it's resumed there
+        /// rather than brought up to date whole; a reset of a feed loads the page again. Otherwise, a stream opened again is
+        /// brought up to date as it follows.
+        /// </param>
+        private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<ResumableEvent<TItem>> stream, HttpContext http, LeveeWebOptions options,
+            TimeProvider time, DateTimeOffset due, string? held, [EnumeratorCancellation] CancellationToken ct)
         {
+            var resumable = held is not null;
             // Armed by the first push batched, whether the overload names its events or its callback makes them.
             var pushUntil = DateTimeOffset.MaxValue;
             // Something now, so the status goes out as the stream opens; a browser ignores an event with no data, but keeps its
             // id, which it sends back (Last-Event-ID) as it opens the stream again itself.
-            yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = "levee" };
+            // A resumable stream's id is the position the browser held until a run moves it: a reconnect broken off again
+            // before then resumes from it still.
+            yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = held ?? NoPosition };
             // Opened again, what changed while it was closed isn't known, and the URL says what the page first showed, not now.
             var reopened = http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
             var showed = reopened ? [] : FirstPaint.Read(http.Request.Query[FirstPaint.Key]);
             var batch = new List<Pending>();
+            // The bytes a resumable stream's run holds back for its position, which past MostRun go with none.
+            var bytes = 0;
             void Add(Pending pending)
             {
                 if (pending.Event.Kind == LiveEventKind.Push)
                 {
                     pushUntil = due;
                 }
+                // A push or a signal pending already is sent once, its last, as the burst would send it: what's held stays one
+                // per region however many changes come before it goes. Sent for whatever the page showed if either is.
+                var made = pending.Event;
+                if (made.Kind != LiveEventKind.Html
+                    && batch.FindIndex(p => p.Event.Kind == made.Kind && p.Event.Event.Name == made.Event.Name && p.Event.Fragment.Path == made.Fragment.Path) is >= 0 and var at)
+                {
+                    batch[at] = pending with { Showed = batch[at].Showed is null ? null : pending.Showed };
+                    return;
+                }
+                bytes += Overhead + Encoding.UTF8.GetByteCount(made.Data ?? "");
                 batch.Add(pending);
             }
             var caughtUp = onChange is null;
             var flushAt = time.GetUtcNow();
+            // A resumable stream's position read, held until what it follows is sent, as the run's id: null while none is.
+            string? position = null;
             // Rendered once the subscription follows, so what commits after is a change it's sent: no window, and a push whose
-            // data is what the page showed isn't sent.
-            void CatchUp()
+            // data is what the page showed isn't sent. A resumable stream's first position is where it follows.
+            void CatchUp(bool positioned = false)
             {
                 // Done before it ever followed (what the page waited on finished as the stream opened), the page is still
                 // brought to what is, once.
-                if (caughtUp || !(stream.Following || stream.Completed))
+                if (caughtUp || !(stream.Following || stream.Completed || positioned))
                 {
                     return;
                 }
@@ -280,7 +347,9 @@ public static class LeveeLive
                     }
                     CatchUp();
                     var now = time.GetUtcNow();
-                    var wait = batch.Count > 0 ? flushAt - now : options.LiveKeepAlive;
+                    // A resumable stream's changes wait for the position past them, unless they've grown past a run's bound.
+                    var holding = resumable && position is null;
+                    var wait = batch.Count > 0 && !holding ? flushAt - now : options.LiveKeepAlive;
                     if (recheckAt - now < wait)
                     {
                         wait = recheckAt - now;
@@ -313,13 +382,15 @@ public static class LeveeLive
                         continue;
                     }
                     var ending = false;
+                    // A position read with changes in hand: they're sent now, as the run it closes, before anything after it is read.
+                    var checkpoint = false;
                     if (woke != next)
                     {
                         if (ct.IsCancellationRequested || time.GetUtcNow() >= pushUntil)
                         {
                             yield break;
                         }
-                        if (batch.Count == 0)
+                        if (batch.Count == 0 || holding)
                         {
                             yield return new SseItem<string>("", "levee:keepalive");
                             continue;
@@ -343,7 +414,69 @@ public static class LeveeLive
                         {
                             yield break;
                         }
-                        if (more)
+                        if (more && items.Current.Kind != ResumableEventKind.Item)
+                        {
+                            var said = items.Current;
+                            next = items.MoveNextAsync().AsTask();
+                            if (!resumable)
+                            {
+                                continue;
+                            }
+                            switch (said.Kind)
+                            {
+                                case ResumableEventKind.Resumed:
+                                    // The page holds what was sent up to the position: only a region that fetches itself is told once, as
+                                    // its own fetch may not have landed.
+                                    caughtUp = true;
+                                    foreach (var made in onChange ?? [])
+                                    {
+                                        if (made.Kind == LiveEventKind.Changed)
+                                        {
+                                            Add(new Pending(made, null));
+                                        }
+                                    }
+                                    // Sent now, at the position the browser holds already: a replay that's caught up may wait long for a change.
+                                    if (batch.Count > 0)
+                                    {
+                                        position = held;
+                                        checkpoint = true;
+                                    }
+                                    break;
+                                case ResumableEventKind.Reset when reopened || stream.Following:
+                                    // What the page shows can't be brought forward: a feed loads the page again; pushed regions are
+                                    // rendered as they are now.
+                                    if (onChange is null)
+                                    {
+                                        yield return new SseItem<string>(NoPosition, Reset) { EventId = NoPosition };
+                                        yield break;
+                                    }
+                                    foreach (var made in onChange)
+                                    {
+                                        Add(new Pending(made, null));
+                                    }
+                                    caughtUp = true;
+                                    break;
+                                case ResumableEventKind.Position:
+                                    CatchUp(positioned: true);
+                                    position = said.Position ?? NoPosition;
+                                    flushAt = time.GetUtcNow();
+                                    if (batch.Count == 0)
+                                    {
+                                        yield return RunOf([], position);
+                                        position = null;
+                                    }
+                                    else
+                                    {
+                                        checkpoint = true;
+                                    }
+                                    break;
+                            }
+                            if (!checkpoint)
+                            {
+                                continue;
+                            }
+                        }
+                        if (more && !checkpoint)
                         {
                             // What it yields before it follows its changes is what the page shows already, for what a change sends.
                             if (stream.Following || onChange is null)
@@ -361,26 +494,62 @@ public static class LeveeLive
                                 }
                                 else
                                 {
-                                    Add(new Pending(await each!(items.Current, ct), null));
+                                    Add(new Pending(await each!(items.Current.Item, ct), null));
                                 }
                             }
                             next = items.MoveNextAsync().AsTask();
-                            continue;
-                        }
-                        // What changed before it ended is still sent, unless what ended it was the page's caller refused.
-                        CatchUp();
-                        if (last is not null || batch.Count == 0)
-                        {
-                            if ((await CallerChanged() ?? last ?? await Ending()) is { } closed)
+                            // Past the bound, what it holds goes now, with no position, however fast the items come.
+                            if (!(resumable && bytes > MostRun))
                             {
-                                yield return closed;
+                                continue;
                             }
-                            yield break;
+                            checkpoint = true;
                         }
-                        ending = true;
+                        // What changed before it ended is still sent, unless what ended it was the page's caller refused. A resumable
+                        // stream that broke off (not done) drops what no position covers: the browser resumes from the last, and is
+                        // sent it again, read as whoever it is then.
+                        if (resumable && !checkpoint && !stream.Completed)
+                        {
+                            batch.Clear();
+                        }
+                        if (!checkpoint)
+                        {
+                            CatchUp();
+                            if (last is not null || batch.Count == 0)
+                            {
+                                if ((await CallerChanged() ?? last ?? await Ending()) is { } closed)
+                                {
+                                    yield return closed;
+                                }
+                                yield break;
+                            }
+                            ending = true;
+                        }
                     }
                     var (sent, failure, reopen) = await SendAsync(batch, http, time, due, recheckAt, asked?.Answered, ct);
                     batch.Clear();
+                    bytes = 0;
+                    if (resumable)
+                    {
+                        // One run, whole or not at all: rendered for whoever is still the browser's caller, and with no push past the
+                        // token. Sent with its position, or with none (a run grown past its bound, or the stream's last).
+                        if (await CallerChanged() is { } whoever)
+                        {
+                            yield return whoever;
+                            yield break;
+                        }
+                        if (sent.Any(s => s.Push) && time.GetUtcNow() >= due)
+                        {
+                            yield break;
+                        }
+                        if (sent.Count > 0 || position is not null)
+                        {
+                            var run = RunOf(sent.Select(s => s.Item), reopen || failure is not null || position is null ? NoPosition : position);
+                            yield return Encoding.UTF8.GetByteCount(run.Data) > MostRun ? new SseItem<string>(run.Data, Run) { EventId = NoPosition } : run;
+                        }
+                        position = null;
+                        sent = [];
+                    }
                     foreach (var (item, push) in sent)
                     {
                         // Answered as the burst rendered, or as the browser took what went before: the rest was rendered for whoever it was.
@@ -531,6 +700,16 @@ public static class LeveeLive
             }
             return (sent, null, false);
         }
+
+        /// <summary>A resumable stream's events up to <paramref name="position"/>, as one event whose id it is.</summary>
+        private static SseItem<string> RunOf(IEnumerable<SseItem<string>> events, string position) =>
+            new(JsonSerializer.Serialize(events.Select(e => new RunEvent(e.EventType, e.Data)), RunJson), Run) { EventId = position };
+
+        // An SSE data line, never HTML: only what JSON itself needs is escaped, so a run's size is its HTML's.
+        private static readonly JsonSerializerOptions RunJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        private sealed record RunEvent([property: System.Text.Json.Serialization.JsonPropertyName("event")] string Event,
+            [property: System.Text.Json.Serialization.JsonPropertyName("data")] string Data);
 
         /// <summary>How many times a push refused <c>store.stale</c> is rendered before the stream ends to be opened again.</summary>
         private const int StaleRenders = 3;

@@ -27,6 +27,8 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
 
     public string Approvals => Page(nameof(LeveeIdentityPages.Approvals));
 
+    public string Credentials => Page(nameof(LeveeIdentityPages.Credentials));
+
     /// <summary>A device's approval: OpenIddict's end-user verification endpoint.</summary>
     public string Device => Page(nameof(LeveeIdentityPages.Device));
 
@@ -94,6 +96,7 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
         ("/Account/AccessDenied", m => m.Any),
         // Where staff, signed in as the app signs them in, approve what their callers asked for.
         ("/Account/Approvals", m => m.Any),
+        ("/Account/Credentials", m => m.Any),
         // Where ending the provider's session lands when its client named nowhere to return, whatever's declared.
         ("/Account/SignedOut", _ => true),
     ];

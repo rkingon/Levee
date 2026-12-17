@@ -243,6 +243,11 @@ internal static class ModuleChecks
 /// </summary>
 internal static class ModuleOperations
 {
+    /// <summary>The registration the container resolves <paramref name="service"/> from: its last closed one, else its last open generic one.</summary>
+    private static ServiceDescriptor? Resolved(ComposedRegistrations? registrations, Type service) =>
+        registrations?.Services.LastOrDefault(d => d.ServiceType == service && !d.IsKeyedService)
+        ?? registrations?.Services.LastOrDefault(d => service.IsGenericType && d.ServiceType == service.GetGenericTypeDefinition() && !d.IsKeyedService);
+
     public static IEnumerable<string> Problems(OperationCatalog catalog, ComposedModules? composed, ComposedRegistrations? registrations)
     {
         foreach (var operation in catalog.All.Where(o => o.Module is not null))
@@ -254,8 +259,9 @@ internal static class ModuleOperations
             }
             var assembly = module.GetType().Assembly;
             var handler = (operation.Streams ? typeof(ISubscriptionHandler<,>) : typeof(IOperationHandler<,>)).MakeGenericType(operation.InputType, operation.ResultType);
-            // The one the dispatcher resolves: the last unkeyed registration, as GetRequiredService<T>() takes it.
-            var registered = registrations?.Services.LastOrDefault(d => d.ServiceType == handler && !d.IsKeyedService);
+            // The one the dispatcher resolves: the last unkeyed registration, as GetRequiredService<T>() takes it; for a
+            // subscription, a resumable handler first, as the dispatcher prefers it.
+            var registered = (operation.ResumableHandler is { } resumable ? Resolved(registrations, resumable) : null) ?? Resolved(registrations, handler);
             if (registered?.ImplementationType?.Assembly != assembly
                 || !assembly.GetCustomAttributes<LeveeHandlesAttribute>().Any(h => h.Operation == operation.InputType))
             {

@@ -59,6 +59,9 @@ public sealed class LeveeIdentityPageComponents
     /// <summary>The app's own page where staff approve a destructive call their caller asked for.</summary>
     public void Approvals<TPage>() where TPage : LeveePage<ApprovalsState> => Name<TPage>(nameof(Approvals));
 
+    /// <summary>The app's own page where staff take a credential a client of theirs asked for.</summary>
+    public void Credentials<TPage>() where TPage : LeveePage<CredentialsState> => Name<TPage>(nameof(Credentials));
+
     /// <summary>A device's approval, OpenIddict's end-user verification endpoint.</summary>
     public void Device<TPage>() where TPage : LeveePage<DeviceState> => Name<TPage>(nameof(Device));
 

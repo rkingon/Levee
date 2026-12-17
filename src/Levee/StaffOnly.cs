@@ -13,6 +13,7 @@ internal static class StaffCallers
     public static bool Are(Principal principal) => principal switch
     {
         IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal or SystemPrincipal or JobPrincipal or AnonymousPrincipal => false,
+        StaffSignedIn => true,
         // A client staff connected is staff, held to the words they selected, only while bound to the connection its token carried.
         IStaffDelegatePrincipal => principal.GetType().GetCustomAttribute<SignedInAttribute>() is { Caller: Caller.StaffDelegate }
             && StaffDelegation.Of(principal) is not null,
@@ -35,6 +36,18 @@ internal static class StaffCallers
         options.BeyondStaffOperations.Where(t => catalog.Find(t) is not { StaffOnly: true })
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
             .Select(t => StaffOnlyChecks.OpenedUnknown.Format(t.Name));
+}
+
+/// <summary>
+/// The platform's staff member signed in on the identity provider's own pages, sending what those pages send for them (taking a
+/// credential they asked for): made by Levee.Identity's Host side alone, for someone signed in there within a fresh sign-in's
+/// minutes under a live staff grant. Never a token's: no client acts as it.
+/// </summary>
+internal sealed record StaffSignedIn(string Subject) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+
+    public override CredentialKind? Credential => CredentialKind.Session;
 }
 
 internal static class StaffOnlyChecks

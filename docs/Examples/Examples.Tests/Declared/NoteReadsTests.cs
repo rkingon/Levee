@@ -128,6 +128,27 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_follow_reads_the_tenants_notes_from_its_feed_then_each_one_posted()
+    {
+        var ada = NewMember();
+        var first = await WriteAsync(ada, "Hello");
+        using var following = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        following.CancelAfter(TimeSpan.FromSeconds(60));
+
+        var followed = await Dispatcher.SubscribeAsync(new FollowNotes(ada.Tenant), ada, following.Token);
+
+        Assert.True(followed.IsSuccess, followed.Error?.Message);
+        await using var notes = followed.Value.GetAsyncEnumerator(following.Token);
+        Assert.True(await notes.MoveNextAsync());
+        Assert.Equal(first.Id, notes.Current.Id);
+        var posted = await Dispatcher.SendAsync(new PostNote(Guid.CreateVersion7(), ada.Tenant, "Again"), ada, Ct);
+        Assert.True(posted.IsSuccess, posted.Error?.Message);
+        Assert.True(await notes.MoveNextAsync());
+        Assert.Equal(posted.Value.Id, notes.Current.Id);
+        await following.CancelAsync();
+    }
+
+    [Fact]
     public async Task A_restore_with_a_line_too_long_is_refused_by_its_kind_and_code()
     {
         var ada = NewMember();
