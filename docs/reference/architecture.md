@@ -436,7 +436,8 @@ flowchart LR
     o144["waitlist.join<br/>anyone · write · unscoped"]
     o145["webhooks.point<br/>member · write · input"]
     o146["webhooks.send<br/>member · write|external · input"]
-    s147(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    s147(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    s148(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
     o94["onboarding.checklist<br/>member · read · input"]
@@ -511,7 +512,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "147 operations, 1 subscription")
+  Container(a6, "Examples.Host", "Host", "147 operations, 2 subscriptions")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
