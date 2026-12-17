@@ -345,6 +345,14 @@ public sealed class ToolTests
         Assert.Equal(new[] { fresh[0], fresh[0], "0" }, fresh);
         Assert.Equal(new[] { fresh[0], "0", fresh[0] }, before);
         Assert.Equal(string.Join('|', fresh), await ScalarAsync(owner, PolicyForms));
-        Assert.Equal(1L, await ScalarAsync(app, "begin; select set_config('levee.scope', 'acme', true); select count(*) from notes;"));
+        await using var tenant = new NpgsqlConnection(app);
+        await tenant.OpenAsync(Ct);
+        await using var read = await tenant.BeginTransactionAsync(Ct);
+        await using (var scope = new NpgsqlCommand("select set_config('levee.scope', 'acme', true)", tenant, read))
+        {
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+        await using var notes = new NpgsqlCommand("select count(*) from notes", tenant, read);
+        Assert.Equal(1L, await notes.ExecuteScalarAsync(Ct));
     }
 }
