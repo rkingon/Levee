@@ -129,7 +129,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Forbidden, change.Status);
         Assert.Contains("error=\"insufficient_scope\", scope=\"ops.write\"", change.Challenge, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, tenant.Status);
-        Assert.Equal(["identity_ops_look"], listed.Body.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
+        Assert.Equal(["identity_ops_consents", "identity_ops_look"], listed.Body.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .Where(n => n!.StartsWith("identity_", StringComparison.Ordinal)));
     }
 
