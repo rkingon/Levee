@@ -8,6 +8,16 @@
       <_LeveeRoleOf Include="$(MSBuildProjectFullPath)" Role="Framework" />
     </ItemGroup>
   </Target>
+  <!--
+    A package of Levee's own that declares a role (a module's contracts, <LeveeRole>Contracts</LeveeRole>) is built as an app's
+    project of that role is: the generator and the rules run on it, so its operations carry their catalog and shapes, and a
+    consumer judges it by its role. Here, not in props: a project's role is set in its body, after props are read.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)Levee/build/Levee.props" Condition="'$(LeveeRole)' != ''" />
+  <ItemGroup Condition="'$(LeveeRole)' != ''">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Levee.Analyzers/Levee.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Levee/build/Levee.targets" Condition="'$(LeveeRole)' != ''" />
   <!-- A package's assembly, which the CLI ships to read its brief from; the tool itself and what isn't packed answer nothing. -->
   <Target Name="LeveeBriefAssembly" Returns="@(_LeveeBriefAssembly)">
     <ItemGroup Condition="'$(IsPackable)' == 'true' and '$(PackAsTool)' != 'true'">

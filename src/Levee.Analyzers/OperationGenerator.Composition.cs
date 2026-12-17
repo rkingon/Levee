@@ -17,11 +17,15 @@ public sealed partial class OperationGenerator
         // A referenced operation's shape was checked where it's declared, from its source, and is checked again by the catalog at
         // start; metadata here hides its private members, so it isn't judged again from it. What else fails here is reported, never
         // left out of the catalog.
+        var modules = LeveeModules.Referenced(compilation);
+        // A module's operation is in the catalog only where its module is composed: its contracts referenced alone (a web's
+        // need, a Projection's) serve nothing of it.
         var operations = own.Concat(referenced.SelectMany(a => AllTypes(a.GlobalNamespace))
                 .Where(t => t.DeclaredAccessibility == Accessibility.Public)
                 .Select(t => Operation(t, context, compilation: null))
                 .Where(o => o is not null)
                 .Select(o => o!))
+            .Where(o => o.Module is null || modules.Any(m => m.Name == o.Module))
             .ToList();
 
         var handled = ownHandlers.Select(h => h.Operation)
@@ -31,6 +35,8 @@ public sealed partial class OperationGenerator
                 .Where(t => t is not null)
                 .Select(t => t!))
             .ToList();
+        // A module's operations are handled by its own package alone, as it declares: never by the app's handler, nor another module's.
+        var byModule = modules.ToDictionary(m => m.Name, m => LeveeModules.Handled(m.Type.ContainingAssembly), StringComparer.Ordinal);
 
         var registrations = referenced.SelectMany(a => a.GetAttributes())
             .Where(a => a.AttributeClass?.ToDisplayString() == Known.RegistrationAttribute)
@@ -44,24 +50,20 @@ public sealed partial class OperationGenerator
         foreach (var op in operations)
         {
             var count = handled.Count(h => SymbolEqualityComparer.Default.Equals(h, op.Type));
-            if (count != 1)
+            var moduled = op.Module is not null && byModule.TryGetValue(op.Module, out var ofModule) ? ofModule.Count(h => SymbolEqualityComparer.Default.Equals(h, op.Type)) : 0;
+            if (op.Module is not null ? moduled != 1 || count != 0 : count != 1)
             {
-                context.ReportDiagnostic(count == 0
+                context.ReportDiagnostic(count + moduled == 0
                     ? Missing(op)
-                    : Diagnostic.Create(Descriptors.DuplicateHandler, op.Location, op.Name, op.Type.ToDisplayString(), count));
+                    : Diagnostic.Create(Descriptors.DuplicateHandler, op.Location, op.Name, op.Type.ToDisplayString(), count + moduled));
             }
         }
-        foreach (var group in operations.GroupBy(o => o.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.DuplicateName, group.First().Location, group.Key,
-                string.Join(", ", group.Select(o => o.Type.ToDisplayString()))));
-        }
+        DuplicateNames(context, operations);
         // Written even when a check failed, so the build reports that check alone, not the composition it would have produced.
         var bindings = Bind(context, compilation, role, referenced, ownAdapters, out var routed);
         operations = [.. operations.GroupBy(o => o.Name, StringComparer.Ordinal).Select(g => g.First())];
         var words = WordsFor(context, compilation, ownWords, operations.Select(o => o.Access));
 
-        var modules = LeveeModules.Referenced(compilation);
         // Levee's core decides the join, and Levee's invitations, where composed, hold what it's decided against. A test's root
         // composes through the app's, as LEVEE210 holds it.
         if (!Roles.IsTest(role) && !LeveeModules.Provide(compilation, modules, LeveeModules.Invitations))
@@ -241,6 +243,26 @@ public sealed partial class OperationGenerator
         }
     }
 
+    /// <summary>
+    /// LEVEE103: two distinct operations sharing a name, or the MCP tool name each dot an underscore makes of theirs, each named
+    /// with where it's declared. The same declaration reached twice (a module by two references) is one, never two.
+    /// </summary>
+    private static void DuplicateNames(SourceProductionContext context, IReadOnlyList<OperationModel> operations)
+    {
+        var distinct = operations.GroupBy(o => o.Type, SymbolEqualityComparer.Default).Select(g => g.First()).ToList();
+        foreach (var group in distinct.GroupBy(o => o.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.DuplicateName, group.First().Location, group.Key,
+                string.Join(", ", group.Select(o => o.Origin))));
+        }
+        foreach (var group in distinct.GroupBy(o => o.Tool, StringComparer.Ordinal).Where(g => g.Select(o => o.Name).Distinct(StringComparer.Ordinal).Count() > 1))
+        {
+            var first = group.First();
+            var second = group.First(o => o.Name != first.Name);
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolNameClash, first.Location, first.Name, second.Name, group.Key, first.Origin, second.Origin));
+        }
+    }
+
     /// <summary><c>Levee.Join.Invited</c>, as an operation's attribute carries it.</summary>
     private const int InvitedJoin = 2;
 
@@ -260,10 +282,12 @@ public sealed partial class OperationGenerator
         // Where it takes null below its own place, which no type holds at run time: only where it has a place below.
         var nulls = ContractShape.Nulls(op.Result) is { Length: > 1 } below ? $".HoldingResult({Literal(below)})" : "";
         var holders = op.EveryHolder ? ".ReachingEveryHolder()" : "";
+        var module = op.Module is null ? "" : $".OfModule({Literal(op.Module)})";
+        var destructive = op.Destructive ? ".DestructiveCall()" : "";
         return (op.Streams
             ? $"global::Levee.OperationDescriptor.CreateSubscription<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, {flags})"
             : $"global::Levee.OperationDescriptor.{(joins ? "CreateJoining" : "Create")}<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
-                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls + holders;
+                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls + holders + module + destructive;
     }
 
     /// <summary>

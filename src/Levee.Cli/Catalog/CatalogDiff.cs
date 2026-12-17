@@ -227,6 +227,20 @@ internal static class CatalogDiff
             Change(true, $"joins its caller to its partition as {CatalogNames.Of(now.Joins)}, was {CatalogNames.Of(was.Joins)}: who may run it, and what it makes of the partition's "
                 + "members, move with it, so a caller is refused, or made a member it wasn't. Fix: an operation of its own for the new join, beside this one.");
         }
+        if (was.Module != now.Module)
+        {
+            Change(now.Module is not null, now.Module is not null
+                ? $"now Levee's module {now.Module}'s, the platform's staff's alone, and was the app's: every other caller is refused it. Fix: keep the app's own; "
+                    + "a module's is beside it, named levee.<module>.<verb>."
+                : $"no longer Levee's module {was.Module}'s: the app's policy alone decides it, for every caller.");
+        }
+        if (was.Destructive != now.Destructive)
+        {
+            Change(now.Destructive, now.Destructive
+                ? "now destructive: each call runs only once a person approved it, so a client that sent it alone is refused approval.required. "
+                    + "Fix: keep it as it was; what a person approves is an operation of its own, beside this one."
+                : "no longer destructive: a call runs without a person's approval.");
+        }
         if (was.Summary != now.Summary)
         {
             Change(false, "its summary changed.");

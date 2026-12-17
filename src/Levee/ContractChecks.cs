@@ -24,6 +24,21 @@ internal static class ContractChecks
         + "vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's "
         + "idempotency key taken from this operation's input (LEVEE105).");
 
+    public static readonly StartupCheck NamedTwice = new(Area,
+        "Two operations are named {0}: {1} and {2}, and a name is one operation's on every surface. "
+        + "Fix: rename the app's own, its name what its clients already call kept by the other's; a module of Levee's own composed twice is referenced at one release (LEVEE103).");
+
+    public static readonly StartupCheck ToolNamedTwice = new(Area,
+        "{0} and {1} would both be the MCP tool {2} (each dot an underscore): {3} and {4}. "
+        + "Fix: rename the app's own so the two differ apart from where a dot and an underscore stand (LEVEE103).");
+
+    public static readonly StartupCheck ToolNameTooLong = new(Area,
+        "{0} ({1}) is the MCP tool {2}, longer than the 64 characters a tool's name may be. Fix: a shorter name, under 64 characters with each dot an underscore (LEVEE103).");
+
+    public static readonly StartupCheck DestructiveRead = new(Area,
+        "{0} declares Destructive and {1}. Fix: a destructive operation is a write a person approves call by call: Idempotency.Idempotent or Conflicts, no [Secret] in its input; "
+        + "or take Destructive off a read (LEVEE260).");
+
     public static readonly StartupCheck ParentLevelActs = new(Area,
         "{0} runs at a parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2} (LEVEE124).");
 

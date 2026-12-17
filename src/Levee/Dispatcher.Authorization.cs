@@ -37,6 +37,11 @@ public sealed partial class Dispatcher
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
+        // A job runs with no one to approve it: what a person must approve is sent as a call they approve.
+        if (descriptor.Destructive)
+        {
+            throw new InvalidOperationException(ApprovalChecks.Enqueued.Format(descriptor.Name));
+        }
         if ((HeldToParent(descriptor, principal, "is enqueued") ?? HandedOff(descriptor.Name, principal)) is { } held)
         {
             return held;
@@ -284,7 +289,7 @@ public sealed partial class Dispatcher
         {
             var (denied, limited) = await DecideAccessAsync(descriptor, operation, principal, scope, observed, ct);
             // Told apart from the policy's refusal: a credential's limits refuse whatever the policy granted.
-            var by = denied is null ? null : limited ? "credential limits" : $"access policy {policy}";
+            var by = denied is null ? null : limited ? "credential limits" : denied.Code == LeveeErrors.StaffOnly ? "staff-only" : $"access policy {policy}";
             detail = by is null ? policy : $"refused by {by}: {Telemetry.Bounded(denied!.Code, descriptor, catalog)}";
             if (by is not null)
             {
@@ -305,9 +310,22 @@ public sealed partial class Dispatcher
         Error? denied;
         var byLimits = false;
         var request = new AccessRequest(principal, descriptor, operation, scope);
+        // Before any grant or policy: one that grants by word or by kind never hands a module's staff operation to anyone else.
+        if (!StaffCallers.Pass(descriptor, principal, options))
+        {
+            denied = StaffCallers.Refusal(descriptor);
+            LogDenied(log, descriptor.Name, denied.Code);
+            observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
+            return (denied, false);
+        }
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
-        if (Grants.Of(descriptor.Access) is { } grant)
+        // Staff are granted a module's staff operations by the module, as its grants would: the app's policy still decides them.
+        if (descriptor.StaffOnly && StaffCallers.Are(principal))
+        {
+            request = request with { ModuleGranted = true };
+        }
+        else if (Grants.Of(descriptor.Access) is { } grant)
         {
             // Its own holder, ended as it answers: what it left running acts for no call while the policy decides.
             using (AmbientOperation.Check())

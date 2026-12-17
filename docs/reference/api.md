@@ -929,6 +929,7 @@ there to write it with.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
 - `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A request other than a GET without its page's antiforgery token, or with a stale one (a sign-in since): reload the page.
+- `const ApprovalRequired = "approval.required" -> string!`: The operation is destructive, and no person approved this very call (its operation, its whole input, its caller): nothing was done. The message carries the receipt a person approves it by, where the app composes an approval.
 - `const CallerChanged = "live.caller_changed" -> string!`: A live page's stream ended: the browser's caller changed (signed out, or in as another). The page loads again as whoever is signed in.
 - `const CallerUnconfirmed = "caller.unconfirmed" -> string!`: A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again.
 - `const CallerUnscoped = "scope.caller" -> string!`: A caller-scoped operation's caller carries no scope.
@@ -980,6 +981,7 @@ there to write it with.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
 - `const SessionUnavailable = "session.unavailable" -> string!`: The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge undecided): the session is kept until its own end, and the next request asks again.
+- `const StaffOnly = "access.staff_only" -> string!`: A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read.
 - `const Stale = "store.stale" -> string!`: An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help.
 - `const StoreUnavailable = "store.unavailable" -> string!`: The store unreachable, or timed out: try again.
 - `const Streams = "operation.streams" -> string!`: A subscription, sent: subscribe to it.
@@ -1041,6 +1043,7 @@ there to write it with.
 **`Levee.LeveeOptions`**
 
 - `AppVersion { get; set; } -> string?`: The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too.
+- `BeyondStaff<TOperation>() -> Levee.LeveeOptions!`
 - `CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!`: The leads the credentials the app hands out are written with (an API key's, a registered client's, a third party's client's), each kind's current lead issued and its retired ones still read, declared once (`levee new`'s `<App>Credentials.Leads`). The database lists the same, which the owner writes after migrating, `LeveeSchema.CredentialLeads`: its Tool from that declaration, or a migration where the app's migrations write them instead. A Host whose leads differ doesn't start, nor one that reads a kind it declares none for (API keys, clients registered at `connect/register`); a credential issued with none is refused at the call.
 - `CredentialOpeningTimeout { get; set; } -> System.TimeSpan`: How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running.
 - `IdempotencyKeyLifetime { get; set; } -> System.TimeSpan`: How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
@@ -1155,6 +1158,7 @@ there to write it with.
 
 - `Access { get; } -> string!`
 - `CallerScoped { get; set; } -> bool`: Runs in its caller's scope: the principal's (`IScopedPrincipal`), not one its input names. For a caller whose credentials carry the tenant. One of this, `IScopedOperation`, `OperationAttribute.Platform` or `OperationAttribute.Unscoped` (LEVEE106).
+- `Destructive { get; set; } -> bool`: What it does can't be taken back (a deletion, a revocation, a replay): every call of it from outside (a person's, a client's, an agent's, over any surface) runs only once a person has approved that very call, its whole input and its caller, through the approval the app composes; refused `LeveeErrors.ApprovalRequired` otherwise. A write's alone, never a read's or a subscription's.
 - `Effects { get; set; } -> Levee.Effects`: Only reads, unless declared: an undeclared write fails at the database.
 - `Errors { get; set; } -> string![]!`: The codes its handler fails with, lowercase and dotted (`notes.too_long`): its contract, shown to every client. Levee's own (`LeveeErrors`) needn't be. A literal code the handler doesn't declare fails the build (LEVEE110).
 - `Holders { get; set; } -> Levee.Holders`: `Holders.Any`: its unit of work reaches every holder's rows in its scope (`EnableScopeHolderIsolation`), declared, never the default, and refused to a caller that holds one. `Holders.Own`: its holder's and the unheld rows alone.
@@ -1207,6 +1211,8 @@ there to write it with.
 - `static CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!`
 - `static CreateSubscription<TSubscription, TItem>(string! name, string! summary, string! access, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!`
 - `Declares(string! code) -> bool`
+- `Destructive { get; } -> bool`: A call from outside runs only once a person approved it (`OperationAttribute.Destructive`).
+- `DestructiveCall() -> Levee.OperationDescriptor!`: It declares `OperationAttribute.Destructive`, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
 - `Effects { get; } -> Levee.Effects`
 - `Errors { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The codes its handler fails with, as declared; Levee's own (`LeveeErrors`) come on top.
 - `Get<TMetadata>() -> TMetadata?`
@@ -1218,12 +1224,15 @@ there to write it with.
 - `Joins { get; } -> Levee.Join`: How a person who isn't yet a member joins its partition as its unit of work opens; `Join.None` for most.
 - `Level { get; } -> Levee.ScopeLevel`: The level its scope is at: `ScopeLevel.Parent` runs at its caller's parent's.
 - `Metadata { get; } -> System.Collections.Generic.IReadOnlyList<System.Attribute!>!`: The app's `OperationMetadataAttribute` attributes on the operation.
+- `Module { get; } -> string?`: The module of Levee's own that contributes it (`LeveeModuleOperationAttribute`), or null for the app's own: what makes it the platform's staff's alone (`OperationDescriptor.StaffOnly`).
 - `Name { get; } -> string!`
+- `OfModule(string! module) -> Levee.OperationDescriptor!`: It's the module's, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
 - `Platform { get; } -> bool`: Acts across every scope, as its contract declares.
 - `ReachingEveryHolder() -> Levee.OperationDescriptor!`: It declares `Holders.Any`, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
 - `ReadOnly { get; } -> bool`: Runs in a read-only transaction: a write fails at the database.
 - `ResultNullable { get; } -> bool`: Whether its result (a subscription's item) may be null, as its contract declares it: a type alone loses that for a reference.
 - `ResultType { get; } -> System.Type!`
+- `StaffOnly { get; } -> bool`: A module's operation is the platform's staff's alone, unless the app opens it (`o.BeyondStaff<TOperation>()`).
 - `Streams { get; } -> bool`: A subscription: it answers with a stream (`ISubscription`), not once.
 - `Summary { get; } -> string!`
 - `Unscoped { get; } -> bool`: Runs in no one's scope: no tenant's rows, only what every scope shares.
@@ -2784,7 +2793,7 @@ there to write it with.
 - `LeveeMcpOptions() -> void`
 - `Principal { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>?`: Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `LeveeMcpOptions.Send` is set. Where the access policy or an admission answers listing (`IAccessPolicy.ListsAsync`), it's who a `tools/list` is for too, asked with that request and no `RequestContext.Params`.
 - `Render { get; set; } -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, System.Collections.Generic.IList<ModelContextProtocol.Protocol.ContentBlock!>?>?`: A result as content other than its JSON (an image the model should see), or null for the JSON.
-- `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path.
+- `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. Such a server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so those are the Host's own MCP server's, in-process.
 
 ## Levee.Oxbow
 

@@ -10,6 +10,16 @@ public sealed partial class Dispatcher
 
     private IAccessPolicy Access => access;
 
+    /// <summary>
+    /// Whether the catalog holds an operation only staff are shown: a listing then judges its caller, whatever the app's policy
+    /// and admissions answer of listing.
+    /// </summary>
+    private bool StaffOnlyListed => _staffOnlyListed ??= catalog.All.Any(o => o.StaffOnly && !o.Internal);
+
+    private bool? _staffOnlyListed;
+
+    private LeveeOptions Options => options;
+
     /// <summary>Whether the app's policy answers <see cref="IAccessPolicy.ListsAsync"/>.</summary>
     private bool PolicyLists => _policyLists ??= Answers(access.GetType(), typeof(IAccessPolicy), nameof(IAccessPolicy.ListsAsync));
 
@@ -73,7 +83,7 @@ public sealed partial class Dispatcher
         /// app answering neither lists as it always did. An admission that can't be resolved makes it by caller too, so its
         /// failure is the listing's answer, never every operation.
         /// </summary>
-        public bool ByCaller => dispatcher.PolicyLists || Admissions.Count > 0 || _unresolved is not null;
+        public bool ByCaller => dispatcher.PolicyLists || dispatcher.StaffOnlyListed || Admissions.Count > 0 || _unresolved is not null;
 
         /// <summary>
         /// Which of <paramref name="operations"/> are listed to <paramref name="principal"/>, in their order. A policy or an
@@ -100,7 +110,7 @@ public sealed partial class Dispatcher
                 {
                     return dispatcher.Unexpected(e, operation);
                 }
-                if (lists && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access)))
+                if (lists && StaffCallers.Pass(operation, principal, dispatcher.Options) && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access)))
                 {
                     listed.Add(operation);
                 }

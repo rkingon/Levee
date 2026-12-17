@@ -67,7 +67,8 @@ internal static partial class CatalogCommand
             await TableAsync(output, ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "EVENT", "SUMMARY"], [.. catalog.Operations.Select(o => new[]
             {
                 o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
-                CatalogNames.Of(o.Scope) + (o.Holders == Holders.Any ? ", every holder" : "") + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : ""),
+                CatalogNames.Of(o.Scope) + (o.Holders == Holders.Any ? ", every holder" : "") + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : "")
+                    + (o.Module is { } module ? $", staff ({module})" : "") + (o.Destructive ? ", approved" : ""),
                 o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
             })]);
         }
@@ -137,6 +138,8 @@ internal static partial class CatalogCommand
     /// <param name="Versioned">Held to the version its caller saw (<c>IVersionedOperation</c>), so a stale edit is refused; written only when it is.</param>
     /// <param name="Holders">Whose held rows it reaches: <c>any</c>, every holder's in its scope; written only then, so a catalog without it reaches its own.</param>
     /// <param name="Assembly">The assembly declaring it, as the build read it; never written, so a catalog read back has none.</param>
+    /// <param name="Module">The module of Levee's own contributing it, the platform's staff's alone; written only then.</param>
+    /// <param name="Destructive">Run only once a person approved each call; written only when it is.</param>
     internal sealed record OperationView(string Name, string Access, [property: JsonConverter(typeof(CatalogNames.EffectsJson))] Effects Effects,
         Idempotency Idempotency, bool Platform, OperationScope Scope, bool Internal, bool Streams,
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
@@ -145,7 +148,9 @@ internal static partial class CatalogCommand
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Join Joins = Join.None,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Holders Holders = Holders.Own,
-        [property: JsonIgnore] string Assembly = "")
+        [property: JsonIgnore] string Assembly = "",
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Module = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Destructive = false)
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -260,7 +265,7 @@ internal static partial class CatalogCommand
         using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. graph]));
         try
         {
-            return Read(context, [.. graph.Where(Roled)]);
+            return Read(context, [.. graph.Where(Roled)], [.. graph.Where(Moduled)]);
         }
         catch (FileNotFoundException e)
         {
@@ -350,13 +355,14 @@ internal static partial class CatalogCommand
     [GeneratedRegex("'([^']+)'")]
     private static partial Regex Quoted();
 
-    private static CatalogView Read(MetadataLoadContext context, string[] roledAssemblies)
+    private static CatalogView Read(MetadataLoadContext context, string[] roledAssemblies, string[]? moduleAssemblies = null)
     {
         var roled = roledAssemblies.Select(context.LoadFromAssemblyPath).ToList();
         var generated = roled.SelectMany(a => a.GetCustomAttributesData()).ToList();
-        var handled = generated
+        // A module of Levee's own declares what its package handles as the generator does an app's: its operations read as handled.
+        var handled = generated.Concat((moduleAssemblies ?? []).Select(context.LoadFromAssemblyPath).SelectMany(a => a.GetCustomAttributesData()))
             .Where(d => d.AttributeType.FullName == "Levee.LeveeHandlesAttribute")
-            .Select(d => ((Type)d.ConstructorArguments[0].Value!).FullName)
+            .Select(d => Identity((Type)d.ConstructorArguments[0].Value!))
             .ToHashSet(StringComparer.Ordinal);
         // The same set the generated composition hands the catalog: every roled assembly's.
         List<string> refusals = [.. generated
@@ -366,7 +372,7 @@ internal static partial class CatalogCommand
             .Order(StringComparer.Ordinal)];
         var contracts = generated
             .Where(d => d.AttributeType.FullName == "Levee.LeveeContractAttribute")
-            .GroupBy(d => ((Type)d.ConstructorArguments[0].Value!).FullName!, StringComparer.Ordinal)
+            .GroupBy(d => Identity((Type)d.ConstructorArguments[0].Value!), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count() == 1
                 ? (string)g.Single().ConstructorArguments[1].Value!
                 : throw new CliException($"{g.Key} has {g.Count()} contracts in its build, where the generator writes one: one is written by hand (LEVEE020)."), StringComparer.Ordinal);
@@ -375,14 +381,14 @@ internal static partial class CatalogCommand
         var serves = generated.Where(d => d.AttributeType.FullName == "Levee.LeveeServesAttribute").ToList();
         IEnumerable<Type> operations = serves.Count > 0
             ? serves.SelectMany(d => (IReadOnlyCollection<CustomAttributeTypedArgument>)d.ConstructorArguments[0].Value!).Select(a => (Type)a.Value!)
-                .DistinctBy(t => t.FullName, StringComparer.Ordinal)
+                .DistinctBy(Identity, StringComparer.Ordinal)
             : roled.SelectMany(Types);
         List<(Type Type, CustomAttributeData Attribute)> served = [.. operations
             .Select(t => (Type: t, Attribute: t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")))
             .Where(x => x.Attribute is not null)
             .Select(x => (x.Type, x.Attribute!))];
         List<OperationView> views = [.. served
-            .Select(x => View(x.Type, x.Attribute, handled.Contains(x.Type.FullName!), refusals, Contract(x.Type, contracts.GetValueOrDefault(x.Type.FullName!))))
+            .Select(x => View(x.Type, x.Attribute, handled.Contains(Identity(x.Type)), refusals, Contract(x.Type, contracts.GetValueOrDefault(Identity(x.Type)))))
             .OrderBy(o => o.Name, StringComparer.Ordinal)];
 
         // The events of the contracts it serves: a Contracts project it only calls (another platform's SDK) isn't its own.
@@ -555,6 +561,9 @@ internal static partial class CatalogCommand
         }
     }
 
+    /// <summary>A type by its name and its assembly's: two assemblies' types of one name are two, never one credited for the other.</summary>
+    private static string Identity(Type type) => $"{type.FullName}, {type.Assembly.GetName().Name}";
+
     private static OperationView View(Type type, CustomAttributeData attribute, bool handled, IReadOnlyList<string> refusals, ContractView contract)
     {
         var named = attribute.NamedArguments.ToDictionary(a => a.MemberName, a => a.TypedValue.Value);
@@ -594,7 +603,9 @@ internal static partial class CatalogCommand
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"),
             named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None,
             named.TryGetValue("Holders", out var h) && Convert.ToInt32(h, System.Globalization.CultureInfo.InvariantCulture) == (int)Holders.Any ? Holders.Any : Holders.Own,
-            type.Assembly.GetName().Name!);
+            type.Assembly.GetName().Name!,
+            type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.LeveeModuleOperationAttribute")?.ConstructorArguments[0].Value as string,
+            named.TryGetValue("Destructive", out var destructive) && destructive is true);
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)
@@ -679,7 +690,12 @@ internal static partial class CatalogCommand
     /// Whether the file is an assembly the generator gave a role (<c>LeveeRoleAttribute</c>), read from its metadata alone, so
     /// none of restore's other packages is loaded: only a roled assembly declares operations.
     /// </summary>
-    internal static bool Roled(string path)
+    internal static bool Roled(string path) => Declares(path, "LeveeRoleAttribute");
+
+    /// <summary>Whether the assembly at <paramref name="path"/> is a module of Levee's own (<c>[assembly: LeveeModule]</c>), whose handlers it declares.</summary>
+    internal static bool Moduled(string path) => Declares(path, "LeveeModuleAttribute");
+
+    private static bool Declares(string path, string attributeName)
     {
         try
         {
@@ -705,9 +721,9 @@ internal static partial class CatalogCommand
                 return type.Kind switch
                 {
                     HandleKind.TypeReference => metadata.GetTypeReference((TypeReferenceHandle)type) is var reference
-                        && metadata.StringComparer.Equals(reference.Namespace, "Levee") && metadata.StringComparer.Equals(reference.Name, "LeveeRoleAttribute"),
+                        && metadata.StringComparer.Equals(reference.Namespace, "Levee") && metadata.StringComparer.Equals(reference.Name, attributeName),
                     HandleKind.TypeDefinition => metadata.GetTypeDefinition((TypeDefinitionHandle)type) is var definition
-                        && metadata.StringComparer.Equals(definition.Namespace, "Levee") && metadata.StringComparer.Equals(definition.Name, "LeveeRoleAttribute"),
+                        && metadata.StringComparer.Equals(definition.Namespace, "Levee") && metadata.StringComparer.Equals(definition.Name, attributeName),
                     _ => false,
                 };
             });
