@@ -2,9 +2,11 @@ using System.Text.Json;
 using Levee.EntityFrameworkCore;
 using Levee.Events;
 using Levee.Generated;
+using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Sample.Adapters;
 
@@ -15,28 +17,37 @@ namespace Levee.IntegrationTests;
 /// platform's own) in a window, a page at a time, every holder's, with the names of the events each tracked and never its input;
 /// each drain's place, what it rejected (never why) and a rejection asked of it again.
 /// </summary>
-public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
 {
+    public void Dispose() => _logs.Dispose();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly SystemPrincipal Staff = new("ops");
 
+    private readonly Logs _logs = new();
+
+    /// <summary>What the Host logged of a refusal it answered as its own failure: a bug's message, with its fix.</summary>
+    private string Logged() => string.Join("\n", _logs.Entries.Select(e => e.Exception?.Message).OfType<string>());
+
     private IHost Build()
     {
         var builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null).AddLeveeJobs();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         return builder.Build();
     }
 
-    private static async Task<T> SendAsync<T>(IHost host, IOperation<T> operation)
+    private async Task<T> SendAsync<T>(IHost host, IOperation<T> operation)
     {
         var sent = await host.Services.GetRequiredService<Dispatcher>().SendAsync(operation, Staff, Ct);
-        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        Assert.True(sent.IsSuccess, $"{sent.Error?.Message}\n{Logged()}");
         return sent.Value;
     }
 
@@ -111,10 +122,10 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
     {
         using var host = Build();
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            host.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminAuditOneHolder(), Staff, Ct));
+        var refused = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminAuditOneHolder(), Staff, Ct);
 
-        Assert.Contains("Holders = Holders.Any", refused.Message, StringComparison.Ordinal);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains("Holders = Holders.Any", Logged(), StringComparison.Ordinal);
     }
 
     [Fact]

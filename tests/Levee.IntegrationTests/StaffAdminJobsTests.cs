@@ -5,6 +5,7 @@ using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -16,15 +17,23 @@ namespace Levee.IntegrationTests;
 /// by what they are, never their arguments or what an error said; a retry of the very execution staff saw, run as whoever
 /// enqueued it; a cancel committed with staff's write or not at all; and nothing of it for any other transaction.
 /// </summary>
-public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
 {
+    public void Dispose() => _logs.Dispose();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly SystemPrincipal Staff = new("ops");
 
+    private readonly Logs _logs = new();
+
+    /// <summary>What the Host logged of a refusal it answered as its own failure: a bug's message, with its fix.</summary>
+    private string Logged() => string.Join("\n", _logs.Entries.Select(e => e.Exception?.Message).OfType<string>());
+
     private IHost Build(bool works)
     {
         var builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -51,10 +60,10 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         return new Member($"ada@{tenant}", tenant);
     }
 
-    private static async Task<T> SendAsync<T>(IHost host, IOperation<T> operation, Principal principal)
+    private async Task<T> SendAsync<T>(IHost host, IOperation<T> operation, Principal principal)
     {
         var sent = await host.Services.GetRequiredService<Dispatcher>().SendAsync(operation, principal, Ct);
-        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        Assert.True(sent.IsSuccess, $"{sent.Error?.Message}\n{Logged()}");
         return sent.Value;
     }
 
@@ -202,6 +211,50 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task What_a_job_runs_and_the_attempts_its_discard_waits_for_are_kept_beside_it_so_a_sealed_one_is_judged_too()
+    {
+        using var node = Build(works: false);
+        var ada = NewMember();
+        var message = await SendAsync(node, new EnqueueMessage(Guid.CreateVersion7(), ada.Tenant, EndWork.Succeeds, 2, null), ada);
+        var reminder = await SendAsync(node, new EnqueueMessage(Guid.CreateVersion7(), ada.Tenant, EndWork.Succeeds, 2, null, Reminder: true), ada);
+        Task<string> Stamp(long job) => postgres.TextAsync(
+            "select coalesce(metadata ->> 'levee:operation', '') || '|' || coalesce(metadata ->> 'levee:attempts', '') from oxbow_job where id = $1", job);
+
+        Assert.Equal(("probe.send_message|2", "probe.send_reminder|"), (await Stamp(message), await Stamp(reminder)));
+
+        // Sealed, Postgres reads neither envelope: their stamps alone say which a retry would only discard.
+        await postgres.ExecuteAsync($"update oxbow_job set kind = kind || '_sealed', args = '{{}}' where id in ({message}, {reminder})");
+        var (messageAt, reminderAt) = (await EndedAsync(message), await EndedAsync(reminder));
+        await postgres.ExecuteAsync($"update oxbow_job set attempt = 2 where id in ({message}, {reminder})");
+
+        Assert.Equal("Spent", await SendAsync(node, new ProbeAdminRetry(message, messageAt, null), Staff));
+        Assert.Equal("Retried", await SendAsync(node, new ProbeAdminRetry(reminder, reminderAt, null), Staff));
+        Assert.Equal("probe.send_message", Find(await SendAsync(node, new ProbeAdminJobs(ada.Tenant), Staff), message).GetProperty("Name").GetString());
+    }
+
+    [Fact]
+    public async Task A_running_job_is_retried_only_once_the_rescuer_has_given_the_execution_staff_saw_back()
+    {
+        using var node = Build(works: false);
+        var ada = NewMember();
+        var (job, _) = await QueuedAsync(node, ada);
+        var attempted = await EndedAsync(job);
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'running', finalized_at = null where id = {job}");
+
+        Assert.Equal("Running", await SendAsync(node, new ProbeAdminRetry(job, attempted, null), Staff));
+        // The rescuer gives the stuck execution back as retryable, its attempt and start kept.
+        await postgres.ExecuteAsync($"""
+            update oxbow_job set state = 'retryable', scheduled_at = now() + interval '1 hour',
+              errors = errors || jsonb_build_object('attempt', 1, 'at', now(), 'error', 'Stuck job rescued by Oxbow''s rescuer.')
+            where id = {job}
+            """);
+
+        Assert.Equal("Retried", await SendAsync(node, new ProbeAdminRetry(job, attempted, null), Staff));
+        Assert.Equal((int)AdminJobEnded.Rescued,
+            JsonDocument.Parse(await SendAsync(node, new ProbeAdminJob(job), Staff)).RootElement.GetProperty("Errors")[1].GetProperty("Ended").GetInt32());
+    }
+
+    [Fact]
     public async Task An_end_decided_as_staff_retry_holds_the_row_waits_and_then_records_nothing()
     {
         using var node = Build(works: false);
@@ -271,8 +324,9 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var ada = NewMember();
         await QueuedAsync(node, ada);
 
-        var sneaked = await Assert.ThrowsAsync<InvalidOperationException>(() => node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeSneakAdminJobs(), Staff, Ct));
-        Assert.Contains("only Levee's own admin operations reach it", sneaked.Message, StringComparison.Ordinal);
+        var sneaked = await node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeSneakAdminJobs(), Staff, Ct);
+        Assert.False(sneaked.IsSuccess);
+        Assert.Contains("only Levee's own admin operations reach it", Logged(), StringComparison.Ordinal);
 
         // The app's role, at the platform, unmarked: refused by the database too.
         await using var app = new NpgsqlConnection(postgres.App);

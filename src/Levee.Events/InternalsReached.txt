@@ -2,6 +2,7 @@
 # Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
 
 [Levee]
+Levee.CurrentOperation
 Levee.DrainFilter.Takes(Levee.ProductEvent)
 Levee.DrainFilter.TakesObserved
 Levee.DrainFilter.Types
@@ -43,6 +44,12 @@ Levee.ProductEvent.Declared
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StaffAdmin
+Levee.StaffAdmin.Mark
+Levee.StaffAdmin.MarkedAsync<T>(System.Data.Common.DbConnection, System.Data.Common.DbTransaction, System.Func<System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.StaffAdmin.MostPage
+Levee.StaffAdmin.Running(Levee.CurrentOperation, string, string, bool)
+Levee.StaffAdmin.Setting
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
 Levee.StartupCheck
@@ -68,12 +75,14 @@ Levee.EntityFrameworkCore.LeveeSchema.EventReplayRequests(string)
 Levee.EntityFrameworkCore.LeveeSchema.EventReplayTable
 Levee.EntityFrameworkCore.LeveeSchema.EventsVersion
 Levee.EntityFrameworkCore.LeveeSchema.Identifier(string, string)
+Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
 Levee.EntityFrameworkCore.ModuleFunction.Role
 Levee.EntityFrameworkCore.ModuleFunction.Signature
 Levee.EntityFrameworkCore.ModuleRole
 Levee.EntityFrameworkCore.ModuleRole.Drain
+Levee.EntityFrameworkCore.ModuleRole.Runtime
 Levee.EntityFrameworkCore.ModuleRole.operator ==(Levee.EntityFrameworkCore.ModuleRole, Levee.EntityFrameworkCore.ModuleRole)
 Levee.EntityFrameworkCore.ModuleSchema
 Levee.EntityFrameworkCore.ModuleSchema.Functions(string)

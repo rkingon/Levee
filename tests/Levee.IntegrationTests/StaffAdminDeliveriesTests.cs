@@ -198,16 +198,16 @@ public sealed class StaffAdminDeliveriesTests(PostgresFixture postgres) : IClass
         var (_, claimed) = await RecordedAsync(tenant, claimed: true);
 
         Assert.Equal("not_found", await ReplayWebhookAsync(other, plain));
-        Assert.Equal("failed|False|0|True", await DeliveryAsync(plain));
+        Assert.Equal("failed|false|0|true", await DeliveryAsync(plain));
         Assert.Equal("retired", await ReplayWebhookAsync(tenant, retired));
         Assert.StartsWith("failed|", await DeliveryAsync(retired), StringComparison.Ordinal);
         Assert.Equal("replayed", await ReplayWebhookAsync(tenant, plain));
-        Assert.Equal("pending|False|0|True", await DeliveryAsync(plain));
+        Assert.Equal("pending|false|0|true", await DeliveryAsync(plain));
         Assert.Equal("held_off", await ReplayWebhookAsync(tenant, off));
         Assert.StartsWith("pending|", await DeliveryAsync(off), StringComparison.Ordinal);
         // On the wire: answered at once, and sent again with a whole budget once that attempt settles.
         Assert.Equal("replayed", await ReplayWebhookAsync(tenant, claimed));
-        Assert.StartsWith("pending|True|", await DeliveryAsync(claimed), StringComparison.Ordinal);
+        Assert.StartsWith("pending|true|", await DeliveryAsync(claimed), StringComparison.Ordinal);
     }
 
     [Fact]
