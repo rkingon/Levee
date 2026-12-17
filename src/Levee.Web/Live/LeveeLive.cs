@@ -148,8 +148,11 @@ public static class LeveeLive
     /// <summary>A resumable feed's reset: what the page shows can't be brought forward, so it loads again.</summary>
     internal const string Reset = "levee/reset";
 
-    /// <summary>How much HTML a run holds back for its position before it's sent with none, the browser then holding no position.</summary>
+    /// <summary>How much a run holds back for its position before it's sent with none, the browser then holding no position.</summary>
     internal const int MostRun = 256 * 1024;
+
+    /// <summary>What each event costs a run beside its data: its name and the JSON around them.</summary>
+    private const int Overhead = 64;
 
     private sealed class LiveResult<TItem>(LeveeClient client, ISubscription<TItem> subscription, IReadOnlyList<LiveEvent>? onChange,
         Func<TItem, CancellationToken, ValueTask<LiveEvent>>? each) : IResult
@@ -201,6 +204,13 @@ public static class LeveeLive
                 return;
             }
             await using var stream = opened.Value;
+            // The browser holds a feed up to a position this platform can't resume from (a Host without a key ring, or a handler
+            // that reads whole): what it shows can't be brought forward, so the page loads again.
+            if (after is not null && !stream.Resumes && each is not null)
+            {
+                await TypedResults.ServerSentEvents(new[] { new SseItem<string>(NoPosition, Reset) { EventId = NoPosition } }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
+                return;
+            }
             await TypedResults.ServerSentEvents(Events(stream, httpContext, options, time, due, capable && stream.Resumes ? after ?? NoPosition : null, ended.Token)).ExecuteAsync(httpContext);
         }
 
@@ -233,6 +243,8 @@ public static class LeveeLive
             var reopened = http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
             var showed = reopened ? [] : FirstPaint.Read(http.Request.Query[FirstPaint.Key]);
             var batch = new List<Pending>();
+            // The bytes a resumable stream's run holds back for its position, which past MostRun go with none.
+            var bytes = 0;
             void Add(Pending pending)
             {
                 if (pending.Event.Kind == LiveEventKind.Push)
@@ -248,14 +260,13 @@ public static class LeveeLive
                     batch[at] = pending with { Showed = batch[at].Showed is null ? null : pending.Showed };
                     return;
                 }
+                bytes += Overhead + Encoding.UTF8.GetByteCount(made.Data ?? "");
                 batch.Add(pending);
             }
             var caughtUp = onChange is null;
             var flushAt = time.GetUtcNow();
             // A resumable stream's position read, held until what it follows is sent, as the run's id: null while none is.
             string? position = null;
-            // The bytes of HTML a resumable stream's run holds back for its position, which past MostRun go with none.
-            var bytes = 0;
             // Rendered once the subscription follows, so what commits after is a change it's sent: no window, and a push whose
             // data is what the page showed isn't sent. A resumable stream's first position is where it follows.
             void CatchUp(bool positioned = false)
@@ -483,9 +494,7 @@ public static class LeveeLive
                                 }
                                 else
                                 {
-                                    var made = await each!(items.Current.Item, ct);
-                                    bytes += System.Text.Encoding.UTF8.GetByteCount(made.Data ?? "");
-                                    Add(new Pending(made, null));
+                                    Add(new Pending(await each!(items.Current.Item, ct), null));
                                 }
                             }
                             next = items.MoveNextAsync().AsTask();

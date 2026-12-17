@@ -30,6 +30,29 @@ public sealed class ModuleResumeTests
     }
 
     [Fact]
+    public void An_open_generic_resumable_handler_is_the_one_resolved_over_a_closed_one_that_reads_whole()
+    {
+        // Another's reading whole, closed; the module's own resumable one, open: the container resolves the open one, which serves.
+        Assert.Empty(Problems(
+            new ServiceDescriptor(typeof(ISubscriptionHandler<FollowLog, LogEntry>), typeof(System.Text.StringBuilder), ServiceLifetime.Scoped),
+            new ServiceDescriptor(typeof(IResumableSubscriptionHandler<,>), typeof(AnyResumes<,>), ServiceLifetime.Scoped)));
+        // The module's own reading whole, closed; another's resumable one, open: the open one is resolved, and refused.
+        Assert.Single(Problems(
+            new ServiceDescriptor(typeof(ISubscriptionHandler<FollowLog, LogEntry>), typeof(FollowLogHandler), ServiceLifetime.Scoped),
+            new ServiceDescriptor(typeof(IResumableSubscriptionHandler<,>), typeof(Dictionary<,>), ServiceLifetime.Scoped)));
+    }
+
+    private sealed class AnyResumes<TSubscription, TItem> : IResumableSubscriptionHandler<TSubscription, TItem>
+        where TSubscription : ISubscription<TItem>
+    {
+        public IAsyncEnumerable<Resumable<TItem>> SubscribeAsync(TSubscription subscription, SubscriptionContext context, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<IAsyncEnumerable<Resumable<TItem>>?> ResumeAsync(TSubscription subscription, string after, SubscriptionContext context, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
     public void A_resumable_handler_of_anothers_beside_the_modules_own_is_the_one_run_and_refused()
     {
         var problems = Problems(

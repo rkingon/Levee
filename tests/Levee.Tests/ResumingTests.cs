@@ -333,7 +333,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
         }, after: LastId(opened));
 
         Assert.Equal("event: error", replayed[^2]);
-        Assert.Equal("access.revoked", Code(replayed[^1]));
+        Assert.Equal("access.suspended", Code(replayed[^1]));
         Assert.True(Items(replayed).Length < 51);
     }
 
@@ -367,13 +367,13 @@ public sealed partial class ResumingTests : IAsyncDisposable
 
     private sealed record Editor(string Subject, string ScopeKey) : Principal(Subject), IMemberPrincipal, IScopedPrincipal;
 
-    [Refuses("access.revoked")]
+    [Refuses("access.suspended")]
     private sealed class Revocable : IAccessPolicy
     {
         public volatile bool Revoked;
 
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-            ValueTask.FromResult(Revoked ? Error.Forbidden("access.revoked", "Not any more.") : null);
+            ValueTask.FromResult(Revoked ? Error.Forbidden("access.suspended", "Not any more.") : null);
     }
 
     /// <summary>Signals a test writes, watched as Levee's own are.</summary>

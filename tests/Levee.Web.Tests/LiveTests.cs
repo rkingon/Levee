@@ -254,6 +254,22 @@ public sealed class LiveTests
     }
 
     [Fact]
+    public async Task A_feed_held_up_to_a_position_a_platform_cant_resume_from_loads_its_page_again()
+    {
+        var platform = new FakePlatform(r => FakePlatform.Events(Note("1") + Following));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        http.Request.QueryString = new QueryString("?levee-resumes=1");
+        http.Request.Headers["Last-Event-ID"] = "P0";
+
+        await Feed(client).ExecuteAsync(http);
+
+        var body = Http.Body(http);
+        Assert.Contains("event: levee/reset", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("<p>1", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_resumable_stream_to_a_runtime_that_doesnt_read_runs_is_sent_as_ever()
     {
         var (body, _) = await ResumableStream(Note("1") + Position0 + Following, Feed, r => r.QueryString = QueryString.Empty);
