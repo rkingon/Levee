@@ -191,7 +191,7 @@ internal static partial class DevDatabase
             ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal),
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
-            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
+            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal) || owned.Contains("LeveeSchema.Drains(", StringComparison.Ordinal),
             // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
@@ -1470,9 +1470,9 @@ internal static partial class DevDatabase
             }
             else if ((await owner.StateAsync(ct)).Drains?.Contains(drain) != true)
             {
-                throw new CliException($"The app's Tool grants the drains (it calls LeveeSchema.DrainGrants), so dev doesn't, but once it ran {drain} couldn't read "
+                throw new CliException($"The app's Tool grants the drains (it calls LeveeSchema.Drains), so dev doesn't, but once it ran {drain} couldn't read "
                     + $"every scope's audit and move a drain's cursor. Fix: grant the role the Tool is given (Postgres:Logins:{DrainLogin}:Username) "
-                    + $"LeveeSchema.DrainGrants({drain}) on every run of it.");
+                    + $"LeveeSchema.Drains(LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>) roles) on every run of it, its drain declaring d.Login = \"{drain}\".");
             }
             did.Add(app.ToolGrantsDrains ? "the drains granted by its Tool" : $"{drain} granted the drains' reads");
         }

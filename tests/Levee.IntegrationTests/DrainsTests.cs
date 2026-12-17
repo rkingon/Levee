@@ -19,7 +19,7 @@ public sealed class DrainsTests(PostgresFixture postgres) : IClassFixture<Postgr
         return new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
     }
 
-    private static string Role(string what) => $"{what}_{Guid.NewGuid():N}"[..40];
+    private static string Role(string what) => $"{what}_{Guid.NewGuid():N}";
 
     /// <summary>Whether <paramref name="role"/> reads every scope's audit as a drain does: select on it, and its own policy there.</summary>
     private static async Task<bool> ReadsAuditAsync(string owner, string role)

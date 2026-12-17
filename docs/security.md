@@ -80,8 +80,6 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
-            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
-            ("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
             // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
@@ -89,7 +87,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
-            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
+            _ when request.ModuleGranted => null, // what a module grants: its own words, its sender's deliveries; an arm above refuses what it grants
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 
@@ -1038,9 +1036,10 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   can't run, `Idempotency.None` or a stream, refuses the start, from either option)
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
-  (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
-  `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null`, which matches it both as it's
-  enqueued and as its job runs. A sender the policy refuses refuses the invitation. Its link is the app's invitations page, plain: no token, since the
+  (`invite.InvitedBy` names them). The module grants that sender its delivery operations alone, by their types, as it's
+  enqueued and as its job runs, and refuses it anything else whatever the policy grants by kind; the policy accepts the grant
+  with its `_ when request.ModuleGranted => null` arm, and refuses it in an arm above. A sender the policy refuses refuses
+  the invitation. Its link is the app's invitations page, plain: no token, since the
   address is what's proved. Without it, invitations still work, and the invitee finds theirs once signed in.
 - **Kept a while.** An invitation that has ended or expired is removed 30 days on, in batches, as invitations are made or
   the jobs' sweep runs; the delivery job's input keeps the address as long as Oxbow keeps the job.

@@ -130,8 +130,9 @@ public sealed class NewAppTests : IDisposable
 
         // The default: HTTP, jobs, the Host its own composition root, and no API access: no credential leads, no credential tables.
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
-        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));",
-            plain, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, AppOptions.Levee);", plain, StringComparison.Ordinal);
+        Assert.Contains("o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"));",
+            Read("Plain", "src", "Plain.Adapters", "AppOptions.cs"), StringComparison.Ordinal);
         Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(_dir, "Plain"), "*.cs*", SearchOption.AllDirectories),
             f => File.ReadAllText(f) is var text && (text.Contains("CredentialLeads", StringComparison.Ordinal) || text.Contains("Levee.ApiAccess", StringComparison.Ordinal)));
         // API access: the module composed by the context's project, the app's own credential prefixes from its name, declared once: the
@@ -146,7 +147,11 @@ public sealed class NewAppTests : IDisposable
         var fixture = Read("Full", "tests", "Full.PipelineTests", "PipelineFixture.cs");
         Assert.True(fixture.IndexOf("Modules = LeveeComposition.Modules,", StringComparison.Ordinal) < fixture.IndexOf("CredentialLeads = FullCredentials.Leads,", StringComparison.Ordinal), fixture);
         Assert.DoesNotContain("Sql = ", fixture, StringComparison.Ordinal);
-        Assert.Contains(".CredentialLeads(FullCredentials.Leads));", Read("Full", "src", "Full.Composition", "FullComposition.cs"), StringComparison.Ordinal);
+        Assert.Contains(".CredentialLeads(FullCredentials.Leads);", Read("Full", "src", "Full.Adapters", "AppOptions.cs"), StringComparison.Ordinal);
+        Assert.Contains("AddLeveeOperations(configuration, AppOptions.Levee);", Read("Full", "src", "Full.Composition", "FullComposition.cs"), StringComparison.Ordinal);
+        // The Tool reads the drains from the same options, and grants none a setting alone names.
+        Assert.Contains("LeveeOwnerPlan.Of(LeveeComposition.Modules, AppOptions.Levee)", tool, StringComparison.Ordinal);
+        Assert.Contains("{LeveeSchema.Drains([.. drains.Select(d => d.Role)])}", tool, StringComparison.Ordinal);
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
