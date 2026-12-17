@@ -35,11 +35,16 @@ Levee.SealedSlot.Purpose
 Levee.SealedSlot.PurposesHeldTo(string, string)
 Levee.SealedSlot.SealedSlot(string, string, string, string, System.Guid)
 Levee.StaffAdmin
+Levee.StaffAdmin.Below(string)
+Levee.StaffAdmin.Cursor(System.DateTimeOffset, string)
 Levee.StaffAdmin.Mark
-Levee.StaffAdmin.MarkedAsync<T>(System.Data.Common.DbConnection, System.Data.Common.DbTransaction, System.Func<System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
 Levee.StaffAdmin.MostPage
+Levee.StaffAdmin.NotACursor
+Levee.StaffAdmin.ReadAsync(System.Data.Common.DbConnection, System.Data.Common.DbTransaction, string, System.Action<System.Data.Common.DbCommand>, System.Threading.CancellationToken)
 Levee.StaffAdmin.Running(Levee.CurrentOperation, string, string, bool)
 Levee.StaffAdmin.Setting
+Levee.StaffAdmin.Taken(int)
+Levee.StaffAdmin.Uninstalled(System.Data.Common.DbException)
 Levee.StartupCheck
 Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)

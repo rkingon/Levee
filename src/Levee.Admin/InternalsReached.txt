@@ -1,0 +1,73 @@
+# What Levee.Admin binds of the internals its friends let it see, by friend: a change here is a change to its reach.
+# Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
+
+[Levee]
+Levee.AdminAuditRow.AppVersion
+Levee.AdminAuditRow.At
+Levee.AdminAuditRow.Client
+Levee.AdminAuditRow.CredentialKind
+Levee.AdminAuditRow.Entry
+Levee.AdminAuditRow.Events
+Levee.AdminAuditRow.Holder
+Levee.AdminAuditRow.Id
+Levee.AdminAuditRow.Operation
+Levee.AdminAuditRow.Parent
+Levee.AdminAuditRow.Scope
+Levee.AdminAuditRow.Subject
+Levee.AdminAuditRow.SubjectKind
+Levee.AdminAuditRow.TraceId
+Levee.AuditBucket
+Levee.AuditBucket.Parent
+Levee.AuditBucket.Platform
+Levee.AuditBucket.Scope
+Levee.IAuditAdmin
+Levee.IAuditAdmin.QueryAsync(Levee.AuditBucket, string, System.DateTimeOffset, System.DateTimeOffset, string, string, System.DateTimeOffset?, System.Guid?, int, string, System.Threading.CancellationToken)
+Levee.ILeveeStartCheck
+Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
+Levee.LeveeModule.LeveeModule()
+Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
+Levee.StaffAdmin
+Levee.StaffAdmin.Below(string)
+Levee.StaffAdmin.Cursor(System.DateTimeOffset, string)
+Levee.StaffAdmin.NotACursor
+Levee.StaffAdmin.Taken(int)
+Levee.StartChecks
+Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
+Levee.StartupCheck
+Levee.StartupCheck.Format(params object[])
+Levee.StartupCheck.StartupCheck(string, string)
+
+[Levee.Oxbow]
+Levee.Oxbow.AdminJobError
+Levee.Oxbow.AdminJobError.At
+Levee.Oxbow.AdminJobError.Attempt
+Levee.Oxbow.AdminJobError.Code
+Levee.Oxbow.AdminJobError.Ended
+Levee.Oxbow.AdminJobError.Exception
+Levee.Oxbow.AdminJobError.Trace
+Levee.Oxbow.AdminJobRow
+Levee.Oxbow.AdminJobRow.Attempt
+Levee.Oxbow.AdminJobRow.AttemptedAt
+Levee.Oxbow.AdminJobRow.CancelRequested
+Levee.Oxbow.AdminJobRow.CreatedAt
+Levee.Oxbow.AdminJobRow.Ended
+Levee.Oxbow.AdminJobRow.EnqueuedBy
+Levee.Oxbow.AdminJobRow.EnqueuedBySystem
+Levee.Oxbow.AdminJobRow.Errors
+Levee.Oxbow.AdminJobRow.FinalizedAt
+Levee.Oxbow.AdminJobRow.Id
+Levee.Oxbow.AdminJobRow.Kind
+Levee.Oxbow.AdminJobRow.LastError
+Levee.Oxbow.AdminJobRow.MaxAttempts
+Levee.Oxbow.AdminJobRow.Name
+Levee.Oxbow.AdminJobRow.Queue
+Levee.Oxbow.AdminJobRow.ScheduledAt
+Levee.Oxbow.AdminJobRow.Scope
+Levee.Oxbow.AdminJobRow.State
+Levee.Oxbow.AdminJobRow.Target
+Levee.Oxbow.AdminJobState
+Levee.Oxbow.JobsAdmin
+Levee.Oxbow.JobsAdmin.CancelAsync(long, System.DateTimeOffset?, string, System.Threading.CancellationToken)
+Levee.Oxbow.JobsAdmin.InspectAsync(long, string, System.Threading.CancellationToken)
+Levee.Oxbow.JobsAdmin.ListAsync(System.Collections.Generic.IReadOnlyCollection<Levee.Oxbow.AdminJobState>, string, string, long?, int, string, System.Threading.CancellationToken)
+Levee.Oxbow.JobsAdmin.RetryAsync(long, System.DateTimeOffset?, string, System.Threading.CancellationToken)

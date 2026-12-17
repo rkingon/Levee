@@ -45,11 +45,11 @@ internal sealed class AdminComposedAtStart : ILeveeStartCheck
         var problems = new List<string>();
         if (services.GetService<JobsAdmin>() is null)
         {
-            problems.Add(Unanswered.Format("every tenant's jobs", "Levee's jobs", "builder.Services.AddLeveeOxbow(<jobs data source>).AddLeveeJobs()"));
+            problems.Add(AdminComposedAtStart.Unanswered.Format("every tenant's jobs", "Levee's jobs", "builder.Services.AddLeveeOxbow(<jobs data source>).AddLeveeJobs()"));
         }
         if (services.GetService<IAuditAdmin>() is null)
         {
-            problems.Add(Unanswered.Format("the audit", "Levee's store", "builder.Services.AddLeveePostgres<YourDbContext>()"));
+            problems.Add(AdminComposedAtStart.Unanswered.Format("the audit", "Levee's store", "builder.Services.AddLeveePostgres<YourDbContext>()"));
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }

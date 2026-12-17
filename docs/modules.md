@@ -138,6 +138,7 @@ one, with what a Host calls of it, as their packages declare them:
 <!-- generated: modules -->
 | Module | Its schema | Its Host side | Activated with | Mapped with |
 |---|---|---|---|---|
+| `Levee.Admin` | none | · | · | · |
 | `Levee.ApiAccess` | 2 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
 | `Levee.Events` | 2 | · | · | · |
 | `Levee.Identity` | 1 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |

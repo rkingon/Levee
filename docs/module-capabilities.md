@@ -13,6 +13,7 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 <!-- generated: modules -->
 | Package | Module | Schema | Host side | Oxbow jobs | Provides |
 |---|---|---|---|---|---|
+| `Levee.Admin` | `admin` | none | · | · | · |
 | `Levee.ApiAccess` | `api_access` | 2 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
 | `Levee.Events` | `events` | 2 | · | ✓ | · |
 | `Levee.Identity` | `identity` | 1 | `Levee.Identity.Host` | · | `IStaff` |
