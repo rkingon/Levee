@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -10,12 +9,12 @@ namespace Levee.Identity.Pages.Account;
 /// <summary>
 /// Where a staff member approves a destructive call their caller asked for (a client they connected, or a session of theirs):
 /// each named by what it does, through which client, where, and its whole input, from what was kept as it was asked, never
-/// from what the client says; approved by them alone, signed in on these pages within a fresh sign-in's minutes, and then
-/// spent once by the very call sent again.
+/// from what the client says; seen and approved by them alone, standing as the Credentials page holds its person to (freshly
+/// signed in, their account able to sign in, under a live staff grant), and then spent once by the very call sent again.
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
-internal sealed class ApprovalsModel(UserManager<IdentityUser> users, StaffApprovalUnit approvals, Accounts accounts, OperationCatalog catalog,
-    IOpenIddictApplicationManager applications) : PageModel, IStatedPage
+internal sealed class ApprovalsModel(StaffOnPages staff, StaffApprovalUnit approvals, OperationCatalog catalog, IOpenIddictApplicationManager applications)
+    : PageModel, IStatedPage
 {
     public IReadOnlyList<ApprovalForm> Approvals { get; private set; } = [];
 
@@ -29,12 +28,12 @@ internal sealed class ApprovalsModel(UserManager<IdentityUser> users, StaffAppro
     {
         Response.Headers.XFrameOptions = "DENY";
         Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
-        if (await FreshAsync() is not { } user)
+        if (await staff.SignedInAsync(HttpContext) is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
         }
         Answered = answered switch { "approved" => "Approved: send the call again to run it.", "unanswerable" => Unanswerable, _ => null };
-        var pending = await approvals.PendingAsync(user.Id, HttpContext.RequestAborted);
+        var pending = await approvals.PendingAsync(person.Subject, HttpContext.RequestAborted);
         List<ApprovalForm> forms = [];
         foreach (var asked in pending)
         {
@@ -47,22 +46,15 @@ internal sealed class ApprovalsModel(UserManager<IdentityUser> users, StaffAppro
 
     public async Task<IActionResult> OnPostApproveAsync()
     {
-        if (await FreshAsync() is not { } user)
+        if (await staff.SignedInAsync(HttpContext) is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
         }
-        var approved = await approvals.ApproveAsync(Id, user.Id, HttpContext.RequestAborted);
+        var approved = await approvals.ApproveAsync(Id, person.Subject, HttpContext.RequestAborted);
         return RedirectToPage(new { answered = approved ? "approved" : "unanswerable" });
     }
 
     private const string Unanswerable = "That call isn't one waiting for your approval: it was approved already, it expired, or you're no longer staff.";
-
-    // Approved only by someone who signed in on these pages a moment ago, never by a cookie kept from long before.
-    private async Task<IdentityUser?> FreshAsync()
-    {
-        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        return accounts.Fresh(cookie) && cookie.Principal is { } principal ? await users.GetUserAsync(principal) : null;
-    }
 
     private async Task<string> ClientAsync(string? client) =>
         client is null ? "a session of yours"

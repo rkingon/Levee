@@ -7,7 +7,8 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// Credentials the platform names: a key or a client issued, listed and revoked at the target its operation names, held to its
-/// caller's words; and a receipt for one, made into the credential only by the staff person who asked, in their own session.
+/// caller's words; and a receipt for one, made into the credential only by the staff person who asked, as the Credentials page
+/// sends for them.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -72,8 +73,9 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// A receipt is no credential until the staff person who asked redeems it in their own session: once, before it lapses; a
-    /// repeat of the request answers the same receipt, and the request reused for anything else is refused.
+    /// A receipt is no credential until the staff person who asked redeems it on the Credentials page: once, before it lapses;
+    /// the same person as any other staff principal sees, takes and declines none of it; a repeat of the request answers the
+    /// same receipt, and the request reused for anything else is refused.
     /// </summary>
     [Fact]
     public async Task A_receipt_becomes_its_credential_only_when_its_staff_person_redeems_it_once()
@@ -82,18 +84,22 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db);
         using var http = Client(app);
         var sam = new StaffMember("sam", "s1");
+        var samOnPage = new StaffSignedIn("sam");
         var request = Guid.CreateVersion7();
 
         var receipt = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["signed-in", "integration"]), sam);
         var again = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["integration", "signed-in"]), sam);
         var changed = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["signed-in"]), sam);
         var nothingYet = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
-        var pending = await PlatformAsync(app, new ReceiptPending(), sam);
-        var othersPending = await PlatformAsync(app, new ReceiptPending(), new StaffMember("kim", "s2"));
-        var byOther = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), new StaffMember("kim", "s2"));
+        var pending = await PlatformAsync(app, new ReceiptPending(), samOnPage);
+        var offPage = await PlatformAsync(app, new ReceiptPending(), sam);
+        var othersPending = await PlatformAsync(app, new ReceiptPending(), new StaffSignedIn("kim"));
+        var byOther = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), new StaffSignedIn("kim"));
         var byCredential = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), new Backoffice("sam", new HashSet<string>(["platform-credentials"], StringComparer.Ordinal)));
-        var redeemed = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), sam);
-        var twice = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), sam);
+        var byStaffOffPage = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), sam);
+        var declinedOffPage = await PlatformAsync(app, new ReceiptCancel(receipt.Value), sam);
+        var redeemed = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), samOnPage);
+        var twice = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), samOnPage);
         var who = await SendAsync(http, "identity.whoami", new { }, redeemed.Value.Secret);
 
         Assert.True(receipt.IsSuccess, receipt.Error?.Message);
@@ -101,15 +107,18 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.IdempotencyMismatch, changed.Error?.Code);
         Assert.Equal(0L, nothingYet);
         Assert.Equal([receipt.Value], pending.Value);
+        Assert.Empty(offPage.Value);
         Assert.Empty(othersPending.Value);
         Assert.Equal(LeveeErrors.ReceiptUnavailable, byOther.Error?.Code);
         Assert.Equal(LeveeErrors.ReceiptUnavailable, byCredential.Error?.Code);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, byStaffOffPage.Error?.Code);
+        Assert.False(declinedOffPage.Value);
         Assert.True(redeemed.Value.Key);
         Assert.Equal(LeveeErrors.ReceiptUnavailable, twice.Error?.Code);
         Assert.Equal($"Integration:{redeemed.Value.PublicId}:acme:live", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}:{who.Body.GetProperty("scope")}");
         Assert.Equal("sam", await OwnerScalarAsync(db, $"select issued_by from levee_api_key where id = '{redeemed.Value.Id}'"));
         Assert.Equal("redeemed:true", await OwnerScalarAsync(db, $"select ended || ':' || (credential = '{redeemed.Value.Id}') from levee_credential_receipt where id = '{receipt.Value}'"));
-        Assert.Empty((await PlatformAsync(app, new ReceiptPending(), sam)).Value);
+        Assert.Empty((await PlatformAsync(app, new ReceiptPending(), samOnPage)).Value);
     }
 
     [Fact]
@@ -118,19 +127,20 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db);
         var sam = new StaffMember("sam", "s1");
+        var samOnPage = new StaffSignedIn("sam");
         Task<Result<Guid>> ReceiptAsync(bool key = true) =>
             PlatformAsync(app, new ReceiptIssue(Guid.CreateVersion7(), key, key ? "acme:live" : null, null, key ? null : "globex", ["integration"]), sam);
 
         var lapsing = await ReceiptAsync();
         await OwnerScalarAsync(db, $"update levee_credential_receipt set redeem_by = now() - interval '1 second' where id = '{lapsing.Value}'");
-        var lapsed = await PlatformAsync(app, new ReceiptRedeem(lapsing.Value), sam);
+        var lapsed = await PlatformAsync(app, new ReceiptRedeem(lapsing.Value), samOnPage);
         var cancelling = await ReceiptAsync();
-        var cancelled = await PlatformAsync(app, new ReceiptCancel(cancelling.Value), sam);
-        var afterCancel = await PlatformAsync(app, new ReceiptRedeem(cancelling.Value), sam);
+        var cancelled = await PlatformAsync(app, new ReceiptCancel(cancelling.Value), samOnPage);
+        var afterCancel = await PlatformAsync(app, new ReceiptRedeem(cancelling.Value), samOnPage);
         var raced = await ReceiptAsync();
-        var both = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PlatformAsync(app, new ReceiptRedeem(raced.Value), sam)));
+        var both = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PlatformAsync(app, new ReceiptRedeem(raced.Value), samOnPage)));
         var client = await ReceiptAsync(key: false);
-        var madeClient = await PlatformAsync(app, new ReceiptRedeem(client.Value), sam);
+        var madeClient = await PlatformAsync(app, new ReceiptRedeem(client.Value), samOnPage);
 
         Assert.Equal(LeveeErrors.ReceiptUnavailable, lapsed.Error?.Code);
         Assert.True(cancelled.Value);
@@ -163,11 +173,12 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// Levee's own credential operations: asked for by staff, a receipt and never a secret; taken only in-process, the redemption
-    /// never reachable by name over HTTP; a revocation approved call by call; a back office refused, staff's alone.
+    /// Levee's own credential operations: asked for by staff, a receipt and never a secret; taken only as the Credentials page
+    /// sends for its person, the redemption never reachable by name over HTTP nor by app code sending it as any other staff
+    /// principal; a revocation approved call by call; a back office refused, staff's alone.
     /// </summary>
     [Fact]
-    public async Task Levees_credential_operations_answer_a_receipt_the_staff_person_redeems_in_process_alone()
+    public async Task Levees_credential_operations_answer_a_receipt_the_staff_person_redeems_on_the_credentials_page_alone()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db);
@@ -177,9 +188,10 @@ public sealed partial class IdentityHostTests
 
         var asked = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration", "signed-in"]), sam, Ct);
         var byBackOffice = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), Crm("integration"), Ct);
-        var pending = await dispatcher.SendAsync(new Levee.Admin.PendingCredentials(), sam, Ct);
+        var pending = await dispatcher.SendAsync(new Levee.Admin.PendingCredentials(), new StaffSignedIn("sam"), Ct);
         var overHttp = await SendAsync(http, "levee.credentials.redeem", new { receipt = asked.Value.Receipt }, null);
-        var taken = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(asked.Value.Receipt), sam, Ct);
+        var offPage = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(asked.Value.Receipt), sam, Ct);
+        var taken = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(asked.Value.Receipt), new StaffSignedIn("sam"), Ct);
         var who = await SendAsync(http, "identity.whoami", new { }, taken.Value.Secret);
         var listed = await dispatcher.SendAsync(new Levee.Admin.ListKeys("acme:live"), sam, Ct);
         var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeKey(taken.Value.Id, "acme:live"), sam, Ct);
@@ -188,10 +200,29 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.StaffOnly, byBackOffice.Error?.Code);
         Assert.Equal([("api_key", "scope acme:live", "integration,signed-in")], pending.Value.Select(p => (p.Kind, p.Target, string.Join(',', p.Access))));
         Assert.Equal(LeveeErrors.UnknownOperation, Code(overHttp.Body));
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, offPage.Error?.Code);
         Assert.Equal("api_key", taken.Value.Kind);
         Assert.Equal($"Integration:{taken.Value.PublicId}", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}");
         Assert.Equal([taken.Value.Id], listed.Value.Select(k => k.Id));
         Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
+    }
+
+    /// <summary>
+    /// A destructive operation of Levee's opened beyond staff, sent by a caller who isn't staff: refused as Levee.Identity's approval
+    /// keeps none for it, naming no receipt, since no one could approve it.
+    /// </summary>
+    [Fact]
+    public async Task A_destructive_call_opened_beyond_staff_names_no_receipt_where_no_one_approves_its_caller()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, staff: true, levee: o => o.BeyondStaff<Levee.Admin.RevokeKey>());
+
+        var revoked = await PlatformAsync(app, new Levee.Admin.RevokeKey(Guid.CreateVersion7(), "acme:live"), Crm("levee.credentials.write"));
+
+        Assert.Equal(LeveeErrors.ApprovalRequired, revoked.Error?.Code);
+        Assert.Contains("no one approves a call of this caller's", revoked.Error!.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("receipt", revoked.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
     }
 
     /// <summary>What a staff connection's consent answers as it's asked: set by the test, as the identity provider would read it.</summary>
@@ -223,7 +254,7 @@ public sealed partial class IdentityHostTests
         var consent = new StaffConsent("consent-1", Guid.CreateVersion7(), "https://localhost/mcp", "claude-ai");
         var connection = new StaffConnection("sam", "claude-ai", words);
         StaffDelegation.Keep(connection, consent);
-        var sam = new StaffMember("sam", "s1");
+        var sam = new StaffSignedIn("sam");
 
         var unbound = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), new StaffConnection("sam", "claude-ai", words), Ct);
         var first = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);

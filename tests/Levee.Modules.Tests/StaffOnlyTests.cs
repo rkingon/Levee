@@ -253,10 +253,10 @@ public sealed class StaffOnlyTests
             return await spend.ExecuteScalarAsync(ct) is not null;
         }
 
-        public Task<string> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+        public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Pending.Enqueue(asked);
-            return Task.FromResult(asked.Hash);
+            return Task.FromResult<string?>(asked.Hash);
         }
     }
 
