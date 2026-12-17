@@ -13,6 +13,10 @@ namespace Levee.EntityFrameworkCore;
     Shape = "migrationBuilder.EnableScopePartitionReadOnly(table, column): every subscope of the partition reads its rows, no other partition does, and only a platform operation writes them. Never a check in the handler.",
     Index = "`EnableScopePartitionReadOnly`, in a migration",
     Doc = "docs/postgres.md#Read by a partition, written by the platform")]
+[Brief("An organization's own rows its members change",
+    Shape = "migrationBuilder.EnableScopeParentWrites(table, \"OrganizationId\") on the organization's table; an [Operation(..., Level = ScopeLevel.Parent, Effects = Effects.Write)] on an IParentScopedOperation input writes it, its role there granting the access. Never a platform write sent as the member.",
+    Index = "`EnableScopeParentWrites`, a write at `Level = ScopeLevel.Parent`",
+    Doc = "docs/security.md#An organization's own rows")]
 public static class LeveeMigrationBuilderExtensions
 {
     /// <summary>
@@ -111,10 +115,23 @@ public static class LeveeMigrationBuilderExtensions
     }
 
     /// <summary>
+    /// <see cref="LeveeSchema.ParentWrites"/>: <paramref name="table"/> a parent's own rows its members write (an organization's
+    /// profile), read as <see cref="EnableScopeParentIsolation"/>'s are, written by a member's write at the parent's level and
+    /// by the platform.
+    /// </summary>
+    public static MigrationBuilder EnableScopeParentWrites(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ParentWrites(table, column, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
     /// <see cref="LeveeSchema.ScopeParents"/>: <paramref name="table"/> names each partition's parent, a row per partition
     /// (a project, in <paramref name="partitionColumn"/>, under its organization, in <paramref name="parentColumn"/>). After
     /// the table's own policy, one only the platform writes: <see cref="EnableScopePartitionReadOnly"/>,
-    /// <see cref="EnableScopeParentIsolation"/> or <see cref="ShareAcrossScopes"/>.
+    /// <see cref="EnableScopeParentIsolation"/> or <see cref="ShareAcrossScopes"/>; or <see cref="EnableScopeParentWrites"/> on its
+    /// parent column, whose members change a partition's other columns and never its parent.
     /// </summary>
     public static MigrationBuilder EnableScopeParents(this MigrationBuilder migrationBuilder, string table, string partitionColumn, string parentColumn,
         string schema = "public")

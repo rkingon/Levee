@@ -58,10 +58,15 @@ public sealed class AuditUpgradeTests(OwnPostgresFixture postgres) : IClassFixtu
         var refused = await dispatcher.SendAsync(new EmitUnscopedReview(), principal, Ct);
         Assert.Equal("scope.violation", refused.Error?.Code);
 
-        var policies = Regex.Matches(LeveeSchema.Create("review_legacy"), @"create policy \w+ on review_legacy\.levee_audit\b[^;]+;");
+        var created = LeveeSchema.Create("review_legacy");
+        var policies = Regex.Matches(created, @"create policy \w+ on review_legacy\.levee_audit\b[^;]+;");
         Assert.Equal(2, policies.Count);
+        // What the read policy reads beside the scope: the parent a member's write at its level kept (0.10.0), and who reads it.
+        var parentRead = Regex.Match(created, @"create or replace function review_legacy\.levee_parent_member_read\(\).*?\$\$.*?\$\$;", RegexOptions.Singleline);
+        Assert.True(parentRead.Success);
         // alpha.1's writer runs as its owner and was left to PUBLIC: what Upgrade revokes, and Grants refuses until it's revoked.
-        await using var migration = owner.CreateCommand("drop policy levee_scope on review_legacy.levee_audit; " +
+        await using var migration = owner.CreateCommand("alter table review_legacy.levee_audit add column parent text; " + parentRead.Value
+            + " drop policy levee_scope on review_legacy.levee_audit; " +
             string.Join(" ", policies.Select(m => m.Value)) + " revoke all on function review_legacy.levee_audit_write(uuid, text, text, text, jsonb) from public; "
             + LeveeSchema.Grants("legacy_app", "review_legacy"));
         await migration.ExecuteNonQueryAsync(Ct);

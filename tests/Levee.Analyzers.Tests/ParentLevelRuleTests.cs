@@ -5,7 +5,7 @@ namespace Levee.Analyzers.Tests;
 
 /// <summary>
 /// LEVEE124: an operation at a parent's level reads, and writes only where its input names the parent (a member's write of its
-/// memberships), held by the build and again where the catalog is made.
+/// own rows and memberships), never a vendor's, held by the build and again where the catalog is made.
 /// </summary>
 public sealed class ParentLevelRuleTests
 {
@@ -19,7 +19,7 @@ public sealed class ParentLevelRuleTests
         null)]
     [InlineData("""[Operation("routes.mail", "admin", Level = ScopeLevel.Parent, Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Org) : IOperation<Unit>, IParentScopedOperation { string IParentScopedOperation.ParentKey => Org; }""",
         "acts on a vendor")]
-    public async Task A_parents_level_only_reads(string operation, string? why)
+    public async Task A_parents_level_reads_or_writes_the_parent_its_input_names(string operation, string? why)
     {
         var name = $"Parent{operation.GetHashCode(StringComparison.Ordinal):x8}";
         var output = await Probe.CompileAsync(new Probe.Settings("Contracts"), $"using Levee;\n{operation}", name, GeneratorTests.Levee);

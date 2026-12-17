@@ -270,11 +270,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             select distinct c.oid::int8 as "Oid", c.oid::regclass::text as "Name" from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
             where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
-              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read', 'levee_parent_write')
+              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read', 'levee_parent_write',
+                  'levee_parent_member_write')
                 -- Another installation's, reading its own schema's functions, is its own role's to hold, as Levee's grants leave it.
                 and not exists (select 1 from pg_catalog.pg_depend d join pg_catalog.pg_proc f on f.oid = d.refobjid
                   where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass
-                    and f.proname in ('levee_scope', 'levee_parent', 'levee_platform') and f.pronamespace <> pg_catalog.to_regnamespace({3})))
+                    and f.proname in ('levee_scope', 'levee_parent', 'levee_parent_writer', 'levee_platform') and f.pronamespace <> pg_catalog.to_regnamespace({3})))
             """, names, theirs, LeveeSchema.OwnPoliced(Schema), Schema)).ToListAsync(ct);
         var (inexact, unkeyed) = (new List<string>(), new List<string>());
         foreach (var relation in keyed.OrderBy(r => r.Name, StringComparer.Ordinal))
@@ -757,6 +758,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             + "that role from its last holder (revoking them, or granting them a lesser one), or grants a lesser one where no one "
                             + "holds it yet. Fix: grant someone the top role first, in this write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
+                        LeveeSchema.ParentMovedState => Error.Forbidden(LeveeErrors.ScopeViolation, "It made, moved or removed a partition in a write that isn't the "
+                            + "platform's: a member's at its parent's level changes a partition's other columns alone. Fix: make, move or remove it from a platform write (Platform = true)."),
                         PostgresErrorCodes.InsufficientPrivilege when RowSecurityRefused(pg) =>
                             Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
@@ -807,7 +810,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false) => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false, bool parentWrite = false) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
@@ -816,6 +819,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
           set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
           set_config('levee.holder', {holder}, true), set_config('levee.holders', {(everyHolder ? "any" : "")}, true),
+          set_config('levee.parent_write', {(parentWrite ? "on" : "")}, true),
           case when {sent} then set_config('lock_timeout',
             (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
@@ -1140,9 +1144,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 continue;
             }
+            // A parent's member writes its rows at its level where the table is theirs to write (levee_parent_member_write).
+            var atParent = operation.Level == ScopeLevel.Parent && typeof(IParentScopedOperation).IsAssignableFrom(operation.InputType);
             var policy = await db.Database.SqlQuery<string>($"""
                 select p.polname::text as "Value" from pg_catalog.pg_policy p
                 where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read')
+                  and not ({atParent} and p.polname = 'levee_parent_read' and exists (select 1 from pg_catalog.pg_policy w
+                    where w.polrelid = p.polrelid and w.polname = 'levee_parent_member_write'))
                 """).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
@@ -1196,7 +1204,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
                 join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
                 DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
-                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder);
+                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder,
+                // A member's own write at their parent's level writes its rows; an invitee's acceptance there joins and writes none.
+                parentWrite: memberAtParent && !scope.ReadOnly && join is null);
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
@@ -1233,7 +1243,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined,
+                JoinsAtParent = memberAtParent && join is not null };
             var tables = await SealedTablesAsync(target, ct);
             var (platform, withheld) = await PlatformAsync(work, tables, witness, target, snapshot && pinned, ct);
             Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, platform, work, target)

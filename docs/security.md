@@ -630,15 +630,15 @@ internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes k
 - **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
   the parent), and a stream (it opens no transaction). Each is refused as it's asked.
 - **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
-  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
-  ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), run by a caller held to a parent (or a
-  member of the parent its input names, [below](#membership-at-a-parents-level)). Its transaction is
+  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), a read for a caller held to a parent
+  ([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)); a member of the parent its input
+  names writes there too ([below](#an-organizations-own-rows)). Its transaction is
   read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
   scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
 
 **Held:** the database compares the partition's parent with the principal's `ParentKey` as each unit of work opens
-(`scope.parent`), a move waiting for a write's commit; a parent's level reads, and writes only its memberships
-([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), and the operation declares it as
+(`scope.parent`), a move waiting for a write's commit; such a caller reads at a parent's level and writes nothing there
+([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)), and the operation declares it as
 its one scope ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the principal is made only where the
 app composes ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); a job, a
 process and a stream are refused as they're asked. **You decide:** the principal and where its `ParentKey` comes from
@@ -1299,11 +1299,11 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   null`) refuses every member's work there. The scaffold's grants an owner's work where either is set,
   `(request.Scope.Key ?? request.Scope.Parent) is not null`, never across every scope, and the database holds them to
   their role there.
-- **A write that changes its memberships, and nothing else.** `IMemberships` and `IInvitations`, at the organization's
-  level, are the organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per
-  organization, none leaving it without a holder of the top role (`scope.last_owner`). Such a write saves, signals, sends,
-  enqueues and starts nothing (refused as a bug, with the fix), so no record of it is kept under the organization: its audit
-  is no one's scope, naming the organization in its own column, from the pin.
+- **Its memberships, and its own rows.** `IMemberships` and `IInvitations`, at the organization's level, are the
+  organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per organization, none
+  leaving it without a holder of the top role (`scope.last_owner`). A member's write there writes the organization's own rows
+  too ([below](#an-organizations-own-rows)); it signals, sends, enqueues and starts nothing (refused as a bug, with the fix),
+  and its audit is no one's scope, naming the organization in its own column, from the pin.
 - **Reaching every project.** In a project, a member is held to what their own role there and their organization's grant
   together; `context.Role` is their own role there, else the organization's, and `context.ParentRole` the organization's.
   A project's `ListAsync` lists its own members; a project whose owners are all the organization's needs none of its own.
@@ -1327,8 +1327,8 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
 
 **Held:** an operation that names its parent runs at its level
-([LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)), and changes only its memberships
-there ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)); the database pins its
+([LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)), and writes there only as a member
+([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)); the database pins its
 caller to their membership of the organization (`scope.member`, `scope.role`), and no change leaves it without its top
 role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
 level, and the organization's invitation email (`DeliverToParents`).
@@ -1406,6 +1406,80 @@ refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a
 and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
 client is registered for, and the email `DeliverToParents` delivers.
+
+### An organization's own rows
+
+Its profile, its settings, the name its projects go by: rows the organization's members change, at its level, as their role
+there grants. A table opens to them in its migration, `EnableScopeParentWrites` in `EnableScopeParentIsolation`'s place
+(`dotnet levee db isolate <table> <column> --parent --members-write` prints its SQL):
+
+<!-- snippet: parent-writes-migration -->
+```csharp
+// The organization's own profile, which its members change at its level, each the rows of the organization their
+// membership pins; its members' list beside it stays the platform's to write.
+migrationBuilder.EnableScopeParentWrites("organization_profiles", "OrganizationId");
+```
+<!-- end-snippet -->
+
+The write names its organization at its level, its access a word the member's role there grants:
+
+<!-- snippet: organization-rename-contract -->
+```csharp
+// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// only the rows of the organization their membership pins.
+[Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RenameOrganization(string Organization, string Name) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-rename-handler -->
+```csharp
+/// <summary>An organization's own profile, a table its members write at its level (EnableScopeParentWrites).</summary>
+[Port]
+public interface IOrganizationProfiles
+{
+    /// <summary>How many of the organization's profiles it renamed: none of another organization's, whatever it names.</summary>
+    Task<int> RenameAsync(string organization, string name, CancellationToken ct);
+}
+
+internal sealed class RenameOrganizationHandler(IOrganizationProfiles profiles) : IOperationHandler<RenameOrganization, int>
+{
+    public async Task<Result<int>> HandleAsync(RenameOrganization operation, OperationContext context, CancellationToken ct) =>
+        await profiles.RenameAsync(operation.Organization, operation.Name, ct);
+}
+```
+<!-- end-snippet -->
+
+- **Held to the organization their membership pins.** The database admits a member's write of such a table only for the
+  organization the unit of work pinned their membership of, the rows it reads and the rows it leaves alike: a row of another
+  organization is never reached, whatever the handler names, and none is moved to one. The organization's turn and their
+  membership row are held until the write commits, so a demotion or a revoke waits for it and the role it ran under is the
+  one it commits under. No project's write, no caller held to the organization by its credentials, no invitee's acceptance
+  (it joins, and writes nothing else) and no Host from before 0.18.0 writes these rows; the platform still writes every
+  organization's.
+- **Its own tables alone.** A table under `EnableScopeParentIsolation` (an organization's vendor credentials, its members'
+  list) stays the platform's to write: a member's write to one fails at the database as any write outside its scope does.
+  An app's own policy that admits a transaction by `levee_parent()` admits a member's write at the organization's level too.
+- **The projects' table.** Where the table naming each project's organization (`EnableScopeParents`) is opened to its
+  members, on its parent column, a member changes a project's other columns (its name) and makes, moves or removes no project:
+  the table's own trigger refuses it to anything but the platform's write, `scope.violation` with the fix, so no project
+  under an organization ever adopts a key something else was kept under. A table that's partitioned or inherits isn't opened.
+- **Kept under the organization, apart.** The write's audit, its aggregates' history and its committed events name the
+  organization in a column of their own, from the pin, their scope no one's: the organization's members read its history at
+  its level (`IAggregateHistory`), and no project does. An idempotency key's answer is replayed only at the organization it
+  was kept at (`idempotency.mismatch` at another), and every partition's kept read moves on.
+- **Upgrading.** Every Host, worker and image the app could roll back to runs 0.18.0 or later before a table is opened to
+  its members: an earlier Host's write at the organization's level writes none of its rows, and an earlier Host proving the
+  table refuses it.
+
+**Held:** the database writes a member's rows of the organization their membership pins, on a table opened to them
+(`EnableScopeParentWrites`), and a partition is made, moved or removed by the platform alone; the dispatcher holds them to
+their role there (`scope.role`). **You decide:** which tables the organization's members write, which role's words grant
+which write, and what a write there changes.
 
 ## What holds it
 

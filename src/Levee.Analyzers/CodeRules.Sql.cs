@@ -93,7 +93,7 @@ public sealed partial class CodeRules
             || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
-            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.job_end"
+            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.parent_member" or "levee.parent_write" or "levee.job_end"
                 or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders"
                 && !ReadOnly(operation));
         if (refused)

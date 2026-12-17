@@ -337,7 +337,7 @@ internal static class MembershipChecks
         + "Fix: send it as the caller does, or enqueue a partition's operation instead.");
 
     public static readonly RunTimeCheck AtParentWrite = new(Area,
-        "{0} writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it {1}. "
+        "{0} writes at its parent's level, which writes the parent's own rows and its memberships and nothing kept under a scope's key, and it {1}. "
         + "Fix: {2}.");
 
     public static readonly RunTimeCheck ParentWriteSent = new(Area,

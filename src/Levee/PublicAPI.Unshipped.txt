@@ -97,3 +97,5 @@ Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
 Levee.OperationDescriptor.StaffOnly.get -> bool
 const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
 const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
+Levee.ProductEvent.Parent.get -> string?
+Levee.ProductEvent.Parent.init -> void
