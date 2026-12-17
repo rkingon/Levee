@@ -609,19 +609,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         continue;
                     }
                 }
-                // The child's policies, its key's columns read as the root's: the same, or a root could load what its child table hides.
-                var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
+                // The child's policies, its key's columns read as the root's: the same, or a root could load what its child table
+                // hides. Proven as Postgres stores them, or, wholly as 0.17.1 proved it, as it prints them once renamed under the
+                // key 0.17.1 found: a child 0.17.1 held is held still (one whose policy reads a column's type, the same in print,
+                // among them) until 0.18 proves the former alone, and none 0.17.1 refused is held by print.
                 var roots = rootPolicies.Select(p => p with { Using = PolicyTree.Renumbered(p.Using), Check = PolicyTree.Renumbered(p.Check) }).ToList();
-                // The same as Postgres stores them, or, as 0.17.1 compared them, as it prints them once renamed: a pair the latter
-                // held is held still (one that reads a column's type, the same in print, among them) until 0.18 compares the
-                // former alone.
-                bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
-                    && a.Columns.SequenceEqual(b.Columns, StringComparer.Ordinal)
-                    && ((a.Using == b.Using && a.Check == b.Check) || (a.PrintedUsing == b.PrintedUsing && a.PrintedCheck == b.PrintedCheck));
-                // Each column a child's policy reads is one of its key's to the root, so it's the root's scope by the key, never a
-                // column of the child's own that only shares the root's name (a root whose scope is its id, a child on its own id).
-                var keyed = held is null || childPolicies.All(p => p.Columns.All(c => held.Child.Contains(c, StringComparer.Ordinal)));
-                if (!keyed || mapped.Count != roots.Count || !roots.All(r => mapped.Any(m => Same(r, m))))
+                var printedHeld = references.FirstOrDefault(r => r.Valid && pairs.All(p => PairedAsPrinted(r, p.Child, p.Root))
+                    && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
+                var stored = SameAll(roots, childPolicies, held, Mapped, (a, b) => a.Using == b.Using && a.Check == b.Check);
+                var printed = (scope.Count == 0 || printedHeld is not null) && SameAll(rootPolicies, childPolicies, printedHeld, Printed,
+                    (a, b) => a.PrintedUsing == b.PrintedUsing && a.PrintedCheck == b.PrintedCheck);
+                if (!stored && !printed)
                 {
                     refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
                 }
@@ -636,16 +634,56 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private static bool Paired(Reference reference, string child, string root) =>
         reference.Child.Select((c, i) => (c, r: reference.Root[i])).Any(p => p.c == child && p.r == root);
 
+    /// <summary>Paired as 0.17.1 paired them: the mapping's names quoted as <see cref="Ident"/> does, the key's as Postgres does.</summary>
+    private static bool PairedAsPrinted(Reference reference, string child, string root) =>
+        reference.ChildPrinted.Select((c, i) => (c, r: reference.RootPrinted[i])).Any(p => p.c == Ident(child) && p.r == Ident(root));
+
     /// <summary>
-    /// A child's policy with each column of its key to the root read as the root's column it's keyed to: in its tree, by
-    /// number; in print, each scope column it reads renamed to the root's.
+    /// A column's name quoted as 0.17.1 did, short of Postgres's <c>quote_ident</c>, which quotes a keyword too: a key over one
+    /// is a key 0.17.1 didn't find.
+    /// </summary>
+    private static string Ident(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_$]*$") ? name : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    /// <summary>
+    /// Each root policy has its child's, read under <paramref name="held"/> by <paramref name="map"/>: the same name, command,
+    /// roles and columns, and the same predicates by <paramref name="predicates"/>. Each column a child's policy reads is one
+    /// of its key's to the root, so it's the root's scope by the key, never a column of the child's own that only shares the
+    /// root's name (a root whose scope is its id, a child on its own id).
+    /// </summary>
+    private static bool SameAll(List<Policy> roots, List<Policy> children, Reference? held, Func<Policy, Reference?, Policy> map,
+        Func<Policy, Policy, bool> predicates)
+    {
+        if (children.Count != roots.Count || (held is not null && !children.All(p => p.Columns.All(c => held.Child.Contains(c, StringComparer.Ordinal)))))
+        {
+            return false;
+        }
+        var mapped = children.Select(p => map(p, held)).ToList();
+        return roots.All(r => mapped.Any(c => r.Name == c.Name && r.Command == c.Command && r.Permissive == c.Permissive && r.Roles == c.Roles
+            && r.Columns.SequenceEqual(c.Columns, StringComparer.Ordinal) && predicates(r, c)));
+    }
+
+    /// <summary>
+    /// A child's policy with each column of its key to the root read as the root's column it's keyed to, by number in its
+    /// tree. A column the key repeats is read as the first root column it's keyed to: the key holds it equal to each.
     /// </summary>
     private static Policy Mapped(Policy policy, Reference? held)
     {
         // With no key, no column of the child's is the root's.
-        var numbers = held is null ? new Dictionary<int, int>() : held.ChildNumbers.Zip(held.RootNumbers).ToDictionary(p => p.First, p => p.Second);
-        var columns = held is null ? policy.Columns
-            : [.. policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal)];
+        var numbers = held is null ? new Dictionary<int, int>()
+            : held.ChildNumbers.Zip(held.RootNumbers).DistinctBy(p => p.First).ToDictionary(p => p.First, p => p.Second);
+        return policy with
+        {
+            Columns = Keyed(policy, held), Using = PolicyTree.Renumbered(policy.Using, numbers), Check = PolicyTree.Renumbered(policy.Check, numbers),
+        };
+    }
+
+    private static string[] Keyed(Policy policy, Reference? held) => held is null ? policy.Columns
+        : [.. policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal)];
+
+    /// <summary>A child's policy as 0.17.1 read it: in print, each scope column it reads renamed to the root's it's keyed to.</summary>
+    private static Policy Printed(Policy policy, Reference? held)
+    {
         string? Rename(string? expression)
         {
             if (expression is null || held is null)
@@ -668,11 +706,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             return expression;
         }
-        return policy with
-        {
-            Columns = columns, Using = PolicyTree.Renumbered(policy.Using, numbers), Check = PolicyTree.Renumbered(policy.Check, numbers),
-            PrintedUsing = Rename(policy.PrintedUsing), PrintedCheck = Rename(policy.PrintedCheck),
-        };
+        return policy with { Columns = Keyed(policy, held), PrintedUsing = Rename(policy.PrintedUsing), PrintedCheck = Rename(policy.PrintedCheck) };
     }
 
     private void Verify()

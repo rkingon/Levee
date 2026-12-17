@@ -98,9 +98,13 @@ public static partial class LeveeSchema
                   if found then
                     return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
                   end if;
-                  select * into m from {{schema}}.{{OnceTable}} o where o.ledger_key = v_ledger_key for update;
+                  -- Another key's marker under this one's ledger_key (two keys of one SHA-256) isn't read, so the insert below
+                  -- refuses it.
+                  select * into m from {{schema}}.{{OnceTable}} o
+                    where o.ledger_key = v_ledger_key and o.scope is not distinct from v_scope and o.holder = v_holder
+                      and o.every_holder = {{schema}}.levee_holders_any() and o.effect = p_effect and o.key = p_key for update;
                   exit when found;
-                  -- Neither inserted nor read: gone since (swept), so claimed again, or another scope's, refused.
+                  -- Neither inserted nor read: gone since (swept), so claimed again, or another key's, refused.
                   insert into {{schema}}.{{OnceTable}} as o (id, scope, holder, every_holder, effect, key, state, connection, origin, claim, claimed_until, at, job_table, job_id)
                     values (gen_random_uuid(), v_scope, v_holder, {{schema}}.levee_holders_any(), p_effect, p_key, 'pending', p_connection, p_origin, v_claim, v_now + p_lease, v_now, p_job_table, p_job)
                     on conflict on constraint {{OnceTable}}_effect do update set ledger_key = excluded.ledger_key
@@ -111,10 +115,6 @@ public static partial class LeveeSchema
                     return jsonb_build_object('found', 'claimed', 'id', m.id, 'claim', v_claim, 'turn', m.turn);
                   end if;
                 end loop;
-                -- Another key's marker under this one's ledger_key (two keys of one SHA-256): neither claimed nor read.
-                if (m.scope, m.holder, m.every_holder, m.effect, m.key) is distinct from (v_scope, v_holder, {{schema}}.levee_holders_any(), p_effect, p_key) then
-                  raise exception 'Once marker % of % is held under another key with the same ledger key', p_key, p_effect;
-                end if;
                 if m.state = 'landed' then
                   return jsonb_build_object('found', 'landed', 'id', m.id, 'turn', m.turn, 'connection', m.connection, 'origin', m.origin);
                 end if;
