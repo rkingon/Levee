@@ -17,7 +17,10 @@ public static class LeveeServiceCollectionExtensions
         configure?.Invoke(options);
         // A composition of no module: options configured for one are for a module nothing composes.
         Uncomposed(options, []);
-        return Add(services, catalog, options);
+        Add(services, catalog, options);
+        // A Tool reads the plan of every app's registration, one that composes no module too.
+        services.AddSingleton(LeveeOwnerPlan.Of(new ComposedModules([]), options));
+        return services;
     }
 
     /// <summary>
