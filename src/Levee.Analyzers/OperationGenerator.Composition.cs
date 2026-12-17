@@ -36,7 +36,14 @@ public sealed partial class OperationGenerator
                 .Select(t => t!))
             .ToList();
         // A module's operations are handled by its own package alone, as it declares: never by the app's handler, nor another module's.
-        var byModule = modules.ToDictionary(m => m.Name, m => LeveeModules.Handled(m.Type.ContainingAssembly), StringComparer.Ordinal);
+        // Two packages declaring one module are refused as the composition starts (ModuleChecks.Twice), naming both.
+        var byModule = modules.GroupBy(m => m.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.SelectMany(m => LeveeModules.Handled(m.Type.ContainingAssembly)).ToList(), StringComparer.Ordinal);
+        // A referenced project's names are held where it's built; one built by an earlier Levee is held here too.
+        foreach (var op in operations.Where(o => !own.Contains(o)))
+        {
+            Reserved(op.Type, op.Name, op.Access, op.Module, op.Location, context);
+        }
 
         var registrations = referenced.SelectMany(a => a.GetAttributes())
             .Where(a => a.AttributeClass?.ToDisplayString() == Known.RegistrationAttribute)

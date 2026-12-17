@@ -48,6 +48,8 @@ public sealed class StaffOnlyTests
         builder.Services.AddDbContext<TallyDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<TallyDb>();
         builder.Services.AddSingleton<IAccessPolicy, StaffAccess>();
+        // The queue's tables are installed, so the Host holds them: enqueue-only, as a Host that works no queue.
+        builder.Services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
         services?.Invoke(builder.Services);
         var app = builder.Build();
         app.MapLeveeOperations(Caller);
@@ -351,11 +353,7 @@ public sealed class StaffOnlyTests
     {
         await using var postgres = await WithApprovalsAsync();
         // Opened beyond staff, so the app's own write and the platform reach it: the approval holds them as it holds staff.
-        await using var app = Host(postgres, o => o.BeyondStaff<ForgetTally>(), s =>
-        {
-            s.AddScoped<IApprovals, TableApprovals>();
-            s.AddLeveeOxbow(jobs: null).AddLeveeJobs();
-        });
+        await using var app = Host(postgres, o => o.BeyondStaff<ForgetTally>(), s => s.AddScoped<IApprovals, TableApprovals>());
         await app.StartAsync(Ct);
         var dispatcher = app.Services.GetRequiredService<Dispatcher>();
         var tenant = $"i-{Guid.NewGuid():N}";

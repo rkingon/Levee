@@ -230,8 +230,8 @@ internal static class CatalogDiff
         if (was.Module != now.Module)
         {
             Change(now.Module is not null, now.Module is not null
-                ? $"now Levee's module {now.Module}'s, the platform's staff's alone, and was the app's: every other caller is refused it. Fix: keep the app's own; "
-                    + "a module's is beside it, named levee.<module>.<verb>."
+                ? $"now Levee's module {now.Module}'s, the platform's staff's alone, and was {(was.Module is null ? "the app's" : $"Levee's module {was.Module}'s")}: "
+                    + "every caller but staff is refused it. Fix: keep it where it was; a module's is beside it, named levee.<module>.<verb>."
                 : $"no longer Levee's module {was.Module}'s: the app's policy alone decides it, for every caller.");
         }
         if (was.Destructive != now.Destructive)

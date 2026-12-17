@@ -254,8 +254,8 @@ internal static class ModuleOperations
             }
             var assembly = module.GetType().Assembly;
             var handler = (operation.Streams ? typeof(ISubscriptionHandler<,>) : typeof(IOperationHandler<,>)).MakeGenericType(operation.InputType, operation.ResultType);
-            // The one the container resolves: the last registered.
-            var registered = registrations?.Services.LastOrDefault(d => d.ServiceType == handler);
+            // The one the dispatcher resolves: the last unkeyed registration, as GetRequiredService<T>() takes it.
+            var registered = registrations?.Services.LastOrDefault(d => d.ServiceType == handler && !d.IsKeyedService);
             if (registered?.ImplementationType?.Assembly != assembly
                 || !assembly.GetCustomAttributes<LeveeHandlesAttribute>().Any(h => h.Operation == operation.InputType))
             {

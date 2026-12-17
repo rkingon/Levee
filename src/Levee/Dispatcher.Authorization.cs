@@ -320,10 +320,11 @@ public sealed partial class Dispatcher
         }
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
-        // Staff are granted a module's staff operations by the module, as its grants would: the app's policy still decides them.
-        if (descriptor.StaffOnly && StaffCallers.Are(principal))
+        // Staff are granted a module's staff operations by the module, as its grants would, and no one else is: whom the app
+        // opened one to, its policy decides as its own. The app's policy still decides staff.
+        if (descriptor.StaffOnly)
         {
-            request = request with { ModuleGranted = true };
+            request = request with { ModuleGranted = StaffCallers.Are(principal) };
         }
         else if (Grants.Of(descriptor.Access) is { } grant)
         {

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,8 +6,9 @@ namespace Levee;
 /// <summary>
 /// A call of a destructive operation (<see cref="OperationAttribute.Destructive"/>) a person must approve: who sends it (the
 /// principal itself, so an approval binds whatever its kind carries: a staff delegate's client and consent, a session), the
-/// operation, the scope it runs in, and its whole input as the wire writes it, with that text's SHA-256: an approval is of
-/// this very call, never of the operation alone.
+/// operation, the scope it runs in, and its whole input as the wire writes it, with the SHA-256 of its canonical form (as a
+/// key's repeat is compared: a dictionary's entries in any order are one input): an approval is of this very call, never of
+/// the operation alone.
 /// </summary>
 internal sealed record ApprovalAsked(Principal Principal, OperationDescriptor Operation, WorkScope Scope, string Input, string Hash);
 
@@ -41,8 +40,9 @@ internal static class Approvals
     public static async Task<ApprovalAsked?> ConsumedAsync(IServiceProvider services, OperationDescriptor descriptor, IOperation operation, Principal principal,
         WorkScope scope, CancellationToken ct)
     {
-        var input = JsonSerializer.Serialize(operation, descriptor.InputType, LeveeJson.Options);
-        var asked = new ApprovalAsked(principal, descriptor, scope, input, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input))));
+        var input = JsonSerializer.SerializeToElement(operation, descriptor.InputType, LeveeJson.Options);
+        // As a key's repeat is compared: members in one order, numbers by value, arrays as they are, where it was asked by kind.
+        var asked = new ApprovalAsked(principal, descriptor, scope, input.GetRawText(), Convert.ToHexStringLower(Dispatcher.Hash(scope, input, byValue: true)));
         // None composed: no one can approve it, so nothing runs.
         return services.GetService<IApprovals>() is { } approvals && await approvals.ConsumeAsync(asked, ct) ? null : asked;
     }
