@@ -301,6 +301,12 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     {
         ArgumentNullException.ThrowIfNull(input);
         var context = Running(current, "A process is started");
+        // Refused as the caller's before what it starts is looked at: the call answers it, its write rolled back, whatever its
+        // handler makes of this or of any later mistake it catches. The same write starts it from the staff's own session.
+        if (Dispatcher.StaffConnected(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}", context.Principal, context) is { } connected)
+        {
+            throw new OperationFailedException(connected);
+        }
         if (options?.Deadline is not null)
         {
             throw new InvalidOperationException(JobChecks.ProcessDeadline.Format(typeof(TInput).Name));
@@ -321,11 +327,6 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         if (Dispatcher.IsHanded(context.Principal))
         {
             throw new InvalidOperationException(JobChecks.StartedByHandedDelivery.Format(context.Descriptor.Name));
-        }
-        // Refused as the caller's, not the app's mistake: the same write starts it from the staff's own session.
-        if (Dispatcher.StaffConnected(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}", context.Principal, context) is { } connected)
-        {
-            throw new OperationFailedException(connected);
         }
         if (context.Scope.Parent is not null)
         {
@@ -457,7 +458,14 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 
     public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(operation);
         var context = Running(current, "A job is enqueued");
+        // Refused as the caller's before what it enqueues is looked at, as a process's start is. A job of the platform's, sent as
+        // its declared sender (EnqueueAsAsync), isn't the connection's to hold.
+        if (Dispatcher.StaffConnected(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, "is enqueued", context.Principal, context) is { } connected)
+        {
+            return Task.FromResult<Result<Enqueued>>(connected);
+        }
         return EnqueueAsync(context, context.Principal, operation, options, ct);
     }
 

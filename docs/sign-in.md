@@ -2526,9 +2526,11 @@ asked for, a client they connected or a session of their own, on the provider's 
 - **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
   staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
   where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the
-  approval back for its retry, two at once spend it once, a call with any other input asks for an approval of its own, and
-  a connection revoked, or a grant ended, since spends nothing. The grant and the connection's consent are held to the
-  call's commit: a revocation of either sent as it runs commits after its write. An approval lasts a quarter of an hour from its asking.
+  approval back for its retry, two at once spend it once, and a call with any other input asks for an approval of its own.
+  The grant and the connection's consent are held to the call's commit: a revocation of either sent as it runs commits
+  after its write, and one that committed first answers the call as its revoked credential is (`unauthenticated`), nothing
+  kept for anyone to approve. A call its handler sends through the same connection reads its sender's hold, on the one
+  connection to the provider's store that hold keeps. An approval lasts a quarter of an hour from its asking.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
@@ -2543,7 +2545,8 @@ alone, kept nowhere, never to the client ([Credentials: asked by the model, take
 The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
 asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
 still able to sign in, who is staff under a live grant; one a connection asked for is taken only while that connection
-still stands, its consent held to the credential's write, so a revocation sent meanwhile commits after it. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+still stands, its consent and its grant held to the credential's write, so a revocation of either sent meanwhile commits
+after it. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
 principal of its own, takes nothing.
 
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the

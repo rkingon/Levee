@@ -7,33 +7,41 @@ namespace Levee.Identity;
 /// asked for it (they, through a session of theirs, or a client they connected), approved by them on the provider's Approvals
 /// page, and spent once by the very call (its operation, scope and whole input, and the client and connection that asked) in
 /// that call's own transaction. Anyone the Approvals page doesn't serve as staff (<see cref="StaffServed"/>) is kept none, and
-/// answered no receipt: no one approves it.
+/// answered no receipt: no one approves it. A client staff connected whose connection no longer holds is kept none either, and
+/// answered as its revoked credential is.
 /// </summary>
 internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUnit unit, StaffServed served, TimeProvider time) : IApprovals
 {
-    public async Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
+    public async Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
     {
         if (Call(asked, Guid.Empty) is not { } call || services.GetService<IStaffApprovals>() is not { } approvals)
         {
-            return false;
+            return ApprovalSpend.Unapproved;
         }
-        // A client staff connected spends one only while the connection it was asked through holds, however it's sent, its consent
-        // held valid until the call's write commits; its grant is read and held by the spend itself, on the call's own connection,
-        // so this asks the identity provider's store alone.
+        // A client staff connected spends one only while the connection it was asked through holds, however it's sent: its consent
+        // and its grant held until the call's write commits, as a credential's receipt is redeemed. One that no longer holds is
+        // answered as its revoked credential is, and nothing is kept for anyone to approve.
         if (StaffDelegation.Of(asked.Principal) is { } connection
-            && (services.GetService<StaffStanding>() is not { } standing || services.GetService<ConsentHolds>() is not { } holds
-                || !await holds.HoldAsync(connection.Consent, ct) || !await standing.HoldsAsync(asked.Principal.Subject, connection, grant: false, issued: null, ct)))
+            && (services.GetService<IStaffStanding>() is not { } standing || !await standing.HoldsAsync(asked.Principal.Subject, connection, ct)))
         {
-            return false;
+            return ApprovalSpend.CallerEnded;
         }
-        return await approvals.SpendAsync(call, ct);
+        return await approvals.SpendAsync(call, ct) ? ApprovalSpend.Spent : ApprovalSpend.Unapproved;
     }
 
-    public async Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct) =>
-        Call(asked, Guid.CreateVersion7(time.GetUtcNow())) is { } call && services.GetService<IStaffApprovals>() is not null
-        && await served.ServesAsync(call.Subject, ct)
-            ? (await unit.AskAsync(call, ct)).ToString("N")
-            : null;
+    public async Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+    {
+        // Ended since its spend was tried: nothing kept for a connection no one can call through again.
+        if (StaffDelegation.Of(asked.Principal) is { } connection
+            && (services.GetService<StaffStanding>() is not { } standing || !await standing.StandsAsync(asked.Principal.Subject, connection, issued: null, ct)))
+        {
+            return new ApprovalPending.CallerEnded();
+        }
+        return Call(asked, Guid.CreateVersion7(time.GetUtcNow())) is { } call && services.GetService<IStaffApprovals>() is not null
+            && await served.ServesAsync(call.Subject, ct)
+            ? new ApprovalPending.Kept((await unit.AskAsync(call, ct)).ToString("N"))
+            : new ApprovalPending.NoApprover();
+    }
 
     // The call as an approval binds it: which staff member asked, through which connection, where, and what. Anyone else's
     // call is no staff member's to approve.

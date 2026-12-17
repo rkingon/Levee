@@ -77,7 +77,7 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
         if (token.Delegate && (token.Subject is null || token.Connection is not { } connection
             || services.GetService<StaffStanding>() is not { } standing
-            || !await standing.HoldsAsync(token.Subject, connection, grant: true, token.Issued, ct)))
+            || !await standing.StandsAsync(token.Subject, connection, token.Issued, ct)))
         {
             return "The connection this token was issued under was revoked, or has ended.";
         }

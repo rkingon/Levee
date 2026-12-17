@@ -18,12 +18,13 @@ public sealed partial class ParentAdministrationTests
 
         public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Asked = new();
 
-        public Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult(Approved.TryRemove(asked.Hash, out _));
+        public Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) =>
+            Task.FromResult(Approved.TryRemove(asked.Hash, out _) ? ApprovalSpend.Spent : ApprovalSpend.Unapproved);
 
-        public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+        public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Asked[asked.Input] = asked.Hash;
-            return Task.FromResult<string?>(asked.Hash);
+            return Task.FromResult<ApprovalPending>(new ApprovalPending.Kept(asked.Hash));
         }
     }
 

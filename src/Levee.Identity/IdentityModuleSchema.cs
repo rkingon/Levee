@@ -38,6 +38,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     [
         $"{schema}.levee_staff_approval_ask(uuid, text, text, text, uuid, text, text, text, jsonb)", $"{schema}.levee_staff_approval_pending(text)",
         $"{schema}.levee_staff_approval_approve(uuid, text)", $"{schema}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb)",
+        $"{schema}.levee_staff_hold(uuid, text)",
     ];
 
     /// <summary>
@@ -126,10 +127,25 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                       and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)));
                 return found;
               end $$;
+            -- A staff member's live grant (p_grant, where a connection names the one it was granted under; any of theirs otherwise),
+            -- held for share by their own call to its commit: a revocation commits before the call reads it, which then finds none,
+            -- or after the call's write, never between. What every call spending under staff standing (an approval, a credential's
+            -- receipt) holds the grant by.
+            create or replace function {{schema}}.levee_staff_hold(p_grant uuid, p_subject text) returns boolean
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
+                  raise exception 'A staff grant is held by its staff member''s own call' using errcode = '42501';
+                end if;
+                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
+                  for share of s;
+                return found;
+              end $$;
             -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
-            -- the input the very one (as written, numbers by their exact value), and the staff member under a live grant (the grant
-            -- it was asked under, where a connection asked) held for share to the call's commit: a revocation commits before the
-            -- spend, which then finds no grant, or after the call's write, never between.
+            -- the input the very one (as written, numbers by their exact value), and the staff member's grant held (levee_staff_hold).
             create or replace function {{schema}}.levee_staff_approval_spend(p_subject text, p_client text, p_consent text, p_grant uuid,
               p_operation text, p_scope text, p_hash text, p_input jsonb) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -139,10 +155,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
                   raise exception 'An approval is spent by the call it approves, as its caller' using errcode = '42501';
                 end if;
-                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
-                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
-                  for share of s;
-                if not found then
+                if not {{schema}}.levee_staff_hold(p_grant, p_subject) then
                   return false;
                 end if;
                 -- Its lifetime by the clock as it's spent, never as the call's transaction began.
@@ -162,6 +175,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
             revoke all on function {{schema}}.levee_staff_approval_pending(text) from public;
             revoke all on function {{schema}}.levee_staff_approval_approve(uuid, text) from public;
             revoke all on function {{schema}}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb) from public;
+            revoke all on function {{schema}}.levee_staff_hold(uuid, text) from public;
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then

@@ -47,10 +47,6 @@ public sealed partial class Dispatcher
         {
             return parent;
         }
-        if (StaffConnected(descriptor.Name, "is enqueued", principal, enqueuing) is { } connected)
-        {
-            return connected;
-        }
         if (HandedOff(descriptor.Name, principal) is { } handed)
         {
             return handed;

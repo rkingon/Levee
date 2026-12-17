@@ -248,26 +248,14 @@ public sealed partial class IdentityHostTests
             Assert.True(await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, consent, Ct));
         }
         var afterConsent = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-        bool standing;
-        using (var scope = app.Services.CreateScope())
-        {
-            standing = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, new StaffConsent(consent.ToString(), grant, Mcp, ClientId), Ct);
-        }
+        var standing = await HeldInCallAsync(app, kim, new StaffConsent(consent.ToString(), grant, Mcp, ClientId), Ct);
 
         var reconnected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
-        StaffConsent live;
-        bool liveBefore, otherClient, liveAfter;
-        using (var scope = app.Services.CreateScope())
-        {
-            live = new(Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
-            liveBefore = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live, Ct);
-            otherClient = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live with { Client = "https://elsewhere.example/c.json" }, Ct);
-        }
+        var live = await StaffConsentAsync(app, kim, grant);
+        var liveBefore = await HeldInCallAsync(app, kim, live, Ct);
+        var otherClient = await HeldInCallAsync(app, kim, live with { Client = "https://elsewhere.example/c.json" }, Ct);
         await StaffRevokedAsync(app, grant);
-        using (var scope = app.Services.CreateScope())
-        {
-            liveAfter = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live, Ct);
-        }
+        var liveAfter = await HeldInCallAsync(app, kim, live, Ct);
         var afterGrant = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), reconnected.GetProperty("access_token").GetString());
 
         Assert.False(Failed(before.Body), before.Body.ToString());
@@ -844,18 +832,11 @@ public sealed partial class IdentityHostTests
 
         Connections(app).Duration = TimeSpan.FromHours(1);
         var before = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-        bool heldBefore, heldAfter, elsewhere;
-        using (var scope = app.Services.CreateScope())
-        {
-            heldBefore = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, standing, Ct);
-            elsewhere = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, standing with { Resource = "https://app.test/other" }, Ct);
-        }
+        var heldBefore = await HeldInCallAsync(app, kim, standing, Ct);
+        var elsewhere = await HeldInCallAsync(app, kim, standing with { Resource = "https://app.test/other" }, Ct);
         clock.Advance(TimeSpan.FromMinutes(61));
         var after = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-        using (var scope = app.Services.CreateScope())
-        {
-            heldAfter = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, standing, Ct);
-        }
+        var heldAfter = await HeldInCallAsync(app, kim, standing, Ct);
 
         Assert.Equal(HttpStatusCode.OK, before.Status);
         Assert.Equal((true, false, false), (heldBefore, elsewhere, heldAfter));
@@ -1053,11 +1034,10 @@ public sealed partial class IdentityHostTests
         var first = await StaffConsentAsync(app, kim, grant);
 
         // Held by a call first: the revocation waits for the call to end.
-        bool heldFirst, revokedDuringCall;
-        Task<bool> revoking;
-        await using (var call = app.Services.CreateAsyncScope())
+        var revokedDuringCall = true;
+        Task<bool>? revoking = null;
+        var heldFirst = await HeldInCallAsync(app, kim, first, Ct, async () =>
         {
-            heldFirst = await call.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, first, Ct);
             revoking = Task.Run(async () =>
             {
                 using var scope = app.Services.CreateScope();
@@ -1065,8 +1045,8 @@ public sealed partial class IdentityHostTests
             }, Ct);
             await AuthorizationWaitedAsync(db.Owner, revoking);
             revokedDuringCall = revoking.IsCompleted;
-        }
-        var revokedAfterCall = await revoking;
+        });
+        var revokedAfterCall = await revoking!;
 
         // Revoked first, not yet committed: the call waits for it, then finds the consent gone.
         await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-87", "ops.read", "ops.read");
@@ -1079,14 +1059,10 @@ public sealed partial class IdentityHostTests
             revoke.Parameters.Add(new() { Value = second.Consent });
             await revoke.ExecuteNonQueryAsync(Ct);
         }
-        bool heldAfterRevocation;
-        await using (var call = app.Services.CreateAsyncScope())
-        {
-            var holding = call.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, second, Ct);
-            await AuthorizationWaitedAsync(db.Owner, holding);
-            await revokingFirst.CommitAsync(Ct);
-            heldAfterRevocation = await holding;
-        }
+        var holding = HeldInCallAsync(app, kim, second, Ct);
+        await AuthorizationWaitedAsync(db.Owner, holding);
+        await revokingFirst.CommitAsync(Ct);
+        var heldAfterRevocation = await holding;
 
         Assert.True(heldFirst);
         Assert.False(revokedDuringCall);

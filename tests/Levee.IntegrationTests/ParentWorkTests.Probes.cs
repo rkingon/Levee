@@ -266,6 +266,28 @@ internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims clai
                     {
                     }
                     return Unit.Value;
+                // A handler that writes, then catches the mistake its enqueue or start was refused for: one staff's own session would
+                // make (a destructive operation queued, a process given a deadline) as well as a connection.
+                case "write, enqueue destructive, catch":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "caught enqueue", ct);
+                    try
+                    {
+                        await jobs.EnqueueAsync(new OpsForget("queued"), null, ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    return Unit.Value;
+                case "write, start late, catch":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "caught start", ct);
+                    try
+                    {
+                        await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), new JobOptions { Deadline = DateTimeOffset.UtcNow.AddHours(1) }, ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    return Unit.Value;
                 default:
                     await claims.FindAsync("conversation:any", ct);
                     return Unit.Value;

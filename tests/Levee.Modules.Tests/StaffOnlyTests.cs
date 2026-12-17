@@ -239,7 +239,7 @@ public sealed class StaffOnlyTests
     {
         public static readonly System.Collections.Concurrent.ConcurrentQueue<ApprovalAsked> Pending = new();
 
-        public async Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
+        public async Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
         {
             var (connection, transaction) = ambient.Current!.Value;
             // Bound to the whole call: who sends it, which operation, where, and its input.
@@ -250,13 +250,13 @@ public sealed class StaffOnlyTests
             spend.Parameters.AddWithValue("subject", asked.Principal.Subject);
             spend.Parameters.AddWithValue("operation", asked.Operation.Name);
             spend.Parameters.AddWithValue("scope", asked.Scope.Key ?? "");
-            return await spend.ExecuteScalarAsync(ct) is not null;
+            return await spend.ExecuteScalarAsync(ct) is not null ? ApprovalSpend.Spent : ApprovalSpend.Unapproved;
         }
 
-        public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+        public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Pending.Enqueue(asked);
-            return Task.FromResult<string?>(asked.Hash);
+            return Task.FromResult<ApprovalPending>(new ApprovalPending.Kept(asked.Hash));
         }
     }
 

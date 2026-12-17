@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -5,6 +6,9 @@ using Npgsql;
 using NpgsqlTypes;
 
 namespace Levee.Identity;
+
+/// <summary>An authorization as its row stands: whose, which client's, and what it was granted under.</summary>
+internal sealed record ConsentRow(string? Subject, string? Client, ImmutableDictionary<string, JsonElement> Properties);
 
 /// <summary>A consent asked for, as it waits for the member's answer: the authorization request it answers, and where it may act.</summary>
 internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, IReadOnlyDictionary<string, string> Request, string[] Partitions);
@@ -197,13 +201,24 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     }
 
     /// <summary>
-    /// The authorization <paramref name="id"/>, held valid until the returned hold is disposed: a share lock on its row, in a
-    /// transaction of the store's own, so a revocation of it commits before this reads it or waits for the hold's end. Null where
-    /// it isn't valid now, and nothing is held.
+    /// The authorization <paramref name="id"/> as its row stands, valid; null where it isn't. Read from its row: never OpenIddict's
+    /// entity cache, which another replica's revocation doesn't reach.
     /// </summary>
-    public async Task<IAsyncDisposable?> HoldValidAsync(string id, CancellationToken ct)
+    public async Task<ConsentRow?> ConsentAsync(string id, CancellationToken ct)
     {
-        // The store takes another connection while the hold keeps this one.
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        return await ConsentAsync(connection, null, id, hold: false, ct);
+    }
+
+    /// <summary>
+    /// The authorization <paramref name="id"/>, held valid until the returned hold is disposed: a share lock on its row, in a
+    /// transaction of the store's own, so a revocation of it commits before this reads it or waits for the hold's end. What it
+    /// is is read on the very connection that holds it, so a holder never asks the pool for another. Null where it isn't valid
+    /// now, and nothing is held.
+    /// </summary>
+    public async Task<HeldConsent?> HoldValidAsync(string id, CancellationToken ct)
+    {
+        // The hold keeps one connection, and takes no other.
         var admitted = await held.AdmitAsync(ct);
         NpgsqlConnection? connection = null;
         NpgsqlTransaction? transaction = null;
@@ -211,12 +226,9 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         {
             connection = await identity.OpenConnectionAsync(ct);
             transaction = await connection.BeginTransactionAsync(ct);
-            await using var hold = new NpgsqlCommand(
-                """select 1 from identity."OpenIddictAuthorizations" where "Id" = $1 and "Status" = 'valid' for share""", connection, transaction);
-            hold.Parameters.Add(new() { Value = id });
-            if (await hold.ExecuteScalarAsync(ct) is not null)
+            if (await ConsentAsync(connection, transaction, id, hold: true, ct) is { } row)
             {
-                return new Hold(connection, transaction, admitted);
+                return new HeldConsent(row, connection, transaction, admitted);
             }
         }
         catch
@@ -226,6 +238,24 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         }
         await ReleaseAsync(connection, transaction, admitted);
         return null;
+    }
+
+    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string id, bool hold, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select a."Subject", c."ClientId", a."Properties" from identity."OpenIddictAuthorizations" a
+              left join identity."OpenIddictApplications" c on c."Id" = a."ApplicationId"
+              where a."Id" = $1 and a."Status" = 'valid'{(hold ? " for share of a" : "")}
+            """, connection, transaction);
+        read.Parameters.Add(new() { Value = id });
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+        var properties = reader.IsDBNull(2) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(2));
+        return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+            properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty);
     }
 
     // Its transaction read only: ended, nothing to commit.
@@ -248,8 +278,11 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         }
     }
 
-    private sealed class Hold(NpgsqlConnection connection, NpgsqlTransaction transaction, IAsyncDisposable admitted) : IAsyncDisposable
+    /// <summary>A consent held valid (<see cref="HoldValidAsync"/>), as it was read under its hold, until disposed.</summary>
+    internal sealed class HeldConsent(ConsentRow row, NpgsqlConnection connection, NpgsqlTransaction transaction, IAsyncDisposable admitted) : IAsyncDisposable
     {
+        public ConsentRow Row { get; } = row;
+
         public ValueTask DisposeAsync() => new(ReleaseAsync(connection, transaction, admitted));
     }
 
