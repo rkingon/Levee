@@ -2159,6 +2159,19 @@ there to write it with.
 
 - `Consents { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentForm!>!`: The member's consents.
 
+**`Levee.Identity.CredentialForm`**: One credential waiting to be taken.
+
+- `AskedBy { get; } -> string!`: Who asked: a client by the name it gave and its id, or "you".
+- `Decline { get; } -> Levee.Web.PostTarget!`: Declines it: a button alone.
+- `Pending { get; } -> Levee.Admin.CredentialPending!`: What it is, where it's bound, its words, the client that asked and when it lapses.
+- `Take { get; } -> Levee.Web.PostTarget!`: Takes it, its secret shown once: a button alone.
+
+**`Levee.Identity.CredentialsState`**: The credentials waiting for the signed-in staff member to take, and the one just taken, its secret shown once.
+
+- `Pending { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.CredentialForm!>!`: The credentials asked for and not yet taken.
+- `Refused { get; } -> string?`: Why nothing was taken or declined; null otherwise.
+- `Taken { get; } -> Levee.Admin.CredentialTaken?`: The credential just taken, its secret on this answer alone; null otherwise.
+
 **`Levee.Identity.DeviceState`**: A device's approval: the code it shows entered (`DeviceState.Enter`), then the device allowed or not (`DeviceState.Approve`), then the outcome (`DeviceState.Answered`).
 
 - `const Allow = "yes" -> string!`: The decision that allows it.
@@ -2255,6 +2268,7 @@ there to write it with.
 - `Code<TPage>() -> void`
 - `Consent<TPage>() -> void`
 - `Consents<TPage>() -> void`
+- `Credentials<TPage>() -> void`
 - `Device<TPage>() -> void`
 - `ExternalLogin<TPage>() -> void`
 - `Lockout<TPage>() -> void`
@@ -2274,6 +2288,7 @@ there to write it with.
 - `Code { get; set; } -> string?`
 - `Consent { get; set; } -> string?`
 - `Consents { get; set; } -> string?`
+- `Credentials { get; set; } -> string?`: Where staff take a credential a client of theirs asked for.
 - `Device { get; set; } -> string?`: A device's approval, OpenIddict's end-user verification endpoint.
 - `ExternalLogin { get; set; } -> string?`
 - `Lockout { get; set; } -> string?`

@@ -460,6 +460,41 @@ public sealed class ApprovalForm
     public PostTarget Approve { get; }
 }
 
+/// <summary>The credentials waiting for the signed-in staff member to take, and the one just taken, its secret shown once.</summary>
+public sealed class CredentialsState
+{
+    internal CredentialsState(IReadOnlyList<CredentialForm> pending, Levee.Admin.CredentialTaken? taken, string? refused) =>
+        (Pending, Taken, Refused) = (pending, taken, refused);
+
+    /// <summary>The credentials asked for and not yet taken.</summary>
+    public IReadOnlyList<CredentialForm> Pending { get; }
+
+    /// <summary>The credential just taken, its secret on this answer alone; null otherwise.</summary>
+    public Levee.Admin.CredentialTaken? Taken { get; }
+
+    /// <summary>Why nothing was taken or declined; null otherwise.</summary>
+    public string? Refused { get; }
+}
+
+/// <summary>One credential waiting to be taken.</summary>
+public sealed class CredentialForm
+{
+    internal CredentialForm(Levee.Admin.CredentialPending pending, string askedBy, PostTarget take, PostTarget decline) =>
+        (Pending, AskedBy, Take, Decline) = (pending, askedBy, take, decline);
+
+    /// <summary>What it is, where it's bound, its words, the client that asked and when it lapses.</summary>
+    public Levee.Admin.CredentialPending Pending { get; }
+
+    /// <summary>Who asked: a client by the name it gave and its id, or "you".</summary>
+    public string AskedBy { get; }
+
+    /// <summary>Takes it, its secret shown once: a button alone.</summary>
+    public PostTarget Take { get; }
+
+    /// <summary>Declines it: a button alone.</summary>
+    public PostTarget Decline { get; }
+}
+
 /// <summary>The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.</summary>
 public sealed class ConsentsState
 {

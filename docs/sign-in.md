@@ -2501,6 +2501,19 @@ asked for, a client they connected or a session of their own, on the provider's 
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
 destructive, and the Approvals page's look and path.
 
+### A credential staff take
+
+A credential a client of staff's asks for (`levee.keys.issue`, `levee.clients.issue`) is a receipt, never a secret: the
+staff member who asked takes it on the provider's Credentials page (`/Identity/Account/Credentials`, moved by
+`o.Paths.Pages.Credentials`, the app's own page by `o.Pages.Credentials<T>()`), and its secret is shown on that answer
+alone, kept nowhere, never to the client ([Credentials: asked by the model, taken by the person](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
+The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
+asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes who is staff
+under a live grant; one a connection asked for is taken only while that connection still stands.
+
+**Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
+Credentials page's look and path.
+
 ### An access word's line
 
 Each word a resource offers is described once, in the line the consent page shows the member, beside the operations that
