@@ -1856,7 +1856,8 @@ plain form's post, the status alone, its body the app's status page's.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself
-  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name. In Development every cookie Levee.Web names (antiforgery, the
+  (`AddAntiforgery(o => o.Cookie.Name = ...)`) keeps its name, but for a name under ASP.NET's own `.AspNetCore.Antiforgery.`
+  prefix, which is read as ASP.NET's default and named by Levee as any other. In Development every cookie Levee.Web names (antiforgery, the
   session's credentials, the Development sign-in's) is named for its checkout too, `.<checkout>` after the web's name, eight
   characters of its content root's hash: two checkouts of one app run on localhost at once, each with keys the other can't
   open, and neither reads, overwrites or clears the other's. Nothing outside Development changes. The Identity Host's own

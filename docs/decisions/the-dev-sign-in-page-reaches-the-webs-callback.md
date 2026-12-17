@@ -8,8 +8,9 @@ from: a consumer
 
 Built: the dev provider's page lets its form lead to the Host and, where the sign-in is a web's, to that web's callback on
 this machine (`form-action 'self' http://localhost:5001`), the origin taken from the authorize request the challenge
-returns to and kept only where its client is registered with that exact callback. A sign-in that's no web's (a login added
-to an account), a callback that isn't this machine's, and every page that refuses keep `form-action 'self'`; the rest of the
+returns to and kept only where its client is a web, the confidential client `WebClientAsync` registers, with that exact
+callback. A sign-in that's no web's (a login added to an account, a third party's, whose loopback callback is answered on
+any port), a callback that isn't this machine's, and every page that refuses keep `form-action 'self'`; the rest of the
 page's policy is as it was ([Dev](../dev.md)).
 
 **Why:** under `dotnet levee dev` the web runs on another port than the Host, and Chromium and WebKit hold every redirect
