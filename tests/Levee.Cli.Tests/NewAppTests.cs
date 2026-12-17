@@ -151,6 +151,8 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("registered.AddFull(builder.Configuration, builder.Environment);", tool, StringComparison.Ordinal);
         Assert.Contains("LeveeOwnerPlan.Of(registered).DrainLogins", tool, StringComparison.Ordinal);
         Assert.Contains("{LeveeSchema.Drains([.. drains.Select(d => d.Role)])}", tool, StringComparison.Ordinal);
+        // The pipeline fixture reads the same registration, so its database makes the drains the Tool grants and no other.
+        Assert.Contains("Plan = LeveeOwnerPlan.Of(new ServiceCollection().AddFull(new ConfigurationBuilder().Build(), new HostingEnvironment { EnvironmentName = Environments.Development })),", fixture, StringComparison.Ordinal);
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
