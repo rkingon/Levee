@@ -132,7 +132,7 @@ internal sealed record OrganizationClient(string Subject, string ParentKey, IRea
 
 Where each goes in the scaffold's shape (`dotnet levee new --composition`): the `[SignedIn]` records, `internal`, in
 Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
-there; `AddLeveeHost(o => o.Identity(...))`, `UseAuthentication`, `UseAuthorization`, `MapLeveeHost` and
+there; `AddLeveeHost(host => host.Identity(...))`, `UseAuthentication`, `UseAuthorization`, `MapLeveeHost` and
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
 (`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
@@ -269,7 +269,7 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
-  its authentication in `o.Identity(i => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
+  its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
   credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
@@ -308,7 +308,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
-- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page; with a read of the app's,
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page (a scheme added without it fails the
+  build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
   `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
@@ -2493,18 +2494,21 @@ asked for, a client they connected or a session of their own, on the provider's 
 (`/Identity/Account/Approvals`, moved by `o.Paths.Pages.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
 
 - **Refused, then kept for them.** The first call is refused `approval.required`, nothing done, its message carrying the
-  receipt; the call is kept in the app's database for the staff member who asked (their subject, and the client and
+  receipt (a caller who isn't staff, where the app opened the operation beyond staff, is refused with no receipt, nothing
+  kept: no one approves it); the call is kept in the app's database for the staff member who asked (their subject, and the client and
   connection where one of theirs asked), its operation, where it runs and its whole input. The same call again answers the
   same receipt while it waits.
-- **Approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by its
-  operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from the
-  client; it shows nothing to anyone else, and approves only for someone signed in on the provider's pages within the last
-  minutes (otherwise it asks them to sign in again) who is staff under a live grant.
+- **Shown and approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by
+  its operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from
+  the client; it shows nothing to anyone else, and shows or approves anything only for someone signed in on the provider's
+  pages within the last minutes, their account still able to sign in, who is staff under a live grant (otherwise it asks
+  them to sign in again), as the Credentials page holds its person.
 - **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
   staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
   where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the
   approval back for its retry, two at once spend it once, a call with any other input asks for an approval of its own, and
-  a connection revoked, or a grant ended, since spends nothing. An approval lasts a quarter of an hour from its asking.
+  a connection revoked, or a grant ended, since spends nothing. The grant is held to the call's commit: a revocation sent as
+  it runs commits after its write. An approval lasts a quarter of an hour from its asking.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
@@ -2517,8 +2521,10 @@ staff member who asked takes it on the provider's Credentials page (`/Identity/A
 `o.Paths.Pages.Credentials`, the app's own page by `o.Pages.Credentials<T>()`), and its secret is shown on that answer
 alone, kept nowhere, never to the client ([Credentials: asked by the model, taken by the person](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
 The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
-asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes who is staff
-under a live grant; one a connection asked for is taken only while that connection still stands.
+asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
+still able to sign in, who is staff under a live grant; one a connection asked for is taken only while that connection
+still stands. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+principal of its own, takes nothing.
 
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
 Credentials page's look and path.
@@ -2787,7 +2793,7 @@ steps, in this order, each building and its tests passing:
 4. **The tests' store:** the fixture makes the identity role, migrates sign-in's store and grants it, as the Tool will,
    and gives the Host the role's login (`Postgres:Logins:identity:Username` and `Password`)
    ([Testing](testing.md#you-write)). Nothing reads them yet; the next step's Host does, from its first test.
-5. **The Host:** `AddLeveeHost(o => o.Identity(...))` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
+5. **The Host:** `AddLeveeHost(host => host.Identity(...))` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
    `UseAuthorization`, `MapLeveeHost` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`,
    `LeveeSignIn` the generated one (`using Levee.Generated;`, [You write](#you-write)). Its MCP takes
    `request.User is { } user ? LeveeSignIn.Principal(user) : null` where it took `Authentication.Principal(request.User)`,

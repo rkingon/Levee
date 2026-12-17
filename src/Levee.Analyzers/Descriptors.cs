@@ -737,7 +737,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor IdentityHeld = Rule(
         "LEVEE043", "Sign-in is the Host's",
         "{0} holds {1}, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. "
-        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
+        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))");
 
     public static readonly DiagnosticDescriptor SignedInShape = Rule(
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
@@ -931,55 +931,55 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor GuestsWithoutRecord = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: mark the guest's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] {1} sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor GuestRecordUnmarked = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor GuestRecordElsewhere = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegatesWithoutRecord = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
         + "Fix: mark the delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] {1} sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegateRecordUnmarked = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegateRecordElsewhere = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor StaffDelegatesWithoutRecord = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
         + "Fix: mark the staff delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] {1} sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor StaffDelegateRecordUnmarked = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor StaffDelegateRecordElsewhere = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
@@ -1256,6 +1256,13 @@ internal static class Descriptors
         "LEVEE261", "Levee's own operations are named for Levee",
         "{0} is an operation of Levee's module {1}, {2}. Fix: name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write, its MCP tool name (each dot an underscore) at most 64 characters");
 
+    public static readonly DiagnosticDescriptor ExternalSchemeUndeclared = Rule(
+        "LEVEE280", "A Host that adds an external sign-in scheme declares external logins",
+        "{0} adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for "
+        + "would fail on its options (a client id never set): the Host refuses to start. "
+        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{0}(<YourOptions>))), "
+        + "or take the scheme out");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1289,5 +1296,6 @@ internal static class Descriptors
         "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
         "LEVEE260", "LEVEE261",
         "LEVEE270",
+        "LEVEE280",
     ];
 }

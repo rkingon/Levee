@@ -43,7 +43,7 @@ public sealed record CredentialTarget
 }
 
 /// <summary>Which credential a receipt is for.</summary>
-public enum ReceiptKind
+internal enum ReceiptKind
 {
     /// <summary>An API key (<see cref="IApiKeys"/>).</summary>
     ApiKey,
@@ -63,7 +63,7 @@ public enum ReceiptKind
 /// <param name="Access">The access words it will hold, in one order.</param>
 /// <param name="ExpiresAt">When a key will expire; null for none, and for a client.</param>
 /// <param name="RedeemBy">When the receipt lapses unredeemed.</param>
-public sealed record CredentialReceipt(Guid Id, ReceiptKind Kind, CredentialTarget Target, IReadOnlyList<string> Access, DateTimeOffset? ExpiresAt,
+internal sealed record CredentialReceipt(Guid Id, ReceiptKind Kind, CredentialTarget Target, IReadOnlyList<string> Access, DateTimeOffset? ExpiresAt,
     DateTimeOffset RedeemBy)
 {
     /// <summary>The third-party client that asked for it, for a staff person's delegate; null where the staff person asked.</summary>
@@ -91,18 +91,19 @@ internal interface ICredentialReceipts
     Task<Result<CredentialReceipt>> IssueAsync(ReceiptKind kind, CredentialTarget target, Guid request, IReadOnlyCollection<string> access,
         DateTimeOffset? expiresAt, CancellationToken ct);
 
-    /// <summary>The calling staff person's own receipts still to redeem.</summary>
+    /// <summary>The staff person's own receipts still to redeem, as the Host's Credentials page sends for them; none to any other caller.</summary>
     Task<IReadOnlyList<CredentialReceipt>> PendingAsync(CancellationToken ct);
 
     /// <summary>
-    /// Makes the credential <paramref name="receipt"/> names and answers its secret once: by the staff person who asked, in their
-    /// own session, before it lapses, the delegate's consent still standing. Any other answers
+    /// Makes the credential <paramref name="receipt"/> names and answers its secret once: by the staff person who asked, as the
+    /// Host's Credentials page sends for them (<see cref="StaffSignedIn"/>), before it lapses, the delegate's consent still
+    /// standing. Any other answers
     /// <see cref="LeveeErrors.ReceiptUnavailable"/>, alike; a word no operation declares any more, or now Levee's own, is refused
     /// as an issuance of it is.
     /// </summary>
     Task<Result<RedeemedCredential>> RedeemAsync(Guid receipt, CancellationToken ct);
 
-    /// <summary>Ends <paramref name="receipt"/> unredeemed: false where it's no open receipt of the caller's.</summary>
+    /// <summary>Ends <paramref name="receipt"/> unredeemed, as the Host's Credentials page sends for its person: false where it's no open receipt of theirs.</summary>
     Task<bool> CancelAsync(Guid receipt, CancellationToken ct);
 }
 

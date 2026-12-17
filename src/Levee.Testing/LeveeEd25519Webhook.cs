@@ -7,7 +7,7 @@ namespace Levee.Testing;
 
 /// <summary>
 /// A delivery signed as a vendor that signs with Ed25519 signs it (Telnyx, Discord), for a test that posts to a Host's
-/// <c>MapLeveeWebhook</c> route at the Host's own time: verified by <c>InboundSignatures.Ed25519</c> as production's is. .NET
+/// webhook route (<c>o.Webhook&lt;TSource&gt;</c> in <c>AddLeveeHost</c>) at the Host's own time: verified by <c>InboundSignatures.Ed25519</c> as production's is. .NET
 /// signs no Ed25519, and a vector kept from the vendor is outside the five-minute window minutes after it was signed. For a
 /// test's own key only: it isn't constant time.
 /// </summary>

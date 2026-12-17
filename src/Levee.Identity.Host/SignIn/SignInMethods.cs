@@ -99,7 +99,7 @@ public sealed class SignInMethods
         return this;
     }
 
-    /// <summary>The external logins (<c>.AddGoogle()</c> on what <c>AddLeveeIdentity</c> answers), each offered on the sign-in page.</summary>
+    /// <summary>The external logins, each scheme added on sign-in's authentication (<c>host.Identity(o =&gt; o.SignIn.ExternalLogins(), auth =&gt; auth.AddGoogle())</c>), each offered on the sign-in page.</summary>
     public SignInMethods ExternalLogins()
     {
         ExternalDeclared = true;

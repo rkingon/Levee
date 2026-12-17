@@ -225,17 +225,6 @@ there to write it with.
 - `Step { get; init; } -> string?`: The process's long step it was handed in; null outside one.
 - `Table { get; init; } -> string!`: Its table.
 
-**`Levee.CredentialReceipt`**: A credential asked for and not yet made: what an issuance answers where its secret is the human's to take, never the asking caller's (an AI's client acting for staff). The staff person who asked redeems it, signed in on the Host's own page, before `CredentialReceipt.RedeemBy`; the credential, and its secret, exist only from then.
-
-- `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The access words it will hold, in one order.
-- `Client { get; init; } -> string?`: The third-party client that asked for it, for a staff person's delegate; null where the staff person asked.
-- `CredentialReceipt(System.Guid Id, Levee.ReceiptKind Kind, Levee.CredentialTarget! Target, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset RedeemBy) -> void`
-- `ExpiresAt { get; init; } -> System.DateTimeOffset?`: When a key will expire; null for none, and for a client.
-- `Id { get; init; } -> System.Guid`: The receipt's id, what the page redeems it by.
-- `Kind { get; init; } -> Levee.ReceiptKind`: The credential it's for.
-- `RedeemBy { get; init; } -> System.DateTimeOffset`: When the receipt lapses unredeemed.
-- `Target { get; init; } -> Levee.CredentialTarget!`: Where the credential will be bound.
-
 **`Levee.CredentialTarget`**: Where a credential the platform names is bound (`IApiKeys`, `IRegisteredClients` from a platform operation): a scope key, whole (mode and all); a holder in one; or, for a registered client, a parent.
 
 - `static AtParent(string! parent) -> Levee.CredentialTarget!`: The parent `parent` (an organization): a registered client alone is bound to one.
@@ -373,7 +362,7 @@ there to write it with.
 - `Get(string! name) -> TPort!`: The adapter named `name`; throws naming the others when there's none.
 - `Names { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`
 
-**`Levee.IAddressHolders`**: Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an address only vouched for. Answered where the Host activates sign-in's Host side (`AddLeveeIdentity`), refused at its call in a process that doesn't; on another provider, that provider's own directory is it.
+**`Levee.IAddressHolders`**: Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an address only vouched for. Answered where the Host activates sign-in's Host side (`o.Identity` in `AddLeveeHost`), refused at its call in a process that doesn't; on another provider, that provider's own directory is it.
 
 - `HolderAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The subject of the one account holding `address` confirmed (an email, or a phone number of `+` and digits, compared as sign-in keeps it); null where none does, it's only vouched for, or it's no address. From the handler of an internal platform operation (`Platform = true, Internal = true`) sent by the system, staff or the platform's client, never in a `[Cached]` read.
 
@@ -388,7 +377,7 @@ there to write it with.
 
 **`Levee.IAggregateRoot`**: An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).
 
-**`Levee.IApiKeys`**: The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write, so they're held to the access policy like any write; resolved by the Host's `AddLeveeApiKeys` scheme into the app's `[SignedIn(Caller.Client)]` principal.
+**`Levee.IApiKeys`**: The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write, so they're held to the access policy like any write; resolved by the scheme the Host reads them with (`o.ApiKeys()` in `AddLeveeHost`) into the app's `[SignedIn(Caller.Client)]` principal.
 
 - `IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key at `target`, a scope key whole or a holder in one, as `IApiKeys.IssueAsync` limits one: from a platform write (`Platform = true`), the platform's own back office answered the key. A parent is no key's target (`LeveeErrors.InvalidInput`); a caller bound to a scope key is refused `LeveeErrors.AccessBeyondIssuer`.
 - `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
@@ -612,7 +601,7 @@ there to write it with.
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 
-**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
+**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered where the Host serves sign-in (`o.Identity` in `AddLeveeHost`); an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
 
 - `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`
 
@@ -1541,11 +1530,6 @@ there to write it with.
 - `Scope = 1 -> Levee.QuotaBy`: Each scope's count, whoever calls in it.
 - `Subject = 0 -> Levee.QuotaBy`: Each caller's own count (`Principal.Subject`), wherever it calls.
 
-**`Levee.ReceiptKind`**: Which credential a receipt is for.
-
-- `ApiKey = 0 -> Levee.ReceiptKind`: An API key (`IApiKeys`).
-- `RegisteredClient = 1 -> Levee.ReceiptKind`: A registered OAuth client (`IRegisteredClients`).
-
 **`Levee.RefusesAttribute`**: On an `IAccessPolicy` or `IAdmission`: the codes it refuses with. They apply to every operation, so the catalog lists them once (`OperationCatalog.Refusals`), and a literal code it doesn't declare fails the build (LEVEE111).
 
 - `Codes { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
@@ -2045,7 +2029,7 @@ there to write it with.
 
 ## Levee.Identity
 
-**`Levee.Identity.IdentityModule`**: Sign-in, a module of Levee's own: what every process composing the app needs of it, the platform's staff (`IStaff`, declared `o.Staff()`) and where a supplied scheme's secret is sealed (`AddLeveeSchemeSecrets`). What only a Host serves (Identity's users, OpenIddict's server, the sign-in pages, a store and a role of their own) is its Host side's, `Levee.Identity.Host`, which a Host activates with `AddLeveeIdentity` and maps with `MapLeveeIdentity`.
+**`Levee.Identity.IdentityModule`**: Sign-in, a module of Levee's own: what every process composing the app needs of it, the platform's staff (`IStaff`, declared `o.Staff()`) and where a supplied scheme's secret is sealed (`AddLeveeSchemeSecrets`). What only a Host serves (Identity's users, OpenIddict's server, the sign-in pages, a store and a role of their own) is its Host side's, `Levee.Identity.Host`, which a Host activates with `builder.AddLeveeHost(host => host.Identity(...))` and maps with `app.MapLeveeHost()`.
 
 - `IdentityModule() -> void`
 
@@ -2303,7 +2287,7 @@ there to write it with.
 
 - `static MapLeveeIdentity(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: Maps Identity's pages and the token endpoints' handlers, after `app.UseAuthentication()` and `app.UseAuthorization()`, so Identity's own pages read their cookie before they're authorized. An app restyles a page by adding its own at the same path under `Areas/Identity/Pages`, as Identity documents.
 
-**`Levee.Identity.LeveeIdentityOptions`**: What of sign-in is the app's to choose; the rest is composed the same way in every app (`AddLeveeIdentity`).
+**`Levee.Identity.LeveeIdentityOptions`**: What of sign-in is the app's to choose; the rest is composed the same way in every app (`builder.AddLeveeHost(host => host.Identity(o => ...))`).
 
 - `AccessTokenLifetime { get; set; } -> System.TimeSpan`: How long an access token is honored: a web refreshes it before then with its refresh token.
 - `Identity { get; set; } -> System.Action<Microsoft.AspNetCore.Identity.IdentityOptions!>?`: Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.
@@ -2315,7 +2299,7 @@ there to write it with.
 - `SignIn { get; } -> Levee.Identity.SignInMethods!`: How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.
 - `ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null, bool localhost = false) -> Levee.Identity.LeveeIdentityOptions!`: Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks (`.LeveeResource(...)`): their consent page, their metadata routes, client metadata documents and, where `configure` allows it, dynamic registration. Needs `LeveeIdentityOptions.Issuer`: every URL a client is told is the issuer's, never a request's own host. With `localhost`, a client's metadata document is fetched from this machine too (a connector developed beside the Host): Development's alone, with an issuer on loopback, refused at start anywhere else.
 
-**`Levee.Identity.LeveeIdentityPageComponents`**: The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say (`LeveePage.State`) and each form's action, its antiforgery token and the fields its handler reads back (`<PostForm To="@State.Password">`), and keeps every handler. Each is named where the Host composes sign-in (`AddLeveeIdentity(configuration, environment, o => o.Pages.Login<SignIn>())`); a page not named is Levee's plain one, restyled by the area's layout.
+**`Levee.Identity.LeveeIdentityPageComponents`**: The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say (`LeveePage.State`) and each form's action, its antiforgery token and the fields its handler reads back (`<PostForm To="@State.Password">`), and keeps every handler. Each is named where the Host composes sign-in (`builder.AddLeveeHost(host => host.Identity(o => o.Pages.Login<SignIn>()))`); a page not named is Levee's plain one, restyled by the area's layout.
 
 - `AccessDenied<TPage>() -> void`
 - `Approvals<TPage>() -> void`
@@ -2546,7 +2530,7 @@ there to write it with.
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 - `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
 - `EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!`
-- `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
+- `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins, each scheme added on sign-in's authentication (`host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle())`), each offered on the sign-in page.
 - `ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!`
 - `ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!`
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
@@ -3644,7 +3628,7 @@ there to write it with.
 
 - `static For(params (string! Claim, string! Value)[]! claims) -> string!`: A token carrying `claims`, each named as the app's identity provider names it (`("sub", "ada")`, `("tenant", "acme")`), in order: at least one, each named once, none blank.
 
-**`Levee.Testing.LeveeEd25519Webhook`**: A delivery signed as a vendor that signs with Ed25519 signs it (Telnyx, Discord), for a test that posts to a Host's `MapLeveeWebhook` route at the Host's own time: verified by `InboundSignatures.Ed25519` as production's is. .NET signs no Ed25519, and a vector kept from the vendor is outside the five-minute window minutes after it was signed. For a test's own key only: it isn't constant time.
+**`Levee.Testing.LeveeEd25519Webhook`**: A delivery signed as a vendor that signs with Ed25519 signs it (Telnyx, Discord), for a test that posts to a Host's webhook route (`o.Webhook<TSource>` in `AddLeveeHost`) at the Host's own time: verified by `InboundSignatures.Ed25519` as production's is. .NET signs no Ed25519, and a vector kept from the vendor is outside the five-minute window minutes after it was signed. For a test's own key only: it isn't constant time.
 
 - `static Delivery(string! path, byte[]! privateKey, string! body, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `privateKey` over `{timestamp}{separator}{body}`, as `InboundSignatures.Ed25519` verifies it with the same headers, encoding and separator, the timestamp in seconds as sent at `at` (now when null).
 - `static PublicKey(byte[]! privateKey) -> byte[]!`: The public key (32 bytes) of `privateKey`, a 32-byte seed: what the connection is given, as the vendor publishes its own.
@@ -3682,7 +3666,7 @@ there to write it with.
 - `Shared { get; init; } -> bool`: Whether the database is one of its own, named by Levee.Testing, on a server the run's other shared starts of the same `LeveePostgresOptions.Image` share, rather than on a container of the fixture's own: a container started once, not once a fixture. Roles are the server's, so what a start does to one (made, granted a role, its settings, and Levee's grants taking back what it held on any database but connecting) every database on that server sees: a fixture whose roles must be its own leaves it off. The database is made from `template1`, so an image that installs what the app needs only into its own database (`POSTGRES_DB`) leaves it off too. Owner SQL names the database as `current_database()`, and `LeveePostgresOptions.Database` is left as it is.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
 
-**`Levee.Testing.LeveeStandardWebhook`**: A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's `MapLeveeWebhook` route: verified by `InboundSignatures.StandardWebhooks` as production's is, kept and processed as production's is.
+**`Levee.Testing.LeveeStandardWebhook`**: A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's webhook route (`o.Webhook<TSource>` in `AddLeveeHost`): verified by `InboundSignatures.StandardWebhooks` as production's is, kept and processed as production's is.
 
 - `static Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `secret` as the vendor issued it (`whsec_`, then base64), the text the connection is given and `VendorSend.SignedWith` takes, under `eventId` (a new one when null), as sent at `at` (now when null).
 - `static Delivery(string! path, string! secret, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `secret` as the vendor issued it (`whsec_`, then base64), the text the connection is given and `VendorSend.SignedWith` takes, under `eventId` (a new one when null), as sent at `at` (now when null).

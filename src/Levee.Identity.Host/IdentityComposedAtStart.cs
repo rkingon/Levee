@@ -20,7 +20,7 @@ internal sealed class IdentityComposedAtStart : ILeveeStartCheck
 internal static class IdentityComposedChecks
 {
     public static readonly StartupCheck Uncomposed = new("Sign-in",
-        "AddLeveeIdentity activates Levee.Identity's Host side, and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff "
+        "The Host serves Levee.Identity's Host side (o.Identity in AddLeveeHost), and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff "
         + "a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares "
         + "the app's context, <PackageReference Include=\"Levee.Identity\" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the "
         + "Tool runs the grants.");

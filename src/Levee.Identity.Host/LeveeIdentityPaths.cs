@@ -116,27 +116,27 @@ internal static class IdentityPathChecks
     private static readonly string[] Discovery = ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"];
 
     public static readonly StartupCheck NotAPath = new("Sign-in",
-        "AddLeveeIdentity's o.Paths.{0} is {1}, and {2}: each of the provider's paths is its own route, written from the root of wherever the Host is "
+        "Sign-in's o.Paths.{0} is {1}, and {2}: each of the provider's paths is its own route, written from the root of wherever the Host is "
         + "mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. "
-        + "Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.{0} = \"/<your-path>\"), or leave it as it was, {3}.");
+        + "Fix: " + HostComposition.SignInWith("o.Paths.{0} = \"/<your-path>\"") + ", or leave it as it was, {3}.");
 
     public static readonly StartupCheck Overlapping = new("Sign-in",
-        "AddLeveeIdentity's {0} ({1}) meets {2} ({3}): the same route, or one beneath the other, which answers every path beneath it, so one "
-        + "would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
+        "Sign-in's {0} ({1}) meets {2} ({3}): the same route, or one beneath the other, which answers every path beneath it, so one "
+        + "would answer the other's requests. Fix: give the one the app set a path of its own, " + HostComposition.SignInWith("{0} = \"/<your-path>\"") + ".");
 
     public static readonly StartupCheck Shared = new("Sign-in",
-        "AddLeveeOperations' o.Paths.{0} ({1}) meets AddLeveeIdentity's {2} ({3}): the same route, or one beneath the other, which answers every path "
+        "AddLeveeOperations' o.Paths.{0} ({1}) meets sign-in's {2} ({3}): the same route, or one beneath the other, which answers every path "
         + "beneath it, so one would answer the other's requests. "
         + "Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck SharedMoved = new("Sign-in",
-        "AddLeveeIdentity's {0} ({1}) meets AddLeveeOperations' o.Paths.{2} ({3}): the same route, or one beneath the other, which answers every path "
+        "Sign-in's {0} ({1}) meets AddLeveeOperations' o.Paths.{2} ({3}): the same route, or one beneath the other, which answers every path "
         + "beneath it, so one would answer the other's requests. "
-        + "Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => {0} = \"/<your-path>\").");
+        + "Fix: give the one the app set a path of its own, " + HostComposition.SignInWith("{0} = \"/<your-path>\"") + ".");
 
     public static readonly StartupCheck Taken = new("Sign-in",
-        "AddLeveeIdentity's o.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
-        + "Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.{0} = \"/<your-path>\"), or move the app's.");
+        "Sign-in's o.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
+        + "Fix: give it a path of its own, " + HostComposition.SignInWith("o.{0} = \"/<your-path>\"") + ", or move the app's.");
 
     public static readonly StartupCheck DocumentTaken = new("Sign-in",
         "{1} is where {0} puts the provider's document, and {2} is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path "

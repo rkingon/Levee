@@ -146,7 +146,7 @@ public sealed class ConsentRuleTests
     /// <paramref name="body"/> in a method mapping on <c>app</c>, in a project referencing Levee.Web (<paramref name="host"/> false)
     /// or Levee.AspNetCore: LEVEE253 alone, whatever else the compiler says of a call that doesn't bind.
     /// </summary>
-    private static async Task<IReadOnlyList<string>> MappedAsync(bool host, string body, params MetadataReference[] more)
+    private static async Task<IReadOnlyList<string>> MappedAsync(bool host, string body, string usings = "", params MetadataReference[] more)
     {
         var (routing, web, aspNetCore) = await Packages.Value;
         var output = await Probe.CompileAsync(host ? "Host" : "Web", $$"""
@@ -155,6 +155,7 @@ public sealed class ConsentRuleTests
             using Levee;
             using {{(host ? "Levee.AspNetCore" : "Levee.Web")}};
             using Microsoft.AspNetCore.Builder;
+            {{usings}}
 
             public sealed record Connect : IOperation<OAuthConsentRequest>;
 
@@ -195,6 +196,11 @@ public sealed class ConsentRuleTests
     [InlineData(true, """app.MapLeveeConsent(finish: c => new Finish(c), callback: "/drive/callback", scheme: "Session", caller: p => null);""")]
     [InlineData(true, """Func<OAuthConsentCallback, IOperation<Unit>> finish = c => new Finish(c); app.MapLeveeConsent("/drive/callback", finish, "Session", p => null);""")]
     [InlineData(true, """Func<string, object> begin = tenant => LeveeConsent.Begin(new Connect(), $"/{tenant}/drive", "Session", p => null);""")]
+    [InlineData(false, """Func<string, object> begin = tenant => Levee.Web.LeveeConsent.Begin(new Connect(), $"/{tenant}/drive");""")]
+    [InlineData(false, """Func<string, object> begin = tenant => global::Levee.Web.LeveeConsent.Begin(new Connect(), $"/{tenant}/drive");""")]
+    [InlineData(true, """Func<string, object> begin = tenant => Levee.AspNetCore.LeveeConsent.Begin(new Connect(), $"/{tenant}/drive", "Session", p => null);""")]
+    [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", callback => new Finish(callback));""")]
+    [InlineData(true, """Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", c => new Finish(c), "Session", p => null);""")]
     public async Task A_consent_mapped_apart_as_before_names_the_one_call(bool host, string body)
     {
         var message = Assert.Single(await MappedAsync(host, body));
@@ -214,14 +220,22 @@ public sealed class ConsentRuleTests
         var (_, web, _) = await Packages.Value;
         var identity = (await Probe.CompileAsync("", "namespace Levee.Identity { public static class LeveeIdentitySession { public const string Scheme = \"Levee.Session\"; } }",
             "Levee.Identity.Host", Levee)).Reference();
-        var served = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), "Session", p => null);""", identity));
-        var both = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), http => (Principal?)null);""", web));
+        var served = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), "Session", p => null);""", "", identity));
+        var both = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), http => (Principal?)null);""", "", web));
 
         Assert.Contains("callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)", served, StringComparison.Ordinal);
         Assert.Contains("Fix: map all three at once, the form's page at your form's path, its POST the begin, in a web (Levee.Web), app.MapLeveeConsent<<YourFormPage>>(", both,
             StringComparison.Ordinal);
         Assert.Contains("callback => new <YourFinish>(callback)); in a Host (Levee.AspNetCore), app.MapLeveeConsent<<YourFormPage>>(", both, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(false, "using Begun = Levee.Web.LeveeConsent;")]
+    [InlineData(true, "using Begun = global::Levee.AspNetCore.LeveeConsent;")]
+    public async Task A_consent_begun_through_an_alias_of_the_removed_type_names_the_one_call(bool host, string alias) =>
+        Assert.Contains("LeveeConsent.Begin", Assert.Single(await MappedAsync(host,
+            host ? """Func<string, object> begin = tenant => Begun.Begin(new Connect(), $"/{tenant}/drive", "Session", p => null);"""
+                : """Func<string, object> begin = tenant => Begun.Begin(new Connect(), $"/{tenant}/drive");""", alias)), StringComparison.Ordinal);
 
     [Theory]
     [InlineData(false, """app.MapLeveeConsent<Page>("/{tenant}/drive", (string tenant) => new Connect(), "/drive/callback", c => new Finish(c));""")]
@@ -232,6 +246,7 @@ public sealed class ConsentRuleTests
     [InlineData(true, """const string Callback = "/drive/callback"; app.MapLeveeConsent("/{tenant}/drive", Finish.Of, Callback, c => new Finish(c));""")]
     [InlineData(true, """app.MapLeveeConsent(path: "/{tenant}/drive", begin: () => new Connect(), callback: "/drive/callback");""")]
     [InlineData(true, """Mine.MapLeveeConsent(app, "/drive/callback"); Mine.LeveeConsent.Begin();""")]
+    [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent<Page>(app, "/{tenant}/drive", (string tenant) => new Connect(), "/drive/callback", c => new Finish(c));""")]
     public async Task The_one_call_and_its_mistakes_and_an_apps_own_are_the_compilers(bool host, string body) =>
         Assert.Empty(await MappedAsync(host, body));
 }

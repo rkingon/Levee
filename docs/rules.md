@@ -4113,7 +4113,7 @@ app.MapLeveeIdentity();
 app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}");
 
 // Right: the Host's generated activation, every side's choices in it
-builder.AddLeveeHost(o => o.Identity(i => i.SignIn.Passkeys()).ApiKeys().Webhook<TextsInbound>("/webhooks/texts/{connection}"));
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys()).ApiKeys().Webhook<TextsInbound>("/webhooks/texts/{connection}"));
 app.MapLeveeHost();
 ```
 
@@ -4665,9 +4665,11 @@ begin binding its form was checked against the bearer scheme's no one), a form p
 begin acts for (its token then held for no one), and a return address built by hand from the path base. One call now
 maps all three: `MapLeveeConsent<TPage>(path, begin, callback, finish)` in a web, the session's scheme and mapper after it
 in a Host. `LeveeConsent.Begin` and the callback-only `MapLeveeConsent` are gone, so a call to either no longer binds;
-the compiler says only that (CS0103, CS1501), and this rule names the shape it moved to, as the project's package takes
-it: a web's (Levee.Web), or a Host's (Levee.AspNetCore) with `LeveeIdentitySession.Scheme, LeveeSignIn.Principal` where
-it serves Levee.Identity, else its own session cookie's scheme and mapper; each, where a project references both.
+the compiler says only that (CS0103, CS0234, CS1501), and this rule names the shape it moved to, however the call was
+spelled: bare, under `Levee.Web` or `Levee.AspNetCore`, through an alias, or as the extension's static call; and as the
+project's package takes it: a web's (Levee.Web), or a Host's (Levee.AspNetCore) with `LeveeIdentitySession.Scheme,
+LeveeSignIn.Principal` where it serves Levee.Identity, else its own session cookie's scheme and mapper; each, where a
+project references both.
 
 Wrong: 0.17's three pieces.
 
@@ -4791,3 +4793,32 @@ internal static void AddAcme(IServiceCollection services, IConfiguration configu
 A vendor that reads a signature of its own making (a request signed by a scheme Levee doesn't know) still takes a
 handler, from its settings record: Levee can't then say where its key goes, and Development asks for it.
 
+
+## LEVEE280: A Host that adds an external sign-in scheme declares external logins
+
+An external login (Google, a company's own OpenID Connect provider, any OAuth 2.0 handler) is offered on the sign-in page
+only where the Host's sign-in declares external logins, `o.SignIn.ExternalLogins()`. A scheme added without it has no
+page to reach it, and a request it's asked for fails on its options, a client id never set, under `dotnet levee dev`
+every one. So the Host refuses to start, naming the scheme; the build says so first, where it sees the scheme added (a
+registration whose options are a remote handler's, on sign-in's authentication or the Host's own). A scheme added only
+as the app runs is still the start's to refuse.
+
+Wrong: Google added, no external logins declared.
+
+```csharp
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys(), auth => auth.AddGoogle(google =>
+{
+    google.ClientId = builder.Configuration["Google:ClientId"]!;
+    google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
+})));
+```
+
+Right: the external logins declared beside it.
+
+```csharp
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys().ExternalLogins(), auth => auth.AddGoogle(google =>
+{
+    google.ClientId = builder.Configuration["Google:ClientId"]!;
+    google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
+})));
+```
