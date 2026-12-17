@@ -426,3 +426,5 @@ static Levee.Admin.RevokeKey.operator !=(Levee.Admin.RevokeKey? left, Levee.Admi
 static Levee.Admin.RevokeKey.operator ==(Levee.Admin.RevokeKey? left, Levee.Admin.RevokeKey? right) -> bool
 static Levee.Admin.RevokeMember.operator !=(Levee.Admin.RevokeMember? left, Levee.Admin.RevokeMember? right) -> bool
 static Levee.Admin.RevokeMember.operator ==(Levee.Admin.RevokeMember? left, Levee.Admin.RevokeMember? right) -> bool
+Levee.Admin.AdminErrors
+const Levee.Admin.AdminErrors.FoundingRefused = "orgs.refused" -> string!
