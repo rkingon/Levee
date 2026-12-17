@@ -241,7 +241,7 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ….… defaults to a value the wire can't write and read back (…). Fix: a default the wire writes as itself, or none (LEVEE104).
 ```
 
-### Destructive read
+### Destructive unfit
 
 ```text wrap
 … declares Destructive and …. Fix: a destructive operation is a write a person approves call by call: Idempotency.Idempotent or Conflicts, no [Secret] in its input; or take Destructive off a read (LEVEE260).
