@@ -42,6 +42,8 @@ public sealed partial class SignInTests
 
         Assert.Equal(HttpStatusCode.BadRequest, third.StatusCode);
         Assert.Null(third.Headers.Location);
+        // Answered here, none of them asked the provider: none leaves a correlation or nonce cookie.
+        Assert.All(new[] { first, second, third }, r => Assert.Empty(ChallengeCookies(r)));
         Assert.Contains("Try again", await third.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 

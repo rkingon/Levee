@@ -123,6 +123,49 @@ public sealed class LiveTests
     }
 
     [Fact]
+    public async Task A_stream_still_opening_as_the_web_stops_is_answered_unavailable()
+    {
+        var waits = new WaitingPlatform();
+        var client = new LeveeClient(new HttpClient(waits) { BaseAddress = new Uri("http://platform") }, LeveeCatalog.Catalog, new LeveeClientOptions { Retries = 0 });
+        using var stop = new CancellationTokenSource();
+        var lifetime = new Stopping(stop);
+        var http = Http.Context(services: s => s.AddSingleton(client).AddSingleton<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(lifetime));
+
+        var streaming = client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http);
+        await waits.Waiting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        lifetime.StopApplication();
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(503, http.Response.StatusCode);
+    }
+
+    /// <summary>A platform whose stream doesn't answer until its request is cancelled.</summary>
+    private sealed class WaitingPlatform : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Waiting => _asked.Task;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _asked.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+    }
+
+    private sealed class Stopping(CancellationTokenSource stopping) : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => stopping.Token;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => stopping.Cancel();
+    }
+
+    [Fact]
     public async Task A_pages_first_paint_says_on_its_streams_url_what_its_pushed_region_loaded()
     {
         var platform = new FakePlatform(_ => FakePlatform.Json(NotesJson));

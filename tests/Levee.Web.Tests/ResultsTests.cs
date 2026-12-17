@@ -25,14 +25,20 @@ public sealed class ResultsTests
     }
 
     [Fact]
-    public async Task A_caller_signed_out_of_a_web_with_no_sign_in_reloads_the_page()
+    public async Task A_caller_signed_out_of_a_web_with_no_sign_in_reloads_the_page_each_time()
     {
-        var http = Http.Context(htmx: true);
+        var first = Http.Context(htmx: true);
+        var again = Http.Context(htmx: true);
+        // As if a reload of a signed-in browser's had just been marked: no one signed in is reloaded whatever it holds.
+        again.Request.Headers.Cookie = ".Levee.Reloaded.web=1";
 
-        await LeveeResults.Failure(Error.Unauthenticated("Sign in first.")).ExecuteAsync(http);
+        await LeveeResults.Failure(Error.Unauthenticated("Sign in first.")).ExecuteAsync(first);
+        await LeveeResults.Failure(Error.Unauthenticated("Sign in first.")).ExecuteAsync(again);
 
-        Assert.Equal(401, http.Response.StatusCode);
-        Assert.Equal("true", http.Response.Headers["HX-Refresh"]);
+        Assert.Equal(401, first.Response.StatusCode);
+        Assert.Equal("true", first.Response.Headers["HX-Refresh"]);
+        Assert.Equal("true", again.Response.Headers["HX-Refresh"]);
+        Assert.False(first.Response.Headers.ContainsKey("Set-Cookie"));
     }
 
     [Fact]
