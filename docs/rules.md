@@ -662,7 +662,7 @@ The dispatcher trusts what a descriptor says: whether the operation is platform-
 writes descriptors only from `[Operation(...)]`, after LEVEE104–106 have checked it. A descriptor, catalog or catalog part
 built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePart`) skips every one of those checks, so
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
-`LeveeRegistration_*`, `PortSelection`, and `LeveeDelegation.Bound`, which binds a staff delegate's record to the
+`LeveeRegistration_*`, `PortSelection`, and `LeveeDelegation`, which binds a staff delegate's record to the
 connection its token carries): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and

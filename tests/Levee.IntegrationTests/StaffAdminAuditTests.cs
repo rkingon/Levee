@@ -57,12 +57,12 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
 
     /// <summary>A write's record as the audit's writer leaves it, at <paramref name="at"/>, its input worth hiding.</summary>
     private async Task<Guid> RecordedAsync(string? scope, DateTimeOffset at, string? parent = null, string? holder = null, string? events = null,
-        string operation = "notes.create")
+        string operation = "notes.create", string client = "claude-desktop")
     {
         var id = Guid.CreateVersion7(at);
         await postgres.ExecuteAsync($$"""
             insert into levee_audit (id, at, scope, subject, operation, input, subject_kind, entry, credential, client, events, parent, holder)
-              values ('{{id}}', '{{at:O}}', {{Text(scope)}}, 'ada', '{{operation}}', '{"text": "sk_live_INPUT"}', 'person', 'http', 'api_key', 'claude-desktop',
+              values ('{{id}}', '{{at:O}}', {{Text(scope)}}, 'ada', '{{operation}}', '{"text": "sk_live_INPUT"}', 'person', 'http', 'api_key', '{{client}}',
                 {{(events is null ? "null" : $"'{events}'")}}, {{Text(parent)}}, {{Text(holder)}})
             """);
         return id;
@@ -98,6 +98,19 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         {
             Assert.DoesNotContain("sk_live_", page, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_client_is_read_as_the_audit_recorded_it_a_metadata_documents_url_as_well_as_a_registered_id()
+    {
+        using var host = Build();
+        var tenant = $"t{Guid.NewGuid():N}";
+        await RecordedAsync(tenant, At, client: "https://client.example/mcp/client.json");
+        await RecordedAsync(tenant, At.AddMinutes(1), client: "lvs_ABCDEFGH");
+
+        var read = JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(At, At.AddDays(1), Scope: tenant))).Records);
+
+        Assert.Equal(["lvs_ABCDEFGH", "https://client.example/mcp/client.json"], Rows(read).Select(r => r.GetProperty("Client").GetString()));
     }
 
     [Fact]

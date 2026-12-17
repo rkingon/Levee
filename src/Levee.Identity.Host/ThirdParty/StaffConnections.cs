@@ -110,16 +110,14 @@ internal sealed partial class Delegates
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope, $"'{beyond}' wasn't offered.");
         }
-        var connections = Connections;
-        var deadline = connections.Deadline(authenticated);
-        if (deadline <= time.GetUtcNow())
+        var terms = StaffTerms.Granted(grant, resource.Id, authenticated, Connections);
+        if (terms.Deadline <= time.GetUtcNow())
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Your sign-in is older than a connection lasts; sign in again.");
         }
-        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, new StaffTerms(grant, resource.Id, authenticated, deadline, connections.Lasting is not null), ct);
+        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, terms, ct);
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await StaffPrincipalAsync(subject, clientId, resource.Id, selected, Asked(request.GetScopes()), authorization, grant, proof with { Here = true },
-                authenticated, deadline, connections.Lasting is not null),
+        return Results.SignIn(await StaffPrincipalAsync(subject, clientId, selected, Asked(request.GetScopes()), authorization, proof with { Here = true }, terms),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -151,11 +149,10 @@ internal sealed partial class Delegates
             CreationDate = time.GetUtcNow(),
         };
         descriptor.Scopes.UnionWith(words);
-        descriptor.Properties[ThirdParty.GrantProperty] = JsonSerializer.SerializeToElement(terms.Grant.ToString());
-        descriptor.Properties[ThirdParty.ResourceProperty] = JsonSerializer.SerializeToElement(terms.Resource);
-        descriptor.Properties[ThirdParty.SignedInProperty] = JsonSerializer.SerializeToElement(terms.SignedIn.ToUnixTimeSeconds());
-        descriptor.Properties[ThirdParty.DeadlineProperty] = JsonSerializer.SerializeToElement(terms.Deadline.ToUnixTimeSeconds());
-        descriptor.Properties[ThirdParty.RefreshProperty] = JsonSerializer.SerializeToElement(terms.Refreshes);
+        foreach (var (name, value) in terms.Properties())
+        {
+            descriptor.Properties[name] = value;
+        }
         var made = await authorizations.CreateAsync(descriptor, ct);
         return (await authorizations.GetIdAsync(made, ct))!;
     }
@@ -179,10 +176,9 @@ internal sealed partial class Delegates
         var refreshing = request.IsRefreshTokenGrantType();
         // Ended for good, the connection and everything issued under it: the app no longer takes it, its token names another grant
         // or resource than it was granted under, its deadline passed, or it's refreshed where it isn't refreshed now.
-        var terms = StaffTerms.Of(await authorizations.GetPropertiesAsync(authorization, ct));
-        var standing = terms?.Now(options.ThirdParty?.StaffConnections);
-        if (terms is null || standing is not var (deadline, refreshes) || deadline <= now || terms.Grant != grant || terms.Resource != resource
-            || terms.SignedIn.ToUnixTimeSeconds() != signedIn || refreshing && !refreshes || !refreshing && issued.GetClaim(LoginProofs.Claim) != "1")
+        var terms = StaffTerms.Of(await authorizations.GetPropertiesAsync(authorization, ct))?.Now(options.ThirdParty?.StaffConnections);
+        if (terms is null || terms.Deadline <= now || terms.Grant != grant || terms.Resource != resource
+            || terms.SignedIn.ToUnixTimeSeconds() != signedIn || refreshing && !terms.Refreshes || !refreshing && issued.GetClaim(LoginProofs.Claim) != "1")
         {
             await RevokeAsync(authorization, ct);
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The connection this token carries no longer holds; sign in again to connect.");
@@ -203,29 +199,26 @@ internal sealed partial class Delegates
             }
         }
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await StaffPrincipalAsync(user.Id, clientId, resource, words, protocol, id, grant, Proof.Of(issued, guest: false) with { Here = !refreshing },
-                terms.SignedIn, deadline, refreshes),
+        return Results.SignIn(await StaffPrincipalAsync(user.Id, clientId, words, protocol, id, Proof.Of(issued, guest: false) with { Here = !refreshing }, terms),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
-
     /// <summary>
     /// A staff delegate's token's claims: the staff member, the client, the words, the grant, for the one resource; when they
-    /// signed in, which bounds the connection. Each token lasts the connection's <see cref="LeveeStaffConnections.Duration"/> at
-    /// most and never past its deadline; a refresh token only where it refreshes, lasting to the deadline.
+    /// signed in, which bounds the connection. Each token lasts the duration the connection's <paramref name="terms"/> hold at
+    /// most and never past their deadline; a refresh token only where they refresh, lasting to the deadline.
     /// </summary>
-    private async Task<ClaimsPrincipal> StaffPrincipalAsync(string subject, string clientId, string resource, IEnumerable<string> words, ImmutableArray<string> protocol,
-        string authorization, Guid grant, Proof proof, DateTimeOffset authenticated, DateTimeOffset deadline, bool refreshes)
+    private async Task<ClaimsPrincipal> StaffPrincipalAsync(string subject, string clientId, IEnumerable<string> words, ImmutableArray<string> protocol,
+        string authorization, Proof proof, StaffTerms terms)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, subject)
             .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(Caller.StaffDelegate))
             .SetClaim(LeveeClaims.Client, clientId)
-            .SetClaim(StaffUnit.Claim, grant.ToString())
+            .SetClaim(StaffUnit.Claim, terms.Grant.ToString())
             .SetClaim(SignInEvidence.Method, proof.Method)
             .SetClaim(LeveeClaims.SessionId, authorization)
-            .SetClaim(Claims.AuthenticationTime, authenticated.ToUnixTimeSeconds());
+            .SetClaim(Claims.AuthenticationTime, terms.SignedIn.ToUnixTimeSeconds());
         if (proof.Login is { } login)
         {
             claims.SetClaim(SignInEvidence.Login, login);
@@ -242,15 +235,14 @@ internal sealed partial class Delegates
         {
             claims.SetClaim(identity.Value.ClaimsIdentity.SecurityStampClaimType, await users.GetSecurityStampAsync(user));
         }
-        var left = deadline - time.GetUtcNow();
-        var connections = Connections;
-        claims.SetAccessTokenLifetime(connections.Duration < left ? connections.Duration : left);
-        if (refreshes)
+        var left = terms.Deadline - time.GetUtcNow();
+        claims.SetAccessTokenLifetime(terms.Duration < left ? terms.Duration : left);
+        if (terms.Refreshes)
         {
             claims.SetRefreshTokenLifetime(left);
         }
-        claims.SetScopes([.. words.Distinct(StringComparer.Ordinal), .. protocol, .. refreshes ? [Scopes.OfflineAccess] : Array.Empty<string>()])
-            .SetResources(resource).SetAuthorizationId(authorization);
+        claims.SetScopes([.. words.Distinct(StringComparer.Ordinal), .. protocol, .. terms.Refreshes ? [Scopes.OfflineAccess] : Array.Empty<string>()])
+            .SetResources(terms.Resource).SetAuthorizationId(authorization);
         claims.SetDestinations(c => c.Type switch
         {
             Claims.Subject or LeveeClaims.Caller or LeveeClaims.Client or LeveeClaims.Access or StaffUnit.Claim => [Destinations.AccessToken],

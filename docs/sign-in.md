@@ -2457,8 +2457,9 @@ The resource offers staff its words beside its mark, as the MCP server's mark ab
   IStaffDelegatePrincipal` with `Kind => SubjectKind.Operator`: no membership and no scope, granted by the access policy as
   staff are, within the words selected (`access.not_granted`, and an MCP tool it lacks is 403 `insufficient_scope`). It's
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
-  platform's grant it was issued under (a grant revoked, or another matched since, ends it) and to the connection, revoked
-  on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now. The record is staff
+  platform's grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and to the
+  connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
+  an access token, to the duration the connection holds now, counted from its issue. The record is staff
   only when the Host validated the very token it was made from: claims made anywhere else with the same values make one
   that's no staff's. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's

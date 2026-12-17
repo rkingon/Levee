@@ -19,12 +19,14 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   words, each a checkbox, a word any write declares never selected; asked none, the reads alone. Selection is read only
   from the answer, the offer and the grant from the kept request, answered once.
 - **Lifetime the app's:** `s.Duration` (an hour) and, off by default, `s.Refreshes(lasting)`, both counted from the
-  sign-in, never moved by a refresh, and bound to the connection as it's granted (its deadline and whether it refreshes),
-  so the app shortening or turning them off ends what outlives the new terms and lengthening them extends nothing issued.
+  sign-in, never moved by a refresh, and bound to the connection as it's granted (its deadline, each token's duration and
+  whether it refreshes), so the app shortening or turning them off ends what outlives the new terms and lengthening them
+  extends nothing issued.
   Validated as set: a Duration of a minute to a day, a lasting of the Duration to 90 days.
 - **Held on every use:** the Host's validation, a stream's recheck and the code's and refresh token's redemption each
-  hold the token to its grant (a grant revoked, or another matched since, ends it) and its connection (revoked on Connected
-  apps, or replaced); the app's decision is asked again at every redemption; introspection tells no other server of it.
+  hold the token to the grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and its
+  connection (revoked on Connected apps, or replaced), and an access token to the duration the connection holds now; the
+  app's decision is asked again at every redemption; introspection tells no other server of it.
   The generated mapping binds the record to that connection (consent, grant, resource, client), which the framework reads
   and the app's record never carries; a record bound to none is a staff delegate still, and queues nothing either.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,

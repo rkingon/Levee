@@ -19,7 +19,7 @@ internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUni
         // A client staff connected spends one only while the connection it was asked through holds, however it's sent; its grant is
         // read by the spend itself, on the call's own connection, so this asks the identity provider's store alone.
         if (StaffDelegation.Of(asked.Principal) is { } connection
-            && (services.GetService<StaffStanding>() is not { } standing || !await standing.HoldsAsync(asked.Principal.Subject, connection, grant: false, ct)))
+            && (services.GetService<StaffStanding>() is not { } standing || !await standing.HoldsAsync(asked.Principal.Subject, connection, grant: false, issued: null, ct)))
         {
             return false;
         }

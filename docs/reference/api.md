@@ -948,9 +948,10 @@ there to write it with.
 - `LeveeCredentialAttribute(System.Type! type) -> void`
 - `Type { get; } -> System.Type!`
 
-**`Levee.LeveeDelegation`**: Binds the app's staff-delegate record to what its token was validated as carrying. Called by the generated mapping (`LeveeSignIn.Principal`) alone; a call written by hand is refused at build (LEVEE020).
+**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what a staff delegate's token was validated as carrying, binding the app's record to it. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 
 - `static Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!`: `principal`, bound to the connection `user`'s token carries where the Host validated that very token and they agree; unbound otherwise.
+- `static Caller(System.Security.Claims.ClaimsPrincipal! user, string? named) -> string?`: `named`, the kind `user`'s claims name; null where the Host validated them as a staff delegate's token and they name another kind since, which makes no one.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
@@ -1844,7 +1845,7 @@ there to write it with.
 
 - `AppVersion { get; init; } -> string?`
 - `At { get; init; } -> System.DateTimeOffset`
-- `Client { get; init; } -> string?`: The third-party client that acted for `LeveeAuditRecord.Subject`, a delegate's (`IDelegatePrincipal.Client`); null for anyone else.
+- `Client { get; init; } -> string?`: The third-party client that acted for `LeveeAuditRecord.Subject`, a member's delegate's or a staff connection's; null for anyone else.
 - `Credential { get; init; } -> string?`: How the principal was established (`Principal.Credential`).
 - `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `job`, `process`, `operation`, `app`.
 - `Events { get; init; } -> string?`: The product events its handler tracked, which commit with it.

@@ -156,7 +156,8 @@ public sealed partial class OperationGenerator
             .AppendLine("                return null;")
             .AppendLine("            }")
             .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
-            .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
+            .AppendLine("            // Claims the Host validated as a staff delegate's token make that delegate's record or no one's, whatever changed them since.")
+            .AppendLine($"            return global::Levee.LeveeDelegation.Caller(user, Single(user, \"{CallerClaim}\")) switch")
             .AppendLine("            {");
         foreach (var (type, kind, session, holds) in mapped.OrderBy(m => m.Kind))
         {
@@ -174,10 +175,8 @@ public sealed partial class OperationGenerator
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
             // Only a parent's client's token names a parent, and it names one alone.
             held += caller.Parameters.Contains("ParentKey") ? $" && Single(user, \"{ParentClaim}\") is {{ }} parent" : $" && !user.HasClaim(c => c.Type == \"{ParentClaim}\")";
-            if (caller.Parameters.Contains("Client"))
-            {
-                held += $" && Single(user, \"{ClientClaim}\") is {{ }} client";
-            }
+            // Only a delegate's token names a client: any other kind's naming one is no one's.
+            held += caller.Parameters.Contains("Client") ? $" && Single(user, \"{ClientClaim}\") is {{ }} client" : $" && !user.HasClaim(c => c.Type == \"{ClientClaim}\")";
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
             // Only a key issued for a holder names one, and only a client's record that takes it is made from one: any other is no one's,
             // never a caller its key's holder no longer holds.
