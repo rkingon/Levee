@@ -27,7 +27,9 @@ bump: major
   anything else, whatever the policy grants by kind. Keep the `_ when request.ModuleGranted => null` arm, and take the sender arms
   out (they grant nothing more now); refuse a delivery in an arm above to veto it. A delivery's handler that sends another of the
   app's operations as the sender (`context.Principal`) is refused it now (`access.not_granted`): send that operation as the platform
-  (`new SystemPrincipal("<your-sender>")`), which the policy grants as its own.
+  where the app composes, behind an interface the handler takes, which a Composition class implements by sending through the
+  `Dispatcher` as `new SystemPrincipal("<your-sender>")` (a handler making it fails the build, LEVEE021), and the policy grants
+  that subject the operation.
 
 ## Levee
 - **`LeveeOwnerPlan`:** what the owner grants for the modules an app composes, read from the registration its Hosts compose with

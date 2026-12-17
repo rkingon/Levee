@@ -288,8 +288,11 @@ start until the database holds it at its package's version, naming the fix. In o
    - **A module's sender is granted its deliveries by its module:** the policy's arms granting
      `{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }` and `WebhookSender`'s grant nothing more, so take
      them out (refuse a delivery in an arm above `ModuleGranted`'s to veto it). A delivery's handler that sends another
-     of the app's operations as the sender (`context.Principal`) is refused it (`access.not_granted`): it sends it as the
-     platform, `new SystemPrincipal("<your-sender>")`.
+     of the app's operations as the sender (`context.Principal`) is refused it (`access.not_granted`). It sends it as the
+     platform where the app composes, never by making the principal itself (LEVEE021): the handler takes an interface of
+     the app's, which a Composition class implements by sending through the `Dispatcher` as `new
+     SystemPrincipal("<your-sender>")`, made there and handed to nothing, and the policy grants that subject the operation
+     ([the shape](operations.md#a-record-that-outlives-its-operations-rollback)).
    - **A user's consent is mapped by one call** (LEVEE253,
      [a user's consent](connections.md#a-users-consent)). `LeveeConsent.Begin` and the callback-only
      `MapLeveeConsent(callback, finish[, caller])` are gone:
@@ -331,7 +334,11 @@ start until the database holds it at its package's version, naming the fix. In o
    - **Staff's administration:** the organizations', members', invitations' and credentials' operations come with
      Levee.Organizations, Levee.Invitations and Levee.ApiAccess, the inbound, webhooks and drains operations with their
      modules, and the jobs' and the audit's with a reference to `Levee.Admin` from the project that declares the app's
-     context ([admin](admin.md)). Each change is approved call by call (`IApprovals`, Levee.Identity's for staff).
+     context ([admin](admin.md)). A destructive change is approved call by call (`IApprovals`, Levee.Identity's for
+     staff): granting or revoking a member's role, revoking an invitation, a key or a client, retrying or cancelling a
+     job, and replaying a vendor's delivery, a webhook or a drain's rejected event. Founding an organization and inviting
+     a member run as sent. Issuing a key or a client answers a receipt: the staff person takes its secret on the Host's
+     credentials page, never through the call.
    - **Staff through any MCP client:** `o.ThirdPartyClients(t => t.Staff())`, `.LeveeStaffAccess(words)` beside a
      resource's mark, and a `[SignedIn(Caller.StaffDelegate)]` record (LEVEE180 and LEVEE044 name its shape), in a deploy
      after every Host that validates or introspects Levee's tokens, and every queue worker, runs 0.18: an earlier Host
@@ -339,7 +346,10 @@ start until the database holds it at its package's version, naming the fix. In o
      ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
    - **A subscription resumed where its reader was** (`IResumableSubscriptionHandler`,
      [Resuming a stream](subscriptions.md#resuming-a-stream)): its positions are sealed under Data Protection, so the
-     Hosts share a key ring, or each logs a warning with its `Fix:` and reads those streams whole. Upgrade every web
+     Hosts share a key ring ([one key ring](#every-replica)). A Host with none logs a warning with its `Fix:` as it
+     starts and reads those streams whole. One whose ring is its own seals and opens them, but a reader resuming on
+     another replica is sent the stream whole, as a reset: the first time a Host is sent a position sealed under a key
+     its ring doesn't hold, it logs a warning with its `Fix:`. Upgrade every web
      replica before the Hosts serve a resumable subscription to it: a 0.17 web sends a feed's opening items again on a
      reconnect.
    - **An organization's members writing its own rows at its level**, in place of a write handed to the platform as them
@@ -359,7 +369,9 @@ start until the database holds it at its package's version, naming the fix. In o
    each table with a policy of Levee's waits for the transactions reading it and holds back the ones after it, so run it
    where a pause of the app's reads is fine, with a `lock_timeout` where a long reader could hold it. It's one transaction,
    so a failure leaves every policy as it was; applied as a script, `psql -1 -v ON_ERROR_STOP=1`, never statement by
-   statement ([Postgres](postgres.md#setup-as-the-owner)). A policy of the app's own under Levee's name is left as it is.
+   statement ([Postgres](postgres.md#setup-as-the-owner)). A policy of the app's own under Levee's name is left as it is,
+   unless it's exactly what an installer of Levee's wrote (its name, table, command, roles and predicates): that one is
+   moved too, admitting what it did ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
 5. **The Tool, as the owner, before any 0.18 Host starts,** as every deploy runs it
    ([the Tool, whole](postgres.md#the-tool-whole)): the migrations, Oxbow's schema, the roles, then
    `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings up each module the app composes: Levee.Identity to 2 (a

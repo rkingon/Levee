@@ -16,7 +16,7 @@ bump: major
 - **To give staff the jobs and audit operations, reference `Levee.Admin` from the project that declares the app's
   context;** the inbound, webhooks and drains operations come with those modules wherever they're composed. Each is the
   platform's staff's alone (an app's policy keeps its veto in an arm above `_ when request.ModuleGranted => null`), and each
-  change needs the app's approval of that very call (`IApprovals`, Levee.Identity's for staff).
+  change (a retry, a cancel, a replay) needs the app's approval of that very call (`IApprovals`, Levee.Identity's for staff).
 
 ## Levee
 - **Staff administer what runs, from any MCP client or `/ops`:** `levee.jobs.list`, `.inspect`, `.retry`, `.cancel`;

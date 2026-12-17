@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
@@ -26,6 +27,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
     private readonly IDataProtectionProvider _ring = new EphemeralDataProtectionProvider();
     private readonly FakeTimeProvider _time = new(DateTimeOffset.UtcNow);
     private readonly List<WebApplication> _hosts = [];
+    private readonly List<DirectoryInfo> _rings = [];
     private Principal _caller = new Member("ada", "acme");
 
     public async ValueTask DisposeAsync()
@@ -34,14 +36,23 @@ public sealed partial class ResumingTests : IAsyncDisposable
         {
             await host.DisposeAsync();
         }
+        foreach (var ring in _rings)
+        {
+            ring.Delete(recursive: true);
+        }
     }
 
     private readonly Store _store = new();
 
-    private async Task<HttpClient> HostAsync(bool keyRing = true, IAccessPolicy? access = null, TimeSpan? recheck = null)
+    private async Task<HttpClient> HostAsync(bool keyRing = true, IAccessPolicy? access = null, TimeSpan? recheck = null,
+        DirectoryInfo? keys = null, Logs? logs = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.Configuration["Probe:Greeter"] = "en";
         builder.Services.AddSingleton(_store)
             .AddSingleton(access ?? new TestAccess())
@@ -55,7 +66,12 @@ public sealed partial class ResumingTests : IAsyncDisposable
                 o.SubscriptionRecheck = recheck ?? TimeSpan.FromMinutes(5);
                 o.Membership(m => m.Role("editor", "member").Role("viewer", "member"));
             });
-        if (keyRing)
+        if (keys is not null)
+        {
+            _rings.Add(keys);
+            builder.Services.AddDataProtection().SetApplicationName("probe").PersistKeysToFileSystem(keys);
+        }
+        else if (keyRing)
         {
             builder.Services.AddSingleton(_ring);
         }
@@ -159,6 +175,32 @@ public sealed partial class ResumingTests : IAsyncDisposable
             Assert.Equal("event: reset", said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
             Assert.Equal(["one"], Items(said));
         }
+    }
+
+    [Fact]
+    public async Task A_position_sealed_by_a_replica_with_a_ring_of_its_own_is_a_reset_the_Host_warns_of_once_and_an_altered_one_isnt()
+    {
+        _log.Append("one");
+        var logs = new Logs();
+        // Each replica's ring persisted apart, as a ring each made for itself is: its keys its own.
+        var first = await HostAsync(keys: Directory.CreateTempSubdirectory("levee-ring-"));
+        var apart = await HostAsync(keys: Directory.CreateTempSubdirectory("levee-ring-"), logs: logs);
+        var token = LastId((await ReadAsync(apart, Positions(1))).Said)!;
+        var sealedElsewhere = LastId((await ReadAsync(first, Positions(1))).Said)!;
+
+        var altered = await ReadAsync(apart, Positions(1), after: token[..^2] + (token[^2] == 'A' ? "BB" : "AA"));
+        static bool Told((LogLevel Level, string Message, Exception? _) e) => e.Level == LogLevel.Warning && e.Message.Contains("key ring doesn't hold", StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Entries, Told);
+        var elsewhere = await ReadAsync(apart, Positions(1), after: sealedElsewhere);
+        await ReadAsync(apart, Positions(1), after: sealedElsewhere);
+
+        foreach (var (said, _) in new[] { altered, elsewhere })
+        {
+            Assert.Equal("event: reset", said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
+        }
+        var warned = Assert.Single(logs.Entries, Told);
+        Assert.Contains("probe.log", warned.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: one key ring every replica shares", warned.Message, StringComparison.Ordinal);
     }
 
     [Fact]

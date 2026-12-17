@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Levee.AspNetCore;
 
@@ -44,6 +45,32 @@ internal sealed class StreamPositions(IDataProtectionProvider protection, LeveeO
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="token"/>, which didn't open, was sealed under a key other than the one this Host's ring seals with
+    /// now: a replica keeping a ring of its own. One altered or expired under this ring's own key isn't.
+    /// </summary>
+    public bool SealedElsewhere(string token) =>
+        KeyOf(token) is { } sent && KeyOf(_seal.Protect("", time.GetUtcNow())) is { } own && !sent.AsSpan().SequenceEqual(own);
+
+    // Data Protection's payload opens with its magic header, then the id of the key that sealed it.
+    private static byte[]? KeyOf(string token)
+    {
+        if (token.Length > MostToken)
+        {
+            return null;
+        }
+        byte[] bytes;
+        try
+        {
+            bytes = WebEncoders.Base64UrlDecode(token);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        return bytes.Length >= 20 && bytes.AsSpan(0, 4).SequenceEqual((ReadOnlySpan<byte>)[0x09, 0xF0, 0xC9, 0xF0]) ? bytes[4..20] : null;
     }
 
     private sealed record Sealed(string Binding, string Position);
