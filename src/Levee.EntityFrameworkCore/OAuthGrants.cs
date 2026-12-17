@@ -356,7 +356,7 @@ internal static class OAuthGrantStoreChecks
     public static readonly StartupCheck RingPerNode = new(Area,
         "{0} by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node "
         + "keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node "
-        + "reads it, on services.AddDataProtection(): .PersistKeysToDbContext<<YourKeysContext>>(), .PersistKeysToStackExchangeRedis(<yourRedis>), "
+        + "reads it, on services.AddDataProtection(): .PersistKeysToDbContext<YourKeysContext>(), .PersistKeysToStackExchangeRedis(<yourRedis>), "
         + ".PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).");
 
     public static readonly StartupCheck AppUnnamed = new(Area,

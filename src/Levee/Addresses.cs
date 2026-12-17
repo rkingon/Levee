@@ -228,5 +228,5 @@ internal static class AddressChecks
     public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
         "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
         + "Fix: sign people in with Levee.Identity (" + HostComposition.SignIn + " registers it), or read them from the caller the Host makes from another provider's token, "
-        + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
+        + "services.AddLeveeVerifiedAddresses<YourMember>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
 }

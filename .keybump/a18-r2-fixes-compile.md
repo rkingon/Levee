@@ -8,6 +8,6 @@ bump: patch
   calls, `services.AddLeveeOperations(configuration, o => o.Staff())` (and `o.Membership(...)`); the credential leads'
   owner step names `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)` where it wrote `(...)`; a drain's role is made
   with `LeveeSchema.Roles(<yourAppRole>, <yourJobsRole>, "<drain>")` where it wrote `...`; and a webhook's Shape names the
-  app's source, `o.Webhook<<YourSource>>(...)`, where it wrote `TSource`. A test compiles every `AddLeveeHost`,
+  app's source, `o.Webhook<YourSource>(...)`, where it wrote `TSource`. A test compiles every `AddLeveeHost`,
   `MapLeveeHost`, `AddLeveeOperations`, `AddLevee`, `LeveeSchema.*` and `LeveePostgresOptions` a Fix or Shape writes
   against Levee's real types and generated Host composition.

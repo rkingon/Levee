@@ -19,7 +19,7 @@ internal static class EndpointChecks
     public static readonly RunTimeCheck EndpointToVendor = new(Area,
         "{0} {1} was sent to a tenant's endpoint, and {0} is registered for its vendor's own address: what a vendor's registration authenticates "
         + "would go to a host the tenant chose. Fix: register the client that sends to tenants' endpoints on its own, "
-        + "services.AddLeveeEndpointProvider<<YourEndpointClient>>(), and send the endpoint through it.");
+        + "services.AddLeveeEndpointProvider<YourEndpointClient>(), and send the endpoint through it.");
 
     public static readonly RunTimeCheck PathToEndpointProvider = new(Area,
         "{0} {1} was sent to a path, and {0} sends only to tenants' endpoints. Fix: send it to the endpoint on the connection the operation "
@@ -43,7 +43,7 @@ internal static class EndpointChecks
 
     public static readonly RunTimeCheck EndpointCredentialUnheld = new(Area,
         "{0} {1} was sent to {2}'s endpoint with {3}, which isn't held to it: a tenant who changed where the endpoint points would be handed "
-        + "it. Fix: keep the endpoint's credential on the same row as the endpoint, a [Credential] Sealed<<YourSecret>>, and send "
+        + "it. Fix: keep the endpoint's credential on the same row as the endpoint, a [Credential] Sealed<YourSecret>, and send "
         + "WithCredential(ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>)) or "
         + "ProviderCredential.Bearer(<yourConnection>.<YourSecret>, s => s.<YourSecretMember>).");
 

@@ -107,10 +107,10 @@ internal sealed class Store
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 {
-    public Error? Classify(Exception exception) => exception switch
+    public Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition) => exception switch
     {
         StoreRefusal r => Error.Forbidden(r.Code, "refused"),
-        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause),
+        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause, level),
         _ => null,
     };
 

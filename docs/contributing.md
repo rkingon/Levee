@@ -121,7 +121,9 @@ the type, member, fragment and its route, element, tag, action or operation it f
 
 What it can't know is a placeholder, in one form: angle brackets around a name beginning `Your`, cased as what goes there
 (`<YourFragment>`, `<YourRouteValues>`, `<your-tag>`, `<your-route>`, `<yourClient>`). It doesn't compile, so nothing
-pasted with one in it builds by accident. A Fix never shows a name from Levee's docs (`ProductList`, `NoteView`, `Team`)
+pasted with one in it builds by accident. Inside a generic's own brackets it's the name alone,
+`ConsentRefused<YourConsentRefusedPage>()`, which compiles once the app declares that type, never brackets doubled
+([the decision](decisions/a-placeholder-inside-a-generics-brackets.md)). A Fix never shows a name from Levee's docs (`ProductList`, `NoteView`, `Team`)
 and never writes `...` or `…` for code: both build in the docs' app and nowhere else. A type's own parameter, as the API
 declares it (`Fragment<TData>`, `IAdapters<TPort>`), names the API, not code to paste.
 

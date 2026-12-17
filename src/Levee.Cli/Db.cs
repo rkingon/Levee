@@ -32,7 +32,7 @@ internal static partial class Db
                     ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "
                         + "o.CredentialLeads(<YourApp>Credentials.Leads) in AddLeveeOperations where it composes, its property in a project the composition references, or the leads "
                         + "in the call, each a plain literal (a migration's LeveeSchema.CredentialLeads is never read as the app's). Fix: declare them so, or write "
-                        + "them in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)).");
+                        + "them in an owner's migration as literals, migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new(\"<your-lead>_\") })).");
                 try
                 {
                     output.WriteLine(LeveeSchema.CredentialLeads(leads, schema));

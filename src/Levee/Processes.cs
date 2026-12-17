@@ -31,7 +31,7 @@ public interface IProcess<in TInput>
 
 /// <summary>Who a process runs as and where, and its one way into the app.</summary>
 [Brief("Work outside the platform that runs for minutes (a CLI, a build, a model's loop)",
-    Shape = "A port marked [Port(RunsLong = true)], each method taking a CancellationToken; called only from a process: await context.LongStepAsync<<YourPort>, <YourResult>>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct). Never from a handler.",
+    Shape = "A port marked [Port(RunsLong = true)], each method taking a CancellationToken; called only from a process: await context.LongStepAsync<YourPort, YourResult>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct). Never from a handler.",
     Index = "`[Port(RunsLong = true)]`, called from `context.LongStepAsync`",
     Doc = "docs/jobs.md#A step that runs for minutes")]
 public sealed class ProcessContext

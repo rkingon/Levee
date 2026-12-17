@@ -223,6 +223,27 @@ public sealed partial class PipelineTests(OwnPostgresFixture postgres) : IClassF
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.ConstraintViolation, false), (refused!.Kind, refused.Code, refused.Transient));
     }
 
+    /// <summary>
+    /// A write a row's policy refused is told for the level it wrote at, by the store that knows why: at a parent's, how a
+    /// member writes there and how the app opens a table to it; at a partition's, outside its scope alone.
+    /// </summary>
+    [Fact]
+    public async Task A_row_policys_refusal_is_told_for_the_level_the_write_was_at()
+    {
+        using var host = Build();
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var refused = new DbUpdateException("save failed", new PostgresException("new row violates row-level security policy", "ERROR", "ERROR",
+            PostgresErrorCodes.InsufficientPrivilege, routine: "ExecWithCheckOptions"));
+
+        var parent = store.Classify(refused, ScopeLevel.Parent);
+        var partition = store.Classify(refused, ScopeLevel.Partition);
+
+        Assert.Equal((LeveeErrors.ScopeViolation, LeveeErrors.ScopeViolation), (parent?.Code, partition?.Code));
+        Assert.Contains("migrationBuilder.EnableScopeParentWrites(\"<your_table>\", \"<your_parent_column>\")", parent!.Message, StringComparison.Ordinal);
+        Assert.Equal("It tried to write outside its scope.", partition!.Message);
+    }
+
     [Fact]
     public async Task Levees_schema_lives_where_the_app_keeps_its_tables()
     {

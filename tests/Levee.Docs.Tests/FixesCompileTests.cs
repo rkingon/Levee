@@ -41,10 +41,20 @@ public sealed partial class FixesCompileTests
         ["PostgresChecks.CredentialLeadsUnlisted"] = [["public", "API keys under 'lvk_'", "new CredentialLeads { ApiKeys = new(\"acmek_\", \"lvk_\") }"]],
         ["DrainChecks.Ungranted"] = [["warehouse", "drain", "a select on levee_audit", "public"]],
         ["TestingChecks.DrainRoleTaken"] = [["drain", "Role"]],
+        ["CredentialLeadChecks.UndeclaredAtStart"] = [["serves Levee.ApiAccess", "api_key", "ApiKeys"]],
+        ["CredentialLeadChecks.Undeclared"] = [["IApiKeys", "api_key", "ApiKeys"], ["IRegisteredClients", "registered_client", "RegisteredClients"]],
+        ["InvitationChecks.ParentUndelivered"] = [["levee.invitations.invite", "SendInvitation"]],
+        // The one call as LEVEE253 writes it for each package: a web's, a Host's serving Levee.Identity or not, and both.
+        ["LEVEE253"] = [.. new[] { (true, false, false), (false, true, true), (false, true, false), (true, true, true) }
+            .Select(p => new object[] { "Mapping.Configure", ConsentFix(p.Item1, p.Item2, p.Item3) })],
     };
 
+    private static string ConsentFix(bool web, bool host, bool identity) =>
+        (string)typeof(Levee.Analyzers.ConsentAnalyzer).GetMethod("Fix", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, [web, host, identity])!;
+
     /// <summary>The code each message and Shape writes, where it writes code, and what each is compiled as.</summary>
-    [GeneratedRegex(@"builder\.AddLeveeHost\(|app\.MapLeveeHost\(\)|(?:builder\.Services|services)\.AddLeveeOperations\(|(?<![\w.])AddLevee\(|LeveeSchema\.\w+|LeveePostgresOptions\.\w+")]
+    [GeneratedRegex(@"builder\.AddLeveeHost\(|app\.MapLeveeHost\(\)|app\.MapLeveeConsent(?:<[Yy]our[A-Za-z]+>)?\(|(?:builder\.Services|services)\.AddLeveeOperations\(|(?<![\w.])AddLevee\(|(?<![\w.])o\.Invitations\(|LeveeSchema\.\w+|LeveePostgresOptions\.\w+")]
     private static partial Regex Start();
 
     [Fact]
@@ -57,6 +67,8 @@ public sealed partial class FixesCompileTests
         Assert.Contains(fragments, f => f.Code.StartsWith("builder.Services.AddLeveeOperations(", StringComparison.Ordinal));
         Assert.Contains(fragments, f => f.Code.StartsWith("builder.AddLeveeHost(o => o.Webhook<", StringComparison.Ordinal));
         Assert.Contains(fragments, f => f.Code == "app.MapLeveeHost();");
+        Assert.Contains(fragments, f => f.Code.StartsWith("app.MapLeveeConsent", StringComparison.Ordinal));
+        Assert.Contains(fragments, f => f.Code.StartsWith("services.AddLeveeOperations(configuration, o => o.Invitations(", StringComparison.Ordinal));
 
         var source = new StringBuilder(Yours);
         for (var i = 0; i < fragments.Count; i++)
@@ -86,10 +98,12 @@ public sealed partial class FixesCompileTests
         using System;
         using System.Collections.Generic;
         using Levee;
+        using Levee.AspNetCore;
         using Levee.EntityFrameworkCore;
         using Levee.Generated;
         using Levee.Identity;
         using Levee.Testing;
+        using Levee.Web;
         using Microsoft.AspNetCore.Authentication;
         using Microsoft.AspNetCore.Builder;
         using Microsoft.Extensions.Configuration;
@@ -103,6 +117,22 @@ public sealed partial class FixesCompileTests
         internal sealed record YourKeepGuestWork(string ScopeKey, string Member) : IOperation<Unit>, IScopedOperation;
 
         internal sealed class YourSource;
+
+        internal sealed class YourFormPage : LeveePage<ConsentFormState>;
+
+        // The Host's generated mapper of its signed-in callers, as Levee's generator writes it where the app marks [SignedIn] records.
+        internal static class LeveeSignIn
+        {
+            public static Principal? Principal(System.Security.Claims.ClaimsPrincipal user) => null;
+        }
+
+        internal sealed record YourConnect(string Key) : IOperation<OAuthConsentRequest>;
+
+        internal sealed record YourFinish(OAuthConsentCallback Callback) : IOperation<Unit>;
+
+        internal sealed record YourSendInvitation(Guid Id, string To, string Partition, string Role, DateTimeOffset Expires, string InvitedBy) : IOperation<Unit>;
+
+        internal sealed record YourSendOrganizationInvitation(Guid Id, string To, string Organization, string Role, DateTimeOffset Expires, string InvitedBy) : IOperation<Unit>;
 
         internal sealed class AcmeSource;
 
@@ -122,12 +152,7 @@ public sealed partial class FixesCompileTests
     /// </summary>
     private static IEnumerable<(string Where, string Code)> Fragments()
     {
-        var messages = ReferencePages.Checks().Concat(ReferencePages.RunTimeCheckList()).Select(c => (Where: $"{c.Declared}.{c.Name}", Format: c.Message))
-            .Concat(ReferencePages.Descriptors.Select(d => (Where: d.Id, Format: d.MessageFormat.ToString(CultureInfo.InvariantCulture))))
-            .SelectMany(m => (Raised.TryGetValue(m.Where, out var given) ? given : [[.. Enumerable.Repeat<object>("Arg", 10)]])
-                .Select(args => (m.Where, Text: string.Format(CultureInfo.InvariantCulture, m.Format, [.. args, .. Enumerable.Repeat<object>("Arg", 10)]))));
-        var shapes = ReferencePages.Needs().Split('\n').Select(l => (Where: "needs.md", Text: System.Net.WebUtility.HtmlDecode(l)));
-        foreach (var (where, text) in messages.Concat(shapes))
+        foreach (var (where, text) in Texts())
         {
             foreach (Match start in Start().Matches(text))
             {
@@ -137,6 +162,43 @@ public sealed partial class FixesCompileTests
                 }
             }
         }
+    }
+
+    /// <summary>Every message, as it reads raised (<see cref="Raised"/>, else "Arg" for each item), and every Brief's Shape.</summary>
+    private static IEnumerable<(string Where, string Text)> Texts()
+    {
+        var messages = ReferencePages.Checks().Concat(ReferencePages.RunTimeCheckList()).Select(c => (Where: $"{c.Declared}.{c.Name}", Format: c.Message))
+            .Concat(ReferencePages.Descriptors.Select(d => (Where: d.Id, Format: d.MessageFormat.ToString(CultureInfo.InvariantCulture))))
+            .SelectMany(m => (Raised.TryGetValue(m.Where, out var given) ? given : [[.. Enumerable.Repeat<object>("Arg", 10)]])
+                .Select(args => (m.Where, Text: string.Format(CultureInfo.InvariantCulture, m.Format, [.. args, .. Enumerable.Repeat<object>("Arg", 10)]))));
+        return messages.Concat(ReferencePages.Needs().Split('\n').Select(l => (Where: "needs.md", Text: System.Net.WebUtility.HtmlDecode(l))));
+    }
+
+    /// <summary>
+    /// A type argument the app names is written as its name inside the generic's own brackets (<c>ConsentRefused&lt;YourConsentRefusedPage&gt;()</c>),
+    /// which compiles once the app declares that type; a placeholder's brackets doubled inside them (<c>&lt;&lt;YourX&gt;&gt;</c>) never does.
+    /// </summary>
+    [Fact]
+    public void A_type_argument_the_app_names_is_written_as_a_name()
+    {
+        var doubled = Texts().Where(t => DoubledBrackets().IsMatch(t.Text)).Select(t => $"{t.Where}: {DoubledBrackets().Match(t.Text).Value}")
+            .Distinct(StringComparer.Ordinal).ToList();
+        Assert.True(doubled.Count == 0, string.Join(Environment.NewLine, doubled));
+    }
+
+    /// <summary>
+    /// A migration a Fix or Shape writes holds what it writes as literals: replayed later, as a fresh database replays every
+    /// migration, it must write what it wrote then, never what the app's declaration says by then. Compiling can't tell a
+    /// literal from a declaration read live, so this says it: no member of the app's (<c>&lt;YourApp&gt;Credentials.Leads</c>) in one.
+    /// </summary>
+    [Fact]
+    public void A_migration_a_fix_or_shape_writes_reads_nothing_of_the_apps_live()
+    {
+        var migrations = Texts().SelectMany(t => Migration().Matches(t.Text).Select(m => (t.Where, Code: m.Value + Balanced(t.Text, m.Index + m.Length) + ")"))).ToList();
+        Assert.NotEmpty(migrations);
+
+        var live = migrations.Where(m => LiveMember().IsMatch(Quoted().Replace(m.Code, "\"\""))).Select(m => $"{m.Where}: {m.Code}").Distinct(StringComparer.Ordinal).ToList();
+        Assert.True(live.Count == 0, string.Join(Environment.NewLine, live));
     }
 
     /// <summary>
@@ -165,6 +227,8 @@ public sealed partial class FixesCompileTests
         return head switch
         {
             "AddLevee(" => $"services.AddLevee({arguments});",
+            // A module's options, as the app's registration configures them.
+            "o.Invitations(" => $"services.AddLeveeOperations(configuration, o => o.Invitations({arguments}));",
             _ when head.StartsWith("LeveeSchema.", StringComparison.Ordinal) => $"_ = {call}{arguments});",
             _ => $"{call}{arguments});",
         };
@@ -227,7 +291,7 @@ public sealed partial class FixesCompileTests
 
     /// <summary>
     /// <paramref name="code"/> with each placeholder the app fills as the app would: a lambda's whole body a block, the app's
-    /// own type (<c>new &lt;YourX&gt;(...)</c>, <c>Webhook&lt;&lt;YourSource&gt;&gt;</c>, <c>&lt;YourApp&gt;Credentials</c>) and a method
+    /// own type (<c>new &lt;YourX&gt;(...)</c>, <c>Webhook&lt;YourSource&gt;</c>, <c>&lt;YourApp&gt;Credentials</c>) and a method
     /// named for its scheme (<c>Add&lt;YourScheme&gt;</c>) the one declared in <see cref="Yours"/>, any other value the app's.
     /// A placeholder in a string is its text.
     /// </summary>
@@ -236,10 +300,18 @@ public sealed partial class FixesCompileTests
         var parts = Quoted().Split(code);
         for (var i = 0; i < parts.Length; i += 2)
         {
-            var part = WholeBody().Replace(parts[i], "=> { }");
+            var part = parts[i];
+            // A lambda's parameter the app names: named so, and so wherever the lambda uses it.
+            foreach (Match parameter in LambdaParameter().Matches(part))
+            {
+                part = part.Replace(parameter.Groups["placeholder"].Value, parameter.Groups["name"].Value, StringComparison.Ordinal);
+            }
+            part = WholeBody().Replace(part, "=> { }");
             part = Made().Replace(part, m => "new " + m.Groups["type"].Value + "(");
-            part = NamedFor().Replace(part, m => m.Groups["name"].Value + m.Groups["placeholder"].Value);
-            part = TypeArgument().Replace(part, m => "<global::" + m.Groups["type"].Value + ">");
+            // A method named for the app's (Add<YourScheme>) is the one Yours declares; any other name's is its type argument.
+            part = NamedFor().Replace(part, m => Yours.Contains($" {m.Groups["name"].Value}{m.Groups["placeholder"].Value}(", StringComparison.Ordinal)
+                ? m.Groups["name"].Value + m.Groups["placeholder"].Value
+                : $"{m.Groups["name"].Value}<global::{m.Groups["placeholder"].Value}>");
             part = Prefixed().Replace(part, m => m.Groups["placeholder"].Value + m.Groups["after"].Value);
             parts[i] = Placeholder().Replace(part, "default!");
         }
@@ -317,10 +389,10 @@ public sealed partial class FixesCompileTests
     [GeneratedRegex(@"new\s+<(?<type>[Yy]our[A-Za-z]+)>\(")]
     private static partial Regex Made();
 
-    [GeneratedRegex(@"<<(?<type>[Yy]our[A-Za-z]+)>>")]
-    private static partial Regex TypeArgument();
+    [GeneratedRegex(@"<<[Yy]our[A-Za-z{}0-9]+>")]
+    private static partial Regex DoubledBrackets();
 
-    [GeneratedRegex(@"(?<name>[A-Za-z_][A-Za-z0-9_]*)<(?<placeholder>[Yy]our[A-Za-z]+)>(?=\()")]
+    [GeneratedRegex(@"(?<name>[A-Za-z_][A-Za-z0-9_]*)<(?<placeholder>[Yy]our[A-Za-z]+)>")]
     private static partial Regex NamedFor();
 
     [GeneratedRegex(@"<(?<placeholder>[Yy]our[A-Za-z]+)>(?<after>[A-Za-z_][A-Za-z0-9_]*)")]
@@ -328,4 +400,14 @@ public sealed partial class FixesCompileTests
 
     [GeneratedRegex(@"<[Yy]our[A-Za-z]+>")]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"migrationBuilder\.Sql\(")]
+    private static partial Regex Migration();
+
+    /// <summary>A member of the app's own read live: a placeholder type's (<c>&lt;YourApp&gt;Credentials.Leads</c>) or a declared one's (<c>AcmeCredentials.Leads</c>).</summary>
+    [GeneratedRegex(@"<[Yy]our[A-Za-z]*>\w*\.\w+|\b[A-Z]\w*Credentials\.Leads\b")]
+    private static partial Regex LiveMember();
+
+    [GeneratedRegex(@"\([A-Za-z_][\w.]* (?<placeholder><(?<name>[Yy]our[A-Za-z]+)>)\)\s*=>")]
+    private static partial Regex LambdaParameter();
 }

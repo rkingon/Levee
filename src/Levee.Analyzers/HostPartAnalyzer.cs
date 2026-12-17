@@ -94,7 +94,9 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
                         mapped.TryAdd(host, 0);
                     }
                 }
-                foreach (var host in modules.Where(m => served.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal))
+                // A side called by hand is told once, its Fix naming the generated call that takes its place.
+                var handCalled = new HashSet<string>(byHand.Keys.Select(k => k.Package), StringComparer.Ordinal);
+                foreach (var host in modules.Where(m => served.Contains(m.Name) && !handCalled.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal))
                 {
                     if (!generated.ContainsKey("AddLeveeHost"))
                     {
@@ -180,7 +182,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
     {
         "AddLeveeIdentity" => "move its options into builder.AddLeveeHost(host => host.Identity(o => <YourOptions>)), what it added on the authentication into host.Identity(o => <YourOptions>, auth => auth.<YourScheme>()), and its mapping to app.MapLeveeHost()",
         "AddLeveeApiKeys" => "take the call out: builder.AddLeveeHost(o => o.ApiKeys()) reads API keys, o.ApiKeys(asDefault: true) as the default scheme where Levee.Identity isn't served",
-        "MapLeveeWebhook" => "map each source in builder.AddLeveeHost(o => o.Webhook<<YourSource>>(\"<your-path>/{connection}\")) and call app.MapLeveeHost()",
+        "MapLeveeWebhook" => "map each source in builder.AddLeveeHost(o => o.Webhook<YourSource>(\"<your-path>/{connection}\")) and call app.MapLeveeHost()",
         _ => "take the call out: app.MapLeveeHost() maps it",
     };
 
@@ -221,7 +223,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
         OperationGenerator.AllTypes(assembly.GlobalNamespace).SelectMany(t => t.GetMembers().OfType<IMethodSymbol>()).OrderBy(m => m.Name, StringComparer.Ordinal);
 
     private static string TypeArguments(IMethodSymbol method) =>
-        method.IsGenericMethod ? $"<{string.Join(", ", method.TypeParameters.Select(t => $"<Your{t.Name.TrimStart('T')}>"))}>" : "";
+        method.IsGenericMethod ? $"<{string.Join(", ", method.TypeParameters.Select(t => $"Your{t.Name.TrimStart('T')}"))}>" : "";
 
     private static string Arguments(IMethodSymbol method) =>
         string.Join(", ", method.Parameters.Skip(1).Where(p => !p.IsOptional).Select(p => $"<Your{char.ToUpperInvariant(p.Name[0])}{p.Name.Substring(1)}>"));

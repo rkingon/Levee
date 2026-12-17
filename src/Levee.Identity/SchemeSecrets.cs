@@ -87,7 +87,7 @@ internal static class SchemeSecretChecks
 
     public static readonly RunTimeCheck DeclaredTwice = new(Area,
         "AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. "
-        + "Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).");
+        + "Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<YourProviderRoot, YourClientCredential>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).");
 
     public static readonly RunTimeCheck ColumnNotSealed = new(Area,
         "AddLeveeSchemeSecrets names {0} as where the secret is sealed, which isn't one of {1}'s own Sealed<{2}> properties: Levee reads it from the row's own "
@@ -111,9 +111,9 @@ internal static class SchemeSecretChecks
 
     public static readonly StartupCheck NoStore = new(Area,
         "AddLeveeSchemeSecrets says the secrets are sealed on {0}, and the Host has no store of Levee's that reads a sealed column. "
-        + "Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping {0}.");
+        + "Fix: builder.Services.AddLeveePostgres<YourDbContext>(), the context mapping {0}.");
 
     public static readonly StartupCheck Unmapped = new(Area,
         "AddLeveeSchemeSecrets says the secrets are sealed in {0}.{1}, and {2} doesn't map {0} to one table of its own with {1} a sealed column of it, so none is ever read. "
-        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the id the scheme's name carries), {1} its Sealed<<YourClientCredential>>? column.");
+        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the id the scheme's name carries), {1} its Sealed<YourClientCredential>? column.");
 }

@@ -9,8 +9,9 @@ namespace Levee.Analyzers;
 
 /// <summary>
 /// LEVEE280: a Host that serves Levee.Identity and adds an external sign-in scheme declares external logins. Without the
-/// declaration no page offers the scheme, so the Host refuses to start; the build says so where it can see the scheme added.
-/// A scheme added only as the app runs, out of the build's sight, is still the start's to refuse.
+/// declaration no page offers the scheme, so the Host refuses to start; the build says so where it can see the scheme added,
+/// by ASP.NET Core's own registrations. A scheme added only as the app runs, or by a helper of its own, is still the start's to
+/// refuse.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
@@ -18,6 +19,7 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
     private const string SignInMethods = "Levee.Identity.SignInMethods";
     private const string Builder = "Microsoft.AspNetCore.Authentication.AuthenticationBuilder";
     private const string RemoteOptions = "Microsoft.AspNetCore.Authentication.RemoteAuthenticationOptions";
+    private const string Authentication = "Microsoft.AspNetCore.Authentication";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.ExternalSchemeUndeclared);
 
@@ -72,11 +74,15 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A registration of a scheme that signs in at another site: a method on the authentication builder answering it, whose
-    /// options (its own, or an overload's of the same name) are a remote handler's. A cookie's or a bearer token's isn't one.
+    /// A registration of a scheme that signs in at another site, by ASP.NET Core's own authentication packages: a method on the
+    /// authentication builder answering it, whose options (its own, or an overload's of the same name) are a remote handler's.
+    /// A cookie's or a bearer token's isn't one. Only those packages' registrations are known to add the scheme, each overload
+    /// naming no display name giving its handler's: a helper of the app's or a vendor's may add none, which the start judges.
     /// </summary>
     private static bool AddsExternal(IMethodSymbol method, INamedTypeSymbol builder, INamedTypeSymbol remote) =>
         SymbolEqualityComparer.Default.Equals(method.ReturnType, builder)
+        && method.ContainingAssembly?.Name is { } package
+        && (package == Authentication || package.StartsWith(Authentication + ".", StringComparison.Ordinal))
         && (method.Name == "AddRemoteScheme"
             || method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>()
                 .Any(m => m.TypeParameters.Any(t => t.ConstraintTypes.Any(c => Remote(c, remote))) || m.Parameters.Any(p => Configures(p.Type, remote))));

@@ -10,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "builder.AddLeveeHost(o => o.Webhook<<YourSource>>(\"/webhooks/<vendor>/{connection}\")) and app.MapLeveeHost() in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
-    Index = "`o.Webhook<<YourSource>>(\"/webhooks/<vendor>/{connection}\")` in the Host's `AddLeveeHost`",
+    Shape = "builder.AddLeveeHost(o => o.Webhook<YourSource>(\"/webhooks/<vendor>/{connection}\")) and app.MapLeveeHost() in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
+    Index = "`o.Webhook<YourSource>(\"/webhooks/<vendor>/{connection}\")` in the Host's `AddLeveeHost`",
     Doc = "docs/inbound.md#You write")]
 [Brief("One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)",
     Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); o.Webhook<TSource>(pattern, \"<your-root>\") per root in the Host's AddLeveeHost; InboundDelivery.Root says which. Never a source per table.",
@@ -119,11 +119,11 @@ internal static class WebhookChecks
 
     public static readonly RunTimeCheck RootUnknown = new("Inbound",
         "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
-        + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
+        + "Fix: name a root the source connects from with a key, o.ConnectFrom<YourRoot, YourWebhookKey>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
 
     public static readonly RunTimeCheck NotAWebhook = new("Inbound",
         "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "
-        + "Fix: drop o.Webhook<{0}>(\"<your-path>\") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).");
+        + "Fix: drop o.Webhook<{0}>(\"<your-path>\") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>(...).");
 
     public static readonly RunTimeCheck WebhookUncomposed = new("Inbound",
         "{0} is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. "

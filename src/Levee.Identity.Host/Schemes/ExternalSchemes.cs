@@ -295,7 +295,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}'s answer isn't a scheme, as {Why}. "
         + "Fix: make new ExternalScheme(name, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) for the name asked, a lower-case name of letters, digits, - and _, its issuer https; "
-        + "a confidential one {{ Confidential = true }} named by its row's own Guid key, SchemeName.Of(<YourTenant>, <YourProviderId>) for a tenant's own row, its secret sealed where services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>) names; or answer null for none.")]
+        + "a confidential one {{ Confidential = true }} named by its row's own Guid key, SchemeName.Of(<YourTenant>, <YourProviderId>) for a tenant's own row, its secret sealed where services.AddLeveeSchemeSecrets<YourProviderRoot, YourClientCredential>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>) names; or answer null for none.")]
     private static partial void LogMisshapen(ILogger logger, string name, string operation, string why);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: its logins are {Bound}'s, and the source answered {Authority}, so its people would sign into another provider's accounts. "

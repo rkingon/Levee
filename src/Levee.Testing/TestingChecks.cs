@@ -53,7 +53,7 @@ internal static class TestingChecks
         + "Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourSocket>.HoldAsync(\"{0}\", <yourConnection>, ct).");
 
     internal static readonly RunTimeCheck SocketHoldUnknown = new(Area,
-        "No inbound source {0} holds a socket in this Host; those that do: {1}. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        "No inbound source {0} holds a socket in this Host; those that do: {1}. Fix: name one registered with o.HeldBy<YourSocketPort>(<YourTerm>, \"<your-socket-queue>\"), "
         + "<yourSocket>.HoldAsync(\"<your-source>\", <yourConnection>, ct).");
 
     internal static readonly RunTimeCheck WirePollUnstarted = new(Area,

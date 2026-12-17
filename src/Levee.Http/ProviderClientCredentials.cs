@@ -282,7 +282,7 @@ internal static class ClientCredentialsChecks
 
     public static readonly StartupCheck ResourceUnregistered = new("Vendor calls",
         "{0} authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. "
-        + "Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.");
+        + "Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.");
 
     public static readonly RunTimeCheck ResourceMoved = new("Vendor calls",
         "{0} {1} would carry its client-credentials token to {3}, and {0} is registered at {2}: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. "

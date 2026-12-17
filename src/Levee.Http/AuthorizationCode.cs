@@ -971,7 +971,7 @@ internal static class AuthorizationCodeChecks
 
     public static readonly StartupCheck ResourceUnregistered = new(Area,
         "{0} authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was "
-        + "registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.");
+        + "registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.");
 
     public static readonly StartupCheck Unmade = new(Area,
         "{0}'s authorization-code client couldn't be made from its settings: {1}. Fix: set the token endpoint, client id, secret and redirect URI "
@@ -1025,7 +1025,7 @@ internal static class AuthorizationCodeChecks
         + "the connection loaded by the operation that sends.");
 
     public static readonly RunTimeCheck GrantUnregistered = new(Area,
-        "{0} {1} carries an OAuth grant, and {0} isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(...)) "
+        "{0} {1} carries an OAuth grant, and {0} isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)) "
         + "on what AddLeveeProvider returns.");
 
     public static readonly RunTimeCheck CredentialOfItsOwn = new(Area,

@@ -4400,9 +4400,11 @@ grants each drain's login; `DrainRole` names one role, granted by hand, for a dr
 own. Before 0.18 a database installing the modules made a `drain` role from them alone, whichever drains the app
 declared; a fixture written for that grants none now, and a Host under test that composes a drain is refused as it
 starts. So where `Levee.Events`, the module a drain reads, is referenced, an options initializer that sets `Modules` sets
-`Plan` or `DrainRole` beside it: `DrainRole = null` where no Host under test runs a drain. The build reads the
-initializer alone: a `with` that adds `Plan` to options made elsewhere isn't seen, so the conventional shape sets them
-together.
+`Plan` or `DrainRole` beside it: `DrainRole = null` where no Host under test runs a drain. The build reads the options
+where it sees them made: an initializer, or a `with` on options it sees made (a `new`, or a field or property of the
+project's own initialized with one), each `with` judged with what it changes; options kept only to be changed by a
+`with` are judged as each of those. A `with` on options it can't see made (a method's answer, another project's) is
+the start's to refuse, and a list of no modules (`Modules = []`) installs none.
 
 Wrong: the modules installed, the drains left unsaid.
 
@@ -4418,6 +4420,32 @@ await LeveePostgres.StartAsync(new LeveePostgresOptions
     Modules = LeveeComposition.Modules,
     Plan = LeveeOwnerPlan.Of(new ServiceCollection().AddYourApp(configuration, environment)),
 });
+```
+
+## LEVEE212: A composition that delivers a partition's invitations delivers an organization's
+
+Where an app composes Levee.Invitations, its staff invite to an organization (`levee.invitations.invite`), and a member's
+write at a parent's level may too. An organization's invitation is delivered by `DeliverToParents`, an operation of its
+own, never the partition's `Deliver`, so a partition's email is never sent for an organization. A composition that
+declares `Deliver` alone would make an organization's invitation and never send it, so the Host refuses to start, and the
+build says so first where it sees the whole configuration: each `o.Invitations(i => ...)` a lambda handing its options to
+nothing but their own methods, and no `DeliverToParents` anywhere in the project. One configured in a helper or a method
+group is the start's to refuse.
+
+Wrong: a partition's invitations delivered, an organization's left unsent.
+
+```csharp
+services.AddLeveeOperations(configuration, o => o.Invitations(i => i
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))));
+```
+
+Right: each declared, an operation of its own.
+
+```csharp
+services.AddLeveeOperations(configuration, o => o.Invitations(i => i
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))
+    .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires,
+        invite.InvitedBy))));
 ```
 
 ## LEVEE215: A holder named by the input is the platform's own operation's
@@ -4828,12 +4856,13 @@ handler, from its settings record: Levee can't then say where its key goes, and 
 An external login (Google, a company's own OpenID Connect provider, any OAuth 2.0 handler) is offered on the sign-in page
 only where the Host's sign-in declares external logins, `o.SignIn.ExternalLogins()`. A scheme added without it has no
 page to reach it, and a request it's asked for fails on its options, a client id never set, under `dotnet levee dev`
-every one. So the Host refuses to start, naming the scheme; the build says so first, where it sees the scheme added (a
-registration whose options are a remote handler's, on sign-in's authentication or the Host's own) and sees that the start
-would offer it: a scheme is offered by its display name, so one registered with a null or empty display name is neither
-the start's nor the build's to refuse, and one whose display name is read as the app runs is the start's alone. The Fix
-moves the registration as written, its scheme's name and display name kept. A scheme added only as the app runs is still
-the start's to refuse.
+every one. So the Host refuses to start, naming the scheme; the build says so first, where it sees the scheme added (one
+of ASP.NET Core's own registrations whose options are a remote handler's, `AddGoogle`, `AddOpenIdConnect`, `AddOAuth`,
+`AddRemoteScheme` and their like, on sign-in's authentication or the Host's own) and sees that the start would offer it:
+a scheme is offered by its display name, so one registered with a null or empty display name is neither the start's nor
+the build's to refuse, and one whose display name is read as the app runs is the start's alone. The Fix moves the
+registration as written, its scheme's name and display name kept. A scheme added only as the app runs, or through a
+helper of the app's or a vendor's package, which the build can't see add one, is still the start's to refuse.
 
 Wrong: Google added, no external logins declared.
 

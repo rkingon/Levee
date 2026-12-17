@@ -142,9 +142,9 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck NoConnect = new(Area,
         "The inbound source {0} has no Connect: nothing reads the connection a delivery names. "
-        + "Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; "
+        + "Fix: o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; "
         + "or o.Connect = (services, connection, ct) => ..., for one the app's settings hold; "
-        + "or o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>), for a vendor with no webhook.");
+        + "or o.PollFrom<YourRoot>(where: r => r.<YourEnabled>) with o.PolledBy<YourPoll>(<YourInterval>), for a vendor with no webhook.");
 
     public static readonly RunTimeCheck ConnectTwice = new(Area,
         "The inbound source {0} names its connection twice (Connect beside a root, or one root type twice): a delivery would be read as two connections. "
@@ -153,19 +153,19 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck RootUnnamed = new(Area,
         "The inbound source {0} connects from several roots ({1}), and {2} isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. "
-        + "Fix: name each root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"<your-root>\", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<<YourRoot>>(\"<your-root>\", where: r => r.<YourEnabled>).");
+        + "Fix: name each root, o.ConnectFrom<YourRoot, YourWebhookKey>(\"<your-root>\", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<YourRoot>(\"<your-root>\", where: r => r.<YourEnabled>).");
 
     public static readonly RunTimeCheck RootNamedTwice = new(Area,
         "The inbound source {0} names two of its roots alike, or one blank ({1}): a poll, a hook and a webhook's route would read one as the other. "
-        + "Fix: give each root a name of its own, o.PollFrom<<YourRoot>>(\"<your-root>\", where: r => r.<YourEnabled>).");
+        + "Fix: give each root a name of its own, o.PollFrom<YourRoot>(\"<your-root>\", where: r => r.<YourEnabled>).");
 
     public static readonly RunTimeCheck ChildNotAProperty = new(Area,
         "The inbound source {0}'s PolledPer names {1}, which isn't one of {2}'s own properties: Levee reads a child's root key, name and age from its row's columns. "
-        + "Fix: name each property itself, o.PolledPer<<YourRoot>, {2}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
+        + "Fix: name each property itself, o.PolledPer<YourRoot, {2}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
 
     public static readonly RunTimeCheck ChildOfNoRoot = new(Area,
         "The inbound source {0} polls {1} per child of {2}, which isn't one of its roots: a child is polled as its root's connection. "
-        + "Fix: connect from {2} beside PolledPer, o.PollFrom<{2}>(\"<your-root>\", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<<YourRoot>, {1}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
+        + "Fix: connect from {2} beside PolledPer, o.PollFrom<{2}>(\"<your-root>\", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<YourRoot, {1}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
 
     public static readonly RunTimeCheck ChildTwice = new(Area,
         "The inbound source {0} names {1}'s children twice: each root is polled per one kind of child. "
@@ -173,35 +173,35 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck ChildUnpolled = new(Area,
         "The inbound source {0} names {1} as children to poll, but no poll: nothing would read them. "
-        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
+        + "Fix: o.PolledBy<YourPoll>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
 
     public static readonly RunTimeCheck AgedUnchilded = new(Area,
         "The inbound source {0} is polled by age (InboundCadence.ByAge), but {1} isn't polled per child with an age: nothing says how old its connection is. "
         + "Fix: o.PolledPer<{1}, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); "
-        + "or poll it every so often, o.PolledBy<<YourPoll>>(<YourInterval>).");
+        + "or poll it every so often, o.PolledBy<YourPoll>(<YourInterval>).");
 
     public static readonly RunTimeCheck HeldFromSeveral = new(Area,
         "The inbound source {0} is held open (HeldBy), but connects from several roots ({1}): its socket's adapter opens one root's credential. "
-        + "Fix: hold it from one root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), and register a source of its own for another.");
+        + "Fix: hold it from one root, o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>), and register a source of its own for another.");
 
     public static readonly RunTimeCheck WebhookUnverified = new(Area,
         "The inbound source {0} takes webhooks, but {1} is an IInboundHook<{2}>, not an IInboundSource<{2}>: nothing would verify or name a delivery. "
-        + "Fix: implement IInboundSource<{2}> in {1} (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) "
-        + "with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.");
+        + "Fix: implement IInboundSource<{2}> in {1} (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<YourRoot>(where: r => r.<YourEnabled>) "
+        + "with o.PolledBy<YourPoll>(<YourInterval>) in place of Connect or ConnectFrom.");
 
     public static readonly RunTimeCheck PolledByNothing = new(Area,
         "The inbound source {0} polls or holds from {1}, but names no poll and no socket: nothing would read its connections. "
-        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; "
-        + "or o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\") beside HoldFrom, for a vendor that pushes over a socket.");
+        + "Fix: o.PolledBy<YourPoll>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; "
+        + "or o.HeldBy<YourSocketPort>(<YourTerm>, \"<your-socket-queue>\") beside HoldFrom, for a vendor that pushes over a socket.");
 
     public static readonly RunTimeCheck HeldQueueShared = new(Area,
         "The inbound sources {0} and {1} share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, "
-        + "so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        + "so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<YourSocketPort>(<YourTerm>, \"<your-socket-queue>\"), "
         + "apart from every source's Queue.");
 
     public static readonly RunTimeCheck HeldFromSettings = new(Area,
         "The inbound source {0} is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. "
-        + "Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.");
+        + "Fix: connect from the connection's root, o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>) beside HeldBy.");
 
     public static readonly RunTimeCheck HeldByBody = new(Area,
         "The inbound source {0} is held open, but tells deliveries apart by their body's hash (IdentifyByBody): a socket's envelope is named by the vendor's id for it, "
@@ -210,7 +210,7 @@ internal static class InboundChecks
     public static readonly RunTimeCheck HeldByUnmarked = new(Area,
         "The inbound source {0} is held by {1}, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for "
         + "minutes outside any transaction, as a long step, bound by the generated composition. "
-        + "Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\").");
+        + "Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<YourSocketPort>(<YourTerm>, \"<your-socket-queue>\").");
 
     public static readonly RunTimeCheck HeldOutOfBounds = new(Area,
         "The inbound source {0}'s held socket is out of bounds: its term from a minute to a day, and its holders on a queue named and apart from the source's Queue ({1}), "
@@ -219,7 +219,7 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck PollFromSettings = new(Area,
         "The inbound source {0} is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. "
-        + "Fix: connect from the connection's root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...) beside PolledBy, or o.PollFrom<<YourRoot>>(where: ...) for a vendor with no webhook.");
+        + "Fix: connect from the connection's root, o.ConnectFrom<YourRoot, YourWebhookKey>(...) beside PolledBy, or o.PollFrom<YourRoot>(where: ...) for a vendor with no webhook.");
 
     public static readonly RunTimeCheck PollByBody = new(Area,
         "The inbound source {0} is polled, but tells deliveries apart by their body's hash (IdentifyByBody): a polled event re-encoded wouldn't be the webhook's delivery it is. "

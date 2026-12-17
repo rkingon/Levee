@@ -214,6 +214,9 @@ public sealed class ConsentRuleTests
         Assert.Contains("Fix: map all three at once", message, StringComparison.Ordinal);
         // A Host serving no Levee.Identity names its own cookie's scheme and mapper; a web, neither.
         Assert.Equal(host, message.Contains("callback => new <YourFinish>(callback), \"<your-cookie-scheme>\", <YourCaller>)", StringComparison.Ordinal));
+        // A Host's form may be its own page or, with none, Levee's plain one: both shapes, the plain one's overload untyped.
+        Assert.Equal(host, message.Contains("where the Host has no page of its own for the form, Levee's plain one, app.MapLeveeConsent(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback), \"<your-cookie-scheme>\", <YourCaller>)",
+            StringComparison.Ordinal));
         Assert.Equal(!host, message.Contains("callback => new <YourFinish>(callback)); then", StringComparison.Ordinal));
         Assert.DoesNotContain("LeveeIdentitySession", message, StringComparison.Ordinal);
     }
@@ -229,9 +232,25 @@ public sealed class ConsentRuleTests
         var both = Assert.Single(await MappedAsync(true, """app.MapLeveeConsent("/drive/callback", callback => new Finish(callback), http => (Principal?)null);""", "", web));
 
         Assert.Contains("callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)", served, StringComparison.Ordinal);
-        Assert.Contains("Fix: map all three at once, the form's page at your form's path, its POST the begin, in a web (Levee.Web), app.MapLeveeConsent<<YourFormPage>>(", both,
+        Assert.Contains("Fix: map all three at once, the form's page at your form's path, its POST the begin, in a web (Levee.Web), app.MapLeveeConsent<YourFormPage>(", both,
             StringComparison.Ordinal);
-        Assert.Contains("callback => new <YourFinish>(callback)); in a Host (Levee.AspNetCore), app.MapLeveeConsent<<YourFormPage>>(", both, StringComparison.Ordinal);
+        Assert.Contains("callback => new <YourFinish>(callback)); in a Host (Levee.AspNetCore), app.MapLeveeConsent<YourFormPage>(", both, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Where both packages are referenced, the extension's class a static call names is its package: the Host's removed scheme
+    /// and mapper overload is the Host's, though the web's new call takes as many arguments; the web's class takes only its own.
+    /// </summary>
+    [Theory]
+    [InlineData("""Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", c => new Finish(c), "Session", p => null);""", true)]
+    [InlineData("""Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(endpoints: app, caller: p => null, scheme: "Session", callback: "/drive/callback", finish: c => new Finish(c));""", true)]
+    [InlineData("""Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", c => new Finish(c));""", true)]
+    [InlineData("""Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", c => new Finish(c), "Session", p => null);""", false)]
+    public async Task A_static_call_naming_its_packages_class_is_held_to_that_packages_removed_overloads(string body, bool removed)
+    {
+        var (_, web, _) = await Packages.Value;
+
+        Assert.Equal(removed ? 1 : 0, (await MappedAsync(true, body, "", web)).Count);
     }
 
     [Theory]

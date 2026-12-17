@@ -92,7 +92,7 @@ internal static class ContractLanguage
         if (flags)
         {
             return "is [Flags]: the wire would write a combination of its members as their names joined by commas, which no catalog shows and no "
-                + "caller can name. Fix: a set of them is a list of a plain enum, List<<YourEnum>>";
+                + "caller can name. Fix: a set of them is a list of a plain enum, List<YourEnum>";
         }
         if (attribute is not null)
         {
