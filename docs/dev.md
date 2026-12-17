@@ -21,8 +21,10 @@ outcome no test asserts yet ([LEVEE127](rules.md#levee127-what-the-catalog-decla
 project's build, under `dotnet test` and a build of the solution as always, and keeps no Host from starting and saying
 what it refuses as it starts ([the decision](decisions/dev-builds-the-solution-less-its-tests.md)). A test project whose
 role is imported (a `Directory.Build.props`) or conditioned is built, and its failure still stops the start; so is one
-whose role an import after its own file (a `Directory.Build.targets`) makes another's, that MSBuild can't evaluate, or
-whose configuration in the solution dev can't read (one a `.slnx` maps).
+whose role an import after its own file (a `Directory.Build.targets`) makes another's, that MSBuild can't evaluate,
+whose configuration in the solution dev can't read (one a `.slnx` maps), or whose role the solution's whole configuration
+(`CurrentSolutionConfigurationContents`) changes. The environment's `Configuration` and `Platform` are read in any
+spelling, as MSBuild reads them.
 What dev runs is still what each project's own file names: a Host or web its role comes to only by an import isn't one
 it starts. So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without `--no-build`.
 

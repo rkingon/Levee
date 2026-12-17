@@ -92,7 +92,23 @@ public static class LeveeEndpointRouteBuilderExtensions
         }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
-            var identified = await Identify(http);
+            // The stream's whole life ends as its host stops as well as with its request: Kestrel waits out open requests as it
+            // stops, and a stream never finishes on its own. It's the request's own token, so the host's lookups of who the
+            // stream is for, as it opens and at every recheck, end with it too.
+            var aborted = http.RequestAborted;
+            var ending = CancellationTokenSource.CreateLinkedTokenSource(aborted,
+                http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
+            http.Response.RegisterForDispose(ending);
+            http.RequestAborted = ending.Token;
+            (Principal? Caller, Error? Failure) identified;
+            try
+            {
+                identified = await Identify(http);
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested && !aborted.IsCancellationRequested)
+            {
+                return Fail(Stopping, http, options);
+            }
             if (identified.Caller is not { } caller)
             {
                 return Fail(identified.Failure!, http, options);
@@ -110,19 +126,14 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            // The stream's whole life, its opening and every recheck too, ends as its host stops as well as with its request:
-            // Kestrel waits out open requests as it stops, and a stream never finishes on its own.
-            var ending = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted,
-                http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
-            http.Response.RegisterForDispose(ending);
             Result<OpenedSubscription> opened;
             try
             {
                 opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, ending.Token, Arrival(http));
             }
-            catch (OperationCanceledException) when (ending.IsCancellationRequested && !http.RequestAborted.IsCancellationRequested)
+            catch (OperationCanceledException) when (ending.IsCancellationRequested && !aborted.IsCancellationRequested)
             {
-                return Fail(Error.Unavailable(LeveeErrors.Cancelled, "The host is stopping: open the stream again."), http, options);
+                return Fail(Stopping, http, options);
             }
             if (!opened.IsSuccess)
             {
@@ -192,6 +203,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .Take(DevReplay.MostPaths)];
+
+    private static Error Stopping => Error.Unavailable(LeveeErrors.Cancelled, "The host is stopping: open the stream again.");
 
     /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
     internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)

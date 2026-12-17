@@ -178,14 +178,16 @@ internal static partial class Dev
     /// everything it imports, under the configuration and platform the solution's build gives it, as that build does: one a
     /// later import makes another role, that can't be evaluated, or whose configuration there can't be read, is built.
     /// </summary>
-    internal static async Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment, CancellationToken ct)
+    /// <param name="names">The names of the variables <paramref name="environment"/> reads: the process's, unless named.</param>
+    internal static async Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment, CancellationToken ct,
+        IEnumerable<string>? names = null)
     {
         var filter = BuildFilterFile(root);
         var directory = Path.GetDirectoryName(filter)!;
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
         var entries = Files.SolutionEntries(solution);
-        var configured = SolutionConfigured(solution, environment);
+        var configured = SolutionConfigured(solution, environment, names);
         var tests = (await Task.WhenAll(entries.Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(Test)
                 .Select(async p => (Project: p, Test: configured(p) is { } configuration && await EvaluatedTestAsync(p, solution, configuration, ct)))))
             .Where(p => p.Test).Select(p => p.Project).ToHashSet(StringComparer.Ordinal);
@@ -215,7 +217,9 @@ internal static partial class Dev
     /// <summary>
     /// Whether the project's <c>LeveeRole</c>, as MSBuild evaluates it under the properties the solution's build gives each
     /// project, its configuration and platform among them, is a test's: a Directory.Build.targets, an import or a targets
-    /// path it names may set it after its own file, conditioned on either.
+    /// path it names may set it after its own file, conditioned on either. The solution's whole configuration
+    /// (<c>CurrentSolutionConfigurationContents</c>) is MSBuild's to write, so it's evaluated both without it and with the
+    /// project's own line of it: a role that changes with it is built.
     /// </summary>
     private static async Task<bool> EvaluatedTestAsync(string project, string solution, ProjectConfiguration configuration, CancellationToken ct)
     {
@@ -227,6 +231,15 @@ internal static partial class Dev
             $"SolutionExt={Path.GetExtension(solution)}",
             .. configuration is { Configuration: { } c, Platform: { } p } ? [$"Configuration={Escaped(c)}", $"Platform={Escaped(p)}"] : Array.Empty<string>(),
         ];
+        var contents = configuration is { Configuration: { } named, Platform: { } platform }
+            ? $"<SolutionConfiguration><ProjectConfiguration AbsolutePath=\"{project}\" BuildProjectInSolution=\"True\">{named}|{platform}</ProjectConfiguration></SolutionConfiguration>"
+            : "<SolutionConfiguration />";
+        return await EvaluatedTestAsync(project, properties, ct)
+            && await EvaluatedTestAsync(project, [.. properties, $"CurrentSolutionConfigurationContents={Escaped(contents).Replace("\"", "%22", StringComparison.Ordinal)}"], ct);
+    }
+
+    private static async Task<bool> EvaluatedTestAsync(string project, string[] properties, CancellationToken ct)
+    {
         try
         {
             // Two properties, so the answer is JSON, apart from anything else MSBuild writes.
@@ -263,10 +276,21 @@ internal static partial class Dev
     /// mappings are MSBuild's to derive, so one is read only where nothing is mapped: a project with a mapping of its own,
     /// or a platform but Any CPU, is unknown.
     /// </summary>
-    internal static Func<string, ProjectConfiguration?> SolutionConfigured(string solution, Func<string, string?> environment)
+    /// <param name="names">The names of the variables <paramref name="environment"/> reads: the process's, unless named.</param>
+    internal static Func<string, ProjectConfiguration?> SolutionConfigured(string solution, Func<string, string?> environment, IEnumerable<string>? names = null)
     {
-        var configuration = environment("Configuration") is { Length: > 0 } c ? c : null;
-        var platform = environment("Platform") is { Length: > 0 } p ? p : null;
+        var known = (names ?? InheritedNames()).ToList();
+        // A global property from the environment in any spelling of its name, as MSBuild reads one; spellings that disagree
+        // leave which one MSBuild reads unknown.
+        string[] Given(string property) => [.. known.Append(property).Distinct(StringComparer.Ordinal)
+            .Where(k => string.Equals(k, property, StringComparison.OrdinalIgnoreCase)).Select(environment).OfType<string>()
+            .Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (Given("Configuration") is { Length: > 1 } || Given("Platform") is { Length: > 1 })
+        {
+            return _ => null;
+        }
+        var configuration = Given("Configuration").SingleOrDefault();
+        var platform = Given("Platform").SingleOrDefault();
         try
         {
             var dir = Path.GetDirectoryName(solution)!;

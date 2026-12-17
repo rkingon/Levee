@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -414,8 +415,59 @@ public sealed class HttpTests : IAsyncDisposable
         Assert.Contains(LeveeErrors.Cancelled, await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The Host's lookup of who the stream is for, waiting on the request's own token as a lookup reading a slow store does:
+    /// as the stream opens, it's answered unavailable; at a recheck, the stream ends with no last event.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task A_streams_lookup_of_its_caller_under_way_ends_as_the_host_stops(int allowed)
+    {
+        var principal = new WaitingPrincipal(allowed);
+        await using var app = await StartedAsync(new TestAccess(), principal.LookUpAsync);
+        using var http = Client(app);
+        var response = http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        await principal.Waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        using var answered = await response;
+        var body = await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        if (allowed == 0)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, answered.StatusCode);
+            Assert.Contains(LeveeErrors.Cancelled, body, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+            Assert.DoesNotContain("completed", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("error", body, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Answers its first <c>allowed</c> lookups, then waits on each until the request's token is cancelled.</summary>
+    private sealed class WaitingPrincipal(int allowed)
+    {
+        private int _asked;
+        private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Waiting => _waiting.Task;
+
+        public async ValueTask<Principal?> LookUpAsync(HttpContext http)
+        {
+            if (Interlocked.Increment(ref _asked) > allowed)
+            {
+                _waiting.TrySetResult();
+                await Task.Delay(Timeout.Infinite, http.RequestAborted);
+            }
+            return new Member("ada", "acme");
+        }
+    }
+
     /// <summary>A grace period far past the tests' own wait, so only a request that ended lets the Host stop in time.</summary>
-    private static async Task<WebApplication> StartedAsync(IAccessPolicy access)
+    private static async Task<WebApplication> StartedAsync(IAccessPolicy access, Func<HttpContext, ValueTask<Principal?>>? principal = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -426,7 +478,7 @@ public sealed class HttpTests : IAsyncDisposable
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(builder.Configuration, o => o.SubscriptionRecheck = TimeSpan.FromMilliseconds(100));
         var app = builder.Build();
-        app.MapLeveeOperations(_ => new Member("ada", "acme"));
+        app.MapLeveeOperations(principal ?? (_ => ValueTask.FromResult<Principal?>(new Member("ada", "acme"))));
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }

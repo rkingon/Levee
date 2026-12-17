@@ -730,8 +730,12 @@ public sealed class DevTests : IDisposable
     // One whose configuration there can't be read: one the solution doesn't have, a platform a .slnx maps.
     [InlineData("sln", "Debug|Any CPU = Debug|Any CPU", "Debug|Any CPU.ActiveCfg = Debug|Any CPU", "Staging", true)]
     [InlineData("slnx", "<Configurations><Platform Name=\"x64\" /></Configurations>", "", null, true)]
+    // The environment's configuration in any spelling, as MSBuild reads it.
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU;Release|Any CPU = Release|Any CPU",
+        "Debug|Any CPU.ActiveCfg = Debug|Any CPU;Release|Any CPU.ActiveCfg = Release|Any CPU", "Release", true, "configuration")]
+    [InlineData("slnx", "", "", "Release", true, "CONFIGURATION")]
     public async Task A_tests_role_is_read_under_the_configuration_the_solutions_build_gives_it_and_one_it_cant_read_is_built(
-        string kind, string declared, string mapped, string? configuration, bool built)
+        string kind, string declared, string mapped, string? configuration, bool built, string variable = "Configuration")
     {
         Directory.CreateDirectory(Path.Combine(_dir, "P"));
         File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"),
@@ -759,10 +763,27 @@ public sealed class DevTests : IDisposable
             ]));
 
         using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, solution,
-            name => name == "Configuration" ? configuration : null, TestContext.Current.CancellationToken)));
+            name => name == variable ? configuration : null, TestContext.Current.CancellationToken, [variable])));
 
         Assert.Equal(built ? [kind == "slnx" ? "P/P.csproj" : "P\\P.csproj"] : [],
             json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    /// <summary>A role an import gives by the solution's whole configuration, which MSBuild writes as it builds the solution: built.</summary>
+    [Fact]
+    public async Task A_tests_role_given_by_the_solutions_whole_configuration_is_built()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"),
+            "<Project><PropertyGroup Condition=\"'$(CurrentSolutionConfigurationContents)' != ''\"><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null,
+            TestContext.Current.CancellationToken, [])));
+
+        Assert.Equal(["P/P.csproj"], json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
     }
 
     [Fact]

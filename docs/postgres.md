@@ -433,8 +433,8 @@ The holder goes wherever the scope goes ([the decision](decisions/a-holder-carri
 - **An idempotency key** is claimed under its holder and its reach: one agent's answer is never replayed to another
   sending the same key. A key claimed before holders holds none, and replays to its caller as before. Its parts
   together fit at any length, its holder's too: the ledger holds the whole key by its SHA-256 and compares it whole
-  ([the decision](decisions/a-ledger-key-of-any-length.md)), as a once marker's does. The `Idempotency-Key` a caller sends
-  is still 1 to 255 visible ASCII characters.
+  ([the decision](decisions/a-ledger-key-of-any-length.md)), as a once marker's does. A Host still takes an `Idempotency-Key` of 1 to
+  255 characters, none a control character (`LeveeClient` sends only visible ASCII).
 - **The audit, a billed send's record and a once marker** carry the holder and whether the call reached every holder; the
   app's role reads a held call's record as it reads that call's rows: its holder's own and the project's plain ones, every
   holder's to an operation reaching them. A drain's role reads them all, and each product event carries its
