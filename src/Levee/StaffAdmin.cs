@@ -42,13 +42,10 @@ internal static class StaffAdmin
         var refusal = !running.Scope.Platform ? "it doesn't run at the platform's scope (Platform = true)"
             : write && !running.DeclaresWrite ? "it declares no write, and this changes what runs"
             : running.Descriptor.Cached is not null ? "it's [Cached], and what runs changes with no write of an app's"
-            : !running.Descriptor.Name.StartsWith(OperationPrefix, StringComparison.Ordinal) ? $"it isn't one of Levee's (named {OperationPrefix}…)"
+            : !running.Descriptor.StaffOnly ? "it isn't one of Levee's modules' operations"
             : null;
         return refusal is null ? running : throw new InvalidOperationException(NotAdmin.Format(running.Descriptor.Name, what, refusal, operation));
     }
-
-    /// <summary>The lead every one of Levee's admin operations is named under, and its access words.</summary>
-    public const string OperationPrefix = "levee.";
 
     /// <summary>
     /// Runs <paramref name="call"/> with the transaction marked as staff's administration, then puts back what was there. A call
@@ -82,6 +79,32 @@ internal static class StaffAdmin
             }
             return rows;
         }, ct);
+
+    /// <summary>Where a page ends, for the next to start below: the last row's time and id, as the caller hands it back.</summary>
+    public static string Cursor(DateTimeOffset at, string id) => $"{at.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)}.{id}";
+
+    /// <summary>What a cursor no page answered is told.</summary>
+    public static Error NotACursor =>
+        Error.Validation(LeveeErrors.InvalidInput, "Before isn't a cursor a page answered: pass the Next of the page before, or none for the first page.");
+
+    /// <summary>A page's cursor read back; null for none, an error for one this didn't write.</summary>
+    public static Result<(DateTimeOffset At, string Id)?> Below(string? cursor)
+    {
+        if (cursor is null)
+        {
+            return ((DateTimeOffset At, string Id)?)null;
+        }
+        var dot = cursor.IndexOf('.', StringComparison.Ordinal);
+        return dot > 0 && long.TryParse(cursor[..dot], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ticks)
+            && ticks <= DateTimeOffset.MaxValue.UtcTicks && dot < cursor.Length - 1
+            ? ((DateTimeOffset At, string Id)?)(new DateTimeOffset(ticks, TimeSpan.Zero), cursor[(dot + 1)..])
+            : NotACursor;
+    }
+
+    /// <summary>A page's size as asked, or the error saying how big one may be.</summary>
+    public static Result<int> Taken(int take) => take is >= 1 and <= MostPage
+        ? take
+        : Error.Validation(LeveeErrors.InvalidInput, $"Take is how many rows a page holds, 1 to {MostPage}.");
 
     /// <summary>An admin function the installation doesn't have: its module or grants are from before 0.18.0.</summary>
     public static bool Uninstalled(DbException e) => e.SqlState == "42883";

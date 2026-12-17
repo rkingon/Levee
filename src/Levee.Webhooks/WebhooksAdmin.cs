@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using NpgsqlTypes;
+using Levee.Admin;
 
 namespace Levee.Webhooks;
 
@@ -19,7 +20,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
 
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<IReadOnlyList<AdminWebhookRow>> ListAsync(string? scope, Guid? endpoint, WebhookDeliveryState? state, DateTimeOffset? beforeAt,
+    public async Task<IReadOnlyList<AdminWebhookDelivery>> ListAsync(string? scope, Guid? endpoint, WebhookDeliveryState? state, DateTimeOffset? beforeAt,
         Guid? beforeId, int take, string operation, CancellationToken ct)
     {
         var rows = await CallAsync(operation, write: false,
@@ -45,7 +46,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         return [.. rows.Select(Row)];
     }
 
-    public async Task<AdminWebhookReplay> ReplayAsync(string scope, Guid delivery, string operation, CancellationToken ct)
+    public async Task<WebhookReplayOutcome> ReplayAsync(string scope, Guid delivery, string operation, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         var rows = await CallAsync(operation, write: true, $"select {Schema}.levee_webhook_admin_replay(@scope, @delivery)", c =>
@@ -55,11 +56,11 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         }, ct);
         return rows is [var answer] ? answer switch
         {
-            "replayed" => AdminWebhookReplay.Replayed,
-            "held_off" => AdminWebhookReplay.HeldOff,
-            "retired" => AdminWebhookReplay.Retired,
-            _ => AdminWebhookReplay.NotFound,
-        } : AdminWebhookReplay.NotFound;
+            "replayed" => WebhookReplayOutcome.Replayed,
+            "held_off" => WebhookReplayOutcome.HeldOff,
+            "retired" => WebhookReplayOutcome.Retired,
+            _ => WebhookReplayOutcome.NotFound,
+        } : WebhookReplayOutcome.NotFound;
     }
 
     private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
@@ -76,7 +77,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         }
     }
 
-    internal static AdminWebhookRow Row(string? json)
+    internal static AdminWebhookDelivery Row(string? json)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;
@@ -87,7 +88,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         var outcome = Text("last_outcome");
         var message = Text("message");
         var name = Text("event");
-        return new AdminWebhookRow(row.GetProperty("id").GetGuid(), row.GetProperty("endpoint").GetGuid(), origin == TenantEndpoint.Unreadable ? null : origin,
+        return new AdminWebhookDelivery(row.GetProperty("id").GetGuid(), row.GetProperty("endpoint").GetGuid(), origin == TenantEndpoint.Unreadable ? null : origin,
             Text("scope") ?? "", message is not null && MessageId().IsMatch(message) ? message : null, name is not null && EventName().IsMatch(name) ? name : null,
             At("recorded_at")!.Value,
             Text("state") switch
@@ -107,16 +108,4 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
 
     [GeneratedRegex(@"^[A-Za-z0-9_.:\- ]{1,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex EventName();
-}
-
-internal sealed record AdminWebhookRow(Guid Id, Guid Endpoint, string? Origin, string Scope, string? Message, string? Event, DateTimeOffset RecordedAt,
-    WebhookDeliveryState State, int Attempts, DateTimeOffset? NextAttemptAt, string? LastOutcome, DateTimeOffset? SentAt, bool ReplayPending, bool EndpointOff,
-    bool EndpointRetired);
-
-internal enum AdminWebhookReplay
-{
-    NotFound,
-    Replayed,
-    HeldOff,
-    Retired,
 }

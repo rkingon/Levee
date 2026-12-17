@@ -10,6 +10,9 @@ using Npgsql;
 using Oxbow;
 
 [assembly: Levee.LeveeModule(typeof(Levee.Events.EventsModule), "events", Levee.EntityFrameworkCore.LeveeSchema.EventsVersion)]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ListDrains))]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ListRejectedEvents))]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ReplayRejectedEvent))]
 
 namespace Levee.Events;
 
@@ -36,6 +39,9 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
         services.TryAddScoped<EventsAdmin>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ListDrains, IReadOnlyList<Levee.Admin.AdminDrain>>, ListDrainsHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ListRejectedEvents, Levee.Admin.AdminRejectedEventsPage>, ListRejectedEventsHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ReplayRejectedEvent, Levee.Admin.EventReplayOutcome>, ReplayRejectedEventHandler>();
         var drains = options.Module<EventsOptions>().Drains;
         if (drains.Count == 0)
         {

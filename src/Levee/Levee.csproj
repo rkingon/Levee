@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Levee's own projections ask the dispatcher what a client mustn't: a scope pinned from earlier, a stream's opening. -->
+    <InternalsVisibleTo Include="Levee.Admin" />
+    <InternalsVisibleTo Include="Levee.Admin.Contracts" />
     <InternalsVisibleTo Include="Levee.ApiAccess" />
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
     <InternalsVisibleTo Include="Levee.AspNetCore" />

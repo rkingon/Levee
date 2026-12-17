@@ -26,6 +26,8 @@
   <Folder Name="/src/">
     <Project Path="src/Levee/Levee.csproj" />
     <Project Path="src/Levee.Analyzers/Levee.Analyzers.csproj" />
+    <Project Path="src/Levee.Admin/Levee.Admin.csproj" />
+    <Project Path="src/Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
     <Project Path="src/Levee.ApiAccess/Levee.ApiAccess.csproj" />
     <Project Path="src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />

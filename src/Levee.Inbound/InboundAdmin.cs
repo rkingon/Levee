@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using NpgsqlTypes;
+using Levee.Admin;
 
 namespace Levee.Inbound;
 
@@ -20,7 +21,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
 
     private string Windows() => JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.ReplayFor.TotalSeconds, StringComparer.Ordinal));
 
-    public async Task<IReadOnlyList<AdminInboundRow>> ListAsync(string? source, string? scope, InboundState? state, DateTimeOffset? beforeAt, Guid? beforeId,
+    public async Task<IReadOnlyList<AdminInboundDelivery>> ListAsync(string? source, string? scope, InboundState? state, DateTimeOffset? beforeAt, Guid? beforeId,
         int take, string operation, CancellationToken ct)
     {
         var rows = await CallAsync(operation, write: false,
@@ -37,7 +38,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         return [.. rows.Select(r => Row(r, name => sources.FirstOrDefault(s => s.Name == name)?.Options.ReplayFor))];
     }
 
-    public async Task<AdminInboundReplay> ReplayAsync(Guid delivery, string source, string operation, CancellationToken ct)
+    public async Task<InboundReplayOutcome> ReplayAsync(Guid delivery, string source, string operation, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var queue = queues.FirstOrDefault()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format("any"));
@@ -53,13 +54,13 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
             }, ct);
         return rows is [var answer] ? answer switch
         {
-            "replayed" => AdminInboundReplay.Replayed,
-            "unfinished" => AdminInboundReplay.Unfinished,
-            "processed" => AdminInboundReplay.Processed,
-            "expired" => AdminInboundReplay.Expired,
-            "unknown_source" => AdminInboundReplay.UnknownSource,
-            _ => AdminInboundReplay.NotFound,
-        } : AdminInboundReplay.NotFound;
+            "replayed" => InboundReplayOutcome.Replayed,
+            "unfinished" => InboundReplayOutcome.Unfinished,
+            "processed" => InboundReplayOutcome.Processed,
+            "expired" => InboundReplayOutcome.Expired,
+            "unknown_source" => InboundReplayOutcome.UnknownSource,
+            _ => InboundReplayOutcome.NotFound,
+        } : InboundReplayOutcome.NotFound;
     }
 
     private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
@@ -76,7 +77,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         }
     }
 
-    internal static AdminInboundRow Row(string? json, Func<string, TimeSpan?> window)
+    internal static AdminInboundDelivery Row(string? json, Func<string, TimeSpan?> window)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;
@@ -86,7 +87,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         var settled = At("settled_at");
         var replayable = row.GetProperty("replayable").GetBoolean();
         var code = Text("code");
-        return new AdminInboundRow(row.GetProperty("id").GetGuid(), source, Text("connection"), Text("key_kind") == "vendor" ? AdminInboundKey.Vendor : AdminInboundKey.BodyHash,
+        return new AdminInboundDelivery(row.GetProperty("id").GetGuid(), source, Text("connection"), Text("key_kind") == "vendor" ? AdminInboundKey.Vendor : AdminInboundKey.BodyHash,
             Text("state") switch
             {
                 "processed" => InboundState.Processed,
@@ -103,31 +104,4 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
             Text("scope"), Text("parent"), Text("partition"), Text("holder"), Text("handed_to"), replayable,
             replayable && settled is { } at && window(source) is { } w ? at + w : null);
     }
-}
-
-internal sealed record AdminInboundRow(Guid Id, string Source, string? Connection, AdminInboundKey KeyKind, InboundState State, string? Code, int Attempts,
-    int MaxAttempts, AdminInboundVia Via, DateTimeOffset ReceivedAt, DateTimeOffset LastReceivedAt, DateTimeOffset? SettledAt, int Reopened, string? Scope,
-    string? Parent, string? Partition, string? Holder, string? HandedTo, bool Replayable, DateTimeOffset? ReplayableUntil);
-
-internal enum AdminInboundKey
-{
-    Vendor,
-    BodyHash,
-}
-
-internal enum AdminInboundVia
-{
-    Webhook,
-    Poll,
-    Socket,
-}
-
-internal enum AdminInboundReplay
-{
-    NotFound,
-    Replayed,
-    Unfinished,
-    Processed,
-    Expired,
-    UnknownSource,
 }
