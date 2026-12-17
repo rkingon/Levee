@@ -65,6 +65,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();
         }
+        // Where the challenge itself said to go on to: a sign-in's proof is bound to that request, never to one the callback's address names.
+        ReturnUrl = Addresses.Local(HttpContext, info.AuthenticationProperties.Items.TryGetValue(AddressRoutes.ReturnItem, out var challengedTo) ? challengedTo : null);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         var authority = ExternalSchemes.SentTo(info);
         if (await schemes.ProvedAsync(info.LoginProvider, authority, ct) is not { } scheme)

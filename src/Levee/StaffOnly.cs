@@ -13,6 +13,9 @@ internal static class StaffCallers
     public static bool Are(Principal principal) => principal switch
     {
         IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal or SystemPrincipal or JobPrincipal or AnonymousPrincipal => false,
+        // A client staff connected is staff, held to the words they selected, only while bound to the connection its token carried.
+        IStaffDelegatePrincipal => principal.GetType().GetCustomAttribute<SignedInAttribute>() is { Caller: Caller.StaffDelegate }
+            && StaffDelegation.Of(principal) is not null,
         _ => principal.GetType().GetCustomAttribute<SignedInAttribute>() is { Caller: Caller.Staff },
     };
 

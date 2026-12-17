@@ -11,15 +11,16 @@ namespace Levee.Identity;
 /// <summary>
 /// What a token Levee issued is held to beyond its signature and lifetime, read as it's used: a guest's, that it's still a
 /// guest; a registered client's, that its row is live; one of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff
-/// token under the platform's grant, that the grant is live. One
+/// token under the platform's grant, that the grant is live; a staff delegate's, its grant and its connection. One
 /// answer for every place a token is used (a request, a stream's recheck, introspection, a code's or refresh token's
 /// redemption), so no place holds a token to less than another.
 /// </summary>
-internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions)
+internal sealed partial class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, IServiceProvider services)
 {
     /// <summary>Whether anything holds <paramref name="token"/> beyond its signature, so a long-lived response asks again.</summary>
     public static bool Held(ClaimsPrincipal token) =>
         token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+        || ThirdParty.Staff(token)
         || token.GetClaim(RegisteredClientUnit.RegisteredProperty) is not null
         || token.GetClaim(StaffUnit.Claim) is not null
         || token.GetClaim(LeveeClaims.SessionId) is not null;
@@ -46,13 +47,31 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         {
             return "The sign-in this token was issued under has ended.";
         }
-        if (token.GetClaim(StaffUnit.Claim) is not null
+        // A staff delegate's grant is read with its connection, below.
+        if (token.GetClaim(StaffUnit.Claim) is not null && !ThirdParty.Staff(token)
             && (subject is null || StaffUnit.HeldBy(token) is not { } grant || !await staff.LiveAsync(grant, subject, ct)))
         {
             return "The staff grant this token was issued under is revoked.";
         }
+        // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
+        if (ThirdParty.Staff(token) && (subject is null || Connection(token) is not { } connection
+            || services.GetService<IStaffStanding>() is not { } standing || !await standing.HoldsAsync(subject, connection, ct)))
+        {
+            return "The connection this token was issued under was revoked, or has ended.";
+        }
         return null;
     }
+}
+
+internal sealed partial class TokenHolds
+{
+    // A staff delegate's connection as any of its tokens names it: an access token's resource is its audience, a code's or a
+    // refresh token's the resource it was issued for.
+    private static StaffConsent? Connection(ClaimsPrincipal token) =>
+        token.GetAuthorizationId() is { } consent && StaffUnit.HeldBy(token) is { } grant && token.GetClaim(LeveeClaims.Client) is { } client
+        && (token.GetResources() is [var resource] ? resource : token.GetAudiences() is [var audience] ? audience : null) is { } named
+            ? new StaffConsent(consent, grant, named, client)
+            : null;
 }
 
 /// <summary>
@@ -89,6 +108,8 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             context.Reject(Errors.InvalidToken, why);
             return;
         }
+        // The request's principal is these very claims: what the generated mapping binds a staff delegate's record to.
+        StaffDelegation.Validate(principal);
         if (TokenHolds.Held(principal) && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
         {
             http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, principal, principal.GetExpirationDate(), time));

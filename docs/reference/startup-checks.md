@@ -1266,7 +1266,7 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/<your-mount>/"); o.ThirdPartyClients(); }).
+AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or o.Issuer where AddLeveeIdentity composes.
 ```
 
 ### Lifetime too short
@@ -1359,10 +1359,34 @@ AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app sup
 AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
 ```
 
+### Scheme undeclared
+
+```text wrap
+The Host adds the external sign-in scheme … and AddLeveeIdentity declares no external logins, so no page offers it, and a request it's asked for fails on its options (a client id never set). Fix: declare them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.SignIn.ExternalLogins()), or take the scheme out.
+```
+
 ### Second factor without code
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Staff access unmarked
+
+```text wrap
+… offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. Fix: mark it a resource first, .LeveeResource("<YourName>", "<your.access>").LeveeStaffAccess("<your.staff.access>").
+```
+
+### Staff ungranted
+
+```text wrap
+AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
+```
+
+### Staff untaken
+
+```text wrap
+The resource … offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's, so no staff member could connect a client to it. Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.
 ```
 
 ### Undeclared at start

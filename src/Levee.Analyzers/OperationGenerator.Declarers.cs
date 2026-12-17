@@ -17,6 +17,8 @@ public sealed partial class OperationGenerator
 
     internal static readonly Declaring ThirdPartyClients = new("Levee.SignIn.ThirdPartyClients", "Levee.Identity.LeveeIdentityOptions", "ThirdPartyClients");
 
+    internal static readonly Declaring StaffDelegates = new("Levee.SignIn.StaffDelegates", "Levee.Identity.LeveeThirdPartyClients", "Staff");
+
     /// <summary>A member as an assembly that calls it names it: an extension by its declaration, a generic one unbound.</summary>
     internal static string? MemberId(IMethodSymbol method) => (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId();
 
@@ -33,7 +35,7 @@ public sealed partial class OperationGenerator
 
     /// <summary>
     /// In a Composition, a Host part or TestSupport, the Host's or test's build can't see what its members run. So each member whose body
-    /// declares guests or third-party clients, or calls a member that does (its own, or one a Composition it references
+    /// declares guests, third-party clients or staff's connections, or calls a member that does (its own, or one a Composition it references
     /// publishes), or hands one on as a callback, is published: the Host or test calling it declares them, and its mapping
     /// is judged for them (LEVEE178, LEVEE180). One that does so only on a branch (a flag its caller passes) isn't: a caller
     /// may turn them off.
@@ -70,7 +72,7 @@ public sealed partial class OperationGenerator
                 }
             }
         }
-        foreach (var declaring in new[] { Guests, ThirdPartyClients })
+        foreach (var declaring in new[] { Guests, ThirdPartyClients, StaffDelegates })
         {
             var published = Published(compilation, declaring.Metadata);
             var declarers = new HashSet<IMethodSymbol>(uses.Where(u => u.Value.Any(m => declaring.Is(m) || MemberId(m) is { } id && published.Contains(id))).Select(u => u.Key),

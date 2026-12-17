@@ -1,7 +1,13 @@
 #nullable enable
+Levee.Caller.StaffDelegate = 7 -> Levee.Caller
+Levee.Consent.Staff.get -> bool
+Levee.Consent.Staff.init -> void
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>.ResumeAsync(TSubscription subscription, string! after, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>?>!
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>.SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>!
+Levee.IStaffDelegatePrincipal
+Levee.IStaffDelegatePrincipal.Client.get -> string!
+Levee.LeveeDelegation
 Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
 Levee.LeveeOptions.SubscriptionResume.get -> System.TimeSpan
 Levee.LeveeOptions.SubscriptionResume.set -> void
@@ -33,11 +39,13 @@ Levee.SettingsAttribute.KeyOf.get -> System.Type?
 Levee.SettingsAttribute.KeyOf.set -> void
 Levee.SettingsRecord.KeyOf.init -> void
 const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
+const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
 const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
 const Levee.LeveeErrors.ViewChanged = "stream.view_changed" -> string!
 const Levee.Resumable.MostPosition = 1024 -> int
 override Levee.Resumable<TItem>.GetHashCode() -> int
 override Levee.ResumePoint.GetHashCode() -> int
+static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!
 static Levee.Resumable.At(string! position) -> Levee.ResumePoint
 static Levee.Resumable.Reset.get -> Levee.ResumePoint
 static Levee.Resumable<TItem>.implicit operator Levee.Resumable<TItem>(Levee.ResumePoint point) -> Levee.Resumable<TItem>

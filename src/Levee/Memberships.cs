@@ -184,6 +184,13 @@ public enum Caller
     /// call names: an <see cref="IParentScopedPrincipal"/>.
     /// </summary>
     ParentClient,
+
+    /// <summary>
+    /// A third-party client the platform's staff connected, acting for them: an <see cref="IStaffDelegatePrincipal"/>, held to
+    /// the access words they selected, to the staff grant they signed in under and to their connection, which a fresh sign-in
+    /// began; no membership, no scope, its <see cref="Principal.Kind"/> <see cref="SubjectKind.Operator"/>.
+    /// </summary>
+    StaffDelegate,
 }
 
 /// <summary>
@@ -212,7 +219,7 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>parent_client</c>, <c>platform</c>, <c>guest</c> or <c>delegate</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>parent_client</c>, <c>platform</c>, <c>guest</c>, <c>delegate</c> or <c>staff_delegate</c>.</summary>
     public const string Caller = "levee_caller";
 
     /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
@@ -227,7 +234,7 @@ public static class LeveeClaims
     /// </summary>
     public const string SessionId = "sid";
 
-    /// <summary>A delegate's client: the id of the third-party client acting for the member.</summary>
+    /// <summary>A delegate's client: the id of the third-party client acting for the member, or for the staff who connected it.</summary>
     public const string Client = "levee_client";
 
     /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
@@ -252,6 +259,7 @@ public static class LeveeClaims
         Levee.Caller.Staff => "staff",
         Levee.Caller.Delegate => "delegate",
         Levee.Caller.ParentClient => "parent_client",
+        Levee.Caller.StaffDelegate => "staff_delegate",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
 
@@ -265,6 +273,7 @@ public static class LeveeClaims
         "staff" => Levee.Caller.Staff,
         "delegate" => Levee.Caller.Delegate,
         "parent_client" => Levee.Caller.ParentClient,
+        "staff_delegate" => Levee.Caller.StaffDelegate,
         _ => null,
     };
 }
