@@ -61,6 +61,20 @@ public sealed class TestRoleTests
     }
 
     [Fact]
+    public async Task A_unit_test_of_a_modules_contracts_builds_and_of_its_package_fails()
+    {
+        // A contracts package of Levee's own, named under its module's, judged by its role as the app's Contracts are.
+        var contracts = await Probe.CompileAsync("Contracts", "namespace Levee.ApiAccess.Contracts;\npublic sealed record KeyView(string Id);", "Levee.ApiAccess.Contracts", Levee);
+        Assert.Empty(contracts.Errors);
+
+        var held = await TestAsync("UnitTest", "public static class Tests { }", contracts.Reference());
+        var refused = await TestAsync("UnitTest", "public static class Tests { }", contracts.Reference(), await PackageAsync("Levee.ApiAccess"));
+
+        Assert.DoesNotContain("LEVEE193", held.Ids);
+        Assert.StartsWith("A UnitTest project references Levee.ApiAccess (directly", Message(refused, "LEVEE193"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_TestSupport_whose_surface_carries_the_database_is_named_as_what_a_unit_test_reaches_it_through()
     {
         var npgsql = await PackageAsync("Npgsql");

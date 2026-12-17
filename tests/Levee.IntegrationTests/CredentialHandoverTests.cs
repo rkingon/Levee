@@ -357,13 +357,13 @@ public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClas
     }
 
     /// <summary>
-    /// A table held by holder after the Host started, its policies each as Levee's installer writes it or read once a statement:
+    /// A table held by holder after the Host started, its policies each as Levee's installer writes it or as 0.17.2 wrote it:
     /// its row, held by no one, handed, the table proven at the handover; one whose holder's policy reads Levee's holder functions
     /// and its column alone but not as Levee's does is refused before the key ring opens anything.
     /// </summary>
     [Theory]
     [InlineData("today's")]
-    [InlineData("read once")]
+    [InlineData("as 0.17.2 wrote it")]
     [InlineData("case-blind")]
     public async Task A_held_tables_credential_is_handed_only_where_its_holders_policy_is_levees_whole(string holder)
     {
@@ -373,8 +373,8 @@ public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClas
         Assert.True((await running.Dispatcher.SendAsync(new ConnectMovingCli(id, tenant, "acct-h", "key-h"), ada, Ct)).IsSuccess);
         var policies = holder switch
         {
-            "read once" => ReadOnce.Alter("levee_scope", HandoverDb.MovingTable, ReadOnce.Owns("tenant", ReadOnce.Scope))
-                + ReadOnce.Alter("levee_holder", HandoverDb.MovingTable, ReadOnce.Holder("holder")),
+            "as 0.17.2 wrote it" => Bare.Alter("levee_scope", HandoverDb.MovingTable, Bare.Owns("tenant", Bare.Scope))
+                + Bare.Alter("levee_holder", HandoverDb.MovingTable, Bare.Holder("holder")),
             "case-blind" => ReadOnce.Alter("levee_holder", HandoverDb.MovingTable,
                 "public.levee_holders_any() or holder is null or lower(holder) = lower(public.levee_holder())"),
             _ => "",

@@ -32,7 +32,7 @@ public sealed class SettingsAttribute(string section) : Attribute
     /// <summary>
     /// The provider (its typed client, marked <c>[Provider]</c>) whose key this record is: read only by that provider's
     /// registration (<c>AddLeveeKey</c>, <c>AddLeveeClientCredentials</c>) and put on its sends that reach the vendor, never
-    /// taken by constructor (LEVEE260). Where Development answers every send of the provider itself, it's neither bound nor
+    /// taken by constructor (LEVEE270). Where Development answers every send of the provider itself, it's neither bound nor
     /// asked for. It may share its section with the provider's other settings, its keys its own.
     /// </summary>
     public Type? KeyOf { get; set; }

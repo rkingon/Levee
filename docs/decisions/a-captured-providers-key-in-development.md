@@ -19,7 +19,7 @@ on each send that reaches the wire, and on a `--record` replay never.
 What makes the key provably the provider's alone:
 
 - **No code of the app's holds it.** The container refuses the record to anything that takes it, and the build refuses a
-  constructor's parameter or a service lookup of it ([LEVEE260](../rules.md#levee260-a-providers-key-is-read-by-its-registration-alone)).
+  constructor's parameter or a service lookup of it ([LEVEE270](../rules.md#levee270-a-providers-key-is-read-by-its-registration-alone)).
   Levee reads the members `ProviderKey` names from the values the record was bound with, never by making the record, so
   no initializer or getter of the app's runs with the key; `AddLeveeClientCredentials<TSettings>`'s function of the app's
   isn't handed one, and the token endpoint of a keyed client takes no handler of the app's.

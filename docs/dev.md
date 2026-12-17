@@ -190,7 +190,7 @@ provider's key, and is always asked for: a value Levee stood in would verify a f
 ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), which a Host also refuses as it registers; in
 Development a delivery with no capture, sent through an SDK, or whose capture can't read its body is refused before
 anything is claimed, recorded or sent; a provider's key taken by anything but its registration doesn't build
-([LEVEE260](rules.md#levee260-a-providers-key-is-read-by-its-registration-alone)). **You decide:** which actions deliver
+([LEVEE270](rules.md#levee270-a-providers-key-is-read-by-its-registration-alone)). **You decide:** which actions deliver
 and on which channel, what the inbox shows of each and the answer it's given, and `CodeBearing` on a code the app sends
 outside Levee's own operations.
 

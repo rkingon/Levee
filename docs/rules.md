@@ -1912,6 +1912,12 @@ different operations.
 
 The name is the wire contract: the route, the MCP tool, the CLI verb, the audit's record. Rename the newer one.
 
+An MCP tool's name is the operation's with each dot an underscore, so `billing.invoice_lines` and `billing_invoice.lines`
+are one tool: two such names fail the build too, wherever a catalog is made (a composition root, a Contracts project, a
+web's), each named with the type and assembly that declare it, and a module of Levee's own's with its module. The same
+declaration reached by two references (a module referenced from two projects) is one, never two. A catalog made at run
+time refuses the same at start.
+
 ## LEVEE104: Operations are declared whole
 
 An operation is declared in Contracts (in Application only if it's the platform's own, `Internal = true`: a client never
@@ -2560,7 +2566,7 @@ So the build holds a record to what its registration can bind:
 - **One record per section**, across everything the root composes, but for a provider's key
   (`KeyOf = typeof(<YourProviderApi>)`, which names a class marked `[Provider]`): it shares its section with the provider's
   other settings, so its key stays where a deployment sets it (`Acme:Key`), as long as no key is both records'
-  ([LEVEE260](#levee260-a-providers-key-is-read-by-its-registration-alone)).
+  ([LEVEE270](#levee270-a-providers-key-is-read-by-its-registration-alone)).
 - **`Adapter`, when it's given, names an adapter of its own Adapter project:** the record is then bound and checked only
   where that adapter's port's setting chose it, so a deployment without the vendor sets none of its keys. While the port's
   setting is unset none is chosen, and its own refusal names the setting first.
@@ -2989,6 +2995,11 @@ A unit or browser test is held to nothing: what an operation does is the pipelin
 project beside the app's own (Levee's own suites over a sample) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
 held to nothing, since the app's pipeline tests hold its outcomes, and read for the catalog all the same, so setting it
 on the only pipeline project hides nothing from `diff`.
+
+A module of Levee's own's operations (`levee.…`, [A module's operations](modules.md#a-modules-operations)) aren't the
+app's to test: their handlers are its package's, tested in Levee's own suites with the release that ships them, so
+composing the module adds none to what the app's pipeline tests owe. What the app decides of them (its policy's veto, an
+operation it opens beyond staff) is its own code, which its tests hold as they hold the rest of its policy.
 
 ## LEVEE128: A code is asserted on the send that answered it
 
@@ -4596,7 +4607,57 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 ```
 <!-- end-snippet -->
 
-## LEVEE260: A provider's key is read by its registration alone
+## LEVEE260: A destructive operation is a write a person approves
+
+`Destructive = true` says a write can't be taken back (a deletion, a revocation, a replay): each call of it runs only once
+a person approved that very call (its operation, its whole input, its caller), whoever sends it and from wherever (a
+client, an agent through MCP, a handler's send, the platform). The approval is spent in the call's own transaction, so a
+call that fails leaves it for its retry. So the declaration must be one an approval can hold: a write, never a read or a
+subscription; `Idempotency.Idempotent` or `Conflicts`, since a call whose answer was lost is approved again and runs again,
+and it keeps no answer under an idempotency key; and no `[Secret]` in its input, which the person approving reads. A
+destructive operation is never a job: its enqueue is refused, since no one approves a job's run.
+
+Wrong: a destructive read, and a destructive write that would do it twice.
+
+```csharp
+[Operation("notes.purged", "admin", Platform = true, Destructive = true)]
+public sealed record ListPurged : IOperation<IReadOnlyList<NoteView>>;
+
+[Operation("notes.purge", "admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None, Destructive = true)]
+public sealed record PurgeNotes(string Tenant) : IOperation<Unit>;
+```
+
+Right: a write that does it once however often it runs, its input what the person reads.
+
+```csharp
+[Operation("notes.purge", "admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true)]
+public sealed record PurgeNotes(string Tenant) : IOperation<Unit>;
+```
+
+## LEVEE261: Levee's own operations are named for Levee
+
+A module of Levee's own contributes operations to the app's catalog where the app composes it (see
+[A module's operations](modules.md#a-modules-operations)), each named `levee.<module>.<verb>` and granted by an access word
+`levee.<set>.read` or `levee.<set>.write`, its MCP tool name (each dot an underscore) at most 64 characters. Those names
+and words are Levee's: an app's operation named `levee.…` (or `levee_…`, the same MCP tool) would share a name with one,
+and an app's word `levee.…` a consent with one, so a person consenting to the app's word would hand over Levee's admin
+operations. An app names its own for its own area.
+
+Wrong: the app's operation in Levee's names.
+
+```csharp
+[Operation("levee.notes.create", "levee.notes.write", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation { ... }
+```
+
+Right: the app's own area and words.
+
+```csharp
+[Operation("notes.create", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation { ... }
+```
+
+## LEVEE270: A provider's key is read by its registration alone
 
 A provider's own key is a record of its own, marked whose it is: `[Settings("Acme", KeyOf = typeof(AcmeApi))]`. Levee
 reads it for that provider's registration alone (`.AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key))`, or
@@ -4610,7 +4671,7 @@ service lookup of it. What else the provider needs (its address, a limit) is its
 
 Wrong: an authentication handler that takes the provider's key.
 
-<!-- snippet: levee260-wrong -->
+<!-- snippet: levee270-wrong -->
 ```csharp
 // An authentication handler that takes the provider's key: it would run, and hold the key, for a send Development captures.
 public sealed class AcmeMailAuth(AcmeMailKey key) : DelegatingHandler

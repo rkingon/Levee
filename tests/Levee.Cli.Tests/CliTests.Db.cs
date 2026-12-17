@@ -206,7 +206,7 @@ public sealed partial class CliTests
         Assert.Contains("insert into public.levee_process_job_table (job_table) values ('\"public\".\"oxbow_job\"'::regclass)", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
         Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
-        Assert.Contains("(\"tenant_id\")::text operator(pg_catalog.=) nullif(public.levee_scope(), '') collate pg_catalog.\"C\"", isolate, StringComparison.Ordinal);
+        Assert.Contains("(\"tenant_id\")::text operator(pg_catalog.=) (select nullif(public.levee_scope(), '')) collate pg_catalog.\"C\"", isolate, StringComparison.Ordinal);
         Assert.Contains("create table if not exists elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
         Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
@@ -235,7 +235,7 @@ public sealed partial class CliTests
         // EF's names, case kept.
         var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId")).Output;
         Assert.Contains("create policy levee_scope on \"public\".\"Tickets\"", pascal, StringComparison.Ordinal);
-        Assert.Contains("(\"TeamId\")::text operator(pg_catalog.=) nullif(public.levee_scope(), '')", pascal, StringComparison.Ordinal);
+        Assert.Contains("(\"TeamId\")::text operator(pg_catalog.=) (select nullif(public.levee_scope(), ''))", pascal, StringComparison.Ordinal);
         // A type is no longer the installer's to name: every key is compared as its column's own text.
         var typed = await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid");
         Assert.NotEqual(0, typed.Code);
@@ -247,21 +247,21 @@ public sealed partial class CliTests
         Assert.Contains("on \"billing\".\"plans\" for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
         // Every subscope of the key's partition, the part before its first ':'.
         var partition = (await Run(_dir, "db", "isolate", "tenant_connections", "tenant_id", "--partition")).Output;
-        Assert.Contains("(\"tenant_id\")::text operator(pg_catalog.=) nullif(split_part(public.levee_scope(), ':', 1), '') collate pg_catalog.\"C\"", partition, StringComparison.Ordinal);
+        Assert.Contains("(\"tenant_id\")::text operator(pg_catalog.=) (select nullif(split_part(public.levee_scope(), ':', 1), '')) collate pg_catalog.\"C\"", partition, StringComparison.Ordinal);
         Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
         // The partition's rows it reads, written by the platform alone; --read-only is a partition's only.
         var kept = (await Run(_dir, "db", "isolate", "tenant_plans", "tenant_id", "--partition", "--read-only")).Output.ReplaceLineEndings("\n");
-        Assert.Contains("create policy levee_partition_read on \"public\".\"tenant_plans\" for select\n  using (public.levee_platform() or (\"tenant_id\")::text "
-            + "operator(pg_catalog.=) nullif(split_part(public.levee_scope(), ':', 1), '') collate pg_catalog.\"C\");", kept, StringComparison.Ordinal);
-        Assert.Contains("create policy levee_partition_write on \"public\".\"tenant_plans\" for all\n  using (public.levee_platform()) with check (public.levee_platform());",
+        Assert.Contains("create policy levee_partition_read on \"public\".\"tenant_plans\" for select\n  using ((select public.levee_platform()) or (\"tenant_id\")::text "
+            + "operator(pg_catalog.=) (select nullif(split_part(public.levee_scope(), ':', 1), '')) collate pg_catalog.\"C\");", kept, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_partition_write on \"public\".\"tenant_plans\" for all\n  using ((select public.levee_platform())) with check ((select public.levee_platform()));",
             kept, StringComparison.Ordinal);
         var unpartitioned = await Run(_dir, "db", "isolate", "tenant_plans", "tenant_id", "--read-only");
         Assert.NotEqual(0, unpartitioned.Code);
         Assert.Contains("--read-only is a partition's", unpartitioned.Error, StringComparison.Ordinal);
         // A parent's rows, read by its partitions, written by the platform alone; and where each partition's parent is.
         var parent = (await Run(_dir, "db", "isolate", "org_members", "organization_id", "--parent")).Output;
-        Assert.Contains("(\"organization_id\")::text operator(pg_catalog.=) nullif((select public.levee_parent()), '') collate pg_catalog.\"C\"", parent, StringComparison.Ordinal);
-        Assert.Contains("create policy levee_parent_write on \"public\".\"org_members\" for all\n  using (public.levee_platform()) with check (public.levee_platform());", parent.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("(\"organization_id\")::text operator(pg_catalog.=) (select nullif(public.levee_parent(), '')) collate pg_catalog.\"C\"", parent, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_parent_write on \"public\".\"org_members\" for all\n  using ((select public.levee_platform())) with check ((select public.levee_platform()));", parent.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         var parents = (await Run(_dir, "db", "parents", "projects", "id", "organization_id")).Output;
         Assert.Contains("after update on %s referencing old table as old_rows new table as new_rows", parents, StringComparison.Ordinal);
         // The app's roles, made or held to what the grants accept, never with a password of Levee's.

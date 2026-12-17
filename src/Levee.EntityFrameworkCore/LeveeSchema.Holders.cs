@@ -83,15 +83,15 @@ public static partial class LeveeSchema
 
     /// <summary>What a holder's policy admits of a row whose holder is <paramref name="column"/>: none held, its own, or every holder's.</summary>
     private static string Held(string column, string schema) =>
-        $"{schema}.levee_holders_any() or {column} is null or {Keyed(column, $"{schema}.levee_holder()")}";
+        $"(select {schema}.levee_holders_any()) or {column} is null or {Keyed(column, $"{schema}.levee_holder()")}";
 
     /// <summary>
     /// The holder's key (0.17.1, <c>levee_holder_key</c>) and the whole key's (0.17.2, <c>levee_ledger_key</c> of
     /// <paramref name="key"/>'s five columns in turn) beside them on <paramref name="table"/>: the ledger's unique key holds the latter
     /// alone, since a key kept whole in an index entry fails its write past 2,704 bytes. Each kept by a trigger, so no writer sets
-    /// one that isn't its row's; filled in together for the rows already there by one update, not a rewrite of the table, which
-    /// a snapshot taken before it would read as empty, and as the owner past the table's policies. One statement, so a script
-    /// run statement by statement never stops with the table's policies unforced.
+    /// one that isn't its row's; filled in together for the rows already there by one update the triggers compute both in, not a
+    /// rewrite of the table, which a snapshot taken before it would read as empty, and as the owner past the table's policies. One
+    /// statement, so a script run statement by statement never stops with the table's policies unforced.
     /// </summary>
     private static string LedgerKeyColumns(string schema, string table, params string[] key) => $"""
             create or replace function {schema}.{table}_ledger_key() returns trigger language plpgsql set search_path = {schema}, pg_temp
@@ -110,9 +110,8 @@ public static partial class LeveeSchema
               end if;
               if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = '{schema}.{table}'::regclass and a.attname in ('holder_key', 'ledger_key') and not a.attnotnull) then
                 alter table {schema}.{table} no force row level security;
-                update {schema}.{table} set holder_key = {schema}.levee_holder_key(holder),
-                    ledger_key = {schema}.levee_ledger_key({string.Join(", ", key.Select(c => $"{c}::text"))})
-                  where holder_key is null or ledger_key is null;
+                -- The holder, named in both triggers' columns, so each computes its key once a row as it fires.
+                update {schema}.{table} set holder = holder where holder_key is null or ledger_key is null;
                 alter table {schema}.{table} alter column holder_key set not null, alter column ledger_key set not null, force row level security;
               end if;
             end $levee$;
@@ -142,8 +141,8 @@ public static partial class LeveeSchema
                          where n.nspname = '{schema}' and c.relname in ('{AuditTable}', '{AuditAggregateTable}', '{AuditPartTable}', '{BilledSendTable}', '{OnceTable}')
                            and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = c.oid and a.attname = 'every_holder' and not a.attisdropped) loop
                   execute format('drop policy if exists {HolderReadsPolicy} on %s', t);
-                  execute format('create policy {HolderReadsPolicy} on %s as restrictive for select to {role} using ({schema}.levee_holders_any() '
-                    || 'or (not every_holder and coalesce(holder, %L) in (%L, {schema}.levee_holder())))', t, '', '');
+                  execute format('create policy {HolderReadsPolicy} on %s as restrictive for select to {role} using ((select {schema}.levee_holders_any()) '
+                    || 'or (not every_holder and coalesce(holder, %L) in (%L, (select {schema}.levee_holder()))))', t, '', '');
                 end loop;
               end if;
             """;

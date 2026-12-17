@@ -194,6 +194,16 @@ internal static class LeveeModules
             .Where(t => t.Port is not null && t.Type is not null)
             .Select(t => (t.Port!, t.Type!));
 
+    /// <summary>The operations a module's package declares it handles (<c>[assembly: LeveeHandles]</c>, written by Levee's own package).</summary>
+    public static List<INamedTypeSymbol> Handled(IAssemblySymbol assembly) =>
+        [.. assembly.GetAttributes()
+            .Where(a => a.AttributeClass?.ToDisplayString() == Known.HandlesAttribute)
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as INamedTypeSymbol)
+            .OfType<INamedTypeSymbol>()];
+
+    /// <summary>Whether a module this compilation references contributes operations: what makes a Host with nothing else of the app's a composition root.</summary>
+    public static bool Contribute(Compilation compilation) => Referenced(compilation).Any(m => Handled(m.Type.ContainingAssembly).Count > 0);
+
     /// <summary>A module: its type, name and schema's version, and each port of Levee's core it provides.</summary>
     public sealed record Module(INamedTypeSymbol Type, string Name, int Schema, IReadOnlyList<ITypeSymbol> Provides);
 

@@ -46,6 +46,8 @@ public static class LeveeServiceCollectionExtensions
         {
             module.Register(services, configuration, options);
         }
+        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
+        services.AddSingleton(new ComposedRegistrations(services));
         ModuleRendezvous.Composed(services, composed);
         return services;
     }
@@ -79,6 +81,9 @@ public static class LeveeServiceCollectionExtensions
         // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
                 .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>()?.Provides<IPlans>() == true))
+                .Concat(StaffCallers.Problems(provider.GetRequiredService<OperationCatalog>(), options))
+                .Concat(ModuleOperations.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>(),
+                    provider.GetService<ComposedRegistrations>()))
                 .ToList() is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),

@@ -164,7 +164,7 @@ internal sealed record TrialSettings(int Days, string? Banner = null);
 
 **Held:** a sealed record, one value per parameter, bound by its project's generated registration
 ([LEVEE120](rules.md#levee120-settings-are-a-record-the-apps-composition-binds)); a provider's key taken by nothing but its
-registration ([LEVEE260](rules.md#levee260-a-providers-key-is-read-by-its-registration-alone)); no setting read by name outside an
+registration ([LEVEE270](rules.md#levee270-a-providers-key-is-read-by-its-registration-alone)); no setting read by name outside an
 `[AdapterSetup]` or what composes ([LEVEE039](rules.md#levee039-a-setting-is-read-from-its-record-never-by-name)); no
 `[Secret]` set in a committed `appsettings*.json` ([LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed));
 every key unset or unconverted named at once as the Host starts ([startup checks](reference/startup-checks.md#settings)).

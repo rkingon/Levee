@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Levee.Analyzers;
 
 /// <summary>
-/// LEVEE260: a provider's key record (<c>[Settings(..., KeyOf = typeof(...))]</c>) taken from the container, by a constructor's
+/// LEVEE270: a provider's key record (<c>[Settings(..., KeyOf = typeof(...))]</c>) taken from the container, by a constructor's
 /// parameter or a service lookup. Levee reads it for the provider's registration alone, so the key reaches only the sends that
 /// reach its vendor; the container refuses it to anything else.
 /// </summary>

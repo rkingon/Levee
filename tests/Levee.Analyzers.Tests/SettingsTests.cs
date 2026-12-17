@@ -418,10 +418,10 @@ public sealed class SettingsTests
     {
         var output = await Compile("Adapter", Mail + code, "Market", Http);
 
-        Assert.Equal(refused, output.Ids.Contains("LEVEE260"));
+        Assert.Equal(refused, output.Ids.Contains("LEVEE270"));
         if (refused)
         {
-            Assert.Contains("takes AcmeMailKey, AcmeMailApi's key (KeyOf = typeof(AcmeMailApi)), from the container", Message(output.Errors.First(e => e.Id == "LEVEE260")),
+            Assert.Contains("takes AcmeMailKey, AcmeMailApi's key (KeyOf = typeof(AcmeMailApi)), from the container", Message(output.Errors.First(e => e.Id == "LEVEE270")),
                 StringComparison.Ordinal);
         }
     }

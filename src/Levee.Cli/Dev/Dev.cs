@@ -179,8 +179,14 @@ internal static partial class Dev
     /// later import makes another role, that can't be evaluated, or whose configuration there can't be read, is built.
     /// </summary>
     /// <param name="names">The names of the variables <paramref name="environment"/> reads: the process's, unless named.</param>
-    internal static async Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment, CancellationToken ct,
-        IEnumerable<string>? names = null)
+    internal static Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment, CancellationToken ct,
+        IEnumerable<string>? names = null) =>
+        BuildFilterAsync(root, solution, environment, EvaluatedTestAsync, Environment.ProcessorCount, ct, names);
+
+    /// <param name="evaluate">Whether MSBuild evaluates the project as a test under the configuration given.</param>
+    /// <param name="parallel">How many projects are evaluated at once: each evaluation is a <c>dotnet msbuild</c> of its own.</param>
+    internal static async Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment,
+        Func<string, string, ProjectConfiguration, CancellationToken, Task<bool>> evaluate, int parallel, CancellationToken ct, IEnumerable<string>? names = null)
     {
         var filter = BuildFilterFile(root);
         var directory = Path.GetDirectoryName(filter)!;
@@ -188,8 +194,23 @@ internal static partial class Dev
         File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
         var entries = Files.SolutionEntries(solution);
         var configured = SolutionConfigured(solution, environment, names);
-        var tests = (await Task.WhenAll(entries.Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(Test)
-                .Select(async p => (Project: p, Test: configured(p) is { } configuration && await EvaluatedTestAsync(p, solution, configuration, ct)))))
+        using var evaluating = new SemaphoreSlim(parallel);
+        var tests = (await Task.WhenAll(entries.Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(Test).Select(async p =>
+            {
+                if (configured(p) is not { } configuration)
+                {
+                    return (Project: p, Test: false);
+                }
+                await evaluating.WaitAsync(ct);
+                try
+                {
+                    return (Project: p, Test: await evaluate(p, solution, configuration, ct));
+                }
+                finally
+                {
+                    evaluating.Release();
+                }
+            })))
             .Where(p => p.Test).Select(p => p.Project).ToHashSet(StringComparer.Ordinal);
         var projects = entries.Where(e => !tests.Contains(e.Path)).Select(e => e.Listed).Distinct(StringComparer.Ordinal);
         // Written whole, then moved over the last: a second dev of the checkout may be building from it.

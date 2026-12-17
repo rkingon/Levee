@@ -37,7 +37,7 @@ bump: minor
 - **A provider Development answers itself is never connected:** its transport refuses whatever would reach it.
 
 ## Levee.Analyzers
-- **LEVEE260, a provider's key is read by its registration alone:** a constructor's parameter or a service lookup of a
+- **LEVEE270, a provider's key is read by its registration alone:** a constructor's parameter or a service lookup of a
   `KeyOf` record. LEVEE120 lets a `KeyOf` record share its provider's section, no key both records'.
 
 ## Levee.Cli
