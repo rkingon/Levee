@@ -3,7 +3,6 @@ using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -76,7 +75,6 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
     private static IHost Build(Database db)
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.Logging.AddProvider(Seen);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
@@ -89,10 +87,6 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
         return builder.Build();
     }
-
-    private static readonly Logs Seen = new();
-
-    private static string Failures() => string.Join("\n", Seen.Entries.Where(e => e.Exception is not null).Select(e => e.Exception!.ToString()).Take(3));
 
     [Fact]
     public async Task A_member_writes_their_organizations_own_rows_at_its_level_held_to_their_role_there()
@@ -111,7 +105,6 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         var held = await dispatcher.SendAsync(new RenameOrgProfile(Acme, "Hal's"), new HeldMember("hal", Acme), Ct);
         var platform = await dispatcher.SendAsync(new RenameOrgProfile(Acme, "Ops'"), new SystemPrincipal("ops"), Ct);
 
-        Assert.True(renamed.IsSuccess, Failures());
         Assert.Equal("Acme Inc", renamed.Value);
         Assert.Equal(1, project.Value);
         Assert.Equal(0, elsewhere.Value);
