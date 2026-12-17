@@ -98,10 +98,15 @@ public static class LeveeProviderServiceCollectionExtensions
             // The pipeline's total timeout is the call's one deadline; the client's own (100 seconds unless set) would cut a
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
-            // Had only for a send that reaches the vendor: a provider Development answers itself never reads its client.
+            // Made with the client, so a client that can't be made is refused as it's resolved; but never where Development
+            // answers the provider itself, which has no token and never reads its client.
             var tokens = s.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderClientCredentials), provider.ClientName) == true
                 ? new Lazy<ProviderClientCredentials>(() => s.GetRequiredKeyedService<ProviderClientCredentials>(provider.ClientName))
                 : null;
+            if (tokens is not null && !s.GetRequiredService<ProviderDev>().InProcess(provider))
+            {
+                _ = tokens.Value;
+            }
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),

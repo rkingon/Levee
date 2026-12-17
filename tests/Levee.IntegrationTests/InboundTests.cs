@@ -383,6 +383,8 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         builder.Services.AddLeveeInbound<StrictNoteSource, StrictNote>("strict-notes", o => o.Connect = Connected);
         if (capturedMail)
         {
+            // Development validates every registration as it builds, and this project registers handlers of other tests' own.
+            builder.Host.UseServiceProviderFactory(new DefaultServiceProviderFactory(new ServiceProviderOptions { ValidateOnBuild = false }));
             Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeKey(
                 Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<InboundMailApi>(builder.Services, http => http.BaseAddress = new Uri("https://mail.inbound.test/")),
                 Levee.Http.ProviderKey.Bearer<InboundMailKey>(key => key.Key));
