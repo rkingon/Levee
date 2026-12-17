@@ -1146,6 +1146,14 @@ internal static class Descriptors
         "AddLeveePostgres<{0}> makes {0} the unit of work, and Levee's module {1}, which keeps tables in the app's database, is composed here and not referenced by {2}, the project that declares {0}: "
         + "the Tool, which composes through {2}, would install nothing of it, and the Host would refuse to start. Fix: reference {3} from {2} (<PackageReference Include=\"{3}\" />)");
 
+    public static readonly DiagnosticDescriptor FixtureDrainsUnsaid = Rule(
+        "LEVEE211", "A test's database that installs the app's modules says which drains it grants",
+        "This LeveePostgresOptions installs the app's modules (Modules) where Levee.Events, the module a drain reads, is referenced, and says neither "
+        + "which drains it grants (Plan) nor a drain's role (DrainRole): it grants no drain, as the Tool grants only the drains the app declares, so a Host "
+        + "under test that composes a drain would be refused as it starts. Before 0.18 it made a drain role from the modules alone. "
+        + "Fix: Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>), the app's registration as its Tool reads it, to grant the drains it declares; "
+        + "DrainRole = \"<yourDrainRole>\" for a drain kept on a connection string of its own; or DrainRole = null where no Host under test runs a drain");
+
     public static readonly DiagnosticDescriptor HolderFromInput = Rule(
         "LEVEE215", "A holder named by the input is the platform's own operation's",
         "{0} takes its holder from its input ({1} is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, "
@@ -1260,7 +1268,7 @@ internal static class Descriptors
         "LEVEE280", "A Host that adds an external sign-in scheme declares external logins",
         "{0} adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for "
         + "would fail on its options (a client id never set): the Host refuses to start. "
-        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{0}(<YourOptions>))), "
+        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{1})), "
         + "or take the scheme out");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
@@ -1289,7 +1297,7 @@ internal static class Descriptors
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
-        "LEVEE208", "LEVEE209", "LEVEE210",
+        "LEVEE208", "LEVEE209", "LEVEE210", "LEVEE211",
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",

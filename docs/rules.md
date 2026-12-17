@@ -4391,6 +4391,35 @@ with no tables may be referenced from the root alone. A module's Host side (`Lev
 <PackageReference Include="Levee.<YourModule>" />
 ```
 
+## LEVEE211: A test's database that installs the app's modules says which drains it grants
+
+A pipeline test's database (`LeveePostgres.StartAsync`) grants a drain's role only as it's told, as the owner's Tool
+grants only the drains the app declares: `Plan`, the app's registration as the Tool reads it
+(`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`), makes and
+grants each drain's login; `DrainRole` names one role, granted by hand, for a drain kept on a connection string of its
+own. Before 0.18 a database installing the modules made a `drain` role from them alone, whichever drains the app
+declared; a fixture written for that grants none now, and a Host under test that composes a drain is refused as it
+starts. So where `Levee.Events`, the module a drain reads, is referenced, an options initializer that sets `Modules` sets
+`Plan` or `DrainRole` beside it: `DrainRole = null` where no Host under test runs a drain. The build reads the
+initializer alone: a `with` that adds `Plan` to options made elsewhere isn't seen, so the conventional shape sets them
+together.
+
+Wrong: the modules installed, the drains left unsaid.
+
+```csharp
+await LeveePostgres.StartAsync(new LeveePostgresOptions { Modules = LeveeComposition.Modules });
+```
+
+Right: the drains the app declares, granted as its Tool grants them.
+
+```csharp
+await LeveePostgres.StartAsync(new LeveePostgresOptions
+{
+    Modules = LeveeComposition.Modules,
+    Plan = LeveeOwnerPlan.Of(new ServiceCollection().AddYourApp(configuration, environment)),
+});
+```
+
 ## LEVEE215: A holder named by the input is the platform's own operation's
 
 A holder (an app's agent, a source, a connection inside a project) holds rows its siblings never reach, and a client's
@@ -4800,8 +4829,11 @@ An external login (Google, a company's own OpenID Connect provider, any OAuth 2.
 only where the Host's sign-in declares external logins, `o.SignIn.ExternalLogins()`. A scheme added without it has no
 page to reach it, and a request it's asked for fails on its options, a client id never set, under `dotnet levee dev`
 every one. So the Host refuses to start, naming the scheme; the build says so first, where it sees the scheme added (a
-registration whose options are a remote handler's, on sign-in's authentication or the Host's own). A scheme added only
-as the app runs is still the start's to refuse.
+registration whose options are a remote handler's, on sign-in's authentication or the Host's own) and sees that the start
+would offer it: a scheme is offered by its display name, so one registered with a null or empty display name is neither
+the start's nor the build's to refuse, and one whose display name is read as the app runs is the start's alone. The Fix
+moves the registration as written, its scheme's name and display name kept. A scheme added only as the app runs is still
+the start's to refuse.
 
 Wrong: Google added, no external logins declared.
 

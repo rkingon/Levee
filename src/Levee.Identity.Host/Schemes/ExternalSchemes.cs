@@ -46,7 +46,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     /// <summary>The external scheme added at start under <paramref name="name"/> (Identity's mark: a display name), or null.</summary>
     private AuthenticationSchemeBuilder? StaticExternal(string name) =>
-        AtStart.FirstOrDefault(s => s.Name == name && !string.IsNullOrEmpty(s.DisplayName));
+        AtStart.FirstOrDefault(s => s.Name == name && OfferedSchemes.Offers(s.DisplayName));
 
     /// <summary>The scheme <paramref name="name"/> offers now: added at start, or the source's; null when neither is.</summary>
     public async Task<OfferedScheme?> FindAsync(string? name, CancellationToken ct)
@@ -97,7 +97,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     public async Task<IReadOnlyList<OfferedScheme>> ListedAsync(CancellationToken ct)
     {
         List<OfferedScheme> listed = [];
-        foreach (var added in AtStart.Where(s => !string.IsNullOrEmpty(s.DisplayName)))
+        foreach (var added in AtStart.Where(s => OfferedSchemes.Offers(s.DisplayName)))
         {
             if (await FindAsync(added.Name, ct) is { } offered)
             {

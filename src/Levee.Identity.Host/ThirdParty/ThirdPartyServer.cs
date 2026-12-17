@@ -289,7 +289,7 @@ internal static class ThirdPartyChecks
     public static readonly StartupCheck IssuerUnset = new("Security",
         "The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
         + "resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does "
-        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or where the Host composes sign-in, " + HostComposition.SignInWith("o.Issuer = \"https://<your-host>/<your-mount>/\"") + ".");
+        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or where the Host composes sign-in, " + HostComposition.SignInWith("o.Issuer = new Uri(\"https://<your-host>/<your-mount>/\")") + ".");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new("Security",
         "The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "

@@ -52,7 +52,7 @@ internal static class ConsentChecks
     public static readonly RunTimeCheck Unserved = new(Area,
         "{0} asked IConsents to {1} in a process that doesn't serve third-party clients: a person's consents are the identity provider's, "
         + "read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls "
-        + HostComposition.SignInWith("o.ThirdPartyClients(...)") + ", referencing Levee.Identity.Host, never from a worker.");
+        + HostComposition.SignInWith("o.ThirdPartyClients()") + ", referencing Levee.Identity.Host, never from a worker.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "IConsents was asked to {0} outside an operation's handler, where no caller is known. "

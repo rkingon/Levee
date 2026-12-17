@@ -1167,6 +1167,12 @@ AddLeveeDelivery<…, ...> names …, which isn't one of …'s actions marked [D
 AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which keeps tables in the app's database, is composed here and not referenced by …, the project that declares …: the Tool, which composes through …, would install nothing of it, and the Host would refuse to start. Fix: reference … from … (<PackageReference Include="…" />)
 ```
 
+## LEVEE211: A test's database that installs the app's modules says which drains it grants
+
+```text wrap
+This LeveePostgresOptions installs the app's modules (Modules) where Levee.Events, the module a drain reads, is referenced, and says neither which drains it grants (Plan) nor a drain's role (DrainRole): it grants no drain, as the Tool grants only the drains the app declares, so a Host under test that composes a drain would be refused as it starts. Before 0.18 it made a drain role from the modules alone. Fix: Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>), the app's registration as its Tool reads it, to grant the drains it declares; DrainRole = "<yourDrainRole>" for a drain kept on a connection string of its own; or DrainRole = null where no Host under test runs a drain
+```
+
 ## LEVEE215: A holder named by the input is the platform's own operation's
 
 ```text wrap
@@ -1264,5 +1270,5 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 ## LEVEE280: A Host that adds an external sign-in scheme declares external logins
 
 ```text wrap
-… adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for would fail on its options (a client id never set): the Host refuses to start. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.…(<YourOptions>))), or take the scheme out
+… adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for would fail on its options (a client id never set): the Host refuses to start. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.…)), or take the scheme out
 ```
