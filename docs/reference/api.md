@@ -951,7 +951,7 @@ there to write it with.
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
 - `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
-- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
+- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back.
 - `const AccessReserved = "access.reserved" -> string!`: A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
@@ -3547,6 +3547,7 @@ there to write it with.
 **`Levee.Web.ConsentRefusedState`**: A consent that refused the browser, and the way back from it: a page of links alone.
 
 - `Back { get; } -> string!`: Where the browser goes on from here: the return the app gave the consent's begin (its query and fragment as given, so a return carries nothing the page mayn't show), held beneath its mount as the way back from a finished consent is; else the mount's root, as where the browser began no such consent.
+- `Reason { get; } -> string?`: In Development alone, the code and message of the operation's refusal (`scope.member: …`), so the person building the app sees why without the log; null in any other environment, and where no operation refused.
 - `Refusal { get; } -> Levee.Web.ConsentRefusal`: Why it refused.
 - `Retryable { get; } -> bool`: A callback whose finish didn't answer just now, nothing spent and its attempt kept: the same address again in a moment (a reload) may finish it. Otherwise `ConsentRefusedState.Back` begins again.
 - `TraceId { get; } -> string!`: The request's trace id, as the log has it.

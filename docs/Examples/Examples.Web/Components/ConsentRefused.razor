@@ -14,6 +14,11 @@
                 _ => "The connection couldn't be made. Begin again.",
             })
         </p>
+        @if (State.Reason is { } reason)
+        {
+            @* Development alone: why the operation refused it. *@
+            <p class="text-sm"><code>@reason</code></p>
+        }
         <p><a href="@State.Back" data-no-prefetch class="underline">Back</a></p>
         <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
     </main>

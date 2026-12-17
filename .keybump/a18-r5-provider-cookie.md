@@ -13,3 +13,13 @@ bump: patch
   (its padding written out) gave another consent each.
 - **Two first visits of one sign-in's way back at once open the same consent:** the one that waited on the other's
   keeping it read that consent in a statement of its own, where before it saw nothing and asked for a fresh sign-in.
+
+## Levee
+- **`IConsents` asked from a credential's call refuses the call:** a delegate's, a staff connection's, a key's or a
+  client's call reaching `IConsents` answers `access.not_granted` (403) with the check's message and its Fix, the whole
+  call refused whatever its handler makes of it, where it answered 500 `internal`.
+
+## Levee.Web
+- **A refused consent says why in Development:** `ConsentRefusedState.Reason` is the operation's refusal, its code and
+  message (`scope.member: …`), in Development alone, and the plain-text answer carries it there too; in any other
+  environment it's null and nothing the operation said is shown, as before. Levee.AspNetCore's Host-side consent alike.

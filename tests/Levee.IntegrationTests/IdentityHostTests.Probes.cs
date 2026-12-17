@@ -536,6 +536,15 @@ internal sealed class OpsWatchHandler : ISubscriptionHandler<OpsWatch, int>
     }
 }
 
+/// <summary>Staff's consents, asked from a client they connected: a connection manages none.</summary>
+[Operation("identity.ops_consents", "ops.read", Platform = true)]
+public sealed record OpsConsents : IOperation<int>;
+
+internal sealed class OpsConsentsHandler(IConsents consents) : IOperationHandler<OpsConsents, int>
+{
+    public async Task<Result<int>> HandleAsync(OpsConsents operation, OperationContext context, CancellationToken ct) => (await consents.MineAsync(ct)).Count;
+}
+
 /// <summary>What staff change, audited as whoever sent it.</summary>
 [Operation("identity.ops_change", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record OpsChange(string Note) : IOperation<Unit>;

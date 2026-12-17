@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -132,7 +133,7 @@ internal static partial class ConsentRoutes
         if (!begun.IsSuccess)
         {
             return Refused(http, ProblemView.StatusOf(begun.Error.Code, begun.Error.Kind), "The connection couldn't be begun.",
-                Why(begun.Error, ConsentRefusal.NotBegun), back);
+                Why(begun.Error, ConsentRefusal.NotBegun), back, refused: begun.Error);
         }
         var request = begun.Value;
         var here = $"{http.Request.PathBase.ToUriComponent()}{callback}";
@@ -218,7 +219,7 @@ internal static partial class ConsentRoutes
         return Refused(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), retryable
                 ? "The connection may not have finished. Try the same link again in a moment."
                 : "The connection didn't finish. Begin again.",
-            Why(finished.Error, ConsentRefusal.NotFinished), MountedAddress.Local(correlation.Return, http.Request), retryable);
+            Why(finished.Error, ConsentRefusal.NotFinished), MountedAddress.Local(correlation.Return, http.Request), retryable, finished.Error);
     }
 
     private static ConsentRefusal Why(Error error, ConsentRefusal otherwise) => error.Kind is ErrorKind.Unauthenticated ? ConsentRefusal.SignInRequired : otherwise;
@@ -267,8 +268,13 @@ internal static partial class ConsentRoutes
     /// <summary>The app's page for a consent's refusal, where it named one; null answers a browser with the plain text too.</summary>
     private static partial Type? RefusedPage(HttpContext http);
 
-    private static Refusal Refused(HttpContext http, int status, string message, ConsentRefusal refusal, string back, bool retryable = false) =>
-        new Refusal(status, message, new ConsentRefusedState(refusal, back, retryable, Trace(http)));
+    private static Refusal Refused(HttpContext http, int status, string message, ConsentRefusal refusal, string back, bool retryable = false,
+        Error? refused = null) =>
+        new Refusal(status, message, new ConsentRefusedState(refusal, back, retryable, Trace(http), Reason(http, refused)));
+
+    // What the operation said is the log's in production; in Development, the person building the app reads it where they are.
+    private static string? Reason(HttpContext http, Error? refused) =>
+        refused is not null && http.RequestServices.GetService<IHostEnvironment>()?.IsDevelopment() == true ? $"{refused.Code}: {refused.Message}" : null;
 
     /// <summary>
     /// The app's page to a browser that asks for one, else the plain text: a script's caller keeps the status and words it had.
@@ -285,7 +291,8 @@ internal static partial class ConsentRoutes
                 // Links alone: a callback is a navigation from the vendor's site, which carries no Strict antiforgery cookie to replace.
                 return LeveePages.RenderAsync(httpContext, page, state, status, linksAlone: true);
             }
-            return Results.Text($"{message} (trace {state.TraceId})", "text/plain", Encoding.UTF8, status).ExecuteAsync(httpContext);
+            return Results.Text($"{message}{(state.Reason is { } reason ? $" {reason}" : "")} (trace {state.TraceId})", "text/plain", Encoding.UTF8, status)
+                .ExecuteAsync(httpContext);
         }
     }
 

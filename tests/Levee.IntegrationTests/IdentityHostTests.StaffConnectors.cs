@@ -228,6 +228,23 @@ public sealed partial class IdentityHostTests
         Assert.StartsWith("/Identity/Account/Login", new Uri(new Uri(Origin), afterAnswer.Headers.Location!).AbsolutePath, StringComparison.Ordinal);
     }
 
+    /// <summary>A client staff connected asking a person's consents through <see cref="IConsents"/>: refused by its code, never answered as Levee's own failure.</summary>
+    [Fact]
+    public async Task A_staff_connections_call_asking_for_consents_is_refused_access_not_granted()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-94");
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-94", "ops.read", "ops.read");
+
+        var called = (await McpAsync(http, "tools/call", Call("identity_ops_consents", new { }), connected.GetProperty("access_token").GetString())).Body;
+
+        Assert.True(Failed(called), called.ToString());
+        Assert.Contains("access.not_granted", Tool(called), StringComparison.Ordinal);
+        Assert.DoesNotContain("internal", Tool(called), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The proof's protected bytes spelled another way (its padding written out, or a space its decoder skips) open the same consent:
     /// the consent is the attempt the proof carries inside, never its text.

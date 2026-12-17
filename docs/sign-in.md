@@ -2373,7 +2373,9 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
   unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write, `Effects.Write`): its tokens are
   refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
-  the write commits, and a second one answers false: the write is idempotent. A member removed from the partition is
+  the write commits, and a second one answers false: the write is idempotent. Asked from a delegate's, a staff
+  connection's, a key's or a client's call, `IConsents` refuses the whole call (`access.not_granted`, 403), whatever its
+  handler makes of it: a credential manages no consents. A member removed from the partition is
   refused there at once, and their consent goes as its refresh token is next presented.
 
 **In development**, a connector needs the https issuer it's told: the Host's launch profile names an https URL

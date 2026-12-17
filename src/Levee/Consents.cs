@@ -78,9 +78,12 @@ internal static class ConsentChecks
     {
         var context = running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what));
         var name = context.Descriptor.Name;
+        // The caller's, not the app's mistake: the same operation lists a person's own. Refused for the whole call, whatever its
+        // handler makes of the exception.
         if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
         {
-            throw new InvalidOperationException(ConsentChecks.NotAPerson.Format(name, what, context.Principal.GetType().Name));
+            throw new OperationFailedException(context.Refuse(Error.Forbidden(LeveeErrors.AccessNotGranted,
+                ConsentChecks.NotAPerson.Format(name, what, context.Principal.GetType().Name))));
         }
         if (!context.Scope.Unscoped || context.Scope.Key is not null)
         {

@@ -517,7 +517,9 @@ composes (`T : LeveePage<ConsentRefusedState>`), which `MapLeveeConsent` refuses
 (`Refusal`: `SignInRequired` 401, `FormExpired` 400, `NotBegun` and `NotFinished` at the operation's status,
 `NotThisBrowsers` 400), where to go on (`Back`: the return the begin was given, else the mount's root, so a return carries
 nothing the page mayn't show; else the form's page), whether the same address may finish yet (`Retryable`, a callback whose attempt was kept),
-and the trace; never the callback's code or state, nor what the operation said. It's sent `no-store` and
+and the trace; never the callback's code or state, nor, outside Development, what the operation said: in Development
+alone, `Reason` is the operation's refusal, its code and message (`scope.member: …`), so the person building the app sees
+why where they are, and the plain text carries it too. It's sent `no-store` and
 `Referrer-Policy: no-referrer` (the callback's address carries its code), and leaves the browser's antiforgery cookie as
 it was. A request that doesn't ask for HTML (a script's) gets the same status as plain text, such as `This form expired. Go
 back to the page it was on, reload it, and connect again.`
@@ -539,6 +541,11 @@ back to the page it was on, reload it, and connect again.`
                 _ => "The connection couldn't be made. Begin again.",
             })
         </p>
+        @if (State.Reason is { } reason)
+        {
+            @* Development alone: why the operation refused it. *@
+            <p class="text-sm"><code>@reason</code></p>
+        }
         <p><a href="@State.Back" data-no-prefetch class="underline">Back</a></p>
         <p class="text-sm text-muted-foreground">Trace id: <code>@State.TraceId</code></p>
     </main>
