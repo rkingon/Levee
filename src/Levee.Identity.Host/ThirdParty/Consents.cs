@@ -45,11 +45,13 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
             return null;
         }
         var properties = await authorizations.GetPropertiesAsync(authorization, ct);
+        var staff = properties.ContainsKey(ThirdParty.GrantProperty);
         return Guid.TryParse(await authorizations.GetIdAsync(authorization, ct), out var id)
-            && properties.TryGetValue(ThirdParty.ScopeProperty, out var scope) && properties.TryGetValue(ThirdParty.ResourceProperty, out var resource)
+            && (staff || properties.ContainsKey(ThirdParty.ScopeProperty)) && properties.TryGetValue(ThirdParty.ResourceProperty, out var resource)
             ? new Consent(id, (await applications.GetClientIdAsync(application, ct))!, await applications.GetDisplayNameAsync(application, ct) ?? "",
-                scope.GetString()!, resource.GetString()!, [.. (await authorizations.GetScopesAsync(authorization, ct)).Order(StringComparer.Ordinal)],
-                await authorizations.GetCreationDateAsync(authorization, ct) ?? default)
+                staff ? "" : properties[ThirdParty.ScopeProperty].GetString()!, resource.GetString()!,
+                [.. (await authorizations.GetScopesAsync(authorization, ct)).Order(StringComparer.Ordinal)],
+                await authorizations.GetCreationDateAsync(authorization, ct) ?? default) { Staff = staff }
             : null;
     }
 }

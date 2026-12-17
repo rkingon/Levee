@@ -103,8 +103,9 @@ public sealed class InvitationsModuleTests
             }
             else
             {
-                // The module alone, by hand: no catalog of the root's, whose other modules' operations it doesn't compose.
-                services.AddLeveeComposition(new OperationCatalog([]), null, builder.Configuration, [new InvitationsModule()]);
+                // The module built by hand; the catalog's other modules as generated, since it holds their operations too.
+                services.AddLeveeComposition(LeveeComposition.Catalog, null, builder.Configuration,
+                    [new InvitationsModule(), .. LeveeComposition.Modules.Where(m => m is not InvitationsModule)]);
             }
         }
         if (coreFirst)

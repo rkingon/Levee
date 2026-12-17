@@ -205,6 +205,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription" or "HoldingResult" or "ReachingEveryHolder" or "OfModule" or "DestructiveCall")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name is "AddLeveePart" or "AddLeveeComposition")
             || generatedRegistration
+            || (IsLevee(method.ContainingType, "LeveeDelegation") && method.Name == "Bound")
             || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Offers" or "Offer" or "Bind"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));

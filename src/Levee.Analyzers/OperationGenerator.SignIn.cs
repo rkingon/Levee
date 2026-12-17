@@ -20,6 +20,7 @@ public sealed partial class OperationGenerator
     private const string HeldContract = "Levee.IHeldPrincipal";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
     private const string Delegated = "Levee.IDelegatePrincipal";
+    private const string StaffDelegated = "Levee.IStaffDelegatePrincipal";
 
     private const string SessionClaim = "sid";
 
@@ -47,6 +48,10 @@ public sealed partial class OperationGenerator
         (6, "ParentClient", "parent_client", ["Subject", "ParentKey", "Access"], ["Levee.IParentScopedPrincipal", AccessLimited],
             ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated], false,
             "{1} sealed record {0}(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;"),
+        // Staff's, through a client they connected: no membership and no scope, held to the words they selected and to its connection.
+        (7, "StaffDelegate", "staff_delegate", ["Subject", "Client", "Access"], [StaffDelegated],
+            ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", Delegated], false,
+            "{1} sealed record {0}(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
     ];
 
     /// <summary>A client's record taking the holder its key was issued for: an <c>IHeldPrincipal</c> too, as the dispatcher reads it.</summary>
@@ -179,7 +184,10 @@ public sealed partial class OperationGenerator
             held += holds ? " && Holder(user) is { } holder" : $" && !user.HasClaim(c => c.Type == \"{HolderClaim}\")";
             // A token from before the provider issued one has none: no one's for a record that takes it, until its next refresh.
             held += session ? $" && Single(user, \"{SessionClaim}\") is {{ }} session" : "";
-            source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
+            // A staff delegate's record is bound to the connection its token carries, which Levee holds it to as it runs.
+            source.AppendLine(caller.Name == "StaffDelegate"
+                ? $"                \"{caller.Claim}\" when {held} => global::Levee.LeveeDelegation.Bound(new {name}({made}), user),"
+                : $"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
         source.AppendLine("                _ => null,")
             .AppendLine("            };")
@@ -241,6 +249,8 @@ public sealed partial class OperationGenerator
         {
             return caller.Name == "Staff"
                 ? $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach"
+                : caller.Name == "StaffDelegate"
+                ? $"it's an {never.Substring("Levee.".Length)}, and a client staff connected holds no membership and no scope: the access policy grants staff what they reach, within the words they selected"
                 : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
         var heldForm = Holds(caller) && Constructor(type, [.. caller.Parameters, "Holder"]);
@@ -257,7 +267,7 @@ public sealed partial class OperationGenerator
                 : isHeld ? "it's an IHeldPrincipal with no constructor taking the holder, so its holder isn't the one its key was issued for"
                 : "it takes a Holder and isn't an IHeldPrincipal, so the dispatcher wouldn't hold its caller to the holder its key was issued for";
         }
-        if (caller.Name == "Staff" && !Operator(type, compilation))
+        if (caller.Name is "Staff" or "StaffDelegate" && !Operator(type, compilation))
         {
             return "its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did";
         }
@@ -323,12 +333,15 @@ public sealed partial class OperationGenerator
         foreach (var (name, contract, what) in new[]
         {
             ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
+            ("Client", StaffDelegated, "another client"),
             ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"), ("Holder", HeldContract, "another holder"),
         })
         {
             // The database holds a parent's client to the parent its interface answers, so that's the token's, always; a held client's
             // scope is where its holder is, so that's the key's too.
-            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder")))
+            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder"))
+                // A client is a member's delegate's or a staff delegate's, whichever the record's kind is (LEVEE044 holds it to that).
+                || (name == "Client" && !type.AllInterfaces.Any(i => i.ToDisplayString() == contract)))
             {
                 continue;
             }

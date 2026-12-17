@@ -331,6 +331,28 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task A_client_staff_connected_queues_nothing_and_the_same_write_from_their_own_session_does()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var connected = new StaffConnection("kim", "https://client.example/oauth/client.json", new HashSet<string> { "webhook" });
+        async Task<Error?> Tries(Principal caller, string what) => (await dispatcher.SendAsync(new ProbeProjectTries(Rocket, what), caller, Ct)).Error;
+
+        var enqueue = await Tries(connected, "enqueue");
+        var start = await Tries(connected, "start");
+        var queuedBefore = await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job");
+        var own = await Tries(new StaffMember("kim", "session"), "enqueue");
+
+        Assert.Equal((LeveeErrors.StaffConnectionQueued, ErrorKind.Forbidden), (enqueue?.Code, enqueue?.Kind));
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, start?.Code);
+        Assert.Contains("starts the process NoteProcessInput by a client staff connected", start?.Message ?? "", StringComparison.Ordinal);
+        Assert.Equal(0L, queuedBefore);
+        Assert.Null(own);
+        Assert.Equal(1L, await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job"));
+    }
+
+    [Fact]
     public async Task A_projects_operation_declaring_only_a_vendors_effect_claims_and_signals_nothing()
     {
         var db = await DatabaseAsync();

@@ -19,7 +19,8 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld, Descriptors.LinkCheckedByHandler,
         Descriptors.GuestsWithoutRecord, Descriptors.GuestRecordUnmarked, Descriptors.GuestRecordElsewhere,
-        Descriptors.DelegatesWithoutRecord, Descriptors.DelegateRecordUnmarked, Descriptors.DelegateRecordElsewhere);
+        Descriptors.DelegatesWithoutRecord, Descriptors.DelegateRecordUnmarked, Descriptors.DelegateRecordElsewhere,
+        Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -125,6 +126,8 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
             Descriptors.GuestsWithoutRecord, Descriptors.GuestRecordUnmarked, Descriptors.GuestRecordElsewhere),
         new(4, "Delegate", "Levee.IDelegatePrincipal", ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IAccessLimitedPrincipal"],
             OperationGenerator.ThirdPartyClients, Descriptors.DelegatesWithoutRecord, Descriptors.DelegateRecordUnmarked, Descriptors.DelegateRecordElsewhere),
+        new(7, "StaffDelegate", "Levee.IStaffDelegatePrincipal", ["Levee.IAccessLimitedPrincipal"],
+            OperationGenerator.StaffDelegates, Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere),
     ];
 
     /// <summary>

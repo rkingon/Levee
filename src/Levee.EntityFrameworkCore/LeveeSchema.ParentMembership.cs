@@ -296,6 +296,38 @@ public static partial class LeveeSchema
               begin
                 return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_top);
               end $$;
+            -- The directory (0.18.0): the parents Levee holds a member or a partition of, past p_after in key order, p_limit of them;
+            -- and each named parent's members, its first holders of p_top, and its partitions. The platform's to read alone.
+            create index if not exists {{ScopeParentTable}}_parent on {{schema}}.{{ScopeParentTable}} (parent);
+            create or replace function {{schema}}.levee_parent_directory_keys(p_after text, p_limit integer) returns table (parent text)
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_platform() then
+                  raise exception 'The parents are listed by the platform''s operation' using errcode = '42501';
+                end if;
+                return query select k.parent from (
+                    (select distinct g.parent from {{schema}}.{{ParentMembershipTable}} g where p_after is null or g.parent > p_after order by g.parent limit p_limit)
+                    union
+                    (select distinct m.parent from {{schema}}.{{ScopeParentTable}} m where p_after is null or m.parent > p_after order by m.parent limit p_limit)
+                  ) k order by k.parent limit p_limit;
+              end $$;
+            create or replace function {{schema}}.levee_parent_directory(p_parents text[], p_top text)
+              returns table (parent text, members integer, owners text[], partitions integer)
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_platform() then
+                  raise exception 'The parents are listed by the platform''s operation' using errcode = '42501';
+                end if;
+                return query select k.parent,
+                    (select count(*)::integer from {{schema}}.{{ParentMembershipTable}} g where g.parent = k.parent),
+                    array(select g.subject from {{schema}}.{{ParentMembershipTable}} g where g.parent = k.parent and g.role = p_top order by g.subject limit {{DirectoryOwners}}),
+                    (select count(*)::integer from {{schema}}.{{ScopeParentTable}} m where m.parent = k.parent)
+                  from unnest(p_parents) k(parent);
+              end $$;
             revoke all on function {{schema}}.levee_key_spelled(text, regtype, boolean) from public;
             revoke all on function {{schema}}.levee_parent_key(text) from public;
             revoke all on function {{schema}}.levee_parent_membership_turn(text) from public;
@@ -306,11 +338,11 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_parent_membership_set(text, text, text, text) from public;
             revoke all on function {{schema}}.levee_parent_membership_unset(text, text, text) from public;
             revoke all on function {{schema}}.levee_parent_admin(text, boolean) from public;
-            {{string.Join("\n", ParentAdminFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
+            {{string.Join("\n", ParentAdminFunctions(schema).Concat(ParentDirectoryFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)).Concat(ParentDirectoryFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -329,4 +361,19 @@ public static partial class LeveeSchema
         $"{schema}.levee_parent_membership_admin_list(text)", $"{schema}.levee_parent_membership_admin_grant(text, text, text, text)",
         $"{schema}.levee_parent_membership_admin_revoke(text, text, text)",
     ];
+
+    /// <summary>The functions the runtime role lists the parents through, from the platform's operation (0.18.0).</summary>
+    internal static string[] ParentDirectoryFunctions(string schema) =>
+    [
+        $"{schema}.levee_parent_directory_keys(text, integer)", $"{schema}.levee_parent_directory(text[], text)",
+    ];
+
+    /// <summary>The functions Levee.Invitations (its schema's version 3) lists the parents with a pending invitation through.</summary>
+    internal static string[] InvitationDirectoryFunctions(string schema) =>
+    [
+        $"{schema}.levee_parent_invitation_directory_keys(text, integer)", $"{schema}.levee_parent_invitation_directory(text[])",
+    ];
+
+    /// <summary>The most holders of the top role a parent's directory entry names.</summary>
+    internal const int DirectoryOwners = 10;
 }

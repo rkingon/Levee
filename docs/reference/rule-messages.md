@@ -1029,6 +1029,18 @@ AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the a
 AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] … sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
+```
+
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
 ## LEVEE185: A module's model is its Adapters' to declare
 
 ```text wrap

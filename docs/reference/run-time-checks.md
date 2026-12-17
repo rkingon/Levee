@@ -995,6 +995,12 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … hold
 LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
 ```
 
+### Client adopted reserved
+
+```text wrap
+The client … would be adopted for '…', the access of Levee's own administration (its words under 'levee.'), which no key or client is issued. Fix: adopt it for the app's own operations' access words alone; staff reach Levee's administration signed in, or through a connector they consent to.
+```
+
 ### Client adopted store older
 
 ```text wrap
@@ -1017,6 +1023,12 @@ LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted i
 
 ```text wrap
 The cursor isn't one of …'s pages: its key isn't a …. Fix: hand AfterAsync the Next of …'s last page, or FeedCursor.Start.
+```
+
+### Directory not installed
+
+```text wrap
+… asked IMemberships for the membership directory, and …'s Levee schema can't list it (an installation from before 0.18.0, or Levee.Invitations' from before its version 3), or the runtime role isn't granted what does (an earlier release's grants rerun since). Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Feed query shape
@@ -1319,6 +1331,12 @@ AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one o
 AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
 ```
 
+### Directory outside platform
+
+```text wrap
+… asked IMemberships for the membership directory, every parent's, which is the platform's to read, from an operation across every scope (Platform = true). Fix: list the parents from a platform operation, [Operation(..., Platform = true)]; a member lists their own with MineAsync, from an unscoped read.
+```
+
 ### Enqueued
 
 ```text wrap
@@ -1514,6 +1532,12 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 ### Outside platform
 
 ```text wrap
+… asked … to … at …, naming its target, which is the platform's to do, from an operation across every scope (Platform = true)…. Fix: ….
+```
+
+### Outside platform
+
+```text wrap
 … asked IStaff to … …: staff are the platform's to grant. Fix: ….
 ```
 
@@ -1641,6 +1665,18 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 
 ```text wrap
 … granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
+```
+
+### Unimplemented
+
+```text wrap
+… implements … without …, which names a credential's target from a platform operation: Levee's own is Levee.ApiAccess'. Fix: implement … in …, or take Levee.ApiAccess' … in place of the app's own.
+```
+
+### Unimplemented
+
+```text wrap
+… implements … without it: Levee's own is registered where the app composes its store (AddLeveePostgres). Fix: implement … in …, or take Levee's IMemberships in place of the app's own.
 ```
 
 ### Unserved

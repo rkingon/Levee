@@ -14,8 +14,11 @@ namespace Levee.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
-    IOpenIddictApplicationManager applications, PartitionNames names) : PageModel, IStatedPage
+    IOpenIddictApplicationManager applications, PartitionNames names, Delegates delegates) : PageModel, IStatedPage
 {
+    /// <summary>Staff connect it for themselves: each word theirs to select, none in a partition.</summary>
+    public bool Staff { get; private set; }
+
     private const string Unanswerable = "That request isn't one waiting for your answer. Start again from the app.";
 
     public Guid Id { get; private set; }
@@ -37,7 +40,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
 
     public IReadOnlyDictionary<string, string> Asked { get; private set; } = new Dictionary<string, string>();
 
-    public IReadOnlyList<(string Word, string Line)> Words { get; private set; } = [];
+    public IReadOnlyList<ConsentWord> Words { get; private set; } = [];
 
     public IReadOnlyList<string> Partitions { get; private set; } = [];
 
@@ -63,7 +66,9 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         }
         // The words as they were resolved when the consent was asked: exactly what the answer grants, so each must still be offered and described.
         var words = asked.Request.GetValueOrDefault(ThirdParty.WordsField)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
-        var lines = words.Select(w => (Word: w, Line: resource.Mark.Access.Contains(w, StringComparer.Ordinal) ? dispatcher.Line(w) : null)).ToList();
+        Staff = asked.Request.ContainsKey(ThirdParty.StaffField);
+        var offered = Staff ? resource.Staff : resource.Mark.Access;
+        var lines = words.Select(w => (Word: w, Line: offered.Contains(w, StringComparer.Ordinal) ? dispatcher.Line(w) : null)).ToList();
         if (lines.Count == 0 || lines.Any(l => l.Line is null))
         {
             Refused = Unanswerable;
@@ -77,15 +82,15 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         Loopback = back.IsLoopback || back.Host == "localhost";
         Registered = kind != ThirdParty.Metadata;
         ResourceName = resource.Mark.Name;
-        Words = [.. lines.Select(l => (l.Word, l.Line!))];
+        Words = [.. lines.Select(l => new ConsentWord(l.Word, l.Line!, Staff && delegates.Mutates(l.Word)))];
         Names = await names.OfAsync(user.Id, Partitions, HttpContext.RequestAborted);
         return Page();
     }
 
     public object State() => new ConsentState(Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName,
-        [.. Words.Select(w => new ConsentWord(w.Word, w.Line))], [.. Partitions.Select(p => new ConsentPartition(p, Names.GetValueOrDefault(p, p)))],
+        Words, [.. Partitions.Select(p => new ConsentPartition(p, Names.GetValueOrDefault(p, p)))],
         Refused is null && Asked.Count > 0
             ? AppPages.Form(HttpContext, Action, [.. Asked.Select(a => (a.Key, (string?)a.Value)), (ThirdParty.ConsentField, Id.ToString())])
             : null,
-        Consents);
+        Consents, Staff);
 }
