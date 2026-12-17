@@ -13,15 +13,27 @@ bump: minor
 - **A job enqueued from 0.18 keeps what it runs (`levee:operation`) and, where it declares a discard, the attempts its
   discard waits for (`levee:attempts`) in its metadata:** staff see a sealed job by name, and a retry that would only
   discard it is refused. A job queued earlier is shown and judged by what its envelope says, a sealed one's by nothing.
+- **To give staff the jobs and audit operations, reference `Levee.Admin` from the project that declares the app's
+  context;** the inbound, webhooks and drains operations come with those modules wherever they're composed. Each is the
+  platform's staff's alone (an app's policy keeps its veto in an arm above `_ when request.ModuleGranted => null`), and each
+  change needs the app's approval of that very call (`IApprovals`, Levee.Identity's for staff).
 
 ## Levee
-- **Staff administer what runs:** every tenant's jobs listed and inspected by what they run, who enqueued them and how each
-  attempt ended (never their arguments or an error's words), one retried or cancelled as the very execution staff saw;
-  a vendor's received deliveries listed with their binding and replayed by their source within its window; a tenant's
-  outbound webhook deliveries listed by their endpoint's origin and replayed named with their tenant; the audit read one
-  scope's, parent's or the platform's records a window and a page at a time, with the events each tracked; each drain's
-  place, what it rejected and a rejection asked again. A retried job or a replayed delivery runs as whoever enqueued or
-  sent it, never as staff.
+- **Staff administer what runs, from any MCP client or `/ops`:** `levee.jobs.list`, `.inspect`, `.retry`, `.cancel`;
+  `levee.inbound.list`, `.replay`; `levee.webhooks.list`, `.replay`; `levee.audit.query`; `levee.events.drains`,
+  `.rejected`, `.replay` — the platform's staff's alone, read under `levee.<set>.read` and changed under
+  `levee.<set>.write`, each change a call a person approves. Every tenant's jobs by what they run, who enqueued them and
+  how each attempt ended (never their arguments or an error's words), one retried or cancelled as the very execution staff
+  saw; a vendor's deliveries with their binding, replayed by their source within its window; a tenant's outbound
+  deliveries by their endpoint's origin, replayed named with their tenant; the audit one scope's, parent's or the
+  platform's records a window and a page at a time, with the events each tracked; each drain's place, what it rejected
+  and a rejection asked again. A retried job or a replayed delivery runs as whoever enqueued or sent it, never as staff.
+
+## Levee.Admin
+- **New: staff's admin over what runs, a module of Levee's own** (jobs and the audit), composed by referencing it from the
+  project that declares the app's context; a Host composing it without Levee's jobs or its store doesn't start. Inbound
+  deliveries', webhooks' and drains' admin come with their own modules. Its contracts are `Levee.Admin.Contracts`, which a
+  client or a web references alone.
 
 ## Levee.Analyzers
 - **LEVEE004 refuses SQL that sets `levee.admin` or calls staff's admin functions (`levee_*admin_*`)**, at any table

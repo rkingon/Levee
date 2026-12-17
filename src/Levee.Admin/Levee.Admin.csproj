@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) The platform's staff's admin over what Levee's core and jobs run: every tenant's jobs listed, inspected, retried and cancelled, and the audit read a tenant, a parent or the platform at a time.</Description>
+    <Description>$(LeveeTagline) Staff's admin over what runs, a module of Levee's own: every tenant's jobs listed, inspected, retried and cancelled, and the audit read a tenant, a parent or the platform at a time, the platform's staff's alone.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.IntegrationTests" />

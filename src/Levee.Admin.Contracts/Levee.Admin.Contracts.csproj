@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Staff's admin operations over what runs, as a contracts package of Levee's own is built: the generator run under the
+    The contracts of Levee's own administration (the directory, invitations, credentials): the generator run under the
     Contracts role, so each operation carries its catalog and shapes, and Levee's internals reached by InternalsVisibleTo for
     the mark that makes each a module's. A client or a web references it alone, never a module's package.
   -->
   <PropertyGroup>
-    <LeveeRole>Contracts</LeveeRole>
     <IsPackable>true</IsPackable>
+    <LeveeRole>Contracts</LeveeRole>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) The operations the platform's staff run over what runs: jobs listed, inspected, retried and cancelled; a vendor's deliveries and a tenant's webhooks listed and replayed; the audit read; drains watched and a rejection asked again.</Description>
+    <Description>$(LeveeTagline) The contracts of Levee's own administration, the platform's staff's: organizations, their members and invitations, and the credentials the platform names; every tenant's jobs, deliveries, audit and drains.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

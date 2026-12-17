@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Levee.Admin;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
@@ -23,14 +24,14 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly SystemPrincipal Staff = new("ops");
+    private static readonly StaffMember Staff = new("ops@platform.test", "session-1");
 
     private readonly Logs _logs = new();
 
     /// <summary>What the Host logged of a refusal it answered as its own failure: a bug's message, with its fix.</summary>
     private string Logged() => string.Join("\n", _logs.Entries.Select(e => e.Exception?.Message).OfType<string>());
 
-    private IHost Build(bool works)
+    private IHost Build(bool works, bool approvals = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
@@ -49,7 +50,11 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
             })
             .AddLeveeJobs();
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
-        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddSingleton<IAccessPolicy, StaffAdminAccess>();
+        if (approvals)
+        {
+            builder.Services.AddScoped<IApprovals, ApproveAll>();
+        }
         builder.Services.AddScoped<IJobPrincipals, RestoreMembers>();
         return builder.Build();
     }
@@ -66,6 +71,17 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         Assert.True(sent.IsSuccess, $"{sent.Error?.Message}\n{Logged()}");
         return sent.Value;
     }
+
+    private async Task<string> ListedAsync(IHost host, string? scope) =>
+        JsonSerializer.Serialize((await SendAsync(host, new ListJobs(Scope: scope, Take: 100), Staff)).Jobs);
+
+    private async Task<string> InspectedAsync(IHost host, long job) => JsonSerializer.Serialize((await SendAsync(host, new InspectJob(job), Staff)).Job);
+
+    private async Task<string> RetriedAsync(IHost host, long job, DateTimeOffset? attempted) =>
+        (await SendAsync(host, new RetryJob(job, attempted), Staff)).ToString();
+
+    private async Task<string> CancelledAsync(IHost host, long job, DateTimeOffset? attempted) =>
+        (await SendAsync(host, new CancelJob(job, attempted), Staff)).ToString();
 
     private Task<string> StateAsync(long job) => postgres.TextAsync("select state::text from oxbow_job where id = $1", job);
 
@@ -98,8 +114,8 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var (job, id) = await QueuedAsync(node, ada);
         await EndedAsync(job);
 
-        var listed = await SendAsync(node, new ProbeAdminJobs(ada.Tenant), Staff);
-        var inspected = await SendAsync(node, new ProbeAdminJob(job), Staff);
+        var listed = await ListedAsync(node, ada.Tenant);
+        var inspected = await InspectedAsync(node, job);
 
         var row = Find(listed, job);
         Assert.Equal("probe.run_cancellable", row.GetProperty("Name").GetString());
@@ -123,9 +139,9 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var (job, id) = await QueuedAsync(writer, ada);
         var attempted = await EndedAsync(job);
 
-        Assert.Equal("Moved", await SendAsync(writer, new ProbeAdminRetry(job, attempted.AddSeconds(1), null), Staff));
-        Assert.Equal("Moved", await SendAsync(writer, new ProbeAdminRetry(job, null, null), Staff));
-        Assert.Equal("Retried", await SendAsync(writer, new ProbeAdminRetry(job, attempted, null), Staff));
+        Assert.Equal("Moved", await RetriedAsync(writer, job, attempted.AddSeconds(1)));
+        Assert.Equal("Moved", await RetriedAsync(writer, job, null));
+        Assert.Equal("Retried", await RetriedAsync(writer, job, attempted));
         Assert.Equal("available", await StateAsync(job));
         Assert.Equal(("1", "", ada.Subject), (await postgres.TextAsync("select attempt::text from oxbow_job where id = $1", job),
             await postgres.TextAsync("select coalesce(metadata ->> 'cancel_attempted_at', '') from oxbow_job where id = $1", job),
@@ -138,7 +154,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(1, Cancellable.Runs[id]);
         Assert.Equal(ada.Subject, await postgres.TextAsync("select subject from levee_audit where operation = 'probe.run_cancellable' and scope = $1", ada.Tenant));
-        Assert.Equal("Completed", await SendAsync(writer, new ProbeAdminRetry(job, await AttemptedAsync(job), null), Staff));
+        Assert.Equal("Completed", await RetriedAsync(writer, job, await AttemptedAsync(job)));
     }
 
     private async Task<DateTimeOffset?> AttemptedAsync(long job) =>
@@ -156,7 +172,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         // Due for its next attempt now: the queue's scheduler and staff's retry both make it available, whichever is first.
         await postgres.ExecuteAsync($"update oxbow_job set state = 'retryable', finalized_at = null, scheduled_at = now() where id = {job}");
 
-        var retried = await SendAsync(worker, new ProbeAdminRetry(job, attempted, null), Staff);
+        var retried = await RetriedAsync(worker, job, attempted);
         await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "completed");
         await Task.Delay(TimeSpan.FromSeconds(2), Ct);
         await worker.StopAsync(Ct);
@@ -173,14 +189,23 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var ada = NewMember();
         var (job, _) = await QueuedAsync(node, ada);
 
-        var failed = await node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminCancel(job, null, Fail: true), Staff, Ct);
+        // Staff's cancel in a write that then fails: its mark and its notification go with the rollback.
+        await using (var listening = new NpgsqlConnection(postgres.Owner))
+        {
+            await listening.OpenAsync(Ct);
+            var heard = 0;
+            listening.Notification += (_, _) => heard++;
+            await new NpgsqlCommand("listen \"public.oxbow_control\"", listening).ExecuteNonQueryAsync(Ct);
+            Assert.Equal("waiting", await AdminCallAsync($"select public.levee_oxbow_admin_cancel({job}, null)", commit: false));
+            await listening.WaitAsync(TimeSpan.FromSeconds(1), Ct);
+            Assert.Equal(0, heard);
+        }
 
-        Assert.False(failed.IsSuccess);
         Assert.Equal(("scheduled", ""), (await StateAsync(job),
             await postgres.TextAsync("select coalesce(metadata ->> 'cancel_attempted_at', '') from oxbow_job where id = $1", job)));
-        Assert.Equal("Waiting", await SendAsync(node, new ProbeAdminCancel(job, null, Fail: false), Staff));
+        Assert.Equal("Waiting", await CancelledAsync(node, job, null));
         Assert.Equal("cancelled", await StateAsync(job));
-        Assert.Equal("Finished", await SendAsync(node, new ProbeAdminCancel(job, null, Fail: false), Staff));
+        Assert.Equal("Finished", await CancelledAsync(node, job, null));
     }
 
     [Fact]
@@ -203,10 +228,10 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         await postgres.ExecuteAsync($"update oxbow_job set metadata = metadata || '{{\"levee:attempts\": 1}}' where id = {spent}");
         await postgres.ExecuteAsync($"update oxbow_job set attempt = 32767, max_attempts = 32767 where id = {ceiling}");
 
-        Assert.Equal("Waiting", await SendAsync(node, new ProbeAdminRetry(waiting, null, null), Staff));
-        Assert.Equal("Ended", await SendAsync(node, new ProbeAdminRetry(ended, endedAt, null), Staff));
-        Assert.Equal("Spent", await SendAsync(node, new ProbeAdminRetry(spent, spentAt, null), Staff));
-        Assert.Equal("Spent", await SendAsync(node, new ProbeAdminRetry(ceiling, ceilingAt, null), Staff));
+        Assert.Equal("Waiting", await RetriedAsync(node, waiting, null));
+        Assert.Equal("Ended", await RetriedAsync(node, ended, endedAt));
+        Assert.Equal("Spent", await RetriedAsync(node, spent, spentAt));
+        Assert.Equal("Spent", await RetriedAsync(node, ceiling, ceilingAt));
         Assert.Equal(["scheduled", "cancelled", "cancelled", "cancelled"], [await StateAsync(waiting), await StateAsync(ended), await StateAsync(spent), await StateAsync(ceiling)]);
     }
 
@@ -227,9 +252,9 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var (messageAt, reminderAt) = (await EndedAsync(message), await EndedAsync(reminder));
         await postgres.ExecuteAsync($"update oxbow_job set attempt = 2 where id in ({message}, {reminder})");
 
-        Assert.Equal("Spent", await SendAsync(node, new ProbeAdminRetry(message, messageAt, null), Staff));
-        Assert.Equal("Retried", await SendAsync(node, new ProbeAdminRetry(reminder, reminderAt, null), Staff));
-        Assert.Equal("probe.send_message", Find(await SendAsync(node, new ProbeAdminJobs(ada.Tenant), Staff), message).GetProperty("Name").GetString());
+        Assert.Equal("Spent", await RetriedAsync(node, message, messageAt));
+        Assert.Equal("Retried", await RetriedAsync(node, reminder, reminderAt));
+        Assert.Equal("probe.send_message", Find(await ListedAsync(node, ada.Tenant), message).GetProperty("Name").GetString());
     }
 
     [Fact]
@@ -241,7 +266,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var attempted = await EndedAsync(job);
         await postgres.ExecuteAsync($"update oxbow_job set state = 'running', finalized_at = null where id = {job}");
 
-        Assert.Equal("Running", await SendAsync(node, new ProbeAdminRetry(job, attempted, null), Staff));
+        Assert.Equal("Running", await RetriedAsync(node, job, attempted));
         // The rescuer gives the stuck execution back as retryable, its attempt and start kept.
         await postgres.ExecuteAsync($"""
             update oxbow_job set state = 'retryable', scheduled_at = now() + interval '1 hour',
@@ -249,9 +274,9 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
             where id = {job}
             """);
 
-        Assert.Equal("Retried", await SendAsync(node, new ProbeAdminRetry(job, attempted, null), Staff));
-        Assert.Equal((int)AdminJobEnded.Rescued,
-            JsonDocument.Parse(await SendAsync(node, new ProbeAdminJob(job), Staff)).RootElement.GetProperty("Errors")[1].GetProperty("Ended").GetInt32());
+        Assert.Equal("Retried", await RetriedAsync(node, job, attempted));
+        Assert.Equal((int)Levee.Admin.AdminJobEnded.Rescued,
+            JsonDocument.Parse(await InspectedAsync(node, job)).RootElement.GetProperty("Errors")[1].GetProperty("Ended").GetInt32());
     }
 
     [Fact]
@@ -261,17 +286,17 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var ada = NewMember();
         var (job, _) = await QueuedAsync(node, ada);
         var attempted = await EndedAsync(job);
-        var gate = Guid.CreateVersion7();
-
-        var retrying = node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminRetry(job, attempted, gate), Staff, Ct);
-        await Cancellable.Answered(gate).WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        // Oxbow's abandonment decided as the retry's write is still open: it waits on the row, then finds a job no longer ended.
+        // Staff's retry, its write still open: Oxbow's abandonment decided meanwhile waits on the job's end lock, then finds a job no
+        // longer ended.
+        await using var app = await AdminConnectionAsync();
+        await using var retrying = await app.BeginTransactionAsync(Ct);
+        await MarkAsync(app, retrying);
+        Assert.Equal("retried", (await new NpgsqlCommand($"select public.levee_oxbow_admin_retry({job}, '{attempted:O}')", app, retrying).ExecuteScalarAsync(Ct))?.ToString());
         var refusing = RefuseAsync(job, ada);
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
         Assert.False(refusing.IsCompleted, "The end was decided while staff's retry held the job.");
-        Cancellable.Release(gate);
+        await retrying.CommitAsync(Ct);
 
-        Assert.Equal("Retried", (await retrying).Value);
         await refusing;
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_job_end where job_id = $1", job));
     }
@@ -288,13 +313,42 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         await deciding.OpenAsync(Ct);
         await using var transaction = await deciding.BeginTransactionAsync(Ct);
         await RefuseAsync(deciding, job, ada);
-        var retrying = node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminRetry(job, attempted, null), Staff, Ct);
+        var retrying = RetriedAsync(node, job, attempted);
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
         Assert.False(retrying.IsCompleted, "Staff's retry didn't wait for the end being decided.");
         await transaction.CommitAsync(Ct);
 
-        Assert.Equal("Ended", (await retrying).Value);
+        Assert.Equal("Ended", await retrying);
         Assert.Equal("cancelled", await StateAsync(job));
+    }
+
+    /// <summary>The app's role at the platform, in a transaction Levee's admin port marks, as an admin operation's unit of work is.</summary>
+    private async Task<NpgsqlConnection> AdminConnectionAsync()
+    {
+        var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        return connection;
+    }
+
+    private static async Task MarkAsync(NpgsqlConnection connection, NpgsqlTransaction transaction) =>
+        await new NpgsqlCommand($"select set_config('levee.platform', 'on', true), set_config('levee.membered', 'off', true), set_config('{StaffAdmin.Setting}', '{StaffAdmin.Mark}', true)",
+            connection, transaction).ExecuteNonQueryAsync(Ct);
+
+    private async Task<string?> AdminCallAsync(string sql, bool commit)
+    {
+        await using var connection = await AdminConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await MarkAsync(connection, transaction);
+        var answer = (await new NpgsqlCommand(sql, connection, transaction).ExecuteScalarAsync(Ct))?.ToString();
+        if (commit)
+        {
+            await transaction.CommitAsync(Ct);
+        }
+        else
+        {
+            await transaction.RollbackAsync(Ct);
+        }
+        return answer;
     }
 
     private async Task RefuseAsync(long job, Member member)
@@ -318,13 +372,50 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task Staff_alone_run_them_and_each_change_is_the_very_call_a_person_approved()
+    {
+        using var node = Build(works: false);
+        using var unapproved = Build(works: false, approvals: false);
+        var dispatcher = node.Services.GetRequiredService<Dispatcher>();
+        var ada = NewMember();
+        var (job, _) = await QueuedAsync(node, ada);
+
+        var byMember = await dispatcher.SendAsync(new ListJobs(), ada, Ct);
+        var bySystem = await dispatcher.SendAsync(new CancelJob(job, null), new SystemPrincipal("ops"), Ct);
+        var unasked = await unapproved.Services.GetRequiredService<Dispatcher>().SendAsync(new CancelJob(job, null), Staff, Ct);
+
+        Assert.Equal((LeveeErrors.StaffOnly, LeveeErrors.StaffOnly, LeveeErrors.ApprovalRequired), (byMember.Error?.Code, bySystem.Error?.Code, unasked.Error?.Code));
+        Assert.Equal("scheduled", await StateAsync(job));
+        Assert.Equal("Waiting", await CancelledAsync(node, job, null));
+        Assert.Contains(ApproveAll.Asked, a => a.Operation.Name == "levee.jobs.cancel" && a.Principal == Staff && a.Input.Contains($"{job}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Every_admin_operation_is_in_the_catalog_listed_to_staff_and_to_no_one_else()
+    {
+        using var node = Build(works: false);
+        var dispatcher = node.Services.GetRequiredService<Dispatcher>();
+        string[] admin = ["levee.jobs.list", "levee.jobs.inspect", "levee.jobs.retry", "levee.jobs.cancel", "levee.audit.query", "levee.inbound.list",
+            "levee.inbound.replay", "levee.webhooks.list", "levee.webhooks.replay", "levee.events.drains", "levee.events.rejected", "levee.events.replay"];
+        var ours = dispatcher.Catalog.All.Where(o => admin.Contains(o.Name)).ToList();
+
+        var toStaff = await dispatcher.ListedAsync(Staff, ours, Ct);
+        var toMember = await dispatcher.ListedAsync(NewMember(), ours, Ct);
+
+        Assert.Equal(admin.Order(StringComparer.Ordinal), ours.Select(o => o.Name).Order(StringComparer.Ordinal));
+        Assert.All(ours, o => Assert.True(o.StaffOnly && (o.Effects.HasFlag(Effects.Write) == o.Destructive), o.Name));
+        Assert.Equal(admin.Order(StringComparer.Ordinal), toStaff.Value!.Select(o => o.Name).Order(StringComparer.Ordinal));
+        Assert.Empty(toMember.Value!);
+    }
+
+    [Fact]
     public async Task Only_Levees_admin_operations_reach_the_queues_admin_functions()
     {
         using var node = Build(works: false);
         var ada = NewMember();
         await QueuedAsync(node, ada);
 
-        var sneaked = await node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeSneakAdminJobs(), Staff, Ct);
+        var sneaked = await node.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeSneakAdminJobs(), new SystemPrincipal("ops"), Ct);
         Assert.False(sneaked.IsSuccess);
         Assert.Contains("only Levee's own admin operations reach it", Logged(), StringComparison.Ordinal);
 
@@ -358,59 +449,11 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 }
 
-[Operation("levee.probe.admin_jobs", "system", Platform = true, Internal = true)]
-public sealed record ProbeAdminJobs(string? Target) : IOperation<string>;
-
-[Operation("levee.probe.admin_job", "system", Platform = true, Internal = true)]
-public sealed record ProbeAdminJob(long Job) : IOperation<string>;
-
-[Operation("levee.probe.admin_retry", "system", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record ProbeAdminRetry(long Job, DateTimeOffset? AttemptedAt, Guid? Gate) : IOperation<string>;
-
-[Operation("levee.probe.admin_cancel", "system", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
-    Errors = ["probe.refused"])]
-public sealed record ProbeAdminCancel(long Job, DateTimeOffset? AttemptedAt, bool Fail) : IOperation<string>;
-
 [Operation("probe.sneak_admin_jobs", "system", Platform = true, Internal = true)]
 public sealed record ProbeSneakAdminJobs : IOperation<string>;
-
-internal sealed class ProbeAdminJobsHandler(JobsAdmin admin) : IOperationHandler<ProbeAdminJobs, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminJobs operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await admin.ListAsync(null, null, operation.Target, null, 100, "levee.jobs.list", ct));
-}
-
-internal sealed class ProbeAdminJobHandler(JobsAdmin admin) : IOperationHandler<ProbeAdminJob, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminJob operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await admin.InspectAsync(operation.Job, "levee.jobs.inspect", ct));
-}
-
-internal sealed class ProbeAdminRetryHandler(JobsAdmin admin) : IOperationHandler<ProbeAdminRetry, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminRetry operation, OperationContext context, CancellationToken ct)
-    {
-        var retried = await admin.RetryAsync(operation.Job, operation.AttemptedAt, "levee.jobs.retry", ct);
-        if (operation.Gate is { } gate)
-        {
-            Cancellable.Answer(gate);
-            await Cancellable.Gate(gate).WaitAsync(ct);
-        }
-        return retried.ToString();
-    }
-}
-
-internal sealed class ProbeAdminCancelHandler(JobsAdmin admin) : IOperationHandler<ProbeAdminCancel, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminCancel operation, OperationContext context, CancellationToken ct)
-    {
-        var cancelled = await admin.CancelAsync(operation.Job, operation.AttemptedAt, "levee.jobs.cancel", ct);
-        return operation.Fail ? Error.Conflict("probe.refused", "Refused after cancelling.") : cancelled.ToString();
-    }
-}
 
 internal sealed class ProbeSneakAdminJobsHandler(JobsAdmin admin) : IOperationHandler<ProbeSneakAdminJobs, string>
 {
     public async Task<Result<string>> HandleAsync(ProbeSneakAdminJobs operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await admin.ListAsync(null, null, null, null, 10, "levee.jobs.list", ct));
+        JsonSerializer.Serialize(await admin.ListAsync(null, null, null, null, 10, context.Descriptor.Name, ct));
 }

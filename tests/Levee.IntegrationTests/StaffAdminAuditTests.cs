@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Levee.Admin;
 using Levee.EntityFrameworkCore;
 using Levee.Events;
 using Levee.Generated;
@@ -23,7 +24,7 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly SystemPrincipal Staff = new("ops");
+    private static readonly StaffMember Staff = new("ops@platform.test", "session-1");
 
     private readonly Logs _logs = new();
 
@@ -40,7 +41,8 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(null).AddLeveeJobs();
-        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddSingleton<IAccessPolicy, StaffAdminAccess>();
+        builder.Services.AddScoped<IApprovals, ApproveAll>();
         return builder.Build();
     }
 
@@ -81,9 +83,9 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         await RecordedAsync(tenant, At.AddDays(40));
         await RecordedAsync($"t{Guid.NewGuid():N}", At);
 
-        var page1 = await SendAsync(host, new ProbeAdminAudit(tenant, null, At, At.AddDays(1), null, null, 2));
-        var last = Rows(page1)[^1];
-        var page2 = await SendAsync(host, new ProbeAdminAudit(tenant, null, At, At.AddDays(1), last.GetProperty("At").GetDateTimeOffset(), last.GetProperty("Id").GetGuid(), 2));
+        var first1 = await SendAsync(host, new QueryAudit(At, At.AddDays(1), Scope: tenant, Take: 2));
+        var page1 = JsonSerializer.Serialize(first1.Records);
+        var page2 = JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(At, At.AddDays(1), Scope: tenant, Before: first1.Next, Take: 2))).Records);
 
         // Postgres orders uuids by their bytes, as their text sorts.
         var byText = tied.OrderBy(g => g.ToString(), StringComparer.Ordinal).ToArray();
@@ -108,8 +110,8 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         var ofOrg2 = await RecordedAsync(null, at, parent: org2);
         var platforms = await RecordedAsync(null, at, operation: $"platform.probe_{Guid.NewGuid():N}");
 
-        var byOrg1 = Rows(await SendAsync(host, new ProbeAdminAudit(null, org1, at.AddMinutes(-1), at.AddMinutes(1), null, null, 100)));
-        var platform = Rows(await SendAsync(host, new ProbeAdminAudit(null, null, at.AddMinutes(-1), at.AddMinutes(1), null, null, 100)));
+        var byOrg1 = Rows(JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(at.AddMinutes(-1), at.AddMinutes(1), Parent: org1, Take: 100))).Records));
+        var platform = Rows(JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(at.AddMinutes(-1), at.AddMinutes(1), Take: 100))).Records));
 
         Assert.Equal([ofOrg1], byOrg1.Select(r => r.GetProperty("Id").GetGuid()));
         Assert.Contains(platforms, platform.Select(r => r.GetProperty("Id").GetGuid()));
@@ -118,14 +120,17 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
     }
 
     [Fact]
-    public async Task An_audit_read_not_reaching_every_holder_is_refused_as_a_bug()
+    public async Task An_audit_query_reads_one_bucket_and_a_bounded_window_or_none()
     {
         using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 
-        var refused = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ProbeAdminAuditOneHolder(), Staff, Ct);
+        var both = await dispatcher.SendAsync(new QueryAudit(At, At.AddDays(1), Scope: "t1", Parent: "o1"), Staff, Ct);
+        var long_ = await dispatcher.SendAsync(new QueryAudit(At, At.AddDays(32), Scope: "t1"), Staff, Ct);
+        var backwards = await dispatcher.SendAsync(new QueryAudit(At, At, Scope: "t1"), Staff, Ct);
+        var forged = await dispatcher.SendAsync(new QueryAudit(At, At.AddDays(1), Scope: "t1", Before: "not-a-cursor"), Staff, Ct);
 
-        Assert.False(refused.IsSuccess);
-        Assert.Contains("Holders = Holders.Any", Logged(), StringComparison.Ordinal);
+        Assert.All(new[] { both.Error, long_.Error, backwards.Error, forged.Error }, e => Assert.Equal(LeveeErrors.InvalidInput, e?.Code));
     }
 
     [Fact]
@@ -145,11 +150,11 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
                 jsonb_build_object('event', 'Note Shared', 'kind', 'custom', 'operation', 'notes.create', 'at', '2026-12-01T10:00:00Z', 'properties', jsonb_build_object('to', 'sk_live_PROPERTY')));
             """);
 
-        var drains = Rows(await SendAsync(host, new ProbeAdminDrains()));
-        var rejected = await SendAsync(host, new ProbeAdminRejected(drained));
-        var asked = await SendAsync(host, new ProbeAdminReplayRejected(drained, $"{record}:1"));
-        var again = await SendAsync(host, new ProbeAdminReplayRejected(drained, $"{record}:1"));
-        var none = await SendAsync(host, new ProbeAdminReplayRejected(drained, "nothing"));
+        var drains = Rows(JsonSerializer.Serialize(await SendAsync(host, new ListDrains())));
+        var rejected = JsonSerializer.Serialize((await SendAsync(host, new ListRejectedEvents(drained))).Events);
+        var asked = (await SendAsync(host, new ReplayRejectedEvent(drained, $"{record}:1"))).ToString();
+        var again = (await SendAsync(host, new ReplayRejectedEvent(drained, $"{record}:1"))).ToString();
+        var none = (await SendAsync(host, new ReplayRejectedEvent(drained, "nothing"))).ToString();
 
         JsonElement Of(string drain) => drains.Single(d => d.GetProperty("Drain").GetString() == drain);
         Assert.Equal((record, At), (Of(drained).GetProperty("At").GetGuid(), Of(drained).GetProperty("AtRecordedAt").GetDateTimeOffset()));
@@ -163,52 +168,4 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal(("Requested", "Asked", "NotFound"), (asked, again, none));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_event_replay where drain = $1 and not pending", drained));
     }
-}
-
-[Operation("levee.probe.admin_audit", "system", Platform = true, Internal = true, Holders = Holders.Any)]
-public sealed record ProbeAdminAudit(string? Scope, string? Parent, DateTimeOffset From, DateTimeOffset To, DateTimeOffset? BeforeAt, Guid? BeforeId, int Take)
-    : IOperation<string>;
-
-[Operation("levee.probe.admin_audit_one_holder", "system", Platform = true, Internal = true)]
-public sealed record ProbeAdminAuditOneHolder : IOperation<string>;
-
-[Operation("levee.probe.admin_drains", "system", Platform = true, Internal = true)]
-public sealed record ProbeAdminDrains : IOperation<string>;
-
-[Operation("levee.probe.admin_rejected", "system", Platform = true, Internal = true)]
-public sealed record ProbeAdminRejected(string Drain) : IOperation<string>;
-
-[Operation("levee.probe.admin_replay_rejected", "system", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record ProbeAdminReplayRejected(string Drain, string EventId) : IOperation<string>;
-
-internal sealed class ProbeAdminAuditHandler(IAuditAdmin audit) : IOperationHandler<ProbeAdminAudit, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminAudit operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await audit.QueryAsync(operation.Scope is not null ? AuditBucket.Scope : operation.Parent is not null ? AuditBucket.Parent : AuditBucket.Platform,
-            operation.Scope ?? operation.Parent, operation.From, operation.To, null, null, operation.BeforeAt, operation.BeforeId, operation.Take, "levee.audit.query", ct));
-}
-
-internal sealed class ProbeAdminAuditOneHolderHandler(IAuditAdmin audit) : IOperationHandler<ProbeAdminAuditOneHolder, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminAuditOneHolder operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await audit.QueryAsync(AuditBucket.Platform, null, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, null, null, null, null, 10,
-            "levee.audit.query", ct));
-}
-
-internal sealed class ProbeAdminDrainsHandler(EventsAdmin events) : IOperationHandler<ProbeAdminDrains, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminDrains operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await events.DrainsAsync("levee.events.drains", ct));
-}
-
-internal sealed class ProbeAdminRejectedHandler(EventsAdmin events) : IOperationHandler<ProbeAdminRejected, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminRejected operation, OperationContext context, CancellationToken ct) =>
-        JsonSerializer.Serialize(await events.RejectedAsync(operation.Drain, null, null, 100, "levee.events.rejected", ct));
-}
-
-internal sealed class ProbeAdminReplayRejectedHandler(EventsAdmin events) : IOperationHandler<ProbeAdminReplayRejected, string>
-{
-    public async Task<Result<string>> HandleAsync(ProbeAdminReplayRejected operation, OperationContext context, CancellationToken ct) =>
-        (await events.ReplayAsync(operation.Drain, operation.EventId, "levee.events.replay", ct)).ToString();
 }

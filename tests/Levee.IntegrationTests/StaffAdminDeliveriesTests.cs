@@ -1,4 +1,11 @@
+using Levee.Admin;
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Sample.Adapters;
 using Levee.Inbound;
 using Levee.Webhooks;
 using Npgsql;
@@ -89,6 +96,49 @@ public sealed class StaffAdminDeliveriesTests(PostgresFixture postgres) : IClass
 
     private async Task<string> ReplayInboundAsync(Guid id, string source = "acme", string windows = Windows, string queues = Queues) =>
         (await AdminAsync("select public.levee_inbound_admin_replay($1, $2, $3::jsonb, $4::regclass, $5::jsonb)", id, source, windows, Jobs, queues)).Single();
+
+    private static readonly StaffMember Staff = new("ops@platform.test", "session-1");
+
+    private IHost Build()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null).AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, StaffAdminAccess>();
+        builder.Services.AddScoped<IApprovals, ApproveAll>();
+        return builder.Build();
+    }
+
+    private static async Task<T> SendAsync<T>(IHost host, IOperation<T> operation)
+    {
+        var sent = await host.Services.GetRequiredService<Dispatcher>().SendAsync(operation, Staff, Ct);
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        return sent.Value;
+    }
+
+    [Fact]
+    public async Task Staff_list_deliveries_a_page_at_a_time_and_replay_a_tenants_webhook_through_the_operations()
+    {
+        using var host = Build();
+        var tenant = $"t{Guid.NewGuid():N}";
+        var inbound = await SettledAsync(tenant, "failed");
+        var (_, first) = await RecordedAsync(tenant);
+        var (_, second) = await RecordedAsync(tenant);
+
+        var received = await SendAsync(host, new ListInboundDeliveries(Scope: tenant));
+        var page1 = await SendAsync(host, new ListWebhookDeliveries(Scope: tenant, Take: 1));
+        var page2 = await SendAsync(host, new ListWebhookDeliveries(Scope: tenant, Before: page1.Next, Take: 1));
+        var replayed = await SendAsync(host, new ReplayWebhookDelivery(tenant, first));
+
+        Assert.Equal([inbound], received.Deliveries.Select(d => d.Id));
+        Assert.Equal([second, first], page1.Deliveries.Concat(page2.Deliveries).Select(d => d.Id));
+        Assert.Equal(WebhookReplayOutcome.Replayed, replayed);
+        Assert.StartsWith("pending|", await DeliveryAsync(first), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Staff_list_every_scopes_and_holders_deliveries_with_their_binding_and_never_what_the_vendor_or_a_hook_said()
