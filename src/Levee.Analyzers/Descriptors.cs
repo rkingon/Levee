@@ -1209,6 +1209,13 @@ internal static class Descriptors
         + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
         + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete this route, the form page's route and the callback's MapLeveeConsent");
 
+    public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
+        "LEVEE270", "A provider's key is read by its registration alone",
+        "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
+        + "so Development, which answers {2} itself, never asks for it; the container refuses it to anything else. "
+        + "Fix: send it with the provider, services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), "
+        + "in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record");
+
     public static readonly DiagnosticDescriptor ToolNameClash = Rule(
         "LEVEE103", "Operation names are unique",
         "{0} and {1} would both be the MCP tool {2}, each dot an underscore: {3} and {4}. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand; a name is the wire contract, so keep the one clients already call");
@@ -1257,5 +1264,6 @@ internal static class Descriptors
         "LEVEE240",
         "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
         "LEVEE260", "LEVEE261",
+        "LEVEE270",
     ];
 }

@@ -1331,6 +1331,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_providers_key_taken_from_the_container_is_told_the_registration_that_sends_it()
+    {
+        var fix = Fix("LEVEE270");
+
+        Assert.Contains("services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>))", fix, StringComparison.Ordinal);
+        Assert.Contains("(Header, Headers, Basic or Query where the vendor reads it there)", fix, StringComparison.Ordinal);
+        Assert.Contains("from the provider's settings record", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_name_taken_from_Levees_own_and_a_modules_unnamed_operation_are_told_their_shapes()
     {
         Assert.Contains("[Operation(\"<your-area>.<your-verb>\", \"<your-access>\")]", Fix("LEVEE261", "beginning levee."), StringComparison.Ordinal);
