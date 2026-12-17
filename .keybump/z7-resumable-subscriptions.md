@@ -6,7 +6,8 @@ bump: minor
 
 - **Resumable subscriptions are opt-in and use the Host's shared key ring:** an `IResumableSubscriptionHandler`'s positions
   are sealed under Data Protection; a Host with none logs a warning with its `Fix:` and reads those streams whole, as
-  every other subscription is read as it opens. For a live page to resume, upgrade every Web replica before the Hosts
+  every other subscription is read as it opens. A Host whose ring is its own reads a reader resuming from another replica
+  whole too, and logs a warning with its `Fix:` the first time it's sent a position sealed under a key its ring doesn't hold. For a live page to resume, upgrade every Web replica before the Hosts
   serve a resumable subscription to it: a 0.17 Web replica sends a feed's opening items again on a reconnect, as it
   always has.
 

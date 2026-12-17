@@ -53,6 +53,7 @@ public static class LeveeEndpointRouteBuilderExtensions
         {
             UnsealedMessage(log, resumes.Name, null);
         }
+        var ringsTold = 0;
         var route = HostPaths.Route(nameof(LeveePaths.Operations));
         var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
         var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
@@ -192,6 +193,12 @@ public static class LeveeEndpointRouteBuilderExtensions
                     else
                     {
                         resetFirst = true;
+                        // Once a Host: a fleet whose replicas each keep a ring reads every reconnect whole, and nothing else says so.
+                        if (Volatile.Read(ref ringsTold) == 0 && positions.SealedElsewhere(token) && Interlocked.Exchange(ref ringsTold, 1) == 0
+                            && http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
+                        {
+                            SealedElsewhereMessage(log, name, null);
+                        }
                     }
                 }
             }
@@ -485,6 +492,12 @@ public static class LeveeEndpointRouteBuilderExtensions
         "{Operation} resumes (IResumableSubscriptionHandler), and the Host has no Data Protection key ring to seal the positions its streams hand "
         + "out, so each is read whole as it opens. Fix: services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...), one key "
         + "ring every replica shares, so a reader resumes on any of them.");
+
+    private static readonly Action<ILogger, string, Exception?> SealedElsewhereMessage = LoggerMessage.Define<string>(LogLevel.Warning,
+        new(4, "ResumeSealedElsewhere"),
+        "A reader of {Operation} sent back a position sealed under a key this Host's Data Protection key ring doesn't hold, as a replica keeping a "
+        + "ring of its own seals it, so it was read whole; every reader resuming on another replica is. Fix: one key ring every replica shares, "
+        + "services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...). Said once a Host.");
 
     private static readonly Action<ILogger, string, Exception?> RecheckFailedMessage =
         LoggerMessage.Define<string>(LogLevel.Warning, new(1, "RecheckFailed"), "Confirming {Operation}'s caller as its stream was rechecked failed");

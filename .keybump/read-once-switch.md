@@ -13,7 +13,8 @@ bump: major
   move is the catalog's, no row rewritten, but altering a policy takes its table's `ACCESS EXCLUSIVE` lock until the
   migration commits: each table with a policy of Levee's waits for the transactions reading it and holds back the ones after
   it until then, so run it where a pause of the app's reads is fine, with a `lock_timeout` where a long reader could hold it.
-  A policy of the app's own under Levee's name is left as it is. From 0.17.0 or 0.17.1, the same migration fills the
+  A policy of the app's own under Levee's name is left as it is, unless it's exactly what an installer of Levee's wrote: that one
+  is moved too, admitting what it did. From 0.17.0 or 0.17.1, the same migration fills the
   ledgers' keys too, computing each once ([From 0.17.1 to 0.17.2](docs/deploying.md#from-0171-to-0172)).
 - **A child read through its root is compared as Postgres stores both policies, no longer as they print:** a policy of the
   app's that reads a column's type (`tenant > 0`, `pg_typeof(tenant)`) over a child's scope column of another type than its
