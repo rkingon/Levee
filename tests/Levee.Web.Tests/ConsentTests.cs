@@ -456,10 +456,14 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
         // Neither the token nor the field the begin binds: the token is what's answered, and nothing of the begin ran.
         var (expired, _) = await BeginAsync(web, form: "/acme/noted", token: false);
+        // The token, not the field: the binding's own 400, never the begin's refusal, and nothing sent.
+        var (unbound, _) = await BeginAsync(web, form: "/acme/noted");
         var (noted, _) = await BeginAsync(web, form: "/acme/noted", fields: new() { ["note"] = "n" });
 
         Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
         Assert.Equal(("FormExpired", "/acme/things", false), await PageAsync(expired));
+        Assert.Equal(HttpStatusCode.BadRequest, unbound.StatusCode);
+        Assert.DoesNotContain("id=\"refusal\"", await unbound.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, noted.StatusCode);
         Assert.Equal(["things.connect"], Sent());
         Assert.Contains("acme.n", _sent[0].Body, StringComparison.Ordinal);

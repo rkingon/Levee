@@ -225,7 +225,8 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
             return false;
         }
         // A third argument that's a path is the new call's callback, its begin before it: never the removed scheme.
-        return arity < 4 || !(Argument(arguments, 2, "scheme") is LiteralExpressionSyntax literal && literal.Token.ValueText.StartsWith("/", StringComparison.Ordinal));
+        return arity < 4 || !(Argument(arguments, 2, "scheme") is { } third
+            && model.GetConstantValue(third, ct) is { HasValue: true, Value: string path } && path.StartsWith("/", StringComparison.Ordinal));
     }
 
     private static ExpressionSyntax? Argument(SeparatedSyntaxList<ArgumentSyntax> arguments, int position, string name) =>

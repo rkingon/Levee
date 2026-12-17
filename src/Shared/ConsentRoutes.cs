@@ -87,7 +87,7 @@ internal static partial class ConsentRoutes
                     """, http.RequestAborted);
                 return;
             }
-            http.Response.Cookies.Delete(stepCookie, new CookieOptions { Path = path });
+            http.Response.Cookies.Delete(stepCookie, new CookieOptions { HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path });
         }
         await RenderFormAsync(http, page, new ConsentFormState(PostTarget.Form(http, address, []), @continue: null));
     }

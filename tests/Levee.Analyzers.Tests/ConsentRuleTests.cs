@@ -210,6 +210,7 @@ public sealed class ConsentRuleTests
     [InlineData(true, """app.MapLeveeConsent("/{tenant}/drive", (string tenant) => new Connect(), "/drive/callback", c => new Finish(c), "Session", p => null);""")]
     [InlineData(true, """app.MapLeveeConsent("/{tenant}/drive", tenant => 42, "/drive/callback", c => new Finish(c), "Session", p => null);""")]
     [InlineData(true, """app.MapLeveeConsent("/{tenant}/drive", (string tenant) => new Connect(), "/drive/callback", c => new Finish(c));""")]
+    [InlineData(true, """const string Callback = "/drive/callback"; app.MapLeveeConsent("/{tenant}/drive", Finish.Of, Callback, c => new Finish(c));""")]
     [InlineData(true, """app.MapLeveeConsent(path: "/{tenant}/drive", begin: () => new Connect(), callback: "/drive/callback");""")]
     [InlineData(true, """Mine.MapLeveeConsent(app, "/drive/callback"); Mine.LeveeConsent.Begin();""")]
     public async Task The_one_call_and_its_mistakes_and_an_apps_own_are_the_compilers(bool host, string body) =>
