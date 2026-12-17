@@ -41,10 +41,10 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     ];
 
     /// <summary>
-    /// A destructive call's approval (0.18.0): asked for by Levee's staff unit as the call is refused, approved by the staff
-    /// member it was asked of (while staff) on the provider's page, and spent once, by the very call (its staff member, client
-    /// and consent, operation, scope and the hash of its whole input), in that call's own transaction as its caller: so a call
-    /// that fails leaves it for its retry, and of two at once, one spends it. Each lives a quarter of an hour from its asking.
+    /// A destructive call's approval (0.18.0): asked for by Levee's staff unit as the call is refused, listed to and approved by
+    /// the staff member it was asked of (while staff) on the provider's page, and spent once, by the very call (its staff member,
+    /// client and consent, operation, scope and the hash of its whole input), in that call's own transaction as its caller: so a
+    /// call that fails leaves it for its retry, and of two at once, one spends it. Each lives a quarter of an hour from its asking.
     /// </summary>
     private static string Approvals(string schema) => $$"""
             create table if not exists {{schema}}.{{ApprovalTable}} (
@@ -101,10 +101,13 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if not {{schema}}.levee_staff_reader() then
                   raise exception 'Approvals are read by Levee''s staff unit' using errcode = '42501';
                 end if;
+                -- Shown only to someone staff now: a revoked staff member reads no call's input.
                 return query select a.id, a.subject, a.client, a.consent, a.operation, a.scope, a.hash, a.input::text, a.asked_at
                   from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.approved_at is null and a.spent_at is null
                     and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                    and exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null
+                      and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)))
                   order by a.asked_at desc;
               end $$;
             -- Approved by the staff member it was asked of, while a live grant still holds them.
@@ -124,8 +127,9 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 return found;
               end $$;
             -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
-            -- the input the very one (as written, numbers by their exact value), and the staff member still under a live grant: the
-            -- grant it was asked under, where a connection asked.
+            -- the input the very one (as written, numbers by their exact value), and the staff member under a live grant (the grant
+            -- it was asked under, where a connection asked) held for share to the call's commit: a revocation commits before the
+            -- spend, which then finds no grant, or after the call's write, never between.
             create or replace function {{schema}}.levee_staff_approval_spend(p_subject text, p_client text, p_consent text, p_grant uuid,
               p_operation text, p_scope text, p_hash text, p_input jsonb) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -135,15 +139,18 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
                   raise exception 'An approval is spent by the call it approves, as its caller' using errcode = '42501';
                 end if;
-                -- One statement, one snapshot: the grant live and the approval waiting as it's claimed; its lifetime by the clock
-                -- as it's spent, never as the call's transaction began.
+                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
+                  for share of s;
+                if not found then
+                  return false;
+                end if;
+                -- Its lifetime by the clock as it's spent, never as the call's transaction began.
                 select a.id into v_id from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
                     and a.grant_id is not distinct from p_grant and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash and a.input = p_input
                     and a.approved_at is not null and a.spent_at is null
                     and a.asked_at > clock_timestamp() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
-                    and exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
-                      and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)))
                   order by a.approved_at limit 1 for update of a skip locked;
                 if v_id is null then
                   return false;

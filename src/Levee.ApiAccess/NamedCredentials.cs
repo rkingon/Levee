@@ -96,6 +96,10 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     public async Task<IReadOnlyList<CredentialReceipt>> PendingAsync(CancellationToken ct)
     {
         var context = Own("list its receipts", write: false);
+        if (!OnTheirPage(context.Principal))
+        {
+            return [];
+        }
         context.ReadsBeyondEveryPartition();
         var rows = await db.Database.SqlQuery<ReceiptRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", kind as \"Kind\", scope_key as \"ScopeKey\", holder as \"Holder\", parent as \"Parent\", access as \"Access\", "
@@ -107,7 +111,7 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     {
         var context = Own("redeem a receipt", write: true);
         var unavailable = Error.NotFound(LeveeErrors.ReceiptUnavailable, "There's no receipt here the caller may redeem.");
-        if (!Human(context.Principal))
+        if (!OnTheirPage(context.Principal))
         {
             return unavailable;
         }
@@ -140,7 +144,10 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
 
     public async Task<bool> CancelAsync(Guid receipt, CancellationToken ct)
     {
-        Own("cancel a receipt", write: true);
+        if (!OnTheirPage(Own("cancel a receipt", write: true).Principal))
+        {
+            return false;
+        }
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_credential_receipt_cancel({{0}}) as \"Value\"", receipt)).SingleAsync(ct);
     }
 
@@ -159,9 +166,12 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         return (clients, clientId, clientSecret, clientHash);
     }
 
-    /// <summary>A receipt is the person's own, in their own session: no credential, and no work restored from one, takes or redeems it.</summary>
-    private static bool Human(Principal principal) => StaffCallers.Are(principal) && CredentialLimits.Of(principal) is null;
-
+    /// <summary>
+    /// A receipt is the person's own, on the Host's Credentials page alone, which sends for them only as they stand there now
+    /// (freshly signed in, their account able to sign in, under a live staff grant): no other caller, staff or a credential or
+    /// work restored from either, sees, takes or declines one.
+    /// </summary>
+    private static bool OnTheirPage(Principal principal) => principal is StaffSignedIn;
 
     private OperationContext Own(string what, bool write)
     {

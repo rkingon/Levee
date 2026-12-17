@@ -130,6 +130,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         // Staff approve the destructive calls their callers ask for here, where they sign in.
         services.AddScoped<IApprovals, StaffApprovals>();
         services.TryAddSingleton<StaffApprovalUnit>();
+        services.AddScoped<StaffOnPages>();
         services.AddScoped<IGuestWrites, GuestWrites>();
         services.AddScoped<SessionEnds>();
         services.AddScoped<Provisionings>();

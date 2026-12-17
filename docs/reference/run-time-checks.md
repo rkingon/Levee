@@ -1463,6 +1463,12 @@ AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members,
 The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address that's neither an email nor a phone number (+ and 8 to 15 digits), which no code signs anyone in by. Fix: seed an address sign-in sends a code to, "<your-persona>@example.test" or "+<YourNumber>", the Host declaring that code method (o.SignIn.EmailCodes(...) or SmsCodes(...)).
 ```
 
+### No approver
+
+```text wrap
+… is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member, or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
+```
+
 ### No verified addresses
 
 ```text wrap
