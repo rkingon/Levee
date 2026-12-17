@@ -107,17 +107,17 @@ internal static partial class GenerateAdapter
         }
         var hosts = Files.ProjectsOf(root, "Host");
         // A port no setting selects is served by this adapter wherever it's composed, so the Host needs its address to start.
-        var placeholder = false;
+        var placeholder = AddressPlaceholder.None;
         if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted))
         {
             if (Address(hosted, name, scaffold.Placeholder) is { } address)
             {
                 plan.Edit(hosted, address);
-                placeholder = true;
+                placeholder = AddressPlaceholder.Planned;
             }
-            else
+            else if (DevDatabase.HostSettings.File(hosted)[$"{name}:Url"] == scaffold.Placeholder)
             {
-                placeholder = DevDatabase.HostSettings.File(hosted)[$"{name}:Url"] == scaffold.Placeholder;
+                placeholder = AddressPlaceholder.There;
             }
         }
         if (port.SelectedBy is { } setting)
@@ -153,6 +153,7 @@ internal static partial class GenerateAdapter
         else
         {
             plan.Write();
+            placeholder = placeholder == AddressPlaceholder.Planned ? AddressPlaceholder.Written : placeholder;
         }
         foreach (var change in plan.Changes)
         {
@@ -202,6 +203,18 @@ internal static partial class GenerateAdapter
             _ => throw new CliException($"Which is {what}? The app has {projects.Count} {role} projects: {string.Join(", ", projects.Select(p => Path.GetRelativePath(root, p)))}. "
                 + $"Fix: name it ({option} {Path.GetFileNameWithoutExtension(projects[0])}); nothing was written."),
         };
+    }
+
+    /// <summary>
+    /// The vendor's address placeholder in the one Host's appsettings.json, as this run leaves it: a preview says what
+    /// <c>--write</c> would write, never that it's written.
+    /// </summary>
+    private enum AddressPlaceholder
+    {
+        None,
+        Planned,
+        Written,
+        There,
     }
 
     /// <summary>What each of the vendor's actions does there, as <c>Acts</c> names it.</summary>

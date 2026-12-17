@@ -104,7 +104,7 @@ internal static partial class Dev
         if (!args.Flag("no-build"))
         {
             // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
-            var filter = await BuildFilterAsync(root, solution, stop.Token);
+            var filter = await BuildFilterAsync(root, solution, Environment.GetEnvironmentVariable, stop.Token);
             output.WriteLine($"dotnet build {Path.GetRelativePath(root, filter)} ({Path.GetFileName(solution)} without its tests, which dotnet test builds; "
                 + "a project at a time; the first build takes a few minutes)");
             var built = await Child.RunAsync(Child.Dotnet(BuildArguments(filter), root), Child.Build, stop.Token,
@@ -175,18 +175,19 @@ internal static partial class Dev
     /// saying what it refuses as it starts, until every test is written. <c>dotnet test</c> and a build of the solution hold
     /// the tests as they always did. A test is one whose project file says so, unconditioned, and only that (one whose role
     /// is imported, conditioned, or said along with another is built), and that MSBuild evaluates as one still, after
-    /// everything it imports, as the solution's build does: one a later import makes another role, or that can't be
-    /// evaluated, is built.
+    /// everything it imports, under the configuration and platform the solution's build gives it, as that build does: one a
+    /// later import makes another role, that can't be evaluated, or whose configuration there can't be read, is built.
     /// </summary>
-    internal static async Task<string> BuildFilterAsync(string root, string solution, CancellationToken ct)
+    internal static async Task<string> BuildFilterAsync(string root, string solution, Func<string, string?> environment, CancellationToken ct)
     {
         var filter = BuildFilterFile(root);
         var directory = Path.GetDirectoryName(filter)!;
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, ".gitignore"), "# dotnet levee dev's own: never committed.\n*\n");
         var entries = Files.SolutionEntries(solution);
+        var configured = SolutionConfigured(solution, environment);
         var tests = (await Task.WhenAll(entries.Select(e => e.Path).Distinct(StringComparer.Ordinal).Where(Test)
-                .Select(async p => (Project: p, Test: await EvaluatedTestAsync(p, solution, ct)))))
+                .Select(async p => (Project: p, Test: configured(p) is { } configuration && await EvaluatedTestAsync(p, solution, configuration, ct)))))
             .Where(p => p.Test).Select(p => p.Project).ToHashSet(StringComparer.Ordinal);
         var projects = entries.Where(e => !tests.Contains(e.Path)).Select(e => e.Listed).Distinct(StringComparer.Ordinal);
         // Written whole, then moved over the last: a second dev of the checkout may be building from it.
@@ -213,9 +214,10 @@ internal static partial class Dev
 
     /// <summary>
     /// Whether the project's <c>LeveeRole</c>, as MSBuild evaluates it under the properties the solution's build gives each
-    /// project, is a test's: a Directory.Build.targets, an import or a targets path it names may set it after its own file.
+    /// project, its configuration and platform among them, is a test's: a Directory.Build.targets, an import or a targets
+    /// path it names may set it after its own file, conditioned on either.
     /// </summary>
-    private static async Task<bool> EvaluatedTestAsync(string project, string solution, CancellationToken ct)
+    private static async Task<bool> EvaluatedTestAsync(string project, string solution, ProjectConfiguration configuration, CancellationToken ct)
     {
         var dir = Path.GetDirectoryName(solution)!;
         string[] properties =
@@ -223,6 +225,7 @@ internal static partial class Dev
             "BuildingSolutionFile=true", $"SolutionDir={Escaped($"{dir}{Path.DirectorySeparatorChar}")}", $"SolutionPath={Escaped(solution)}",
             $"SolutionName={Escaped(Path.GetFileNameWithoutExtension(solution))}", $"SolutionFileName={Escaped(Path.GetFileName(solution))}",
             $"SolutionExt={Path.GetExtension(solution)}",
+            .. configuration is { Configuration: { } c, Platform: { } p } ? [$"Configuration={Escaped(c)}", $"Platform={Escaped(p)}"] : Array.Empty<string>(),
         ];
         try
         {
@@ -243,6 +246,86 @@ internal static partial class Dev
             return false;
         }
     }
+
+    /// <summary>
+    /// The configuration and platform the solution's build gives a project. One the solution doesn't build (it maps none
+    /// to the solution's configuration, or the solution has none) is given neither: whether dev leaves it out changes nothing.
+    /// </summary>
+    internal sealed record ProjectConfiguration(string? Configuration, string? Platform)
+    {
+        internal static readonly ProjectConfiguration Unbuilt = new(null, null);
+    }
+
+    /// <summary>
+    /// The <see cref="ProjectConfiguration"/> the solution's build gives each project, by its full path, or null where it
+    /// can't be read. The solution's configuration is the one the environment's <c>Configuration</c> and <c>Platform</c>
+    /// name, as MSBuild reads them, or else MSBuild's default; a .sln maps each project to one of its own. A .slnx's
+    /// mappings are MSBuild's to derive, so one is read only where nothing is mapped: a project with a mapping of its own,
+    /// or a platform but Any CPU, is unknown.
+    /// </summary>
+    internal static Func<string, ProjectConfiguration?> SolutionConfigured(string solution, Func<string, string?> environment)
+    {
+        var configuration = environment("Configuration") is { Length: > 0 } c ? c : null;
+        var platform = environment("Platform") is { Length: > 0 } p ? p : null;
+        try
+        {
+            var dir = Path.GetDirectoryName(solution)!;
+            string Full(string path) => Path.GetFullPath(Path.Combine(dir, path.Replace('\\', Path.DirectorySeparatorChar)));
+            var text = File.ReadAllText(solution);
+            if (solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+            {
+                var document = XDocument.Parse(text);
+                var declared = document.Root?.Element("Configurations");
+                var types = declared?.Elements("BuildType").Select(t => (string?)t.Attribute("Name")).OfType<string>().ToList() ?? [];
+                var platforms = declared?.Elements("Platform").Select(t => (string?)t.Attribute("Name")).OfType<string>().ToList() ?? [];
+                var type = configuration ?? (types.Count == 0 || types.Contains("Debug", StringComparer.OrdinalIgnoreCase) ? "Debug" : null);
+                var anyCpu = platforms.All(n => n.Equals(AnyCpu, StringComparison.OrdinalIgnoreCase)) && (platform is null || platform.Equals(AnyCpu, StringComparison.OrdinalIgnoreCase));
+                var unmapped = document.Descendants("Project").Where(e => !e.Elements().Any(m => m.Name.LocalName is "BuildType" or "Platform" or "Build"))
+                    .Select(e => (string?)e.Attribute("Path")).OfType<string>().Select(Full).ToHashSet(StringComparer.Ordinal);
+                return project => type is not null && anyCpu && unmapped.Contains(project) ? new(type, "AnyCPU") : null;
+            }
+            var ids = SlnProjectId().Matches(text).GroupBy(m => Full(m.Groups["path"].Value), StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Groups["id"].Value, StringComparer.Ordinal);
+            var section = text.IndexOf("GlobalSection(SolutionConfigurationPlatforms)", StringComparison.Ordinal);
+            var solutions = section < 0 ? []
+                : SlnConfiguration().Matches(text[section..text.IndexOf("EndGlobalSection", section, StringComparison.Ordinal)])
+                    .Select(m => (Configuration: m.Groups["configuration"].Value.Trim(), Platform: m.Groups["platform"].Value.Trim())).ToList();
+            if (solutions.Count == 0)
+            {
+                return _ => ProjectConfiguration.Unbuilt;
+            }
+            // As MSBuild's SolutionFile defaults: Debug, else the first; Any CPU, else Mixed Platforms, else the first.
+            var chosenConfiguration = configuration ?? solutions.Select(s => s.Configuration).FirstOrDefault(n => n.Equals("Debug", StringComparison.OrdinalIgnoreCase))
+                ?? solutions[0].Configuration;
+            var chosenPlatform = platform ?? solutions.Select(s => s.Platform).FirstOrDefault(n => n.Equals(AnyCpu, StringComparison.OrdinalIgnoreCase))
+                ?? solutions.Select(s => s.Platform).FirstOrDefault(n => n.Equals("Mixed Platforms", StringComparison.OrdinalIgnoreCase)) ?? solutions[0].Platform;
+            var chosen = $"{chosenConfiguration}|{chosenPlatform}";
+            if (!solutions.Any(s => $"{s.Configuration}|{s.Platform}".Equals(chosen, StringComparison.OrdinalIgnoreCase)))
+            {
+                return _ => null;
+            }
+            var active = SlnActiveConfiguration().Matches(text).Where(m => m.Groups["solution"].Value.Trim().Equals(chosen, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(m => m.Groups["id"].Value, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => new ProjectConfiguration(g.Last().Groups["configuration"].Value.Trim(),
+                    g.Last().Groups["platform"].Value.Trim() is var named && named.Equals(AnyCpu, StringComparison.OrdinalIgnoreCase) ? "AnyCPU" : named), StringComparer.OrdinalIgnoreCase);
+            return project => !ids.TryGetValue(project, out var id) ? null : active.GetValueOrDefault(id, ProjectConfiguration.Unbuilt);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException or ArgumentException)
+        {
+            return _ => null;
+        }
+    }
+
+    private const string AnyCpu = "Any CPU";
+
+    [GeneratedRegex(@"^Project\(""[^""]*""\)\s*=\s*""[^""]*"",\s*""(?<path>[^""]+)"",\s*""(?<id>\{[^""]+\})""", RegexOptions.Multiline)]
+    private static partial Regex SlnProjectId();
+
+    [GeneratedRegex("""^\s*(?<configuration>[^|=\r\n]+)\|(?<platform>[^=\r\n]+?)\s*=""", RegexOptions.Multiline)]
+    private static partial Regex SlnConfiguration();
+
+    [GeneratedRegex("""^\s*(?<id>\{[^}\r\n]+\})\.(?<solution>[^=\r\n]+?)\.ActiveCfg\s*=\s*(?<configuration>[^|\r\n]+)\|(?<platform>[^\r\n]+?)\s*$""", RegexOptions.Multiline)]
+    private static partial Regex SlnActiveConfiguration();
 
     /// <summary>A property's value as a <c>-p:</c> switch takes it: a <c>;</c> or <c>,</c> in a path would split it.</summary>
     private static string Escaped(string value) =>

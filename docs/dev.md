@@ -16,12 +16,13 @@ Nothing, to start: `dotnet levee dev` runs every Host and web of the app, and ea
 checkout's collector what each call did. The rest is To be written.
 
 It builds the solution first, once, less its tests (each project whose own file sets a test's `LeveeRole`, unconditioned,
-and that MSBuild evaluates as one still, after what it imports; every other entry the solution builds, of any kind), through a filter of it it writes to `.levee/dev-build.slnf`: an
+and that MSBuild evaluates as one still, after what it imports, under the configuration the solution builds it in; every other entry the solution builds, of any kind), through a filter of it it writes to `.levee/dev-build.slnf`: an
 outcome no test asserts yet ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)) fails the test
 project's build, under `dotnet test` and a build of the solution as always, and keeps no Host from starting and saying
 what it refuses as it starts ([the decision](decisions/dev-builds-the-solution-less-its-tests.md)). A test project whose
 role is imported (a `Directory.Build.props`) or conditioned is built, and its failure still stops the start; so is one
-whose role an import after its own file (a `Directory.Build.targets`) makes another's, or that MSBuild can't evaluate.
+whose role an import after its own file (a `Directory.Build.targets`) makes another's, that MSBuild can't evaluate, or
+whose configuration in the solution dev can't read (one a `.slnx` maps).
 What dev runs is still what each project's own file names: a Host or web its role comes to only by an import isn't one
 it starts. So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without `--no-build`.
 
