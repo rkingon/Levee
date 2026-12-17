@@ -2477,8 +2477,8 @@ member, the top role's to invite an owner).
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
   span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
 - **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as
-  it is refused (`staff.connection_queued`), the write rolled back, since queued work would run later, in a worker, where
-  neither its consent nor its grant is read. The same write sent from the staff's own session queues as before, and what
+  it is refused (`staff.connection_queued`), and so is the call, its write rolled back whatever its handler makes of the
+  refusal, since queued work would run later, in a worker, where neither its consent nor its grant is read. The same write sent from the staff's own session queues as before, and what
   Levee's own modules queue as the platform (an invitation's email) runs as the platform, whatever becomes of the
   connection that sent the write.
 

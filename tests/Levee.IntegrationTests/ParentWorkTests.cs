@@ -353,6 +353,25 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task A_client_staff_connected_whose_handler_makes_nothing_of_its_refused_enqueue_writes_nothing_and_is_refused()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var connected = new StaffConnection("kim", "https://client.example/oauth/client.json", new HashSet<string> { "webhook" });
+
+        var enqueued = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue, swallow"), connected, Ct);
+        var started = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, start, swallow"), connected, Ct);
+        var own = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue, swallow"), new StaffMember("kim", "session"), Ct);
+
+        Assert.Equal((LeveeErrors.StaffConnectionQueued, ErrorKind.Forbidden), (enqueued.Error?.Code, enqueued.Error?.Kind));
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, started.Error?.Code);
+        Assert.True(own.IsSuccess);
+        Assert.Equal(1L, await AcrossScalarAsync(db.Owner, "select count(*) from texts where body like 'swallowed %'"));
+        Assert.Equal(1L, await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job"));
+    }
+
+    [Fact]
     public async Task A_projects_operation_declaring_only_a_vendors_effect_claims_and_signals_nothing()
     {
         var db = await DatabaseAsync();

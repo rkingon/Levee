@@ -43,9 +43,17 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(ApprovalChecks.Enqueued.Format(descriptor.Name));
         }
-        if ((HeldToParent(descriptor, principal, "is enqueued") ?? StaffConnected(descriptor, principal) ?? HandedOff(descriptor.Name, principal)) is { } held)
+        if (HeldToParent(descriptor, principal, "is enqueued") is { } parent)
         {
-            return held;
+            return parent;
+        }
+        if (StaffConnected(descriptor.Name, "is enqueued", principal, enqueuing) is { } connected)
+        {
+            return connected;
+        }
+        if (HandedOff(descriptor.Name, principal) is { } handed)
+        {
+            return handed;
         }
         // Nothing keeps a parent with a job, and a parent's write enqueues none: a module's declared platform job
         // aside, sent by the very principal it was declared with.
@@ -282,17 +290,21 @@ public sealed partial class Dispatcher
             : null;
 
     /// <summary>
-    /// What a client staff connected may not ask for: a job, which runs later, in a worker, where neither the consent the staff
-    /// gave it nor the grant it was issued under is read.
+    /// What a client staff connected may not ask for: queued work (a job, a process), which runs later, in a worker, where neither
+    /// the consent the staff gave it nor the grant it was issued under is read. Refused for the call that asked too
+    /// (<see cref="OperationContext.Refuse"/>), so its write rolls back whatever its handler makes of the refusal.
     /// </summary>
-    internal static Error? StaffConnected(OperationDescriptor descriptor, Principal principal) =>
+    internal static Error? StaffConnected(string operation, string what, Principal principal, OperationContext? asking) =>
         principal is IStaffDelegatePrincipal || StaffDelegation.Of(principal) is not null
-            ? Queued(descriptor.Name, "is enqueued")
+            ? Queued(operation, what, asking)
             : null;
 
-    internal static Error Queued(string operation, string what) =>
-        Error.Forbidden(LeveeErrors.StaffConnectionQueued, $"{operation} {what} by a client staff connected, whose work runs as it's asked: "
+    private static Error Queued(string operation, string what, OperationContext? asking)
+    {
+        var refusal = Error.Forbidden(LeveeErrors.StaffConnectionQueued, $"{operation} {what} by a client staff connected, whose work runs as it's asked: "
             + "nothing holds queued work to the connection. Send it from the staff's own session.");
+        return asking?.Refuse(refusal) ?? refusal;
+    }
 
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)

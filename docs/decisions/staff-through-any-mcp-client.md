@@ -31,8 +31,8 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   and the app's record never carries; a record bound to none is a staff delegate still, and queues nothing either.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,
   the operation span's `levee.client`, where the audit keeps writes alone.
-- **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), the write
-  rolled back. Queued work runs later, in a worker, where the consent (the identity provider's) can't be read, and would
+- **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), and so is
+  the call that asked, its write rolled back, whatever its handler (or a handler whose send it was) makes of the refusal. Queued work runs later, in a worker, where the consent (the identity provider's) can't be read, and would
   need its grant, its deadline and its consent carried through job ends, discards and settlement; nothing of the
   connection's authority survives an enqueue, so nothing old workers could pick up exists. What Levee's own modules queue
   as the platform (an invitation's email) runs as the platform, whatever becomes of the connection; an admin retry or

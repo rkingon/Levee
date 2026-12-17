@@ -237,7 +237,7 @@ public sealed record ProbeProjectTries(string Project, string What) : IOperation
     string IScopedOperation.ScopeKey => Project;
 }
 
-internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims claims) : IOperationHandler<ProbeProjectTries, Unit>
+internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims claims, IParentWorkStore store) : IOperationHandler<ProbeProjectTries, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(ProbeProjectTries operation, OperationContext context, CancellationToken ct)
     {
@@ -250,6 +250,21 @@ internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims clai
                     return queued.IsSuccess ? Unit.Value : queued.Error;
                 case "start":
                     await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), null, ct);
+                    return Unit.Value;
+                // A handler that writes, then makes nothing of its enqueue's refusal: its write is the caller's all the same.
+                case "write, enqueue, swallow":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "swallowed enqueue", ct);
+                    _ = await jobs.EnqueueAsync(new WriteProbeProjectNote(operation.Project, "queued"), null, ct);
+                    return Unit.Value;
+                case "write, start, swallow":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "swallowed start", ct);
+                    try
+                    {
+                        await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), null, ct);
+                    }
+                    catch (OperationFailedException)
+                    {
+                    }
                     return Unit.Value;
                 default:
                     await claims.FindAsync("conversation:any", ct);
