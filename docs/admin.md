@@ -138,7 +138,7 @@ does.
 - **What the database refuses.** The directory, receipts and named credentials reach the tables through Levee's functions
   alone, refused outside the platform's transaction and a change in a read; the queue's, deliveries' and drains' admin
   functions refuse any transaction but the platform's that Levee's own port marks for its one call. The app's SQL calls none
-  of them ([LEVEE004](rules.md#levee004-sql-never-calls-levees-own-functions)). A stolen runtime-role login could set that mark
+  of them ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). A stolen runtime-role login could set that mark
   as it can set the platform's today: what it reaches is in [Who trusts what](security.md).
 
 ## Your choice
