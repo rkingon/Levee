@@ -38,6 +38,8 @@ Levee.IRegisteredClientStore
 Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
+Levee.IStaffStanding
+Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeOptions.Leads
@@ -55,6 +57,14 @@ Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
 Levee.StaffCallers
 Levee.StaffCallers.Are(Levee.Principal)
+Levee.StaffConsent
+Levee.StaffConsent.Client
+Levee.StaffConsent.Consent
+Levee.StaffConsent.Grant
+Levee.StaffConsent.Resource
+Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
+Levee.StaffDelegation
+Levee.StaffDelegation.Of(Levee.Principal)
 Levee.StartupCheck.Format(params object[])
 Levee.StoredApiKey
 Levee.StoredApiKey.StoredApiKey(System.Guid, byte[], string, string[], System.DateTimeOffset?, string)
