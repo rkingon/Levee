@@ -166,6 +166,44 @@ public sealed class HostActivationTests
         Assert.DoesNotContain(built.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Host.g.cs", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A Host serving Levee.Inbound's side alone, which brings no scheme, as LEVEE196's Fix writes it: activated, its
+    /// authentication and authorization used, then mapped; its pipeline built, it doesn't throw for a service none registered.
+    /// </summary>
+    [Fact]
+    public async Task A_Host_serving_inbound_alone_builds_the_pipeline_its_mapping_runs_after()
+    {
+        var packages = await Packages.Value;
+        var composition = await Compile("Composition", "Acme.Composition", "namespace Acme.Composition;\ninternal static class Nothing { }", packages[2]);
+        Assert.Empty(composition.Errors);
+        var host = await Compile("Host", "Acme.Inbound.Host", """
+            using Levee.Generated;
+            using Microsoft.AspNetCore.Builder;
+            namespace Acme.Host;
+            public static class Program
+            {
+                public static void Serve()
+                {
+                    var builder = WebApplication.CreateBuilder();
+                    builder.AddLeveeHost();
+                    var app = builder.Build();
+                    app.UseAuthentication();
+                    app.UseAuthorization();
+                    app.MapLeveeHost();
+                    ((IApplicationBuilder)app).Build();
+                }
+            }
+            """, packages[2], packages[5], composition.Reference());
+        Assert.Empty(host.Errors);
+        using var image = new MemoryStream();
+        Assert.True(host.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var assembly = new System.Runtime.Loader.AssemblyLoadContext("inbound-host", isCollectible: true).LoadFromStream(new MemoryStream(image.ToArray()));
+
+        var served = Record.Exception(() => assembly.GetType("Acme.Host.Program")!.GetMethod("Serve")!.Invoke(null, null));
+
+        Assert.Null(served?.InnerException ?? served);
+    }
+
     [Fact]
     public async Task A_Host_referencing_no_Host_side_gets_none()
     {
