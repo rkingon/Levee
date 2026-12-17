@@ -105,7 +105,7 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
     /// document's URL, its path in any script; one that reads other than it's written (a direction override) is read as none.
     /// </summary>
     [Fact]
-    public async Task A_client_is_read_as_the_audit_recorded_it_a_metadata_documents_url_as_well_as_a_registered_id()
+    public async Task A_client_is_read_as_the_audit_recorded_it_a_metadata_documents_url_a_registered_id_and_an_apps_own_up_to_the_audits_bound()
     {
         using var host = Build();
         var tenant = $"t{Guid.NewGuid():N}";
@@ -113,10 +113,14 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         await RecordedAsync(tenant, At.AddMinutes(1), client: "lvs_ABCDEFGH");
         await RecordedAsync(tenant, At.AddMinutes(2), client: "https://client.example/mcp/клиент.json");
         await RecordedAsync(tenant, At.AddMinutes(3), client: "https://client.example/mcp/\u202Enosj.tneilc");
+        // An app's own delegate names its client without the provider's bound: the audit shows one as long as it always has.
+        var appsOwn = $"acme-agent-{new string('a', 150 - "acme-agent-".Length)}";
+        await RecordedAsync(tenant, At.AddMinutes(4), client: appsOwn);
+        await RecordedAsync(tenant, At.AddMinutes(5), client: new string('b', 201));
 
         var read = JsonSerializer.Serialize((await SendAsync(host, new QueryAudit(At, At.AddDays(1), Scope: tenant))).Records);
 
-        Assert.Equal([null, "https://client.example/mcp/клиент.json", "lvs_ABCDEFGH", "https://client.example/mcp/client.json"],
+        Assert.Equal([null, appsOwn, null, "https://client.example/mcp/клиент.json", "lvs_ABCDEFGH", "https://client.example/mcp/client.json"],
             Rows(read).Select(r => r.GetProperty("Client").GetString()));
     }
 

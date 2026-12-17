@@ -48,14 +48,16 @@ internal sealed class StreamPositions(IDataProtectionProvider protection, LeveeO
     }
 
     /// <summary>
-    /// Whether <paramref name="token"/>, which didn't open, was sealed under a key other than the one this Host's ring seals with
-    /// now: a replica keeping a ring of its own. One altered or expired under this ring's own key isn't.
+    /// Whether <paramref name="token"/>, which didn't open, was sealed under a key this Host's ring doesn't hold: a replica keeping
+    /// a ring of its own. One altered or expired under a key of this ring, the one it seals with now or one it rotated from and
+    /// still holds (<paramref name="ringHolds"/>), isn't. Rings that give every key one id (an ephemeral provider's) can't be told
+    /// apart, so none is said to be elsewhere.
     /// </summary>
-    public bool SealedElsewhere(string token) =>
-        KeyOf(token) is { } sent && KeyOf(_seal.Protect("", time.GetUtcNow())) is { } own && !sent.AsSpan().SequenceEqual(own);
+    public bool SealedElsewhere(string token, Func<Guid, bool> ringHolds) =>
+        KeyOf(token) is { } sent && KeyOf(_seal.Protect("", time.GetUtcNow())) is { } own && sent != own && !ringHolds(sent);
 
     // Data Protection's payload opens with its magic header, then the id of the key that sealed it.
-    private static byte[]? KeyOf(string token)
+    private static Guid? KeyOf(string token)
     {
         if (token.Length > MostToken)
         {
@@ -70,7 +72,7 @@ internal sealed class StreamPositions(IDataProtectionProvider protection, LeveeO
         {
             return null;
         }
-        return bytes.Length >= 20 && bytes.AsSpan(0, 4).SequenceEqual((ReadOnlySpan<byte>)[0x09, 0xF0, 0xC9, 0xF0]) ? bytes[4..20] : null;
+        return bytes.Length >= 20 && bytes.AsSpan(0, 4).SequenceEqual((ReadOnlySpan<byte>)[0x09, 0xF0, 0xC9, 0xF0]) ? new Guid(bytes.AsSpan(4, 16)) : null;
     }
 
     private sealed record Sealed(string Binding, string Position);

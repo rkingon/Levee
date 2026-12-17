@@ -124,9 +124,9 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
     /// <summary>Why <paramref name="id"/>, as it was sent, isn't a metadata document's URL; null when it is.</summary>
     public static string? Syntax(string id)
     {
-        if (id.Length > ClientIds.Longest)
+        if (id.Length > ClientIds.Issued)
         {
-            return $"it's longer than {ClientIds.Longest} characters";
+            return $"it's longer than {ClientIds.Issued} characters";
         }
         if (!ClientIds.Readable(id))
         {

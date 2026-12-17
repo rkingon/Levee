@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +55,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             UnsealedMessage(log, resumes.Name, null);
         }
         var ringsTold = 0;
+        // The keys of this Host's own ring a position was found sealed under: its ring is read once for each, not on every reset.
+        var ringKeys = new System.Collections.Concurrent.ConcurrentDictionary<Guid, byte>();
         var route = HostPaths.Route(nameof(LeveePaths.Operations));
         var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
         var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
@@ -194,7 +197,20 @@ public static class LeveeEndpointRouteBuilderExtensions
                     {
                         resetFirst = true;
                         // Once a Host: a fleet whose replicas each keep a ring reads every reconnect whole, and nothing else says so.
-                        if (Volatile.Read(ref ringsTold) == 0 && positions.SealedElsewhere(token) && Interlocked.Exchange(ref ringsTold, 1) == 0
+                        bool RingHolds(Guid key)
+                        {
+                            if (ringKeys.ContainsKey(key))
+                            {
+                                return true;
+                            }
+                            if (http.RequestServices.GetService<IKeyManager>() is not { } keys || !keys.GetAllKeys().Any(k => k.KeyId == key))
+                            {
+                                return false;
+                            }
+                            ringKeys.TryAdd(key, 0);
+                            return true;
+                        }
+                        if (Volatile.Read(ref ringsTold) == 0 && positions.SealedElsewhere(token, RingHolds) && Interlocked.Exchange(ref ringsTold, 1) == 0
                             && http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
                         {
                             SealedElsewhereMessage(log, name, null);

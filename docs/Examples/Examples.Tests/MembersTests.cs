@@ -178,6 +178,33 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_invitation_staff_make_is_emailed_to_whom_it_invites_from_the_organization()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var staff = new Operator($"ops-{Guid.NewGuid():N}");
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+            """, Ct);
+        var email = $"hal-{Guid.NewGuid():N}@example.test";
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        // Delivered by the job its invitation enqueued, through the organization's own delivery.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the organization invitation's email.");
+            await Task.Delay(100, Ct);
+        }
+        var sent = pipeline.Mail.Sent.Single(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true).Body;
+        Assert.Contains($"\"to\":\"{email}\"", sent, StringComparison.Ordinal);
+        Assert.Contains($"\"account\":\"{organization}\"", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_organizations_owner_registers_its_client_and_its_admission_reads_the_organization()
     {
         var organization = $"org-{Guid.NewGuid():N}";
