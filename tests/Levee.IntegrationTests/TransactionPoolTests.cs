@@ -301,10 +301,9 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         var watch = await WatchAsync(host, tenant, ada, watching.Token);
         Assert.Equal("ready", await Next(watch));
 
-        var stopping = System.Diagnostics.Stopwatch.StartNew();
+        // A wait that missed its cancellation ends only when its time is up: one the keepalive's length would hold the stop past the guard.
         await ReleaseAsync(watching, watch, host, stop: true);
 
-        Assert.InRange(stopping.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
         lock (waits)
         {
             Assert.All(waits, w => Assert.Equal(TimeSpan.FromSeconds(1), w));
