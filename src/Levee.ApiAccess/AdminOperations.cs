@@ -16,7 +16,7 @@ namespace Levee.ApiAccess;
 internal static class AdminTargets
 {
     public static Result<CredentialTarget> Key(string scopeKey, string? holder) =>
-        string.IsNullOrWhiteSpace(scopeKey) || holder is { Length: 0 } || (holder is not null && string.IsNullOrWhiteSpace(holder))
+        string.IsNullOrWhiteSpace(scopeKey) || (holder is not null && string.IsNullOrWhiteSpace(holder))
             ? Error.Validation(LeveeErrors.InvalidInput, "A key is named by its scope key, whole, and a holder there that isn't blank, if any.")
             : holder is null ? CredentialTarget.Scope(scopeKey) : CredentialTarget.HolderIn(scopeKey, holder);
 

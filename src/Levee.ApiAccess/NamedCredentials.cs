@@ -31,6 +31,16 @@ internal static class NamedCredential
             ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one scope key, and names no credential anywhere.")
             : CredentialLimits.Issuable(access, context, catalog, options, what);
 
+    /// <summary>Why a credential of <paramref name="kind"/> can't be bound at <paramref name="target"/>, or expire as asked; null where it can.</summary>
+    public static Error? Unfit(ReceiptKind kind, CredentialTarget target, DateTimeOffset? expiresAt, DateTimeOffset now) => kind switch
+    {
+        ReceiptKind.ApiKey when target.ScopeKey is null => Error.Validation(LeveeErrors.InvalidInput, "A key is issued at a scope key, or a holder in one: a parent's credential is a registered client."),
+        ReceiptKind.ApiKey when expiresAt is { } at && at <= now => Error.Validation(LeveeErrors.InvalidInput, "A key's expiry is in the future."),
+        ReceiptKind.RegisteredClient when target.Holder is not null => Error.Validation(LeveeErrors.InvalidInput, "A registered client holds no holder: name its scope key or its parent."),
+        ReceiptKind.RegisteredClient when expiresAt is not null => Error.Validation(LeveeErrors.InvalidInput, "A registered client doesn't expire: revoke it."),
+        _ => null,
+    };
+
     public static OperationContext Listing(OperationContext context, RunTimeCheck cached)
     {
         if (context.Descriptor.Cached is not null)
@@ -59,7 +69,7 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(access);
         var context = NamedCredential.Open(current, nameof(ICredentialReceipts), "take a receipt for a credential", target, write: true);
-        if (Unfit(kind, target, expiresAt, context.Now) is { } unfit)
+        if (NamedCredential.Unfit(kind, target, expiresAt, context.Now) is { } unfit)
         {
             return unfit;
         }
@@ -143,15 +153,6 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     private static Connection? Delegation(Principal principal) => null;
 
     private sealed record Connection(string Consent, Guid Grant, string Resource, string Client);
-
-    internal static Error? Unfit(ReceiptKind kind, CredentialTarget target, DateTimeOffset? expiresAt, DateTimeOffset now) => kind switch
-    {
-        ReceiptKind.ApiKey when target.ScopeKey is null => Error.Validation(LeveeErrors.InvalidInput, "A key is issued at a scope key, or a holder in one: a parent's credential is a registered client."),
-        ReceiptKind.ApiKey when expiresAt is { } at && at <= now => Error.Validation(LeveeErrors.InvalidInput, "A key's expiry is in the future."),
-        ReceiptKind.RegisteredClient when target.Holder is not null => Error.Validation(LeveeErrors.InvalidInput, "A registered client holds no holder: name its scope key or its parent."),
-        ReceiptKind.RegisteredClient when expiresAt is not null => Error.Validation(LeveeErrors.InvalidInput, "A registered client doesn't expire: revoke it."),
-        _ => null,
-    };
 
     private OperationContext Own(string what, bool write)
     {

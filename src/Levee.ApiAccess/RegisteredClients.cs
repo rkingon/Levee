@@ -85,7 +85,7 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(access);
         var context = NamedCredential.Open(current, nameof(IRegisteredClients), "register a client", target, write: true);
-        if (PostgresCredentialReceipts.Unfit(ReceiptKind.RegisteredClient, target, null, context.Now) is { } unfit)
+        if (NamedCredential.Unfit(ReceiptKind.RegisteredClient, target, null, context.Now) is { } unfit)
         {
             return unfit;
         }
