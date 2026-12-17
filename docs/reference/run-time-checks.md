@@ -1713,6 +1713,12 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 … is a platform operation raising … with no scope, which would reach every unscoped watcher and none of the scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.
 ```
 
+### Reset opening anew
+
+```text wrap
+…'s handler yielded Resumable.Reset as the stream opened anew, where there's no position to discard: a reset says a replay can't bring the reader's position forward. Fix: yield it from what ResumeAsync answered, as its replay finds a gap; opening anew, yield what is, then Resumable.At(<yourPosition>).
+```
+
 ### Watch outside subscription
 
 ```text wrap

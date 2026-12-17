@@ -99,20 +99,62 @@ function sendAntiforgery(): void {
   });
 }
 
+/** The position each live stream's URL last read from a run, sent back as its stream is opened anew (`levee-after`). */
+const positions = new Map<string, string>();
+
+/** The id a stream holding no position sends: reopened, from nowhere. */
+const noPosition = 'levee';
+
 /**
  * A stream htmx opens anew (its EventSource closed, as on a failure to open), not the browser reopening one, which sends
  * `Last-Event-ID`: the URL says so, so the server brings the page up to date with what it missed rather than skip the
- * subscription's opening read, as it does for a page just rendered.
+ * subscription's opening read, as it does for a page just rendered, and carries the position it last read, so a resumable
+ * one goes on from there. Every one says the runtime reads a resumable stream's runs (`levee-resumes`).
  */
+/** The live streams' URLs opened on this page, so opening one again says so; one whose element went opens anew. */
+const opened = new Set<string>();
+
 export function reopenedStreams(): (url: string) => EventSource {
-  const opened = new Set<string>();
   return (url) => {
     const again = opened.has(url);
     opened.add(url);
     const at = new URL(url, document.baseURI);
-    if (again) at.searchParams.set('levee-reopened', '1');
-    return new EventSource(at.pathname + at.search, { withCredentials: true });
+    at.searchParams.set('levee-resumes', '1');
+    if (again) {
+      at.searchParams.set('levee-reopened', '1');
+      const position = positions.get(url);
+      if (position !== undefined) at.searchParams.set('levee-after', position);
+    }
+    const source = new EventSource(at.pathname + at.search, { withCredentials: true });
+    sources.set(source, url);
+    return source;
   };
+}
+
+/** The URL each stream was opened for, as the page names it: what its position is kept by. */
+const sources = new WeakMap<EventSource, string>();
+
+/**
+ * A resumable stream's run: its events, in order, dispatched on the stream as if each had come alone, so the elements
+ * following them swap as ever; the browser received all of them or none. Its id is the position past them.
+ */
+function readRun(source: EventSource, message: MessageEvent<string>): void {
+  const url = sources.get(source);
+  if (url !== undefined) {
+    if (message.lastEventId === '' || message.lastEventId === noPosition) positions.delete(url);
+    else positions.set(url, message.lastEventId);
+  }
+  let events: unknown;
+  try {
+    events = JSON.parse(message.data);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(events)) return;
+  for (const each of events as { event?: unknown; data?: unknown }[]) {
+    if (typeof each?.event !== 'string' || typeof each.data !== 'string') continue;
+    source.dispatchEvent(new MessageEvent(each.event, { data: each.data, lastEventId: message.lastEventId }));
+  }
 }
 
 /** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
@@ -133,9 +175,11 @@ function signInAgain(source: EventSource, path: string): void {
  * subscription done (`levee/completed`), it's closed with nothing to say. Ended otherwise, the browser opens it again and
  * the page reads it whole.
  */
+/** The streams followed already: configured again (a test's each time), a stream is still followed once. */
+const followed = new WeakSet<EventSource>();
+
 function followLive(): void {
   (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
-  const followed = new WeakSet<EventSource>();
   document.addEventListener('htmx:sseOpen', (event) => {
     const source = (event as CustomEvent<{ source: EventSource }>).detail.source;
     const element = event.target;
@@ -153,6 +197,14 @@ function followLive(): void {
     });
     source.addEventListener('levee:sign-in', (message) => signInAgain(source, (message as MessageEvent<string>).data));
     source.addEventListener('levee/completed', () => source.close());
+    source.addEventListener('levee/run', (message) => readRun(source, message as MessageEvent<string>));
+    // What the page shows can't be brought forward: it loads again, as whoever is signed in, and its stream with it.
+    source.addEventListener('levee/reset', () => {
+      source.close();
+      const url = sources.get(source);
+      if (url !== undefined) positions.delete(url);
+      location.reload();
+    });
     source.addEventListener('levee:closed', (message) => {
       source.close();
       let problem: unknown = null;
@@ -167,6 +219,13 @@ function followLive(): void {
       }
       (element instanceof Element ? element : document).dispatchEvent(new CustomEvent('levee:failed', { bubbles: true, detail: problem }));
     });
+  });
+  // A live element taken off the page takes its stream's position with it: one mounted later at that URL starts afresh.
+  document.addEventListener('htmx:beforeCleanupElement', (event) => {
+    const url = (event.target as Element | null)?.getAttribute?.('sse-connect');
+    if (!url) return;
+    positions.delete(url);
+    opened.delete(url);
   });
   if (import.meta.env.DEV) {
     document.addEventListener('DOMContentLoaded', () => {

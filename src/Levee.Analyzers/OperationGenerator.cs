@@ -188,7 +188,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
             foreach (var h in handlers)
             {
-                var contract = h.Streams ? "ISubscriptionHandler" : "IOperationHandler";
+                var contract = h.Resumes ? "IResumableSubscriptionHandler" : h.Streams ? "ISubscriptionHandler" : "IOperationHandler";
                 source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<"
                     + $"global::Levee.{contract}<{h.Operation.ToDisplayString(Global)}, {h.Result.ToDisplayString(Argument)}>, {h.Handler.ToDisplayString(Global)}>(services);");
             }
@@ -813,7 +813,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         _ => constant.ToCSharpString(),
     };
 
-    private sealed record HandlerModel(INamedTypeSymbol Handler, INamedTypeSymbol Operation, ITypeSymbol Result, bool Streams);
+    private sealed record HandlerModel(INamedTypeSymbol Handler, INamedTypeSymbol Operation, ITypeSymbol Result, bool Streams)
+    {
+        /// <summary>It's an <c>IResumableSubscriptionHandler</c>, registered as one.</summary>
+        public bool Resumes { get; init; }
+    }
 
     private sealed record AdapterModel(INamedTypeSymbol Adapter, INamedTypeSymbol Port, string? Name, int Lifetime);
 }

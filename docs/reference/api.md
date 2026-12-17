@@ -578,6 +578,11 @@ there to write it with.
 
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
+**`Levee.IResumableSubscriptionHandler<TSubscription, TItem>`**: A subscription whose stream a reader can resume where it was, past a position of a durable, ordered source of its changes (a feed, `HasFeed()`), rather than read what is again. Opt-in: a subscription handled by an `ISubscriptionHandler` is read whole each time it opens. Over HTTP each position goes to the reader sealed and bound to who opened the stream, where and with what input; one that doesn't hold, has expired or that the source no longer keeps opens the stream anew, the reader told to discard what it holds.
+
+- `ResumeAsync(TSubscription subscription, string! after, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>?>!`: Resumed past `after`, a position this handler yielded to this reader: watch, then null where the source no longer keeps it (its retention passed it, or what the reader may see changed: a view revision the position carries), and the stream opens anew; else the changes past it, each run followed by its position. A replay that finds a gap as it reads yields `Resumable.Reset`, and the stream opens anew from there.
+- `SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>!`: Opened anew: watch, then what is, read in one read-only operation with the position it was read at, each item then `Resumable.At` that position (everything before the first position is what is, which a reader that breaks off before it reads again whole), then each change, each run of them followed by the position past it.
+
 **`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
 
 - `ScopeKey { get; } -> string!`: Never null or blank: the dispatcher refuses an operation without its scope.
@@ -1031,6 +1036,7 @@ there to write it with.
 - `const Uninvited = "scope.uninvited" -> string!`: An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read.
 - `const UnknownOperation = "operation.unknown" -> string!`: No such operation in the catalog, or none a client may call.
 - `const Unreachable = "platform.unreachable" -> string!`: A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.
+- `const ViewChanged = "stream.view_changed" -> string!`: A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it again, which reads what is whole, the reader told to discard what it holds.
 - `const WebhookEventUnknown = "webhooks.event_unknown" -> string!`: An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed.
 
 **`Levee.LeveeEventAttribute`**: Generated: one per product event the assembly declares (a `ProductEventAttribute` record that isn't an operation), its shape as the audit writes it, for `dotnet levee catalog` to publish and `diff` to hold as it holds an operation's result: the platform writes it, and what reads it downstream was built on the published catalog.
@@ -1094,6 +1100,7 @@ there to write it with.
 - `RefuseUndeclaredErrors { get; set; } -> bool`: A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
 - `SubscriptionKeepAlive { get; set; } -> System.TimeSpan`: How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.
 - `SubscriptionRecheck { get; set; } -> System.TimeSpan`: How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
+- `SubscriptionResume { get; set; } -> System.TimeSpan`: How long a position a resumable subscription's stream hands its reader holds (`IResumableSubscriptionHandler`): one older opens the stream anew, the reader told to discard what it holds. A source that keeps its changes for less says so itself, as its replay can't reach a position.
 
 **`Levee.LeveePaths`**: Where a Host maps what Levee serves over HTTP, each a path of its own under the Host's mount (its request's path base, a proxy's `X-Forwarded-Prefix`), read by the call that maps it.
 
@@ -1572,6 +1579,32 @@ there to write it with.
 - `static implicit operator Levee.Result<T>(Levee.Error! error) -> Levee.Result<T>`
 - `static implicit operator Levee.Result<T>(T value) -> Levee.Result<T>`
 
+**`Levee.Resumable`**: Where a resumable subscription's stream is, beside its items: `yield return Resumable.At(position);`.
+
+- `static At(string! position) -> Levee.ResumePoint`: The position past everything yielded before it: a reader resuming from it is sent what comes after. At most `Resumable.MostPosition` characters; past a longer one, a reader that breaks off reads whole again.
+- `const MostPosition = 1024 -> int`: The longest position a reader is handed: what it sends back as it resumes fits a header and a URL.
+- `static Reset { get; } -> Levee.ResumePoint`: In a replay alone: the reader's position can't be brought forward, so the stream opens anew.
+
+**`Levee.ResumableKind`**
+
+- `At = 1 -> Levee.ResumableKind`
+- `Item = 0 -> Levee.ResumableKind`
+- `Reset = 2 -> Levee.ResumableKind`
+
+**`Levee.Resumable<TItem>`**: What a resumable subscription's handler yields: an item (yielded as it is), the position past what it yielded so far (`Resumable.At`), or, in a replay, that what the reader holds can't be brought forward (`Resumable.Reset`).
+
+- `Item { get; } -> TItem`: The item, for `ResumableKind.Item`.
+- `Kind { get; } -> Levee.ResumableKind`
+- `Position { get; } -> string?`: The source's position, for `ResumableKind.At`: the handler's own text, which only it reads.
+- `Resumable() -> void`
+- `static implicit operator Levee.Resumable<TItem>(Levee.ResumePoint point) -> Levee.Resumable<TItem>`
+- `static implicit operator Levee.Resumable<TItem>(TItem item) -> Levee.Resumable<TItem>`
+
+**`Levee.ResumePoint`**: A position, or a reset (`Resumable.Reset`), as a resumable handler yields it.
+
+- `Position { get; } -> string?`: The position; null for a reset.
+- `ResumePoint() -> void`
+
 **`Levee.RetiredAttribute`**: A member's wire name its record no longer carries, kept from coming back as another shape (as protobuf reserves a field): what was written with it (a job queued, an answer a key or a step kept, a client not yet upgraded) outlives the release that removed it. `dotnet levee diff` refuses a member removed without it, and LEVEE104 a member written under it again.
 
 - `Name { get; } -> string!`
@@ -1795,6 +1828,14 @@ there to write it with.
 - `ToString() -> string`
 
 **`~override Levee.FeedCursor`**
+
+**`~override Levee.Resumable`1`**
+
+- `ToString() -> string`
+
+**`~override Levee.ResumePoint`**
+
+- `ToString() -> string`
 
 **`~override Levee.Unit`**
 
@@ -2781,6 +2822,7 @@ there to write it with.
 **`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`; a web's, `LeveeWebCatalog.Catalog`, every Contracts project it references), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
 
 - `LeveeClient(System.Net.Http.HttpClient! http, Levee.OperationCatalog! catalog, Levee.Client.LeveeClientOptions? options = null) -> void`
+- `ResumeAsync<TItem>(Levee.ISubscription<TItem>! subscription, string? after, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.LeveeSubscription<Levee.Client.ResumableEvent<TItem>>!>>!`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `SubscribeAsync<TItem>(Levee.ISubscription<TItem>! subscription, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.LeveeSubscription<TItem>!>>!`
@@ -2811,6 +2853,24 @@ there to write it with.
 
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`
 - `GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TItem>!`
+
+**`Levee.Client.ResumableEventKind`**
+
+- `Item = 2 -> Levee.Client.ResumableEventKind`
+- `Position = 3 -> Levee.Client.ResumableEventKind`: A position past every item read before it.
+- `Reset = 0 -> Levee.Client.ResumableEventKind`: What follows is what is: discard what's held.
+- `Resumed = 1 -> Levee.Client.ResumableEventKind`: What follows changed since the position resumed from.
+
+**`Levee.Client.ResumableEvent<TItem>`**: What a resumed stream reads, in order (`LeveeClient.ResumeAsync`).
+
+- `Item { get; } -> TItem`: The item, for `ResumableEventKind.Item`.
+- `Kind { get; } -> Levee.Client.ResumableEventKind`
+- `Position { get; } -> string?`: For `ResumableEventKind.Position`, what to resume from: opaque, bound to this caller, scope and input, and held for `LeveeOptions.SubscriptionResume`. Null where the platform could hand none, so what's held reads whole on the next open.
+- `ResumableEvent() -> void`
+
+**`~override Levee.Client.ResumableEvent`1`**
+
+- `ToString() -> string`
 
 ## Levee.Http
 

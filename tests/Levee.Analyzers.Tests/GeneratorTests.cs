@@ -222,6 +222,51 @@ public sealed partial class GeneratorTests
         Assert.Contains("LEVEE102", host.Ids);
     }
 
+    private const string Resumable = """
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        namespace App;
+        public sealed record Line(int Number);
+        [Operation("lines.follow", "member", Platform = true)]
+        public sealed record FollowLines : ISubscription<Line>;
+        internal sealed class FollowLinesHandler : IResumableSubscriptionHandler<FollowLines, Line>
+        {
+            public async IAsyncEnumerable<Resumable<Line>> SubscribeAsync(FollowLines subscription, SubscriptionContext context, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                await Task.Yield();
+                yield return new Line(1);
+                yield return Levee.Resumable.At("1");
+            }
+
+            public Task<IAsyncEnumerable<Resumable<Line>>?> ResumeAsync(FollowLines subscription, string after, SubscriptionContext context, CancellationToken ct) =>
+                Task.FromResult<IAsyncEnumerable<Resumable<Line>>?>(null);
+        }
+        """;
+
+    [Fact]
+    public async Task A_resumable_handler_is_a_subscriptions_handler_registered_as_one_and_a_second_beside_it_fails_the_host()
+    {
+        var one = await Probe.CompileAsync("PipelineTest", Resumable, "App.Tests", Levee, Di, Configuration);
+        var two = await Probe.CompileAsync("PipelineTest", Resumable + """
+
+            internal sealed class AlsoFollowLines : ISubscriptionHandler<FollowLines, Line>
+            {
+                public async IAsyncEnumerable<Line> SubscribeAsync(FollowLines subscription, SubscriptionContext context, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+                {
+                    await Task.Yield();
+                    yield break;
+                }
+            }
+            """, "App.Tests", Levee, Di, Configuration);
+
+        Assert.Empty(one.Errors);
+        Assert.Contains("global::Levee.IResumableSubscriptionHandler<global::App.FollowLines, global::App.Line>, global::App.FollowLinesHandler>",
+            one.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("LEVEE102", two.Ids);
+    }
+
     [Fact]
     public async Task Two_operations_with_one_name_fail_the_host()
     {
