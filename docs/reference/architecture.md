@@ -36,6 +36,8 @@ flowchart LR
     a11["Examples.Onboarding.Domain"]
     a12["Examples.Onboarding.Host"]
   end
+  a16["Levee.Admin.Contracts"]
+  a17["Levee.Benchmarks"]
   p0{{"Examples.Application.IAccountRates"}}
   a1 -->|declares port| p0
   a0 -->|implements| p0
@@ -204,7 +206,7 @@ flowchart LR
   m0 -->|references| m1
   a0 -.->|maps its model| m1
   classDef solution stroke-dasharray: 4 4
-  class a2,a14,a15 solution
+  class a2,a14,a15,a17 solution
 ```
 
 ## Roles
@@ -243,6 +245,7 @@ flowchart LR
   subgraph role_8["Contracts"]
     a4["Examples.Contracts"]
     a10["Examples.Onboarding.Contracts"]
+    a16["Levee.Admin.Contracts"]
   end
   subgraph role_9["Kernel"]
     a7["Examples.Kernel"]
@@ -255,6 +258,7 @@ flowchart LR
   end
   subgraph role_12["Tool"]
     a14["Examples.Tool"]
+    a17["Levee.Benchmarks"]
   end
   a0 --> a1
   a0 --> a4
@@ -273,6 +277,7 @@ flowchart LR
   a3 --> a9
   a3 --> a10
   a3 --> a13
+  a3 --> a16
   a4 --> a7
   a5 --> a7
   a6 --> a3
@@ -288,7 +293,7 @@ flowchart LR
   a14 --> a3
   a15 --> a4
   classDef solution stroke-dasharray: 4 4
-  class a2,a14,a15 solution
+  class a2,a14,a15,a17 solution
 ```
 
 ## Operations
@@ -301,7 +306,7 @@ title: "Operations: what the Host serves, by the assembly declaring each, and th
 ---
 flowchart LR
   subgraph a1["Examples.Application"]
-    o106["sso.route<br/>sso · read · unscoped"]
+    o123["sso.route<br/>sso · read · unscoped"]
   end
   subgraph a4["Examples.Contracts"]
     o0["acme.check<br/>member · read · input"]
@@ -361,81 +366,100 @@ flowchart LR
     o54["keys.issue_agent<br/>member · write · input"]
     o55["keys.list<br/>member · read · input"]
     o56["keys.revoke<br/>member · write · input"]
-    o57["members.grant<br/>owner · write · input"]
-    o58["members.invite<br/>owner · write · input"]
-    o59["members.mine<br/>member · read · unscoped"]
-    o60["notes.call_off_reminder<br/>member · write · input"]
-    o61["notes.count<br/>member · read · input"]
-    o62["notes.create<br/>member · write · input"]
-    o63["notes.export_csv<br/>member · read · input"]
-    o64["notes.get<br/>member · read · input"]
-    o65["notes.import<br/>member · write · input"]
-    o66["notes.list<br/>member · read · input"]
-    o67["notes.notify_followers<br/>member · write|external · input"]
-    o68["notes.now<br/>member · read · input"]
-    o69["notes.post<br/>member · write · input"]
-    o70["notes.record_reminder_failed<br/>member · write · input"]
-    o71["notes.remind_followers<br/>member · write|external · input"]
-    o72["notes.restore<br/>member · write · input"]
-    o73["notes.restore_attempted<br/>system · write · input"]
-    o74["notes.schedule_reminder<br/>member · write · input"]
-    o75["notes.since<br/>member · read · input"]
-    o76["notes.summary<br/>member · read · input"]
-    o79["orders.print_receipt<br/>member · write|external · input"]
-    o80["organizations.accept<br/>person · write · parent"]
-    o81["organizations.admin_invite<br/>platform-admin · write · platform"]
-    o82["organizations.admin_members<br/>platform-admin · read · platform"]
-    o83["organizations.create<br/>system · write · platform"]
-    o84["organizations.grant<br/>owner · write · parent"]
-    o85["organizations.members<br/>member · read · parent"]
-    o86["organizations.register_client<br/>owner · write · parent"]
-    o87["organizations.rename<br/>owner · write · parent"]
-    o88["players.get<br/>anyone · read · unscoped"]
-    o89["profile.contact<br/>person · read · unscoped"]
-    o90["quotes.billed<br/>member · read · input"]
-    o91["short_code.receive<br/>system · write · input"]
-    o92["short_code.route<br/>system · read · platform"]
-    o93["sign_in.admit_client<br/>sign-in · read · input"]
-    o94["sign_in.admit_organization_client<br/>sign-in · read · parent"]
-    o95["sign_in.decide<br/>sign-in · read · unscoped"]
-    o96["sign_in.keep_guest_work<br/>sign-in · write · input"]
-    o97["sign_in.send_email_code<br/>sign-in · external · unscoped"]
-    o98["sign_in.signed_out<br/>sign-in · write · unscoped"]
-    o99["sign_on.claim_domain<br/>owner · write · input"]
-    o100["sign_on.configure<br/>owner · write · input"]
-    o101["sign_on.member<br/>sign-in · write · input"]
-    o102["sign_on.provider<br/>sign-in · read · input"]
-    o103["sign_on.route<br/>sign-in · read · platform"]
-    o104["sign_on.verify_domain<br/>owner · write · input"]
-    o105["sign_on.vouches<br/>sign-in · read · input"]
-    o107["staff.grant<br/>platform-admin · write · platform"]
-    o108["staff.grant_domain<br/>platform-admin · write · platform"]
-    o109["subscriptions.charge<br/>system · write|external · caller"]
-    o110["subscriptions.renew<br/>member · write · input"]
-    o111["suppressions.holder<br/>platform-admin · read · platform"]
-    o112["teams.history<br/>member · read · input"]
-    o113["teams.publish_roster<br/>member · write · input"]
-    o114["teams.rename<br/>member · write · input"]
-    o115["tenants.found<br/>person · write · input"]
-    o116["tenants.list<br/>platform-admin · read · platform"]
-    o117["tenants.name<br/>sign-in · read · input"]
-    o118["tenants.plan<br/>member · read · input"]
-    o119["tenants.set_flag<br/>platform-admin · write · platform"]
-    o120["tenants.set_plan<br/>platform-admin · write · platform"]
-    o121["tenants.set_retention<br/>platform-admin · write · platform"]
-    o122["texts.deliveries<br/>platform-admin · read · platform"]
-    o123["texts.receive<br/>webhook · write · input"]
-    o124["texts.replay<br/>platform-admin · write · platform"]
-    o125["texts.route<br/>webhook · read · parent"]
-    o126["trials.offer<br/>anyone · read · unscoped"]
-    o127["waitlist.join<br/>anyone · write · unscoped"]
-    o128["webhooks.point<br/>member · write · input"]
-    o129["webhooks.send<br/>member · write|external · input"]
-    s130(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    o74["members.grant<br/>owner · write · input"]
+    o75["members.invite<br/>owner · write · input"]
+    o76["members.mine<br/>member · read · unscoped"]
+    o77["notes.call_off_reminder<br/>member · write · input"]
+    o78["notes.count<br/>member · read · input"]
+    o79["notes.create<br/>member · write · input"]
+    o80["notes.export_csv<br/>member · read · input"]
+    o81["notes.get<br/>member · read · input"]
+    o82["notes.import<br/>member · write · input"]
+    o83["notes.list<br/>member · read · input"]
+    o84["notes.notify_followers<br/>member · write|external · input"]
+    o85["notes.now<br/>member · read · input"]
+    o86["notes.post<br/>member · write · input"]
+    o87["notes.record_reminder_failed<br/>member · write · input"]
+    o88["notes.remind_followers<br/>member · write|external · input"]
+    o89["notes.restore<br/>member · write · input"]
+    o90["notes.restore_attempted<br/>system · write · input"]
+    o91["notes.schedule_reminder<br/>member · write · input"]
+    o92["notes.since<br/>member · read · input"]
+    o93["notes.summary<br/>member · read · input"]
+    o96["orders.print_receipt<br/>member · write|external · input"]
+    o97["organizations.accept<br/>person · write · parent"]
+    o98["organizations.admin_invite<br/>platform-admin · write · platform"]
+    o99["organizations.admin_members<br/>platform-admin · read · platform"]
+    o100["organizations.create<br/>system · write · platform"]
+    o101["organizations.grant<br/>owner · write · parent"]
+    o102["organizations.members<br/>member · read · parent"]
+    o103["organizations.register_client<br/>owner · write · parent"]
+    o104["organizations.rename<br/>owner · write · parent"]
+    o105["players.get<br/>anyone · read · unscoped"]
+    o106["profile.contact<br/>person · read · unscoped"]
+    o107["quotes.billed<br/>member · read · input"]
+    o108["short_code.receive<br/>system · write · input"]
+    o109["short_code.route<br/>system · read · platform"]
+    o110["sign_in.admit_client<br/>sign-in · read · input"]
+    o111["sign_in.admit_organization_client<br/>sign-in · read · parent"]
+    o112["sign_in.decide<br/>sign-in · read · unscoped"]
+    o113["sign_in.keep_guest_work<br/>sign-in · write · input"]
+    o114["sign_in.send_email_code<br/>sign-in · external · unscoped"]
+    o115["sign_in.signed_out<br/>sign-in · write · unscoped"]
+    o116["sign_on.claim_domain<br/>owner · write · input"]
+    o117["sign_on.configure<br/>owner · write · input"]
+    o118["sign_on.member<br/>sign-in · write · input"]
+    o119["sign_on.provider<br/>sign-in · read · input"]
+    o120["sign_on.route<br/>sign-in · read · platform"]
+    o121["sign_on.verify_domain<br/>owner · write · input"]
+    o122["sign_on.vouches<br/>sign-in · read · input"]
+    o124["staff.grant<br/>platform-admin · write · platform"]
+    o125["staff.grant_domain<br/>platform-admin · write · platform"]
+    o126["subscriptions.charge<br/>system · write|external · caller"]
+    o127["subscriptions.renew<br/>member · write · input"]
+    o128["suppressions.holder<br/>platform-admin · read · platform"]
+    o129["teams.history<br/>member · read · input"]
+    o130["teams.publish_roster<br/>member · write · input"]
+    o131["teams.rename<br/>member · write · input"]
+    o132["tenants.found<br/>person · write · input"]
+    o133["tenants.list<br/>platform-admin · read · platform"]
+    o134["tenants.name<br/>sign-in · read · input"]
+    o135["tenants.plan<br/>member · read · input"]
+    o136["tenants.set_flag<br/>platform-admin · write · platform"]
+    o137["tenants.set_plan<br/>platform-admin · write · platform"]
+    o138["tenants.set_retention<br/>platform-admin · write · platform"]
+    o139["texts.deliveries<br/>platform-admin · read · platform"]
+    o140["texts.receive<br/>webhook · write · input"]
+    o141["texts.replay<br/>platform-admin · write · platform"]
+    o142["texts.route<br/>webhook · read · parent"]
+    o143["trials.offer<br/>anyone · read · unscoped"]
+    o144["waitlist.join<br/>anyone · write · unscoped"]
+    o145["webhooks.point<br/>member · write · input"]
+    o146["webhooks.send<br/>member · write|external · input"]
+    s147(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
-    o77["onboarding.checklist<br/>member · read · input"]
-    o78["onboarding.start<br/>member · write · input"]
+    o94["onboarding.checklist<br/>member · read · input"]
+    o95["onboarding.start<br/>member · write · input"]
+  end
+  subgraph a16["Levee.Admin.Contracts"]
+    o57["levee.clients.issue<br/>levee.credentials.write · write · platform"]
+    o58["levee.clients.list<br/>levee.credentials.read · read · platform"]
+    o59["levee.clients.revoke<br/>levee.credentials.write · write · platform"]
+    o60["levee.credentials.cancel<br/>levee.credentials.write · write · platform"]
+    o61["levee.credentials.pending<br/>levee.credentials.read · read · platform"]
+    o62["levee.credentials.redeem<br/>levee.credentials.write · write · platform"]
+    o63["levee.invitations.invite<br/>levee.directory.write · write · platform"]
+    o64["levee.invitations.list<br/>levee.directory.read · read · platform"]
+    o65["levee.invitations.revoke<br/>levee.directory.write · write · platform"]
+    o66["levee.keys.issue<br/>levee.credentials.write · write · platform"]
+    o67["levee.keys.list<br/>levee.credentials.read · read · platform"]
+    o68["levee.keys.revoke<br/>levee.credentials.write · write · platform"]
+    o69["levee.members.grant<br/>levee.directory.write · write · platform"]
+    o70["levee.members.list<br/>levee.directory.read · read · platform"]
+    o71["levee.members.revoke<br/>levee.directory.write · write · platform"]
+    o72["levee.orgs.found<br/>levee.directory.write · write · platform"]
+    o73["levee.orgs.list<br/>levee.directory.read · read · platform"]
   end
   a2["Examples.Client<br/>Client"]
   a2 -->|references| a4
@@ -487,8 +511,9 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "130 operations, 1 subscription")
+  Container(a6, "Examples.Host", "Host", "147 operations, 1 subscription")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
+  Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
   ContainerDb(db, "PostgreSQL", "", "20 tables its migrations make")
   System_Ext(v0, "acme", "a vendor")
