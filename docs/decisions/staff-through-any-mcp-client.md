@@ -41,6 +41,10 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   alone, freshly signed in under a live grant, and spends it once by that very call in the call's own transaction
   ([a destructive call staff approve](../sign-in.md#a-destructive-call-staff-approve)).
 
+- **A credential asked for is taken by the person:** a client's `levee.keys.issue` / `levee.clients.issue` answers a
+  receipt; the staff member takes the secret on the provider's Credentials page, freshly signed in under a live grant,
+  while the connection that asked still stands ([a credential staff take](../sign-in.md#a-credential-staff-take)).
+
 **Why:** staff reach the platform's own operations, so a client acting for them is the most a prompt injection could
 steer: hence a fresh sign-in the server enforces, words a person selects with writes never defaulted, a short default life
 with refresh the app's choice, and the grant and connection read on every use. Any client is eligible because staff, like
