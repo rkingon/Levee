@@ -100,6 +100,10 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         var trimmed = address.Trim();
         // Before the row: a delivery the queue refuses leaves no invitation it would have announced. A parent's is delivered
         // only through the delivery declared for parents, never as a partition's.
+        if (parent is not null && invitations is { Delivery: { } partitions, ParentDelivery: null })
+        {
+            throw new InvalidOperationException(InvitationChecks.ParentUndelivered.Format(context.Descriptor.Name, partitions.Operation.Name));
+        }
         if ((parent is null ? invitations.Delivery : invitations.ParentDelivery) is { } delivery)
         {
             var jobs = services.GetService<IPlatformJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name, parent is null ? nameof(InvitationOptions.Deliver) : nameof(InvitationOptions.DeliverToParents)));

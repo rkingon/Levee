@@ -52,7 +52,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
                 : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff or StaffConnection) ? null : Error.Forbidden("access.denied", "No."));
     }
 
-    private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true)
+    private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true, bool parents = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -67,7 +67,10 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
                 {
                     i.Deliver(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
                 }
-                i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                if (parents)
+                {
+                    i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                }
             }));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<SampleDbContext>();
@@ -236,6 +239,40 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         Assert.Contains("declares SendOrgInvitation to deliver each invitation, and no jobs are registered", refused.Message, StringComparison.Ordinal);
         Assert.Contains("or take DeliverToParents(...) out", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("SendInvitation to deliver", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A partition's delivery declared and no parent's, beside the staff's invite to an organization: the start is refused,
+    /// and an organization's invitation made anyway (the start unchecked) is refused, never written undelivered.
+    /// </summary>
+    [Fact]
+    public async Task A_partitions_delivery_alone_beside_an_organizations_invite_refuses_the_start_and_the_invitation()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db, parents: false);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("levee.invitations.invite invites to an organization, and LeveeOptions.Invitations declares Deliver (SendInvitation) for a partition's invitations alone",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(", refused.Message, StringComparison.Ordinal);
+
+        var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
+        var made = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PlatformInvite(organization, address, "owner"), new OrgStaff("sam"), Ct);
+        Assert.False(made.IsSuccess);
+        Assert.Contains(Logged.Entries, e => e.Exception is InvalidOperationException { Message: var m }
+            && m.StartsWith("org_admin.invite invites to an organization, and LeveeOptions.Invitations declares Deliver (SendInvitation)", StringComparison.Ordinal));
+        Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_parent_invitation where address = '{address}'"));
+    }
+
+    [Fact]
+    public async Task Neither_delivery_declared_starts_and_an_invitee_finds_theirs()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db, partitions: false, parents: false);
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     /// <summary>

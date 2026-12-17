@@ -163,6 +163,21 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_invitation_is_emailed_by_its_own_operation()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var (invitation, expires) = (Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(7));
+        var sendId = $"organization-invitation:{invitation}:{expires.ToUnixTimeMilliseconds()}";
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+
+        var sent = await Dispatcher.SendAsync(new SendOrganizationInvitationEmail(invitation, "eve@example.test", organization, "owner", expires, "kim", sendId),
+            new SystemPrincipal(InvitationSender.Subject), Ct);
+
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        Assert.Contains("\"to\":\"eve@example.test\"", pipeline.Mail.Sent.Single(s => s.SendId == sendId).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_organizations_owner_registers_its_client_and_its_admission_reads_the_organization()
     {
         var organization = $"org-{Guid.NewGuid():N}";

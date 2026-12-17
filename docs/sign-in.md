@@ -2282,8 +2282,10 @@ builder.Services.AddMcpServer().WithHttpTransport()
 <!-- snippet: mcp-http-resource -->
 ```csharp
 // A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
-// metadata served, a token for it taken here alone.
-app.MapMcp("/mcp").LeveeResource("Examples", "member").LeveeStaffAccess("platform-admin");
+// metadata served, a token for it taken here alone. Staff found an organization or invite to one only holding every word of the
+// role they make (access.beyond_issuer), so the top role's are offered beside the administration's.
+app.MapMcp("/mcp").LeveeResource("Examples", "member")
+    .LeveeStaffAccess("platform-admin", "levee.directory.read", "levee.directory.write", "owner", "member");
 ```
 <!-- end-snippet -->
 
@@ -2434,7 +2436,10 @@ public static LeveeThirdPartyClients TakeStaffConnections(this LeveeThirdPartyCl
 ```
 <!-- end-snippet -->
 
-The resource offers staff its words beside its mark, as the MCP server's mark above does (`.LeveeStaffAccess("platform-admin")`).
+The resource offers staff its words beside its mark, as the MCP server's mark above does (`.LeveeStaffAccess(...)`): the app's
+own, Levee's administration's ([The platform's administration](admin.md)), and every word the top role grants. A connection
+makes a role only holding every word of it, so without the top role's, founding an organization or inviting to one is refused
+`access.beyond_issuer`.
 
 - **The connection begins with a sign-in of its own.** Whatever the client asks (no `prompt=login`, no `max_age`), staff
   are signed in on the provider's pages for that very request, as their account signs in (its second factor included),
