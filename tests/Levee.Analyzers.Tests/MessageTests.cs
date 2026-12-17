@@ -1331,6 +1331,18 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_name_taken_from_Levees_own_and_a_modules_unnamed_operation_are_told_their_shapes()
+    {
+        Assert.Contains("[Operation(\"<your-area>.<your-verb>\", \"<your-access>\")]", Fix("LEVEE261", "beginning levee."), StringComparison.Ordinal);
+        Assert.Contains("name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write", Fix("LEVEE261", "is an operation of Levee's module"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_operations_sharing_an_MCP_tool_name_are_told_to_keep_the_one_clients_call() =>
+        Assert.Contains("keep the one clients already call", Fix("LEVEE103", "would both be the MCP tool"), StringComparison.Ordinal);
+
+    [Fact]
     public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()
     {
         Assert.Contains("reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Invitations\" />)",

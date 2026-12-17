@@ -667,8 +667,10 @@ builder.Services.AddMcpServer().WithHttpTransport()
 <!-- end-snippet -->
 
 - **One tool per operation a client may call**: not internal, answering once. Its name is the operation's with each dot
-  an underscore (`notes.create` is `notes_create`); two operations that would share a name, or one over 64 characters,
-  fail at startup.
+  an underscore (`notes.create` is `notes_create`); two operations that would share a name fail the build
+  ([LEVEE103](rules.md#levee103-operation-names-are-unique)), and one over 64 characters the startup. A module of Levee's
+  own's operation is a tool only where the Host serves it, shown to staff alone
+  ([A module's operations](modules.md#a-modules-operations)); a destructive one runs once a person approved the call.
 - **From the contract**: the description is the operation's summary, the input schema its input's (`[Secret]` members
   write-only, each member described as [the catalog describes it](#field-descriptions)), and the hints say whether it only reads, is safe to repeat, may overwrite or remove (anything that
   writes), and reaches outside the platform.
@@ -703,7 +705,9 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   anything the model sends for them, in any casing, is dropped, and `Bind` supplies each, or the call fails.
 - **`Render`**: a result as content other than its JSON, such as an image the model should see.
 - **`Send` and `Catalog`**: a server with no dispatcher of its own, beside the client (stdio), sending each call to the
-  app's `/ops`, with the Contracts project's `LeveeCatalog` as its catalog.
+  app's `/ops`, with the Contracts project's `LeveeCatalog` as its catalog. It projects no module of Levee's own's
+  operation, the platform's staff's: it can't judge who lists it, so those are the Host's own server's. A server in the
+  Host handed a `Catalog` projects one only where the Host's own catalog holds it.
 
 ## What holds it
 

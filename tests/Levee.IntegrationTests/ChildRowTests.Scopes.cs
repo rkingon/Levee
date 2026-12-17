@@ -289,10 +289,8 @@ public sealed partial class ChildRowTests
             await postgres.ExecuteAsync($"""
                 create table namesake_firms (id uuid primary key, name text not null);
                 {LeveeSchema.Isolation("namesake_firms", "id")}
-                {ReadOnce.Alter("levee_scope", "namesake_firms", ReadOnce.Owns("id", ReadOnce.Scope))}
                 create table namesake_firm_staff (id uuid primary key, levee_platform uuid not null references namesake_firms (id) on delete cascade, email text not null);
                 {LeveeSchema.Isolation("namesake_firm_staff", "levee_platform")}
-                {ReadOnce.Alter("levee_scope", "namesake_firm_staff", ReadOnce.Owns("levee_platform", ReadOnce.Scope))}
                 """);
         }
         var builder = Host.CreateApplicationBuilder();
@@ -313,7 +311,7 @@ public sealed partial class ChildRowTests
         foreach (var column in new[] { "nullif", "text", "firm_id" })
         {
             data.Add(column, "today's", true);
-            data.Add(column, "read once", true);
+            data.Add(column, "as 0.17.2 wrote it", true);
             data.Add(column, "the app's", true);
             data.Add(column, "the app's, another", false);
             data.Add(column, "in two forms", false);
@@ -337,12 +335,12 @@ public sealed partial class ChildRowTests
         var (firms, staff, key) = ($"{column}_firms", $"{column}_firm_staff", $"\"{column}\"");
         var (rootOwn, childOwn) = policies switch
         {
-            "read once" => (ReadOnce.Alter("levee_scope", firms, ReadOnce.Owns("id", ReadOnce.Scope)), ReadOnce.Alter("levee_scope", staff, ReadOnce.Owns(key, ReadOnce.Scope))),
+            "as 0.17.2 wrote it" => (Bare.Alter("levee_scope", firms, Bare.Owns("id", Bare.Scope)), Bare.Alter("levee_scope", staff, Bare.Owns(key, Bare.Scope))),
             "the app's" => ($"create policy app_named on {firms} as restrictive for select using (id is not null);",
                 $"create policy app_named on {staff} as restrictive for select using ({key} is not null);"),
             "the app's, another" => ($"create policy app_named on {firms} as restrictive for select using (id is not null);",
                 $"create policy app_named on {staff} as restrictive for select using ({key} is null);"),
-            "in two forms" => ("", ReadOnce.Alter("levee_scope", staff, ReadOnce.Owns(key, ReadOnce.Scope))),
+            "in two forms" => ("", Bare.Alter("levee_scope", staff, Bare.Owns(key, Bare.Scope))),
             "a lookup" => (Lookup(firms, "id", "a"), Lookup(staff, key, "a")),
             "a lookup, by another of its columns" => (Lookup(firms, "id", "a"), Lookup(staff, key, "b")),
             "the app's, another check" => ($"create policy app_named on {firms} as restrictive using (id is not null) with check (id is not null);",
@@ -414,15 +412,23 @@ public sealed partial class ChildRowTests
     }
 
     /// <summary>
-    /// An abacus's scope an integer, its beads' a bigint: Levee's policy reads each as its text, held alike, and a policy of
-    /// the app's comparing each with a number, an operator of each one's type, held as 0.17.1 held it, the same in print.
+    /// An abacus's scope an integer, its beads' a bigint: Levee's policy reads each as its text, held alike. A policy of the
+    /// app's comparing each with a number reads each through its own type's operator, which Postgres stores apart however
+    /// alike the two print: refused, naming the policy and the types to move. One that differs otherwise is refused as any
+    /// other, nothing put down to the types.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_childs_scope_of_another_integer_is_held_by_its_roots_policies(bool positive)
+    [InlineData("none")]
+    [InlineData("positive")]
+    [InlineData("another")]
+    public async Task A_childs_scope_of_another_integer_is_held_by_Levees_policies_and_not_by_one_reading_its_type(string app)
     {
-        const string Positive = "create policy app_positive on {0} as restrictive for select using (tenant > 0);";
+        var (abacusPolicy, beadPolicy) = app switch
+        {
+            "positive" => ("tenant > 0", "tenant > 0"),
+            "another" => ("tenant > 0", "tenant < 0"),
+            _ => ("", ""),
+        };
         await postgres.ExecuteAsync($"""
             drop table if exists abacus_beads, abacuses;
             create table abacuses (id uuid primary key, tenant integer not null);
@@ -430,7 +436,8 @@ public sealed partial class ChildRowTests
             create table abacus_beads (id uuid primary key, abacus_id uuid not null, tenant bigint not null);
             {LeveeSchema.Isolation("abacus_beads", "tenant")}
             {LeveeSchema.ChildOf("abacus_beads", "abacus_id", "abacuses", "id", "tenant")}
-            {(positive ? string.Format(CultureInfo.InvariantCulture, Positive, "abacuses") + string.Format(CultureInfo.InvariantCulture, Positive, "abacus_beads") : "")}
+            {(app == "none" ? "" : $"create policy app_positive on abacuses as restrictive for select using ({abacusPolicy});\n"
+                + $"create policy app_positive on abacus_beads as restrictive for select using ({beadPolicy});")}
             """);
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
@@ -439,19 +446,34 @@ public sealed partial class ChildRowTests
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         using var host = builder.Build();
 
-        await host.StartAsync(Ct);
-        await host.StopAsync(Ct);
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        switch (app)
+        {
+            case "positive":
+                Assert.Contains("abacus_beads, where Abacus's Beads are kept, has the policies abacuses has, but app_positive reads columns of other types "
+                    + "(its tenant is bigint where the root's tenant is integer)", failure?.Message ?? "", StringComparison.Ordinal);
+                Assert.Contains("alter table abacus_beads alter column \"tenant\" type integer", failure?.Message ?? "", StringComparison.Ordinal);
+                break;
+            case "another":
+                Assert.Contains("abacus_beads, where Abacus's Beads are kept, isn't held by the policies abacuses is", failure?.Message ?? "", StringComparison.Ordinal);
+                break;
+            default:
+                Assert.Null(failure);
+                await host.StopAsync(Ct);
+                break;
+        }
     }
 
     /// <summary>
     /// A policy of the app's that asks its scope's type whether it's an integer, true on the abacus and false on its beads (a
-    /// bigint): the same in print, held as 0.17.1 held it where it found the key, and refused where it didn't (a key column
-    /// named as a keyword), since what the two do differs.
+    /// bigint): the same in print, but not what the two do, so refused whatever the key's column is named (a keyword among
+    /// them), as Postgres stores it and not as it prints it.
     /// </summary>
     [Theory]
-    [InlineData("abacus_id", true)]
-    [InlineData("nullif", false)]
-    public async Task A_childs_policy_the_same_only_in_print_is_held_only_where_0_17_1_held_it(string key, bool held)
+    [InlineData("abacus_id")]
+    [InlineData("nullif")]
+    public async Task A_childs_policy_the_same_only_in_print_is_refused_naming_the_types_to_move(string key)
     {
         var (abacuses, beads) = key == "nullif" ? ("nullif_abacuses", "nullif_abacus_beads") : ("abacuses", "abacus_beads");
         const string Typed = "create policy app_typed on {0} as restrictive for select using (pg_typeof(tenant)::text = 'integer');";
@@ -475,15 +497,8 @@ public sealed partial class ChildRowTests
 
         var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
 
-        if (held)
-        {
-            Assert.Null(failure);
-            await host.StopAsync(Ct);
-        }
-        else
-        {
-            Assert.Contains($"{beads}, where Abacus's Beads are kept, isn't held by the policies {abacuses} is", failure?.Message ?? "", StringComparison.Ordinal);
-        }
+        Assert.Contains($"{beads}, where Abacus's Beads are kept, has the policies {abacuses} has, but app_typed reads columns of other types (its tenant "
+            + "is bigint where the root's tenant is integer)", failure?.Message ?? "", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -513,13 +528,13 @@ public sealed partial class ChildRowTests
     }
 
     /// <summary>
-    /// A root and its child both shared across scopes, with no key between them: their policies the same, held, a policy of
-    /// the app's on each that reads a system column among them, the same in print, as 0.17.1 held it; one that reads another
-    /// of the child's columns, refused.
+    /// A root and its child both shared across scopes, with no key between them: their policies the same, held. A policy of
+    /// the app's on each that reads a system column (each table's own oid), the same only in print, or another of the child's
+    /// columns, refused: what each reads is its own table's.
     /// </summary>
     [Theory]
     [InlineData("", true)]
-    [InlineData("tableoid is not null", true)]
+    [InlineData("tableoid is not null", false)]
     [InlineData("crew_id is not null", false)]
     public async Task A_child_shared_as_its_root_is_with_no_key_is_compared_by_what_its_policies_read(string own, bool held)
     {

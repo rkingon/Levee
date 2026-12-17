@@ -241,6 +241,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ….… defaults to a value the wire can't write and read back (…). Fix: a default the wire writes as itself, or none (LEVEE104).
 ```
 
+### Destructive unfit
+
+```text wrap
+… declares Destructive and …. Fix: a destructive operation is a write a person approves call by call: Idempotency.Idempotent or Conflicts, no [Secret] in its input; or take Destructive off a read (LEVEE260).
+```
+
 ### Dictionary key
 
 ```text wrap
@@ -269,6 +275,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ```text wrap
 … is a many-dimensional array. Fix: an array of arrays (LEVEE104).
+```
+
+### Named twice
+
+```text wrap
+Two operations are named …: … and …, and a name is one operation's on every surface. Fix: rename the app's own, its name what its clients already call kept by the other's; a module of Levee's own composed twice is referenced at one release (LEVEE103).
 ```
 
 ### Not a choice
@@ -311,6 +323,18 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ```text wrap
 … derives from …: a record's only base is the choice of shapes that names it. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Tool name too long
+
+```text wrap
+… (…) is the MCP tool …, longer than the 64 characters a tool's name may be. Fix: a shorter name, at most 64 characters with each dot an underscore (LEVEE103).
+```
+
+### Tool named twice
+
+```text wrap
+… and … would both be the MCP tool … (each dot an underscore): … and …. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand (LEVEE103).
 ```
 
 ### Value object enum
@@ -659,6 +683,18 @@ Levee's modules … each follow another of them, so none can be installed first.
 … each declare Levee's module …, and a module is composed once. Fix: reference one of them, every Levee package at the same release.
 ```
 
+### Uncomposed
+
+```text wrap
+… is an operation of Levee's module …, which the app doesn't compose, so nothing of the module's handles it. Fix: reference …'s package from the project that declares the app's context, every Levee package at the same release.
+```
+
+### Unhandled
+
+```text wrap
+… is an operation … contributes, and the handler the container resolves for it isn't that module's own (none, or one registered after it), so a call would run what the module never declared. Fix: take out the app's registration of a handler for …, and reference every Levee package at the same release.
+```
+
 ### Unrequired
 
 ```text wrap
@@ -777,6 +813,12 @@ The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <You
 
 ```text wrap
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
+```
+
+### Child policies typed
+
+```text wrap
+…, where …'s … are kept, has the policies … has, but … reads columns of other types (…): what each type's operator or cast reads (a comparison with a number, pg_typeof) answers differently on each, however alike the two print, so a … that loads could load only some of its …. Fix: in a migration, drop …'s policies (Postgres alters no column a policy reads), alter table … …, and make them again (EnableScopeIsolation("…", "<YourScopeColumn>") and the app's own); or write … on both so it reads each column's text alone, as Levee's own do.
 ```
 
 ### Child scope compared
@@ -1267,6 +1309,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 
 ```text wrap
 Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone, as it answers: …. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeIdentity changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeIdentity; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+```
+
+### Opened unknown
+
+```text wrap
+o.BeyondStaff<…>() opens … to callers who aren't staff, and the app composes no module of Levee's own contributing it, so it opens nothing: an operation of the app's own is its access policy's already. Fix: name an operation a module the app composes contributes, or take the call out.
 ```
 
 ### Operation misdeclared

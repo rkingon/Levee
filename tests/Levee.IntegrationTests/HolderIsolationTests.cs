@@ -107,13 +107,13 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("a1,a1b,a2,p,p2", await SeenAsync(new As("acme", Any: true), "held_writes"));
     }
 
-    /// <summary>Both policies with each call read once a statement, as a later Tool may write them: rows held as they are today.</summary>
+    /// <summary>Both policies as 0.17.2 wrote them, each call evaluated once a row: rows held as they are read once a statement.</summary>
     [Fact]
-    public async Task A_holder_read_once_a_statement_holds_its_rows_as_today()
+    public async Task A_holder_as_0_17_2_wrote_it_holds_its_rows_as_read_once()
     {
         await HeldTableAsync("held_once", LeveeSchema.Isolation("held_once", "Project"));
-        await postgres.ExecuteAsync(ReadOnce.Alter("levee_scope", "held_once", ReadOnce.Owns("\"Project\"", ReadOnce.Scope))
-            + ReadOnce.Alter("levee_holder", "held_once", ReadOnce.Holder("\"Holder\"")));
+        await postgres.ExecuteAsync(Bare.Alter("levee_scope", "held_once", Bare.Owns("\"Project\"", Bare.Scope))
+            + Bare.Alter("levee_holder", "held_once", Bare.Holder("\"Holder\"")));
         var one = new As("acme", "agent:1");
 
         Assert.Equal("a1,p", await SeenAsync(one, "held_once"));
