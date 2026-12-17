@@ -74,6 +74,52 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         return [.. rows.Select(r => new ApiKey(r.Id, r.Prefix, r.Access, r.IssuedBy, r.IssuedAt, r.ExpiresAt, r.RevokedAt, r.LastUsedAt) { Holder = r.Holder })];
     }
 
+    public async Task<Result<IssuedApiKey>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(access);
+        var context = NamedCredential.Open(current, nameof(IApiKeys), "issue an API key", target, write: true);
+        if (NamedCredential.Unfit(ReceiptKind.ApiKey, target, expiresAt, context.Now) is { } unfit)
+        {
+            return unfit;
+        }
+        var issuable = NamedCredential.Issuable(access, context, catalog, options, "A key");
+        if (!issuable.IsSuccess)
+        {
+            return issuable.Error;
+        }
+        var lead = options.Leads.ApiKeys?.Current
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IApiKeys", CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys)));
+        var (prefix, key, hash) = ApiKeyText.Make(lead);
+        await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
+            $"select 1 as \"Value\" from {Schema}.levee_api_key_admin_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}})",
+            target.ScopeKey, target.Holder, id, lead, prefix, hash, issuable.Value, expiresAt?.ToUniversalTime())).SingleAsync(ct);
+        return new IssuedApiKey(id, prefix, key);
+    }
+
+    public async Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        NamedCredential.Open(current, nameof(IApiKeys), "revoke an API key", target, write: true);
+        return target.ScopeKey is not null && await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_api_key_admin_revoke({{0}}, {{1}}, {{2}}) as \"Value\"", target.ScopeKey, target.Holder, id)).SingleAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<ApiKey>> ListAsync(CredentialTarget target, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        NamedCredential.Listing(NamedCredential.Open(current, nameof(IApiKeys), "list API keys", target, write: false), ApiKeyChecks.ListCached);
+        if (target.ScopeKey is null)
+        {
+            return [];
+        }
+        var rows = await db.Database.SqlQuery<KeyRow>(FormattableStringFactory.Create(
+            $"select id as \"Id\", prefix as \"Prefix\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
+            + $"expires_at as \"ExpiresAt\", revoked_at as \"RevokedAt\", last_used_at as \"LastUsedAt\", holder as \"Holder\" from {Schema}.levee_api_key_admin_list({{0}}, {{1}})",
+            target.ScopeKey, target.Holder)).ToListAsync(ct);
+        return [.. rows.Select(r => new ApiKey(r.Id, r.Prefix, r.Access, r.IssuedBy, r.IssuedAt, r.ExpiresAt, r.RevokedAt, r.LastUsedAt) { Holder = r.Holder })];
+    }
+
     private OperationContext InScope(string what, bool write)
     {
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)

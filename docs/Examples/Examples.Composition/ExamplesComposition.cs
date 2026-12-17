@@ -76,6 +76,7 @@ public static class ExamplesComposition
         services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
         services.AddCredentialOpeningsLog(); // every open of a tenant's sealed credential, off the send's path
         services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs as that member
+        services.AddOrganizationFounding(); // the app's own organization row, made as staff found one
         return services;
     }
 }

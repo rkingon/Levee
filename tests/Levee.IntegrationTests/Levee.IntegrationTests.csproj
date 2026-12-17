@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- Levee's invitations composed for the suite: the Sample composes none, and invitations' tests are here. -->
     <ProjectReference Include="../../src/Levee.Invitations/Levee.Invitations.csproj" />
+    <ProjectReference Include="../../src/Levee.Organizations/Levee.Organizations.csproj" />
     <ProjectReference Include="../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
     <!-- Levee's inbound module composed for the suite: the Sample takes no vendor's deliveries, and inbound's tests are here. -->
     <ProjectReference Include="../../src/Levee.Inbound/Levee.Inbound.csproj" />

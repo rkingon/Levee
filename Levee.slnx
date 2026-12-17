@@ -25,6 +25,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Levee/Levee.csproj" />
+    <Project Path="src/Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
     <Project Path="src/Levee.Analyzers/Levee.Analyzers.csproj" />
     <Project Path="src/Levee.ApiAccess/Levee.ApiAccess.csproj" />
     <Project Path="src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
@@ -40,6 +41,7 @@
     <Project Path="src/Levee.Inbound.Host/Levee.Inbound.Host.csproj" />
     <Project Path="src/Levee.Invitations/Levee.Invitations.csproj" />
     <Project Path="src/Levee.Mcp/Levee.Mcp.csproj" />
+    <Project Path="src/Levee.Organizations/Levee.Organizations.csproj" />
     <Project Path="src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <Project Path="src/Levee.Pages/Levee.Pages.csproj" />
     <Project Path="src/Levee.Plans/Levee.Plans.csproj" />

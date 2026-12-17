@@ -138,11 +138,12 @@ one, with what a Host calls of it, as their packages declare them:
 <!-- generated: modules -->
 | Module | Its schema | Its Host side | Activated with | Mapped with |
 |---|---|---|---|---|
-| `Levee.ApiAccess` | 2 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
+| `Levee.ApiAccess` | 3 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
 | `Levee.Events` | 1 | · | · | · |
 | `Levee.Identity` | 1 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
 | `Levee.Inbound` | 2 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
-| `Levee.Invitations` | 2 | · | · | · |
+| `Levee.Invitations` | 3 | · | · | · |
+| `Levee.Organizations` | none | · | · | · |
 | `Levee.Plans` | 1 | · | · | · |
 | `Levee.Webhooks` | 2 | · | · | · |
 <!-- end-generated -->
@@ -233,13 +234,13 @@ pages, which the Host that signs people in references, activates with `AddLeveeI
 ## A module's operations
 
 A module of Levee's own may contribute operations to the app's catalog (the admin operations Levee ships for the platform's
-staff among them): in the catalog of every root that composes the module, by the same one reference, and of none that
+staff among them, [The platform's administration](admin.md)): in the catalog of every root that composes the module, by the same one reference, and of none that
 doesn't, whatever else it references. Each is named `levee.<module>.<verb>` and granted by a word `levee.<set>.read` or
 `levee.<set>.write`, which no operation of the app's may take
 ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
 
 Its contracts are in a contracts package of the module's (`Levee.<Module>.Contracts`, built under the Contracts role, as an
-app's Contracts project is), which a client or a web references alone, never the module's package: its catalog
+app's Contracts project is; the administration's, every module's, in `Levee.Admin.Contracts`), which a client or a web references alone, never the module's package: its catalog
 (`LeveeCatalog`) goes into the web's (`LeveeWebCatalog`) as any Contracts project's does, and its client sends them over the
 wire. Its handlers are the module's package's own: a handler of the app's for one fails the build
 ([LEVEE102](rules.md#levee102-every-operation-has-one-handler)), and the Host doesn't start where the handler the container
