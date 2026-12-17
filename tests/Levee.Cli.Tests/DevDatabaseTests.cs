@@ -921,20 +921,48 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task A_kept_database_another_drain_role_reads_is_refused_unless_the_Tools_LeveeSchema_Drains_recorded_it()
+    public async Task A_kept_database_another_drain_role_still_reads_once_the_Tool_ran_is_refused_unless_the_Tools_LeveeSchema_Drains_recorded_it()
     {
         var roles = new DevDatabase.Roles("app", "jobs", Drain: "drain");
         var two = OwnerState.Empty with { DrainReaders = new HashSet<string>(["drain", "audit_drain"]) };
 
-        Assert.StartsWith("The database dev keeps is granted to audit_drain as the drains' role", DevDatabase.GrantedElsewhere(two, roles), StringComparison.Ordinal);
-        Assert.StartsWith("The database dev keeps is granted to audit_drain as the drains' role",
-            DevDatabase.GrantedElsewhere(two with { DrainsDeclared = new HashSet<string>(["drain"]) }, roles), StringComparison.Ordinal);
+        Assert.StartsWith("Once the owner's setup ran, the database dev keeps still lets audit_drain read every scope's audit as a drain's role",
+            DevDatabase.DrainedElsewhere(two, roles), StringComparison.Ordinal);
+        Assert.StartsWith("Once the owner's setup ran, the database dev keeps still lets audit_drain read every scope's audit as a drain's role",
+            DevDatabase.DrainedElsewhere(two with { DrainsDeclared = new HashSet<string>(["drain"]) }, roles), StringComparison.Ordinal);
         // The Tool's LeveeSchema.Drains takes back a role the app no longer declares itself.
         var recorded = two with { DrainsDeclared = new HashSet<string>(["drain", "audit_drain"]) };
-        Assert.Null(DevDatabase.GrantedElsewhere(recorded, roles));
+        Assert.Null(DevDatabase.DrainedElsewhere(recorded, roles));
+        Assert.Null(DevDatabase.GrantedElsewhere(two, roles));
         var planned = new Owner(recorded);
         await DevDatabase.ProvisionAsync(App(), roles, planned, Connection, "/app", (_, _, _) => Task.FromResult((0, "Migrated.")), Ct);
         Assert.DoesNotContain(planned.Ran, sql => sql.Contains("levee_drain_", StringComparison.Ordinal));
+        // A Tool that leaves the other reader is refused once it ran, the reader named.
+        var left = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), roles, new Owner(two), Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "Migrated.")), Ct));
+        Assert.Contains("audit_drain", left.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_database_an_earlier_release_granted_another_drain_role_is_the_Tools_to_reconcile_before_dev_holds_it_to_the_Hosts()
+    {
+        // As 0.17.2 left it: its drain's role granted by hand, read by its audit policy, and no record of the drains the app declares.
+        var roles = new DevDatabase.Roles("app", "jobs", Drain: "drain");
+        var earlier = new HashSet<string>(["levee_drain"]);
+        var owner = new Owner(OwnerState.Empty with { Drains = earlier, DrainReaders = earlier });
+        var ran = false;
+
+        var provisioned = await DevDatabase.ProvisionAsync(App(), roles, owner, Connection, "/app", (_, _, _) =>
+        {
+            // The Tool's first LeveeSchema.Drains run: the earlier role found by its policy and taken back, the declared one granted.
+            ran = true;
+            var declared = new HashSet<string>(["drain"]);
+            owner.State = owner.State with { Drains = declared, DrainReaders = declared, DrainsDeclared = declared };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.True(ran);
+        Assert.Equal("drain granted by its Tool as the drains it declares", provisioned.Did[^1]);
     }
 
     [Fact]

@@ -479,7 +479,9 @@ says how it's made, in the order it's made:
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
 - `Modules` installs the modules of Levee's own the app composes (`LeveeComposition.Modules`) after `Sql`, as the owner's
   deploy step does.
-- `Plan` (`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`) makes
+- `Plan` (`LeveeHostPlan.Of<Entry>((services, configuration, environment) => services.Add<YourApp>(configuration,
+  environment))`, the Composition's registration over the settings the test's `WebApplicationFactory<Entry>` Host reads, its
+  `ASPNETCORE_` variables among them; or `LeveeOwnerPlan.Of(services)` over settings of the test's own) makes
   each drain's login a role and grants them as the Tool does (`LeveeSchema.Drains`), after Levee's grants; it grants none
   where the app declares no drain, whatever modules it composes. `DrainRole` names a drain's role granted by hand
   (`LeveeSchema.DrainGrants`), for a drain kept on a connection string of its own (`d.ConnectionString =
