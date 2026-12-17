@@ -65,6 +65,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             (_, Connector or MappedConnector) => null,
             // Staff's own work, whether they send it or a client they connected does, which Levee narrows to the words they selected.
             ("ops.read" or "ops.write", StaffMember or StaffConnection) when request.Scope.Platform => null,
+            // Levee's own staff operations, as its staff gate granted them.
+            _ when request.ModuleGranted => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 

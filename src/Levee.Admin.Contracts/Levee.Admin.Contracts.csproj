@@ -9,7 +9,7 @@
     <LeveeRole>Contracts</LeveeRole>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) The contracts of Levee's own administration, the platform's staff's: organizations, their members and invitations, and the credentials the platform names.</Description>
+    <Description>$(LeveeTagline) The contracts of Levee's own administration, the platform's staff's: organizations, their members and invitations, and the credentials the platform names; every tenant's jobs, deliveries, audit and drains.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

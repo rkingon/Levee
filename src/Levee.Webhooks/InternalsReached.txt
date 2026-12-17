@@ -38,6 +38,17 @@ Levee.SealedSlot
 Levee.SealedSlot.Purpose
 Levee.SealedSlot.PurposesHeldTo(string, string)
 Levee.SealedSlot.SealedSlot(string, string, string, string, System.Guid)
+Levee.StaffAdmin
+Levee.StaffAdmin.Below(string)
+Levee.StaffAdmin.Cursor(System.DateTimeOffset, string)
+Levee.StaffAdmin.Mark
+Levee.StaffAdmin.MostPage
+Levee.StaffAdmin.NotACursor
+Levee.StaffAdmin.ReadAsync(System.Data.Common.DbConnection, System.Data.Common.DbTransaction, string, System.Action<System.Data.Common.DbCommand>, System.Threading.CancellationToken)
+Levee.StaffAdmin.Running(Levee.CurrentOperation, string, string, bool)
+Levee.StaffAdmin.Setting
+Levee.StaffAdmin.Taken(int)
+Levee.StaffAdmin.Uninstalled(System.Data.Common.DbException)
 Levee.StartupCheck
 Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)
@@ -47,6 +58,7 @@ Levee.TenantEndpoint.Purposes(Levee.SealedSlot, string)
 Levee.TenantEndpoint.Read(string)
 Levee.TenantEndpoint.Sealed(byte[], Levee.SealedSlot, object, System.Type, string)
 Levee.TenantEndpoint.Store()
+Levee.TenantEndpoint.Unreadable
 Levee.WebhookSender.Principal
 Levee.WorkScope.EveryHolder
 

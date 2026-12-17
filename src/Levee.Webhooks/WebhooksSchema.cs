@@ -16,8 +16,8 @@ internal sealed class WebhooksSchema : ModuleSchema
 
     public const string AttemptTable = "levee_webhook_attempt";
 
-    /// <summary>The schema's version: 2 keeps a replay asked for while an attempt is on the wire until that attempt has settled.</summary>
-    public const int Version = 2;
+    /// <summary>The schema's version: 2 keeps a replay asked for while an attempt is on the wire until that attempt has settled; 3 lets staff read and replay every scope's.</summary>
+    public const int Version = 3;
 
     public const string Trigger = "levee_webhook_record";
 
@@ -30,7 +30,7 @@ internal sealed class WebhooksSchema : ModuleSchema
     /// <summary>The longest wait between a delivery's attempts.</summary>
     public const string LongestWait = "6 hours";
 
-    public override string Install(string schema) => Tables(schema) + "\n" + Recording(schema) + "\n" + Tenants(schema) + "\n" + Sending(schema);
+    public override string Install(string schema) => Tables(schema) + "\n" + Recording(schema) + "\n" + Tenants(schema) + "\n" + Sending(schema) + "\n" + Staff(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) => [.. Runtime(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
 
@@ -43,7 +43,68 @@ internal sealed class WebhooksSchema : ModuleSchema
         $"{schema}.levee_webhook_replay(uuid)", $"{schema}.levee_webhook_open(uuid, uuid)",
         $"{schema}.levee_webhook_due(integer, interval)", $"{schema}.levee_webhook_attempted(uuid, uuid, text, boolean, boolean, integer, interval, integer)",
         $"{schema}.levee_webhook_release(uuid, uuid)",
+        $"{schema}.levee_webhook_admin_deliveries(text, uuid, text, timestamptz, uuid, integer)", $"{schema}.levee_webhook_admin_replay(text, uuid)",
     ];
+
+    /// <summary>
+    /// Every scope's deliveries for staff, from Levee's admin operations alone: what each was and how it went, never its body,
+    /// its endpoint's path or a secret; and a replay of one named with its tenant, as the tenant's own replay makes it.
+    /// </summary>
+    private static string Staff(string schema) => $$"""
+        create or replace function {{schema}}.levee_webhook_admin_guard() returns void
+          language plpgsql stable set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            if coalesce(current_setting('{{StaffAdmin.Setting}}', true), '') <> '{{StaffAdmin.Mark}}' or not coalesce({{schema}}.levee_platform(), false) then
+              raise exception 'Every scope''s webhooks are administered by Levee''s staff operations alone' using errcode = '42501';
+            end if;
+          end $$;
+        revoke all on function {{schema}}.levee_webhook_admin_guard() from public;
+        -- Newest first, a page at a time below (p_before_at, p_before_id).
+        create or replace function {{schema}}.levee_webhook_admin_deliveries(p_scope text, p_endpoint uuid, p_state text, p_before_at timestamptz,
+          p_before_id uuid, p_take integer) returns setof jsonb
+          language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            perform {{schema}}.levee_webhook_admin_guard();
+            return query select jsonb_build_object('id', d.id, 'endpoint', d.endpoint, 'stored', e.endpoint, 'scope', d.scope,
+                'message', d.message, 'event', d.event, 'recorded_at', d.recorded_at, 'state', d.state, 'attempts', d.attempts,
+                'next_at', case when d.state = 'pending' then d.next_at end, 'last_outcome', d.last_outcome, 'sent_at', d.sent_at,
+                'replay_pending', d.replay_pending, 'endpoint_off', e.off_at is not null, 'endpoint_retired', e.retired_at is not null)
+              from {{schema}}.{{DeliveryTable}} d join {{schema}}.{{EndpointTable}} e on e.id = d.endpoint
+              where (p_scope is null or d.scope = p_scope) and (p_endpoint is null or d.endpoint = p_endpoint)
+                and (p_state is null or d.state = p_state)
+                and (p_before_at is null or (d.recorded_at, d.id) < (p_before_at, p_before_id))
+              order by d.recorded_at desc, d.id desc
+              limit least(greatest(p_take, 0), 100);
+          end $$;
+        -- One delivery, named with its tenant: an unsubscribed endpoint's is left as it is, an endpoint turned off is sent once
+        -- the tenant turns it on, and one on the wire is sent again once that attempt has settled.
+        create or replace function {{schema}}.levee_webhook_admin_replay(p_scope text, p_delivery uuid) returns text
+          language plpgsql volatile security definer set search_path = {{schema}}, pg_temp
+          as $$
+          declare
+            v_off boolean;
+            v_retired boolean;
+          begin
+            perform {{schema}}.levee_webhook_admin_guard();
+            if current_setting('transaction_read_only') = 'on' then
+              raise exception 'A webhook is replayed in a write' using errcode = '25006';
+            end if;
+            select e.off_at is not null, e.retired_at is not null into v_off, v_retired
+              from {{schema}}.{{DeliveryTable}} d join {{schema}}.{{EndpointTable}} e on e.id = d.endpoint
+              where d.id = p_delivery and d.scope = p_scope
+              for update of d;
+            if not found then
+              return 'not_found';
+            end if;
+            if v_retired then
+              return 'retired';
+            end if;
+            perform {{schema}}.levee_webhook_replay_of(p_delivery, p_scope);
+            return case when v_off then 'held_off' else 'replayed' end;
+          end $$;
+        """;
 
     private static string Tables(string schema) => $$"""
         create table if not exists {{schema}}.{{EndpointTable}} (
@@ -235,14 +296,22 @@ internal sealed class WebhooksSchema : ModuleSchema
         -- The scope's delivery sent again, as it was recorded, its attempts renewed: at once where no attempt holds it, else once
         -- the attempt holding it has settled, been given back or lost its claim, so the attempt already on the wire is recorded.
         -- One statement: a claim taken as it runs is the one it reads. A claimed delivery is always pending, never sent or ended.
-        create or replace function {{schema}}.levee_webhook_replay(p_delivery uuid) returns boolean language plpgsql volatile security definer
+        -- The owner's alone, behind each entry point that found the delivery its caller's: p_scope is the one the update holds it to.
+        create or replace function {{schema}}.levee_webhook_replay_of(p_delivery uuid, p_scope text) returns boolean language plpgsql volatile security definer
           set search_path = {{schema}}, pg_temp
           as $$
           begin
             update {{schema}}.{{DeliveryTable}} d set state = 'pending', sent_at = null, ended_at = null, replay_pending = d.claim is not null,
                 budget = case when d.claim is null then 0 else d.budget end, next_at = case when d.claim is null then now() else d.next_at end
-              where d.id = p_delivery and d.scope = {{schema}}.levee_webhook_scope(true);
+              where d.id = p_delivery and d.scope = p_scope;
             return found;
+          end $$;
+        revoke all on function {{schema}}.levee_webhook_replay_of(uuid, text) from public;
+        create or replace function {{schema}}.levee_webhook_replay(p_delivery uuid) returns boolean language plpgsql volatile security definer
+          set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            return {{schema}}.levee_webhook_replay_of(p_delivery, {{schema}}.levee_webhook_scope(true));
           end $$;
         revoke all on function {{schema}}.levee_webhook_subscribe(uuid, text, bytea, text[]) from public;
         revoke all on function {{schema}}.levee_webhook_unsubscribe(uuid) from public;

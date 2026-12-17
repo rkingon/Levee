@@ -68,6 +68,7 @@ jobs and `LeveeClient` try it again.
 | `store.invalid_value` | Validation | 400 | no | A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug. |
 | `store.stale` | Conflict | 409 | no | An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store unreachable, or timed out: try again. |
+| `stream.view_changed` | Unavailable | 503 | yes | A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it again, which reads what is whole, the reader told to discard what it holds. |
 | `unauthenticated` | Unauthenticated | 401 | no | No credentials, or ones the platform doesn't accept. |
 | `webhooks.event_unknown` | Validation | 400 | no | An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed. |
 

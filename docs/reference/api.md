@@ -578,6 +578,11 @@ there to write it with.
 
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
+**`Levee.IResumableSubscriptionHandler<TSubscription, TItem>`**: A subscription whose stream a reader can resume where it was, past a position of a durable, ordered source of its changes (a feed, `HasFeed()`), rather than read what is again. Opt-in: a subscription handled by an `ISubscriptionHandler` is read whole each time it opens. Over HTTP each position goes to the reader sealed and bound to who opened the stream, where and with what input; one that doesn't hold, has expired or that the source no longer keeps opens the stream anew, the reader told to discard what it holds.
+
+- `ResumeAsync(TSubscription subscription, string! after, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>?>!`: Resumed past `after`, a position this handler yielded to this reader: watch, then null where the source no longer keeps it (its retention passed it, or what the reader may see changed: a view revision the position carries), and the stream opens anew; else the changes past it, each run followed by its position. A replay that finds a gap as it reads yields `Resumable.Reset`, and the stream opens anew from there.
+- `SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>!`: Opened anew: watch, then what is, read in one read-only operation with the position it was read at, each item then `Resumable.At` that position (everything before the first position is what is, which a reader that breaks off before it reads again whole), then each change, each run of them followed by the position past it.
+
 **`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
 
 - `ScopeKey { get; } -> string!`: Never null or blank: the dispatcher refuses an operation without its scope.
@@ -1031,6 +1036,7 @@ there to write it with.
 - `const Uninvited = "scope.uninvited" -> string!`: An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read.
 - `const UnknownOperation = "operation.unknown" -> string!`: No such operation in the catalog, or none a client may call.
 - `const Unreachable = "platform.unreachable" -> string!`: A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.
+- `const ViewChanged = "stream.view_changed" -> string!`: A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it again, which reads what is whole, the reader told to discard what it holds.
 - `const WebhookEventUnknown = "webhooks.event_unknown" -> string!`: An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed.
 
 **`Levee.LeveeEventAttribute`**: Generated: one per product event the assembly declares (a `ProductEventAttribute` record that isn't an operation), its shape as the audit writes it, for `dotnet levee catalog` to publish and `diff` to hold as it holds an operation's result: the platform writes it, and what reads it downstream was built on the published catalog.
@@ -1094,6 +1100,7 @@ there to write it with.
 - `RefuseUndeclaredErrors { get; set; } -> bool`: A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
 - `SubscriptionKeepAlive { get; set; } -> System.TimeSpan`: How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.
 - `SubscriptionRecheck { get; set; } -> System.TimeSpan`: How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
+- `SubscriptionResume { get; set; } -> System.TimeSpan`: How long a position a resumable subscription's stream hands its reader holds (`IResumableSubscriptionHandler`): one older opens the stream anew, the reader told to discard what it holds. A source that keeps its changes for less says so itself, as its replay can't reach a position.
 
 **`Levee.LeveeOwnerPlan`**: What the owner's deploy step grants for the modules an app composes, read from the very registration its Hosts compose with: each drain's role, by the login its declaration names (`d.Login`). A login merely present in the settings grants nothing.
 
@@ -1577,6 +1584,32 @@ there to write it with.
 - `static implicit operator Levee.Result<T>(Levee.Error! error) -> Levee.Result<T>`
 - `static implicit operator Levee.Result<T>(T value) -> Levee.Result<T>`
 
+**`Levee.Resumable`**: Where a resumable subscription's stream is, beside its items: `yield return Resumable.At(position);`.
+
+- `static At(string! position) -> Levee.ResumePoint`: The position past everything yielded before it: a reader resuming from it is sent what comes after. At most `Resumable.MostPosition` characters; past a longer one, a reader that breaks off reads whole again.
+- `const MostPosition = 1024 -> int`: The longest position a reader is handed: what it sends back as it resumes fits a header and a URL.
+- `static Reset { get; } -> Levee.ResumePoint`: In a replay alone: the reader's position can't be brought forward, so the stream opens anew.
+
+**`Levee.ResumableKind`**
+
+- `At = 1 -> Levee.ResumableKind`
+- `Item = 0 -> Levee.ResumableKind`
+- `Reset = 2 -> Levee.ResumableKind`
+
+**`Levee.Resumable<TItem>`**: What a resumable subscription's handler yields: an item (yielded as it is), the position past what it yielded so far (`Resumable.At`), or, in a replay, that what the reader holds can't be brought forward (`Resumable.Reset`).
+
+- `Item { get; } -> TItem`: The item, for `ResumableKind.Item`.
+- `Kind { get; } -> Levee.ResumableKind`
+- `Position { get; } -> string?`: The source's position, for `ResumableKind.At`: the handler's own text, which only it reads.
+- `Resumable() -> void`
+- `static implicit operator Levee.Resumable<TItem>(Levee.ResumePoint point) -> Levee.Resumable<TItem>`
+- `static implicit operator Levee.Resumable<TItem>(TItem item) -> Levee.Resumable<TItem>`
+
+**`Levee.ResumePoint`**: A position, or a reset (`Resumable.Reset`), as a resumable handler yields it.
+
+- `Position { get; } -> string?`: The position; null for a reset.
+- `ResumePoint() -> void`
+
 **`Levee.RetiredAttribute`**: A member's wire name its record no longer carries, kept from coming back as another shape (as protobuf reserves a field): what was written with it (a job queued, an answer a key or a step kept, a client not yet upgraded) outlives the release that removed it. `dotnet levee diff` refuses a member removed without it, and LEVEE104 a member written under it again.
 
 - `Name { get; } -> string!`
@@ -1801,6 +1834,14 @@ there to write it with.
 
 **`~override Levee.FeedCursor`**
 
+**`~override Levee.Resumable`1`**
+
+- `ToString() -> string`
+
+**`~override Levee.ResumePoint`**
+
+- `ToString() -> string`
+
 **`~override Levee.Unit`**
 
 - `ToString() -> string`
@@ -1959,6 +2000,12 @@ there to write it with.
 
 - `Library { get; } -> string!`
 - `SeparateContextAttribute(string! library) -> void`
+
+## Levee.Admin
+
+**`Levee.Admin.AdminModule`**: Levee's module of the platform's staff's admin over what its core and its jobs run: every tenant's jobs, and the audit. Its operations are staff's alone, in the catalog of every root that composes it, by referencing it from the project that declares the app's context; each is answered where the Host runs Levee's jobs and its store, and refused with the fix where it doesn't.
+
+- `AdminModule() -> void`
 
 ## Levee.ApiAccess
 
@@ -2166,6 +2213,19 @@ there to write it with.
 
 - `Consents { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentForm!>!`: The member's consents.
 
+**`Levee.Identity.CredentialForm`**: One credential waiting to be taken.
+
+- `AskedBy { get; } -> string!`: Who asked: a client by the name it gave and its id, or "you".
+- `Decline { get; } -> Levee.Web.PostTarget!`: Declines it: a button alone.
+- `Pending { get; } -> Levee.Admin.CredentialPending!`: What it is, where it's bound, its words, the client that asked and when it lapses.
+- `Take { get; } -> Levee.Web.PostTarget!`: Takes it, its secret shown once: a button alone.
+
+**`Levee.Identity.CredentialsState`**: The credentials waiting for the signed-in staff member to take, and the one just taken, its secret shown once.
+
+- `Pending { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.CredentialForm!>!`: The credentials asked for and not yet taken.
+- `Refused { get; } -> string?`: Why nothing was taken or declined; null otherwise.
+- `Taken { get; } -> Levee.Admin.CredentialTaken?`: The credential just taken, its secret on this answer alone; null otherwise.
+
 **`Levee.Identity.DeviceState`**: A device's approval: the code it shows entered (`DeviceState.Enter`), then the device allowed or not (`DeviceState.Approve`), then the outcome (`DeviceState.Answered`).
 
 - `const Allow = "yes" -> string!`: The decision that allows it.
@@ -2262,6 +2322,7 @@ there to write it with.
 - `Code<TPage>() -> void`
 - `Consent<TPage>() -> void`
 - `Consents<TPage>() -> void`
+- `Credentials<TPage>() -> void`
 - `Device<TPage>() -> void`
 - `ExternalLogin<TPage>() -> void`
 - `Lockout<TPage>() -> void`
@@ -2281,6 +2342,7 @@ there to write it with.
 - `Code { get; set; } -> string?`
 - `Consent { get; set; } -> string?`
 - `Consents { get; set; } -> string?`
+- `Credentials { get; set; } -> string?`: Where staff take a credential a client of theirs asked for.
 - `Device { get; set; } -> string?`: A device's approval, OpenIddict's end-user verification endpoint.
 - `ExternalLogin { get; set; } -> string?`
 - `Lockout { get; set; } -> string?`
@@ -2510,14 +2572,228 @@ there to write it with.
 
 ## Levee.Admin.Contracts
 
+**`Levee.Admin.AdminAuditPage`**
+
+- `AdminAuditPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminAuditRecord!>! Records, string? Next) -> void`
+- `Next { get; init; } -> string?`
+- `Records { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminAuditRecord!>!`
+
+**`Levee.Admin.AdminAuditRecord`**: One write as the audit keeps it: who, what, how it came in, and the names of the events it tracked.
+
+- `AdminAuditRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string? Parent, string? Holder, string! Subject, string? SubjectKind, string! Operation, string? Entry, string? Client, string? CredentialKind, string? TraceId, string? AppVersion, System.Collections.Generic.IReadOnlyList<string!>! Events) -> void`
+- `AppVersion { get; init; } -> string?`
+- `At { get; init; } -> System.DateTimeOffset`
+- `Client { get; init; } -> string?`
+- `CredentialKind { get; init; } -> string?`
+- `Entry { get; init; } -> string?`
+- `Events { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `Holder { get; init; } -> string?`
+- `Id { get; init; } -> System.Guid`
+- `Operation { get; init; } -> string!`
+- `Parent { get; init; } -> string?`
+- `Scope { get; init; } -> string?`
+- `Subject { get; init; } -> string!`
+- `SubjectKind { get; init; } -> string?`
+- `TraceId { get; init; } -> string?`
+
+**`Levee.Admin.AdminDrain`**: A drain's place: the audit record its cursor names, when that's a record, and a batch it has in flight.
+
+- `AdminDrain(string! Drain, Levee.Admin.AdminDrainPhase Phase, System.Guid? At, System.DateTimeOffset? AtRecordedAt, System.DateTimeOffset? Before, bool InFlight, int Rejected, int Asked, bool Declared) -> void`
+- `Asked { get; init; } -> int`
+- `At { get; init; } -> System.Guid?`
+- `AtRecordedAt { get; init; } -> System.DateTimeOffset?`
+- `Before { get; init; } -> System.DateTimeOffset?`
+- `Declared { get; init; } -> bool`
+- `Drain { get; init; } -> string!`
+- `InFlight { get; init; } -> bool`
+- `Phase { get; init; } -> Levee.Admin.AdminDrainPhase`
+- `Rejected { get; init; } -> int`
+
+**`Levee.Admin.AdminDrainPhase`**
+
+- `Before = 1 -> Levee.Admin.AdminDrainPhase`
+- `NotStarted = 0 -> Levee.Admin.AdminDrainPhase`
+- `Pass = 3 -> Levee.Admin.AdminDrainPhase`
+- `Txid = 2 -> Levee.Admin.AdminDrainPhase`
+
 **`Levee.Admin.AdminErrors`**: The codes Levee's administration's operations fail with beside Levee's own.
 
 - `const FoundingRefused = "orgs.refused" -> string!`: The app's founding hook refused the organization (its message says why): nothing was founded.
+
+**`Levee.Admin.AdminInboundDeliveriesPage`**
+
+- `AdminInboundDeliveriesPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminInboundDelivery!>! Deliveries, string? Next) -> void`
+- `Deliveries { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminInboundDelivery!>!`
+- `Next { get; init; } -> string?`
+
+**`Levee.Admin.AdminInboundDelivery`**: A vendor's delivery as staff see it: whose it is and how it ended, never its payload, its vendor's key or a hook's word.
+
+- `AdminInboundDelivery(System.Guid Id, string! Source, string? Connection, Levee.Admin.AdminInboundKey KeyKind, Levee.InboundState State, string? Code, int Attempts, int MaxAttempts, Levee.Admin.AdminInboundVia Via, System.DateTimeOffset ReceivedAt, System.DateTimeOffset LastReceivedAt, System.DateTimeOffset? SettledAt, int Reopened, string? Scope, string? Parent, string? Partition, string? Holder, string? HandedTo, bool Replayable, System.DateTimeOffset? ReplayableUntil) -> void`
+- `Attempts { get; init; } -> int`
+- `Code { get; init; } -> string?`
+- `Connection { get; init; } -> string?`
+- `HandedTo { get; init; } -> string?`
+- `Holder { get; init; } -> string?`
+- `Id { get; init; } -> System.Guid`
+- `KeyKind { get; init; } -> Levee.Admin.AdminInboundKey`
+- `LastReceivedAt { get; init; } -> System.DateTimeOffset`
+- `MaxAttempts { get; init; } -> int`
+- `Parent { get; init; } -> string?`
+- `Partition { get; init; } -> string?`
+- `ReceivedAt { get; init; } -> System.DateTimeOffset`
+- `Reopened { get; init; } -> int`
+- `Replayable { get; init; } -> bool`
+- `ReplayableUntil { get; init; } -> System.DateTimeOffset?`
+- `Scope { get; init; } -> string?`
+- `SettledAt { get; init; } -> System.DateTimeOffset?`
+- `Source { get; init; } -> string!`
+- `State { get; init; } -> Levee.InboundState`
+- `Via { get; init; } -> Levee.Admin.AdminInboundVia`
+
+**`Levee.Admin.AdminInboundKey`**
+
+- `BodyHash = 1 -> Levee.Admin.AdminInboundKey`
+- `Vendor = 0 -> Levee.Admin.AdminInboundKey`
+
+**`Levee.Admin.AdminInboundVia`**
+
+- `Poll = 1 -> Levee.Admin.AdminInboundVia`
+- `Socket = 2 -> Levee.Admin.AdminInboundVia`
+- `Webhook = 0 -> Levee.Admin.AdminInboundVia`
+
+**`Levee.Admin.AdminJob`**: A job as staff see it. `AdminJob.Name` is the operation or process it runs (none for a sealed job queued before 0.18.0); `AdminJob.Target` where it was authorized, `AdminJob.Scope` the tenant's key where that's a scope.
+
+- `AdminJob(long Id, string? Kind, string? Name, string! Queue, Levee.Admin.AdminJobState State, int Attempt, int MaxAttempts, System.DateTimeOffset CreatedAt, System.DateTimeOffset ScheduledAt, System.DateTimeOffset? AttemptedAt, System.DateTimeOffset? FinalizedAt, Levee.Admin.AdminJobTarget Target, string? Scope, string? EnqueuedBy, bool EnqueuedBySystem, bool CancelRequested, Levee.Admin.AdminJobEnd? Ended, System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJobError!>! Errors, Levee.Admin.AdminJobError? LastError) -> void`
+- `Attempt { get; init; } -> int`
+- `AttemptedAt { get; init; } -> System.DateTimeOffset?`
+- `CancelRequested { get; init; } -> bool`
+- `CreatedAt { get; init; } -> System.DateTimeOffset`
+- `Ended { get; init; } -> Levee.Admin.AdminJobEnd?`
+- `EnqueuedBy { get; init; } -> string?`
+- `EnqueuedBySystem { get; init; } -> bool`
+- `Errors { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJobError!>!`
+- `FinalizedAt { get; init; } -> System.DateTimeOffset?`
+- `Id { get; init; } -> long`
+- `Kind { get; init; } -> string?`
+- `LastError { get; init; } -> Levee.Admin.AdminJobError?`
+- `MaxAttempts { get; init; } -> int`
+- `Name { get; init; } -> string?`
+- `Queue { get; init; } -> string!`
+- `ScheduledAt { get; init; } -> System.DateTimeOffset`
+- `Scope { get; init; } -> string?`
+- `State { get; init; } -> Levee.Admin.AdminJobState`
+- `Target { get; init; } -> Levee.Admin.AdminJobTarget`
+
+**`Levee.Admin.AdminJobEnd`**: The end Levee recorded for a job whose operation declares a discard.
+
+- `DiscardPending = 2 -> Levee.Admin.AdminJobEnd`
+- `DiscardRefused = 4 -> Levee.Admin.AdminJobEnd`
+- `Discarded = 3 -> Levee.Admin.AdminJobEnd`
+- `Succeeded = 1 -> Levee.Admin.AdminJobEnd`
+- `Unknown = 0 -> Levee.Admin.AdminJobEnd`
+
+**`Levee.Admin.AdminJobEnded`**
+
+- `Cancelled = 3 -> Levee.Admin.AdminJobEnded`
+- `Rescued = 1 -> Levee.Admin.AdminJobEnded`
+- `Threw = 0 -> Levee.Admin.AdminJobEnded`
+- `TimedOut = 2 -> Levee.Admin.AdminJobEnded`
+
+**`Levee.Admin.AdminJobError`**: How one attempt ended: its exception's type and Levee's own code and trace, never what it said.
+
+- `AdminJobError(int Attempt, System.DateTimeOffset? At, Levee.Admin.AdminJobEnded Ended, string? Exception, string? Code, string? Trace) -> void`
+- `At { get; init; } -> System.DateTimeOffset?`
+- `Attempt { get; init; } -> int`
+- `Code { get; init; } -> string?`
+- `Ended { get; init; } -> Levee.Admin.AdminJobEnded`
+- `Exception { get; init; } -> string?`
+- `Trace { get; init; } -> string?`
+
+**`Levee.Admin.AdminJobInspected`**
+
+- `AdminJobInspected(Levee.Admin.AdminJob? Job) -> void`
+- `Job { get; init; } -> Levee.Admin.AdminJob?`
+
+**`Levee.Admin.AdminJobState`**
+
+- `Available = 1 -> Levee.Admin.AdminJobState`
+- `Cancelled = 7 -> Levee.Admin.AdminJobState`
+- `Completed = 6 -> Levee.Admin.AdminJobState`
+- `Discarded = 8 -> Levee.Admin.AdminJobState`
+- `Pending = 3 -> Levee.Admin.AdminJobState`
+- `Retryable = 5 -> Levee.Admin.AdminJobState`
+- `Running = 4 -> Levee.Admin.AdminJobState`
+- `Scheduled = 2 -> Levee.Admin.AdminJobState`
+- `Unknown = 0 -> Levee.Admin.AdminJobState`
+
+**`Levee.Admin.AdminJobTarget`**
+
+- `NoOne = 2 -> Levee.Admin.AdminJobTarget`
+- `Platform = 1 -> Levee.Admin.AdminJobTarget`
+- `Scope = 3 -> Levee.Admin.AdminJobTarget`
+- `Unrecorded = 0 -> Levee.Admin.AdminJobTarget`
+
+**`Levee.Admin.AdminJobsPage`**
+
+- `AdminJobsPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJob!>! Jobs, long? Next) -> void`
+- `Jobs { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJob!>!`
+- `Next { get; init; } -> long?`
+
+**`Levee.Admin.AdminRejectedEvent`**: An event a drain rejected: which, never why nor what it held.
+
+- `AdminRejectedEvent(string! Drain, string? EventId, string! Source, System.DateTimeOffset RejectedAt, string? Event, string? Kind, string? Operation, string? Scope, System.DateTimeOffset? OccurredAt, bool Asked) -> void`
+- `Asked { get; init; } -> bool`
+- `Drain { get; init; } -> string!`
+- `Event { get; init; } -> string?`
+- `EventId { get; init; } -> string?`
+- `Kind { get; init; } -> string?`
+- `OccurredAt { get; init; } -> System.DateTimeOffset?`
+- `Operation { get; init; } -> string?`
+- `RejectedAt { get; init; } -> System.DateTimeOffset`
+- `Scope { get; init; } -> string?`
+- `Source { get; init; } -> string!`
+
+**`Levee.Admin.AdminRejectedEventsPage`**
+
+- `AdminRejectedEventsPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminRejectedEvent!>! Events, string? Next) -> void`
+- `Events { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminRejectedEvent!>!`
+- `Next { get; init; } -> string?`
+
+**`Levee.Admin.AdminWebhookDeliveriesPage`**
+
+- `AdminWebhookDeliveriesPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminWebhookDelivery!>! Deliveries, string? Next) -> void`
+- `Deliveries { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminWebhookDelivery!>!`
+- `Next { get; init; } -> string?`
+
+**`Levee.Admin.AdminWebhookDelivery`**: A tenant's outbound delivery as staff see it: its endpoint by origin, never its body, path or a secret.
+
+- `AdminWebhookDelivery(System.Guid Id, System.Guid Endpoint, string? Origin, string! Scope, string? Message, string? Event, System.DateTimeOffset RecordedAt, Levee.WebhookDeliveryState State, int Attempts, System.DateTimeOffset? NextAttemptAt, string? LastOutcome, System.DateTimeOffset? SentAt, bool ReplayPending, bool EndpointOff, bool EndpointRetired) -> void`
+- `Attempts { get; init; } -> int`
+- `Endpoint { get; init; } -> System.Guid`
+- `EndpointOff { get; init; } -> bool`
+- `EndpointRetired { get; init; } -> bool`
+- `Event { get; init; } -> string?`
+- `Id { get; init; } -> System.Guid`
+- `LastOutcome { get; init; } -> string?`
+- `Message { get; init; } -> string?`
+- `NextAttemptAt { get; init; } -> System.DateTimeOffset?`
+- `Origin { get; init; } -> string?`
+- `RecordedAt { get; init; } -> System.DateTimeOffset`
+- `ReplayPending { get; init; } -> bool`
+- `Scope { get; init; } -> string!`
+- `SentAt { get; init; } -> System.DateTimeOffset?`
+- `State { get; init; } -> Levee.WebhookDeliveryState`
 
 **`Levee.Admin.CancelCredential`**: Declines a credential asked for: false where it's no open receipt of the caller's.
 
 - `CancelCredential(System.Guid Receipt) -> void`
 - `Receipt { get; init; } -> System.Guid`
+
+**`Levee.Admin.CancelJob`**: Cancels a job, committed with the call: only the execution staff saw (`CancelJob.AttemptedAt` as listed, null for a job never started).
+
+- `AttemptedAt { get; init; } -> System.DateTimeOffset?`
+- `CancelJob(long Job, System.DateTimeOffset? AttemptedAt) -> void`
+- `Job { get; init; } -> long`
 
 **`Levee.Admin.ClientListed`**
 
@@ -2558,6 +2834,12 @@ there to write it with.
 - `PublicId { get; init; } -> string!`: A key's prefix, or a client's client_id.
 - `Secret { get; init; } -> string!`: The key, or the client's secret: shown once, kept nowhere.
 
+**`Levee.Admin.EventReplayOutcome`**
+
+- `Asked = 2 -> Levee.Admin.EventReplayOutcome`
+- `NotFound = 0 -> Levee.Admin.EventReplayOutcome`
+- `Requested = 1 -> Levee.Admin.EventReplayOutcome`
+
 **`Levee.Admin.FoundOrganization`**: Makes `Owner` the first member of the organization `Organization`, as the top role: refused where it has a member already (`scope.taken`). Where the app keeps a row of its own for an organization, its founding hook makes it in the same transaction.
 
 - `FoundOrganization(string! Organization, string! Owner) -> void`
@@ -2570,6 +2852,20 @@ there to write it with.
 - `Organization { get; init; } -> string!`
 - `Role { get; init; } -> string!`
 - `Subject { get; init; } -> string!`
+
+**`Levee.Admin.InboundReplayOutcome`**
+
+- `Expired = 4 -> Levee.Admin.InboundReplayOutcome`
+- `NotFound = 0 -> Levee.Admin.InboundReplayOutcome`
+- `Processed = 3 -> Levee.Admin.InboundReplayOutcome`
+- `Replayed = 1 -> Levee.Admin.InboundReplayOutcome`
+- `Unfinished = 2 -> Levee.Admin.InboundReplayOutcome`
+- `UnknownSource = 5 -> Levee.Admin.InboundReplayOutcome`
+
+**`Levee.Admin.InspectJob`**: One job, with every attempt's end.
+
+- `InspectJob(long Job) -> void`
+- `Job { get; init; } -> long`
 
 **`Levee.Admin.InvitationListed`**
 
@@ -2608,6 +2904,26 @@ there to write it with.
 - `Request { get; init; } -> System.Guid`
 - `ScopeKey { get; init; } -> string!`
 
+**`Levee.Admin.JobCancelOutcome`**
+
+- `Finished = 4 -> Levee.Admin.JobCancelOutcome`
+- `Moved = 3 -> Levee.Admin.JobCancelOutcome`
+- `NotFound = 0 -> Levee.Admin.JobCancelOutcome`
+- `Running = 2 -> Levee.Admin.JobCancelOutcome`
+- `Waiting = 1 -> Levee.Admin.JobCancelOutcome`
+
+**`Levee.Admin.JobRetryOutcome`**
+
+- `Completed = 5 -> Levee.Admin.JobRetryOutcome`
+- `Duplicate = 8 -> Levee.Admin.JobRetryOutcome`
+- `Ended = 6 -> Levee.Admin.JobRetryOutcome`
+- `Moved = 2 -> Levee.Admin.JobRetryOutcome`
+- `NotFound = 0 -> Levee.Admin.JobRetryOutcome`
+- `Retried = 1 -> Levee.Admin.JobRetryOutcome`
+- `Running = 3 -> Levee.Admin.JobRetryOutcome`
+- `Spent = 7 -> Levee.Admin.JobRetryOutcome`
+- `Waiting = 4 -> Levee.Admin.JobRetryOutcome`
+
 **`Levee.Admin.KeyListed`**
 
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
@@ -2627,10 +2943,32 @@ there to write it with.
 - `Organization { get; init; } -> string?`
 - `ScopeKey { get; init; } -> string?`
 
+**`Levee.Admin.ListDrains`**: Each drain's place in the audit, what it rejected and what it was asked to deliver again.
+
+- `ListDrains() -> void`
+
+**`Levee.Admin.ListInboundDeliveries`**: Every vendor's received deliveries, newest first: each one's binding and how it ended, never its payload or key.
+
+- `Before { get; init; } -> string?`
+- `ListInboundDeliveries(string? Source = null, string? Scope = null, Levee.InboundState? State = null, string? Before = null, int Take = 50) -> void`
+- `Scope { get; init; } -> string?`
+- `Source { get; init; } -> string?`
+- `State { get; init; } -> Levee.InboundState?`
+- `Take { get; init; } -> int`
+
 **`Levee.Admin.ListInvitations`**
 
 - `ListInvitations(string! Organization) -> void`
 - `Organization { get; init; } -> string!`
+
+**`Levee.Admin.ListJobs`**: Every tenant's jobs, newest first, a page below `ListJobs.Before`: what each runs and who enqueued it, never its arguments.
+
+- `Before { get; init; } -> long?`
+- `ListJobs(System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJobState>? States = null, string? Queue = null, string? Scope = null, long? Before = null, int Take = 50) -> void`
+- `Queue { get; init; } -> string?`
+- `Scope { get; init; } -> string?`
+- `States { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.AdminJobState>?`
+- `Take { get; init; } -> int`
 
 **`Levee.Admin.ListKeys`**
 
@@ -2648,6 +2986,22 @@ there to write it with.
 - `After { get; init; } -> string?`
 - `Limit { get; init; } -> int`
 - `ListOrganizations(string? After = null, int Limit = 50) -> void`
+
+**`Levee.Admin.ListRejectedEvents`**: The events a drain rejected, newest first: which, never why its receiver refused them nor what they held.
+
+- `Before { get; init; } -> string?`
+- `Drain { get; init; } -> string?`
+- `ListRejectedEvents(string? Drain = null, string? Before = null, int Take = 50) -> void`
+- `Take { get; init; } -> int`
+
+**`Levee.Admin.ListWebhookDeliveries`**: Every tenant's outbound webhook deliveries, newest first: each by its endpoint's origin, never its body.
+
+- `Before { get; init; } -> string?`
+- `Endpoint { get; init; } -> System.Guid?`
+- `ListWebhookDeliveries(string? Scope = null, System.Guid? Endpoint = null, Levee.WebhookDeliveryState? State = null, string? Before = null, int Take = 50) -> void`
+- `Scope { get; init; } -> string?`
+- `State { get; init; } -> Levee.WebhookDeliveryState?`
+- `Take { get; init; } -> int`
 
 **`Levee.Admin.MemberListed`**
 
@@ -2674,10 +3028,46 @@ there to write it with.
 
 - `PendingCredentials() -> void`
 
+**`Levee.Admin.QueryAudit`**: The audit's records of one tenant's scope (`QueryAudit.Scope`), one parent's level (`QueryAudit.Parent`) or, naming neither, the platform's own, in [`QueryAudit.From`, `QueryAudit.To`) at most 31 days long, newest first, every holder's: who wrote what and the events it tracked, never its input or result.
+
+- `Before { get; init; } -> string?`
+- `From { get; init; } -> System.DateTimeOffset`
+- `Operation { get; init; } -> string?`
+- `Parent { get; init; } -> string?`
+- `QueryAudit(System.DateTimeOffset From, System.DateTimeOffset To, string? Scope = null, string? Parent = null, string? Operation = null, string? Subject = null, string? Before = null, int Take = 50) -> void`
+- `Scope { get; init; } -> string?`
+- `Subject { get; init; } -> string?`
+- `Take { get; init; } -> int`
+- `To { get; init; } -> System.DateTimeOffset`
+
 **`Levee.Admin.RedeemCredential`**: Makes the credential `Receipt` names and answers its secret, this once: by the staff person who asked, signed in on the Host's own page, never a client.
 
 - `Receipt { get; init; } -> System.Guid`
 - `RedeemCredential(System.Guid Receipt) -> void`
+
+**`Levee.Admin.ReplayInboundDelivery`**: Processes a vendor's delivery that didn't process again, by its source, within the source's window, under the binding it was accepted with.
+
+- `Delivery { get; init; } -> System.Guid`
+- `ReplayInboundDelivery(System.Guid Delivery, string! Source) -> void`
+- `Source { get; init; } -> string!`
+
+**`Levee.Admin.ReplayRejectedEvent`**: Asks a drain to deliver an event it rejected again, as the owner's replay asks.
+
+- `Drain { get; init; } -> string!`
+- `EventId { get; init; } -> string!`
+- `ReplayRejectedEvent(string! Drain, string! EventId) -> void`
+
+**`Levee.Admin.ReplayWebhookDelivery`**: Sends a tenant's webhook delivery again, named with its tenant, as the tenant's own replay does.
+
+- `Delivery { get; init; } -> System.Guid`
+- `ReplayWebhookDelivery(string! Scope, System.Guid Delivery) -> void`
+- `Scope { get; init; } -> string!`
+
+**`Levee.Admin.RetryJob`**: Runs a job that didn't finish again, as whoever enqueued it: only the execution staff saw (`RetryJob.AttemptedAt` as listed, null for a job never started), and never one that ran to its end or whose end Levee decided.
+
+- `AttemptedAt { get; init; } -> System.DateTimeOffset?`
+- `Job { get; init; } -> long`
+- `RetryJob(long Job, System.DateTimeOffset? AttemptedAt) -> void`
 
 **`Levee.Admin.RevokeClient`**: Revokes the client `Id` at once: no token is issued to it again, and none it holds is honored.
 
@@ -2704,6 +3094,13 @@ there to write it with.
 - `Organization { get; init; } -> string!`
 - `RevokeMember(string! Organization, string! Subject) -> void`
 - `Subject { get; init; } -> string!`
+
+**`Levee.Admin.WebhookReplayOutcome`**
+
+- `HeldOff = 2 -> Levee.Admin.WebhookReplayOutcome`
+- `NotFound = 0 -> Levee.Admin.WebhookReplayOutcome`
+- `Replayed = 1 -> Levee.Admin.WebhookReplayOutcome`
+- `Retired = 3 -> Levee.Admin.WebhookReplayOutcome`
 
 ## Levee.AspNetCore
 
@@ -2788,6 +3185,7 @@ there to write it with.
 **`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`; a web's, `LeveeWebCatalog.Catalog`, every Contracts project it references), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
 
 - `LeveeClient(System.Net.Http.HttpClient! http, Levee.OperationCatalog! catalog, Levee.Client.LeveeClientOptions? options = null) -> void`
+- `ResumeAsync<TItem>(Levee.ISubscription<TItem>! subscription, string? after, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.LeveeSubscription<Levee.Client.ResumableEvent<TItem>>!>>!`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `SubscribeAsync<TItem>(Levee.ISubscription<TItem>! subscription, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.LeveeSubscription<TItem>!>>!`
@@ -2818,6 +3216,24 @@ there to write it with.
 
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`
 - `GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TItem>!`
+
+**`Levee.Client.ResumableEventKind`**
+
+- `Item = 2 -> Levee.Client.ResumableEventKind`
+- `Position = 3 -> Levee.Client.ResumableEventKind`: A position past every item read before it.
+- `Reset = 0 -> Levee.Client.ResumableEventKind`: What follows is what is: discard what's held.
+- `Resumed = 1 -> Levee.Client.ResumableEventKind`: What follows changed since the position resumed from.
+
+**`Levee.Client.ResumableEvent<TItem>`**: What a resumed stream reads, in order (`LeveeClient.ResumeAsync`).
+
+- `Item { get; } -> TItem`: The item, for `ResumableEventKind.Item`.
+- `Kind { get; } -> Levee.Client.ResumableEventKind`
+- `Position { get; } -> string?`: For `ResumableEventKind.Position`, what to resume from: opaque, bound to this caller, scope and input, and held for `LeveeOptions.SubscriptionResume`. Null where the platform could hand none, so what's held reads whole on the next open.
+- `ResumableEvent() -> void`
+
+**`~override Levee.Client.ResumableEvent`1`**
+
+- `ToString() -> string`
 
 ## Levee.Http
 

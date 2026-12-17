@@ -12,6 +12,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Levee.Identity/Levee.Identity.csproj" />
+    <ProjectReference Include="../Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
     <ProjectReference Include="../Levee.Pages/Levee.Pages.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />

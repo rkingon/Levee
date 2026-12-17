@@ -5,6 +5,26 @@
 What Levee refuses as an app runs, where no check at start could see it (a call's argument, what an operation did), each
 with what's wrong, then `Fix:` and the shape to write. "…" is what the check names from the app it found.
 
+## Admin
+
+### Not admin
+
+```text wrap
+… asked for staff's administration of …, and only Levee's own admin operations reach it: …. Fix: send Levee's admin operation (…) from staff's connection; an app's operation reads its own scope's rows through its own ports.
+```
+
+### Outside handler
+
+```text wrap
+Staff's administration of … was asked for outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to the platform. Fix: send Levee's admin operation for it (…); it's answered from its own handler.
+```
+
+### Unanswered
+
+```text wrap
+… reads …, and this Host doesn't register …. Fix: … where the Host composes, so staff's operation is answered here.
+```
+
 ## Aggregates
 
 ### Conflicts repeatable
@@ -268,6 +288,12 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 ```
 
 ## Inbound
+
+### Admin uninstalled
+
+```text wrap
+… administers vendors' deliveries, and the installed inbound module is from before 0.18.0, which has no staff functions. Fix: as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.
+```
 
 ### Aged unchilded
 
@@ -582,6 +608,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 ```
 
 ## Jobs
+
+### Admin ungranted
+
+```text wrap
+… administers Oxbow's queue, and the installation has no staff functions for it yet: its grants are from before 0.18.0. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
 
 ### At parent level
 
@@ -1120,6 +1152,12 @@ A process's step sent a write, and the schema … can't keep its key until the p
 ```
 
 ## Product events
+
+### Admin uninstalled
+
+```text wrap
+… administers the drains, and the installed events module is from before 0.18.0, which has no staff functions. Fix: as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.
+```
 
 ### No cursor
 
@@ -1711,6 +1749,12 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 
 ```text wrap
 … is a platform operation raising … with no scope, which would reach every unscoped watcher and none of the scope whose rows changed. Fix: name it: RaiseAsync(kind, key, scope, ct), once for each scope it changed.
+```
+
+### Reset opening anew
+
+```text wrap
+…'s handler yielded Resumable.Reset as the stream opened anew, where there's no position to discard: a reset says a replay can't bring the reader's position forward. Fix: yield it from what ResumeAsync answered, as its replay finds a gap; opening anew, yield what is, then Resumable.At(<yourPosition>).
 ```
 
 ### Watch outside subscription
@@ -2440,6 +2484,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ```
 
 ## Webhooks
+
+### Admin uninstalled
+
+```text wrap
+… administers tenants' webhooks, and the installed webhooks module is from before 0.18.0, which has no staff functions. Fix: as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.
+```
 
 ### Webhook delivery unset
 

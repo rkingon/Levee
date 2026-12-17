@@ -22,6 +22,13 @@ public sealed class LeveeOptions
     public TimeSpan SubscriptionRecheck { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// How long a position a resumable subscription's stream hands its reader holds
+    /// (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>): one older opens the stream anew, the reader told to
+    /// discard what it holds. A source that keeps its changes for less says so itself, as its replay can't reach a position.
+    /// </summary>
+    public TimeSpan SubscriptionResume { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// How long the <see cref="IOperationOutcome"/> recorders, together, have to record how an operation ended: built,
     /// recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left
     /// running, unawaited.

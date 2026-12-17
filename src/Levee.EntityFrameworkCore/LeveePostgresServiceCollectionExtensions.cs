@@ -56,6 +56,7 @@ public static class LeveePostgresServiceCollectionExtensions
         }
         StartChecks.Add(services, new ListenerAtStart<TContext>());
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
+        services.AddScoped<IAuditAdmin, AuditAdmin<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();

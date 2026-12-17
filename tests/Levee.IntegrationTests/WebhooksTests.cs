@@ -731,7 +731,7 @@ public sealed class WebhooksTests(PostgresFixture postgres) : IClassFixture<Post
         await postgres.ExecuteAsync(PostgresFixture.Modules);
         await postgres.ExecuteAsync(PostgresFixture.Modules);
 
-        Assert.Equal("2", await postgres.TextAsync("select version::text from levee_module where name = 'webhooks'"));
+        Assert.Equal($"{WebhooksSchema.Version}", await postgres.TextAsync("select version::text from levee_module where name = 'webhooks'"));
         var kept = await DeliveriesAsync(dispatcher, endpoint, tenant, ada);
         Assert.Equal(["Pending", "Sent"], kept.Select(d => d.State).Order(StringComparer.Ordinal));
         Assert.True((await dispatcher.SendAsync(new ReplayHook(kept.Single(d => d.State == "Sent").Id, tenant), ada, Ct)).Value);

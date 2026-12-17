@@ -46,14 +46,19 @@ selects them one by one, so a client may read and change nothing. Every operatio
 |---|---|---|---|
 | directory | `levee.orgs.list`, `levee.members.list`, `levee.invitations.list` | `levee.orgs.found`, `levee.members.grant`\*, `levee.members.revoke`\*, `levee.invitations.invite`, `levee.invitations.revoke`\* | Levee.Organizations, Levee.Invitations |
 | credentials | `levee.keys.list`, `levee.clients.list` | `levee.keys.issue`, `levee.keys.revoke`\*, `levee.clients.issue`, `levee.clients.revoke`\* | Levee.ApiAccess |
-| jobs | `levee.jobs.list`, `levee.jobs.inspect` | `levee.jobs.retry`\*, `levee.jobs.cancel`\* | Levee.Oxbow |
+| jobs | `levee.jobs.list`, `levee.jobs.inspect` | `levee.jobs.retry`\*, `levee.jobs.cancel`\* | Levee.Admin |
 | deliveries | `levee.inbound.list`, `levee.webhooks.list` | `levee.inbound.replay`\*, `levee.webhooks.replay`\* | Levee.Inbound, Levee.Webhooks |
-| audit | `levee.audit.query` | — | core |
+| audit | `levee.audit.query` | — | Levee.Admin |
 | events | `levee.events.drains`, `levee.events.rejected` | `levee.events.replay`\* | Levee.Events |
 
 \* Destructive: each call runs only once a person has approved that very call (its operation, its whole input, its caller);
 until then it's refused `approval.required`, with the receipt the person approves it by on the Host's page. Sent again
 unchanged once approved, it runs; changed in any way, it's another call.
+
+A list answers a page at a time, up to `Take` rows (1 to 100, 50 unless asked): the next page is asked with the `Before` the
+last one answered as `Next`. The jobs and audit operations come with `Levee.Admin`, referenced from the project that declares
+the app's context; a Host that registers no Levee jobs (`AddLeveeOxbow(...).AddLeveeJobs()`) or no store answers them with
+the fix.
 
 ## Organizations and their members
 
@@ -124,7 +129,8 @@ ended and its exception's type, with Levee's own code and trace: never its messa
 `levee.jobs.retry` and `.cancel` name the attempt the caller saw (`AttemptedAt`, as listed): another since answers `moved`,
 look again. A retry makes the job available now, its attempts and errors kept, one more attempt where it was out of them; it
 runs as whoever enqueued it, authorized again as it runs, never as staff. It answers `retried`, `moved`, `running`, `waiting`,
-`completed` (a success is never run again), `ended` (Levee decided its end), `spent` (a retry would only discard it),
+`completed` (a success is never run again), `ended` (Levee decided its end, or decides it: a job declaring a discard, or a
+sealed one queued before 0.18.0, once Oxbow ended it), `spent` (a retry would only discard it),
 `duplicate` (a newer live job holds its unique key) or `not_found`. A cancel commits with the staff's write: one rolled back
 cancels nothing.
 

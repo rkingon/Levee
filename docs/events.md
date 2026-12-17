@@ -446,7 +446,12 @@ replays before it reads past its cursor, unless a batch is in flight there, whic
 batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor.
 One run at a time holds the drain, so two never send a replay at once.
 
-The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
+Staff ask too, from Levee's admin operations (`levee.events.replay`, one event by its id), the same request the owner's
+makes; `levee.events.drains` shows each drain's place (the record its cursor names, a batch in flight, what it rejected and
+was asked again) and `levee.events.rejected` which events it rejected, never why nor the event as kept. A cursor past a
+record says the drain read it, not that its receiver took it.
+
+The requests are the owner's and staff's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
 functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor
 erase a rejection nobody asked about. An installation not yet upgraded, or a role not yet granted them
 (`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why. Asked where
