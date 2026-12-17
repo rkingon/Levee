@@ -9,6 +9,10 @@ using Oxbow;
 
 [assembly: Levee.LeveeModule(typeof(Levee.Fixtures.Tally.TallyModule), "tally", 2)]
 
+// The operations the tally contributes, handled here, as a module of Levee's own declares them: its package has no generator.
+[assembly: Levee.LeveeHandles(typeof(Levee.Fixtures.Tally.CountTallyIn))]
+[assembly: Levee.LeveeHandles(typeof(Levee.Fixtures.Tally.ForgetTally))]
+
 namespace Levee.Fixtures.Tally;
 
 /// <summary>
@@ -42,6 +46,8 @@ public sealed class TallyModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<TallyRecord>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOperationOutcome, TallyOutcomes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TallyStarted>());
+        services.AddScoped<IOperationHandler<CountTallyIn, long>, CountTallyInHandler>();
+        services.AddScoped<IOperationHandler<ForgetTally, Unit>, ForgetTallyHandler>();
     }
 
     void IJobsModule.Jobs(IOxbowBuilder oxbow)
@@ -216,4 +222,34 @@ internal sealed class TallyRecountWorker(Dispatcher dispatcher, TallyRecord reco
                 await reader.ReadAsync(ct);
                 return new TallyRecounted(job.Args.Partition, reader.GetInt64(1), reader.GetString(0));
             }, cancellationToken));
+}
+
+/// <summary>A tenant's tally, read in its scope through the function the tally grants the runtime role.</summary>
+internal sealed class CountTallyInHandler(IAmbientTransaction ambient, DbContext db) : IOperationHandler<CountTallyIn, long>
+{
+    public async Task<Result<long>> HandleAsync(CountTallyIn operation, OperationContext context, CancellationToken ct) =>
+        (long)(await Tallied.ScalarAsync(ambient, $"select {db.LeveeSchemaName()}.levee_tally_count()", [], ct))!;
+}
+
+/// <summary>Forgets one of the tenant's lines, as its isolation lets the scope's write reach it alone.</summary>
+internal sealed class ForgetTallyHandler(IAmbientTransaction ambient, DbContext db) : IOperationHandler<ForgetTally, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ForgetTally operation, OperationContext context, CancellationToken ct) =>
+        (bool)(await Tallied.ScalarAsync(ambient, $"with gone as (delete from {db.LeveeSchemaName()}.{TallySchema.Notes} where id = @id returning 1) select exists (select from gone)",
+            [new Npgsql.NpgsqlParameter("id", operation.Id)], ct))!
+            ? Unit.Value
+            : Error.NotFound(TallyErrors.Unknown, "No line of the tenant's has that id.");
+}
+
+internal static class Tallied
+{
+    public static async Task<object?> ScalarAsync(IAmbientTransaction ambient, string sql, Npgsql.NpgsqlParameter[] parameters, CancellationToken ct)
+    {
+        var (connection, transaction) = ambient.Current!.Value;
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.Parameters.AddRange(parameters);
+        return await command.ExecuteScalarAsync(ct);
+    }
 }

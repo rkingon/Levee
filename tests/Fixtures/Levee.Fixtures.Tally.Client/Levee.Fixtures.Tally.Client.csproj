@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A client of the tally's operations over the wire: the tally's contracts and Levee.Client alone, never the module's package
+    or anything that reaches a database, as a staff console would send them.
+  -->
+  <PropertyGroup>
+    <LeveeRole>Client</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Levee.Fixtures.Tally.Contracts/Levee.Fixtures.Tally.Contracts.csproj" />
+    <ProjectReference Include="../../../src/Levee.Client/Levee.Client.csproj" />
+  </ItemGroup>
+</Project>

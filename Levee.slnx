@@ -65,6 +65,8 @@
     <Project Path="tests/Fixtures/Levee.Fixtures.AccountPages/Levee.Fixtures.AccountPages.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
+    <Project Path="tests/Fixtures/Levee.Fixtures.Tally.Client/Levee.Fixtures.Tally.Client.csproj" />
+    <Project Path="tests/Fixtures/Levee.Fixtures.Tally.Contracts/Levee.Fixtures.Tally.Contracts.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Tally.Host/Levee.Fixtures.Tally.Host.csproj" />
     <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Pictured/Levee.Web.Pictured.csproj" />

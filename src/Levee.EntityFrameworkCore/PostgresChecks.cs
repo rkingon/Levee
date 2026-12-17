@@ -270,6 +270,13 @@ internal static class PostgresChecks
     public static readonly StartupCheck ChildPolicies = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. " + HoldChild);
 
+    public static readonly StartupCheck ChildPoliciesTyped = new(Area,
+        "{0}, where {1}'s {2} are kept, has the policies {3} has, but {4} reads columns of other types ({5}): what each type's operator "
+        + "or cast reads (a comparison with a number, pg_typeof) answers differently on each, however alike the two print, so a {1} that "
+        + "loads could load only some of its {2}. Fix: in a migration, drop {0}'s policies (Postgres alters no column a policy reads), "
+        + "alter table {0} {6}, and make them again (EnableScopeIsolation(\"{0}\", \"<YourScopeColumn>\") and the app's own); or write {4} "
+        + "on both so it reads each column's text alone, as Levee's own do.");
+
     public static readonly StartupCheck ChildNotShared = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "
         + "Fix: share it as {3} is (ShareAcrossScopes(\"{0}\")).");

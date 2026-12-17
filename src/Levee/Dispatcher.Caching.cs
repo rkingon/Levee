@@ -156,6 +156,9 @@ public sealed partial class Dispatcher
         public Fill? Leads { get; set; }
 
         public Fill? Waits { get; set; }
+
+        /// <summary>The call a person must approve, refused for want of it: recorded for them once its unit has rolled back.</summary>
+        public ApprovalAsked? Unapproved { get; set; }
     }
 
     private sealed record Keeping(IReadCache Store, CachedAttribute Cached, string Key, string Target);

@@ -240,7 +240,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 -- An extension's own relations (PostGIS's spatial_ref_sys, granted to PUBLIC) are the extension's, not the app's.
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
@@ -380,7 +380,7 @@ public static partial class LeveeSchema
         return $"""
               select string_agg(what, ', ') into reached from (
                 select format('schema %I (create)', n.nspname) as what from pg_namespace n
-                  where n.nspname <> 'information_schema' and n.nspname not like 'pg\_%' and has_schema_privilege('{role}', n.oid, 'CREATE')
+                  where n.nspname <> 'information_schema' and n.nspname not like E'pg\\_%' and has_schema_privilege('{role}', n.oid, 'CREATE')
                 union all
                 select format('database %I (create)', current_database()) where has_database_privilege('{role}', current_database(), 'CREATE')
                 union all
@@ -390,7 +390,7 @@ public static partial class LeveeSchema
                 -- A function that runs as its owner, which the role may call through PUBLIC: Levee's own are revoked from PUBLIC, and
                 -- granted. One in a schema the role can't use it can't call, so an app's private schema is left.
                 select format('function %s (security definer)', p.oid::regprocedure) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                  where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'
+                  where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like E'pg\\_%'
                     and has_schema_privilege('{role}', n.oid, 'USAGE')
                     and not exists (select 1 from pg_depend e where e.classid = 'pg_proc'::regclass and e.objid = p.oid and e.deptype = 'e')
                     and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
@@ -481,7 +481,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h
@@ -552,7 +552,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h
