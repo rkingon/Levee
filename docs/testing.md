@@ -468,8 +468,11 @@ says how it's made, in the order it's made:
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
 - `Modules` installs the modules of Levee's own the app composes (`LeveeComposition.Modules`) after `Sql`, as the owner's
-  deploy step does. Where one is read by a drain (Levee.Events), the drains' role is made too, `drain` unless `DrainRole`
-  names another, and granted `LeveeSchema.DrainGrants` after Levee's grants: `LeveePostgres.Drain` is its connection
+  deploy step does.
+- `Plan` (`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`) makes
+  each drain's login a role and grants them as the Tool does (`LeveeSchema.Drains`), after Levee's grants; it grants none
+  where the app declares no drain. Without it, where a module is read by a drain (Levee.Events) the drains' role is made,
+  `drain` unless `DrainRole` names another, and granted `LeveeSchema.DrainGrants`. `LeveePostgres.Drain` is its connection
   string, and `LeveePostgres.Settings` holds its login, `Postgres:Logins:drain`, for the Host.
 - `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
 - `Database` names the database as the app's owner SQL does (`grant connect on database billing`).

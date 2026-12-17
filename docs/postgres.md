@@ -1181,15 +1181,18 @@ ran isn't seen until the process restarts.
 
 Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
 runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
-granted, after Levee's grants:
+granted, after Levee's grants.
+
+The role's name is the app's, the login its drains connect as (`d.Login = "drain"`, `Postgres:Logins:drain`), so making and
+granting it is the Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`),
+granted after Levee's grants in the same transaction by `LeveeSchema.Drains(roles)`, the roles of the drains the app declares
+(`LeveeOwnerPlan.Of(registered).DrainLogins`), which takes back from a role granted as a drain's before what that granted
+once no drain names it ([the Tool, whole](#the-tool-whole)). A drain kept on a connection string or a data source of its
+own is granted by hand, one role at a time:
 
 ```sh
 dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
-```
-
-The role's name is the app's, the login its drains connect as (`Postgres:Logins:drain`), so making and granting it is the
-Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`), granted after
-Levee's grants in the same transaction ([the Tool, whole](#the-tool-whole) does both where the Hosts name the login). A
+``` A
 module's install can't do it for the app: it can't name the role. A Host composing a drain asks, as the drain's role, for
 what this grants it, and doesn't start without it, naming the step; a pipeline test's database makes and grants it with the
 modules ([Testing](testing.md#what-the-database-holds)).
