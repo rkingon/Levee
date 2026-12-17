@@ -355,4 +355,74 @@ public sealed class SettingsTests
 
         Assert.Single(output.Errors, e => e.Id == "LEVEE037");
     }
+
+    private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
+
+    private const string Mail = """
+        namespace App;
+        [Levee.Http.Provider("acme_mail")]
+        internal sealed class AcmeMailApi;
+        [Settings("AcmeMail")] internal sealed record AcmeMailSettings(Uri Url);
+        [Settings("AcmeMail", KeyOf = typeof(AcmeMailApi))] internal sealed partial record AcmeMailKey([property: Secret] string Key);
+        """;
+
+    [Fact]
+    public async Task A_providers_key_shares_its_settings_section_each_bound_its_key_marked_whose()
+    {
+        var output = await Compile("Adapter", Mail, "Market", Http);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE120");
+        var registration = output.Generated("Levee.Assembly.g.cs");
+        Assert.Contains("new global::Levee.SettingsRecord(typeof(global::App.AcmeMailSettings), \"AcmeMail\"", registration, StringComparison.Ordinal);
+        Assert.Contains("static v => new global::App.AcmeMailKey((string)v[0]!)) { KeyOf = typeof(global::App.AcmeMailApi) }", registration, StringComparison.Ordinal);
+        Assert.Contains("[assembly: global::Levee.LeveeSettings(\"AcmeMail\", \"Key\")]", registration, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_providers_key_set_in_a_committed_file_still_fails_the_build()
+    {
+        var adapter = await Compile("Adapter", Mail, "Market", Http);
+        var output = await Compile(new Probe.Settings("Host", AdditionalFiles: new Dictionary<string, string> { ["/src/App.Host/appsettings.json"] = """{ "AcmeMail": { "Key": "sk_1" } }""" }),
+            "namespace App;\npublic static class Program { }", "Market", adapter.Reference(), Http);
+
+        Assert.Single(output.Errors, e => e.Id == "LEVEE037");
+    }
+
+    [Theory]
+    [InlineData("""[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi))] internal sealed partial record AcmeMailKey(Uri Url, [property: Secret] string Key);""",
+        "and so is its key AcmeMail:Url")]
+    [InlineData("""[Settings("AcmeMail")] internal sealed partial record AcmeMailKey([property: Secret] string Key);""", "is AcmeMailSettings's too, so one key would be two records'")]
+    [InlineData("""[Settings("AcmeMail:Key", KeyOf = typeof(AcmeMailSettings))] internal sealed partial record AcmeMailKey([property: Secret] string Key);""",
+        "its KeyOf, AcmeMailSettings, isn't a typed provider client")]
+    public async Task A_providers_key_that_shares_a_key_or_names_no_provider_is_refused(string declaration, string problem)
+    {
+        var output = await Compile("Adapter", """
+            namespace App;
+            [Levee.Http.Provider("acme_mail")]
+            internal sealed class AcmeMailApi;
+            [Settings("AcmeMail")] internal sealed record AcmeMailSettings(Uri Url);
+
+            """ + declaration, "Market", Http);
+
+        Assert.Contains(problem, Message(Assert.Single(output.Errors, e => e.Id == "LEVEE120")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("internal sealed class AcmeKeyHandler(AcmeMailKey key) { public AcmeMailKey Key => key; }", true)]
+    [InlineData("internal sealed class AcmeKeyHandler { public AcmeKeyHandler(AcmeMailKey key) => Key = key; public AcmeMailKey Key { get; } }", true)]
+    [InlineData("internal static class Reads { public static AcmeMailKey Read(IServiceProvider s) => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<AcmeMailKey>(s); }", true)]
+    [InlineData("internal static class Reads { public static object? Read(IServiceProvider s) => s.GetService(typeof(AcmeMailKey)); }", true)]
+    [InlineData("internal sealed class AcmeAddress(AcmeMailSettings settings) { public Uri Url => settings.Url; }", false)]
+    [InlineData("internal static class Made { public static AcmeMailKey Make() => new(\"k\"); }", false)]
+    public async Task A_providers_key_taken_from_the_container_is_refused(string code, bool refused)
+    {
+        var output = await Compile("Adapter", Mail + code, "Market", Http);
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE270"));
+        if (refused)
+        {
+            Assert.Contains("takes AcmeMailKey, AcmeMailApi's key (KeyOf = typeof(AcmeMailApi)), from the container", Message(output.Errors.First(e => e.Id == "LEVEE270")),
+                StringComparison.Ordinal);
+        }
+    }
 }

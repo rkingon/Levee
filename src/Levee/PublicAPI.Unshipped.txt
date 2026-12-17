@@ -1,4 +1,7 @@
 #nullable enable
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void
 Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
 Levee.OperationAttribute.Destructive.get -> bool
 Levee.OperationAttribute.Destructive.set -> void

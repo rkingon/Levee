@@ -60,16 +60,16 @@ public static partial class LeveeSchema
             -- and settled and swept by the platform alone.
             drop policy if exists levee_once_read on {{schema}}.{{OnceTable}};
             create policy levee_once_read on {{schema}}.{{OnceTable}} for select
-              using ({{schema}}.levee_platform() or (scope = {{schema}}.levee_scope() and not {{schema}}.levee_parent_level()));
+              using ({{Platform(schema)}} or (scope = (select {{schema}}.levee_scope()) and not (select {{schema}}.levee_parent_level())));
             drop policy if exists levee_once_insert on {{schema}}.{{OnceTable}};
             create policy levee_once_insert on {{schema}}.{{OnceTable}} for insert
-              with check (scope is not distinct from {{schema}}.levee_billed_send_scope());
+              with check (scope is not distinct from (select {{schema}}.levee_billed_send_scope()));
             drop policy if exists levee_once_update on {{schema}}.{{OnceTable}};
             create policy levee_once_update on {{schema}}.{{OnceTable}} for update
-              using ({{schema}}.levee_platform() or scope is not distinct from {{schema}}.levee_billed_send_scope())
-              with check ({{schema}}.levee_platform() or scope is not distinct from {{schema}}.levee_billed_send_scope());
+              using ({{Platform(schema)}} or scope is not distinct from (select {{schema}}.levee_billed_send_scope()))
+              with check ({{Platform(schema)}} or scope is not distinct from (select {{schema}}.levee_billed_send_scope()));
             drop policy if exists levee_once_delete on {{schema}}.{{OnceTable}};
-            create policy levee_once_delete on {{schema}}.{{OnceTable}} for delete using ({{schema}}.levee_platform());
+            create policy levee_once_delete on {{schema}}.{{OnceTable}} for delete using ({{Platform(schema)}});
             {{Admit($"{schema}.{OnceTable}", schema, "select")}}
 
             -- The marker made and claimed, or how it was found. Unsent, or claimed and never handed over by a run whose lease

@@ -53,6 +53,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
             ["Providers:ShippingRates"] = "fixed",
             ["Providers:Payments"] = "acme",
             ["Providers:Mail"] = "acme",
+            ["AcmeMail:Key"] = "mail-key-1",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",
             ["Trials:Days"] = "14",

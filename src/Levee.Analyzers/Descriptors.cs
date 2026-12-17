@@ -1187,7 +1187,7 @@ internal static class Descriptors
         "{0} builds OAuth's authorization request by hand ({1}): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. "
         + "Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) "
         + "(the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), "
-        + "and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)");
+        + "and map the browser's side by one call, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback))");
 
     public static readonly DiagnosticDescriptor VerifierByHand = Rule(
         "LEVEE251", "A user's PKCE verifier is made and kept by Levee",
@@ -1198,7 +1198,29 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor CallbackByHand = Rule(
         "LEVEE252", "A consent's callback is mapped by Levee",
         "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
-        + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
+        + "Fix: map the consent by one call, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)), "
+        + "and take the callback the operation carries");
+
+    private const string ConsentOneCall = "A consent's form, begin and callback are mapped by one call";
+
+    public static readonly DiagnosticDescriptor ConsentMappedApart = Rule(
+        "LEVEE253", ConsentOneCall,
+        "{0} maps a consent's callback alone, as before 0.18, and the call no longer binds: its form's page, its begin and its callback are mapped by one call, "
+        + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
+        + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete the begin's route and the form page's route");
+
+    public static readonly DiagnosticDescriptor ConsentBegunApart = Rule(
+        "LEVEE253", ConsentOneCall,
+        "{0} answers a form's POST with LeveeConsent.Begin, as before 0.18, which no longer exists: its form's page, its begin and its callback are mapped by one call, "
+        + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
+        + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete this route, the form page's route and the callback's MapLeveeConsent");
+
+    public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
+        "LEVEE270", "A provider's key is read by its registration alone",
+        "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
+        + "so Development, which answers {2} itself, never asks for it; the container refuses it to anything else. "
+        + "Fix: send it with the provider, services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), "
+        + "in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record");
 
     public static readonly DiagnosticDescriptor ToolNameClash = Rule(
         "LEVEE103", "Operation names are unique",
@@ -1246,7 +1268,8 @@ internal static class Descriptors
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",
-        "LEVEE250", "LEVEE251", "LEVEE252",
+        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
         "LEVEE260", "LEVEE261",
+        "LEVEE270",
     ];
 }

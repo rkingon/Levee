@@ -55,10 +55,15 @@ internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 // end-snippet
 
 // begin-snippet: provider-settings
-// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+// Acme's address, and its key: each checked as the Host starts, and asked for only where Providers:ShippingRates chooses
+// Acme. The key is Acme's alone (KeyOf), under the same section (Acme:Key), read by Levee for the sends that reach Acme, so
+// Development, which answers Acme with its stand-in, never asks for it. A secret, it prints as one and no committed file may
+// set it (LEVEE037).
 [Settings("Acme", Adapter = typeof(AcmeShippingRates))]
-internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+internal sealed record AcmeSettings(Uri Url);
+
+[Settings("Acme", KeyOf = typeof(AcmeApi), Adapter = typeof(AcmeShippingRates))]
+internal sealed partial record AcmeKey([property: Secret] string Key);
 // end-snippet
 
 internal static class AcmeSetup
@@ -68,24 +73,12 @@ internal static class AcmeSetup
     [AdapterSetup]
     internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddTransient<AcmeKey>();
         services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
-            .AddHttpMessageHandler<AcmeKey>();
+            // Every attempt that reaches Acme carries its key, read by Levee from the record as the attempt leaves: no handler.
+            .AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key));
     }
     // end-snippet
 }
-
-// begin-snippet: provider-key
-// Every attempt's authentication, from the settings record: never read from the configuration where it's sent.
-internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
-{
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        request.Headers.Authorization = new("Bearer", settings.Key);
-        return base.SendAsync(request, cancellationToken);
-    }
-}
-// end-snippet
 
 [Provider("acme_parts", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmePartsApi(ProviderClient<AcmePartsApi> acme)

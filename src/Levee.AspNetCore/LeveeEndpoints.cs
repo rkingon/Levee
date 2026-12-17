@@ -164,7 +164,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 }
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
-            return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, ending.Token));
+            return new Streamed(TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, ending.Token)), aborted, ending.Token);
         }).WithMetadata(subscriptions);
         if (endpoints.ServiceProvider.GetService<DevHandoff>() is { } handoff)
         {
@@ -205,6 +205,29 @@ public static class LeveeEndpointRouteBuilderExtensions
             .Take(DevReplay.MostPaths)];
 
     private static Error Stopping => Error.Unavailable(LeveeErrors.Cancelled, "The host is stopping: open the stream again.");
+
+    /// <summary>
+    /// A stream written until <paramref name="ending"/>, which its writer writes and flushes with: its client gone or its host
+    /// stopping as it writes ends it, rather than failing the request, which the server would log. The host stopping before its
+    /// first byte, while its client is still there (<paramref name="aborted"/> isn't), it's answered as a stream still opening is.
+    /// </summary>
+    internal sealed class Streamed(IResult events, CancellationToken aborted, CancellationToken ending) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            try
+            {
+                await events.ExecuteAsync(httpContext);
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested)
+            {
+                if (!aborted.IsCancellationRequested && !httpContext.Response.HasStarted)
+                {
+                    await LeveeProblems.Result(Stopping, httpContext, LeveeJson.Options).ExecuteAsync(httpContext);
+                }
+            }
+        }
+    }
 
     /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
     internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)

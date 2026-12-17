@@ -3,12 +3,15 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Levee.Client;
 using Levee.Fixtures;
-using Microsoft.AspNetCore.Antiforgery;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using WebSample.Contracts;
@@ -43,9 +46,12 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
     /// <summary>
     /// The web, its refusal's page named unless <paramref name="page"/> is false; <paramref name="whole"/> composes it as an app
-    /// does (AddLeveeWeb, MapLeveeWeb), whose antiforgery answers every post first.
+    /// does (AddLeveeWeb, MapLeveeWeb), whose antiforgery answers every post first. Its consents are <paramref name="map"/>'s,
+    /// else the things' (its form at <c>/{tenant}/things</c>, a second form at <c>/{tenant}/install</c>, one whose begin binds a
+    /// form's field at <c>/{tenant}/noted</c>) and the others' (its form at <c>/{tenant}/others</c>), each at its own callback.
     /// </summary>
-    private async Task<HttpClient> WebAsync(string? pathBase = null, bool page = true, bool whole = false, bool askingForAToken = false)
+    private async Task<HttpClient> WebAsync(string? pathBase = null, bool page = true, bool whole = false, bool askingForAToken = false,
+        Action<WebApplication>? map = null)
     {
         _pathBase = pathBase ?? "";
         var platform = new FakePlatform(request =>
@@ -71,6 +77,9 @@ public sealed partial class ConsentTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests.Consent", EnvironmentName = whole ? "Development" : null });
         builder.WebHost.UseTestServer();
         builder.Services.AddAntiforgery();
+        builder.Services.AddAuthentication(Who.Name).AddScheme<AuthenticationSchemeOptions, Who>(Who.Name, null);
+        builder.Services.AddAuthorization();
+        builder.Services.AddRazorComponents();
         if (whole)
         {
             builder.Services.AddAppSignIn();
@@ -78,7 +87,6 @@ public sealed partial class ConsentTests : IAsyncDisposable
         }
         if (page)
         {
-            builder.Services.AddRazorComponents();
             builder.Services.Configure<LeveeWebOptions>(o =>
             {
                 if (askingForAToken)
@@ -96,15 +104,11 @@ public sealed partial class ConsentTests : IAsyncDisposable
         if (pathBase is not null)
         {
             _web.UsePathBase(pathBase);
-            _web.UseRouting();
         }
-        _web.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
-        // The begin checks the form's token itself, so a web's own check is left to it.
-        _web.MapPost("/{tenant}/things/connect", (string tenant, string? returnUrl) => LeveeConsent.Begin(new ConnectThing(tenant), returnUrl)).DisableAntiforgery();
-        _web.MapPost("/{tenant}/unmarked/connect", (string tenant, string? returnUrl) => LeveeConsent.Begin(new ConnectThing(tenant), returnUrl));
-        _web.MapGet("/{tenant}/things/connect", (string tenant) => LeveeConsent.Begin(new ConnectThing(tenant)));
-        _web.MapLeveeConsent(Callback, callback => new ConsentThing(callback));
-        _web.MapLeveeConsent("/others/callback", callback => new ConsentThing(callback));
+        _web.UseRouting();
+        _web.UseAuthentication();
+        _web.UseAuthorization();
+        (map ?? Things)(_web);
         if (whole)
         {
             _web.MapLeveeWeb<AssetsApp>();
@@ -113,43 +117,89 @@ public sealed partial class ConsentTests : IAsyncDisposable
         return _web.GetTestClient();
     }
 
-    /// <summary>The form's POST, its antiforgery token and cookie as the browser sends them: the response, and the consent cookie it set.</summary>
-    private async Task<(HttpResponseMessage Begun, string? Cookie)> BeginAsync(HttpClient web, string? returnUrl = "/acme/things", bool token = true, string begin = "/acme/things/connect")
+    private static void Things(WebApplication web)
     {
-        using var form = await web.GetAsync($"{_pathBase}/form", Ct);
-        var antiforgery = form.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
-        var fields = new Dictionary<string, string>();
+        web.MapLeveeConsent<AppConsentForm>("/{tenant}/things", (string tenant, string? step) => new ConnectThing(step is null ? tenant : $"{tenant}.{step}"),
+                Callback, callback => new ConsentThing(callback))
+            .Form<OtherConsentForm>("/{tenant}/install", (string tenant) => new ConnectThing(tenant))
+            .Form<AppConsentForm>("/{tenant}/noted", (string tenant, [FromForm] string note) => new ConnectThing($"{tenant}.{note}"));
+        web.MapLeveeConsent<OtherConsentForm>("/{tenant}/others", (string tenant) => new ConnectThing(tenant), "/others/callback", callback => new ConsentThing(callback));
+    }
+
+    /// <summary>
+    /// A GET as the browser sends it, as <paramref name="who"/> (no one for <c>-</c>), carrying <paramref name="cookies"/> (their
+    /// attributes dropped).
+    /// </summary>
+    private Task<HttpResponseMessage> GetAsync(HttpClient web, string address, string[] cookies, string? who = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, address);
+        Carrying(request, cookies, who);
+        Accepting(request);
+        return web.SendAsync(request, Ct);
+    }
+
+    private static void Carrying(HttpRequestMessage request, string[] cookies, string? who)
+    {
+        if (cookies.Length > 0)
+        {
+            request.Headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Split(';')[0])));
+        }
+        if (who is not null)
+        {
+            request.Headers.Add(Who.Header, who);
+        }
+    }
+
+    private static string? SetCookie(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues("Set-Cookie", out var set) ? set.FirstOrDefault(c => c.Contains(name, StringComparison.Ordinal)) : null;
+
+    [GeneratedRegex("""url=([^"]*)" """)]
+    private static partial Regex Refresh();
+
+    [GeneratedRegex("<form id=\"connect\" method=\"post\" action=\"([^\"]*)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]*)\"")]
+    private static partial Regex Connect();
+
+    /// <summary>
+    /// The form's page at <paramref name="form"/> as a browser that holds no antiforgery cookie reaches it, as <paramref name="who"/>:
+    /// its same-site step taken, then the form's action, its token, and the antiforgery cookie the page gave it.
+    /// </summary>
+    private async Task<(string Action, string Token, string Antiforgery)> FormAsync(HttpClient web, string form = "/acme/things", string? who = null)
+    {
+        using var step = await GetAsync(web, $"{_pathBase}{form}", [], who);
+        var again = System.Net.WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
+        using var page = await GetAsync(web, again, [SetCookie(step, "ConsentStep")!], who);
+        var connect = Connect().Match(await page.Content.ReadAsStringAsync(Ct));
+        Assert.True(connect.Success, await page.Content.ReadAsStringAsync(Ct));
+        return (System.Net.WebUtility.HtmlDecode(connect.Groups[1].Value), System.Net.WebUtility.HtmlDecode(connect.Groups[2].Value), SetCookie(page, "Antiforgery")!);
+    }
+
+    /// <summary>
+    /// The form's POST as the browser sends it, its token and antiforgery cookie the page's (none where <paramref name="token"/>
+    /// is false), to <paramref name="returnUrl"/>'s address: the response, and the consent cookie it set.
+    /// </summary>
+    private async Task<(HttpResponseMessage Begun, string? Cookie)> BeginAsync(HttpClient web, string? returnUrl = "/acme/things", bool token = true,
+        string form = "/acme/things", string? who = null, string? postedAs = null, Dictionary<string, string>? fields = null)
+    {
+        var (action, rendered, antiforgery) = await FormAsync(web, form, who);
+        fields ??= [];
         if (token)
         {
-            fields["__RequestVerificationToken"] = await form.Content.ReadAsStringAsync(Ct);
+            fields["__RequestVerificationToken"] = rendered;
         }
-        if (returnUrl is not null)
-        {
-            fields["returnUrl"] = returnUrl;
-        }
-        var query = returnUrl is null ? "" : $"?returnUrl={Uri.EscapeDataString(returnUrl)}";
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{_pathBase}{begin}{query}") { Content = new FormUrlEncodedContent(fields) };
-        request.Headers.Add("Cookie", antiforgery);
+        var query = returnUrl is null ? "" : $"{(action.Contains('?', StringComparison.Ordinal) ? '&' : '?')}returnUrl={Uri.EscapeDataString(returnUrl)}";
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{action}{query}") { Content = new FormUrlEncodedContent(fields) };
+        Carrying(request, [antiforgery], postedAs ?? who);
         Accepting(request);
         var begun = await web.SendAsync(request, Ct);
-        var cookie = begun.Headers.TryGetValues("Set-Cookie", out var set) ? set.FirstOrDefault(c => c.StartsWith(".Levee.Consent.", StringComparison.Ordinal)) : null;
-        return (begun, cookie);
+        return (begun, SetCookie(begun, ".Levee.Consent."));
     }
 
     private Task<HttpResponseMessage> CallbackAsync(HttpClient web, string? cookie, string query, string path = Callback) =>
         CallbackCarryingAsync(web, cookie is null ? [] : [cookie], query, path);
 
     /// <summary>The callback, sent with each of <paramref name="cookies"/> as the browser keeps them (their attributes dropped).</summary>
-    private Task<HttpResponseMessage> CallbackCarryingAsync(HttpClient web, string[] cookies, string query, string path = Callback)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, $"{_pathBase}{path}?{query}");
-        if (cookies.Length > 0)
-        {
-            request.Headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Split(';')[0])));
-        }
-        Accepting(request);
-        return web.SendAsync(request, Ct);
-    }
+    private Task<HttpResponseMessage> CallbackCarryingAsync(HttpClient web, string[] cookies, string query, string path = Callback) =>
+        GetAsync(web, $"{_pathBase}{path}?{query}", cookies);
 
     private void Accepting(HttpRequestMessage request)
     {
@@ -187,14 +237,14 @@ public sealed partial class ConsentTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_begin_by_a_get_or_without_the_forms_token_sends_nothing()
+    public async Task A_begin_by_another_method_or_without_the_forms_token_sends_nothing()
     {
         var web = await WebAsync();
 
-        using var got = await web.GetAsync("/acme/things/connect", Ct);
+        using var put = await web.PutAsync("/acme/things", new FormUrlEncodedContent([]), Ct);
         var (unforged, cookie) = await BeginAsync(web, token: false);
 
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, got.StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, put.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, unforged.StatusCode);
         Assert.Null(cookie);
         Assert.Empty(Sent());
@@ -326,7 +376,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
     [InlineData("/application/things", "code=c-1&state=s-1", "/app/")]
     [InlineData("/app/../other", "code=c-1&state=s-1", "/app/")]
     [InlineData("/acme/things", "error=access_denied&state=s-1", "/app/")]
-    [InlineData(null, "code=c-1&state=s-1", "/app/")]
+    [InlineData(null, "code=c-1&state=s-1", "/app/acme/things")]
     public async Task A_web_mounted_below_the_root_sends_the_browser_back_beneath_its_mount(string? returnUrl, string query, string back)
     {
         var web = await WebAsync("/app");
@@ -350,6 +400,191 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, finished.StatusCode);
         Assert.Equal(["things.connect", "things.consent"], Sent());
     }
+    [Theory]
+    [InlineData(null)]
+    [InlineData("/app")]
+    public async Task The_form_is_the_apps_page_at_its_own_address_its_token_for_the_session_and_it_begins(string? pathBase)
+    {
+        var web = await WebAsync(pathBase);
+
+        var (action, _, _) = await FormAsync(web);
+        var (begun, cookie) = await BeginAsync(web, returnUrl: null);
+        using var finished = await CallbackAsync(web, cookie, "code=c-1&state=s-1");
+
+        Assert.Equal($"{pathBase}/acme/things", action);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal($"{pathBase}/acme/things", finished.Headers.Location!.OriginalString);
+        Assert.Equal(["things.connect", "things.consent"], Sent());
+    }
+
+    [Fact]
+    public async Task The_form_asked_for_by_no_one_is_the_sessions_sign_in_and_a_begin_by_no_one_is_401_nothing_sent()
+    {
+        var web = await WebAsync();
+        _accept = Browser;
+
+        using var form = await GetAsync(web, "/acme/things", [], who: "-");
+        var (anonymous, cookie) = await BeginAsync(web, postedAs: "-");
+
+        Assert.Equal(HttpStatusCode.Redirect, form.StatusCode);
+        Assert.Equal("/test-sign-in", form.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Equal(("SignInRequired", "/acme/things", false), await PageAsync(anonymous));
+        Assert.Null(cookie);
+        Assert.Empty(Sent());
+    }
+
+    [Fact]
+    public async Task A_form_rendered_for_one_person_begins_nothing_for_another()
+    {
+        var web = await WebAsync();
+        _accept = Browser;
+
+        var (switched, cookie) = await BeginAsync(web, who: "ada", postedAs: "bea");
+
+        Assert.Equal(HttpStatusCode.BadRequest, switched.StatusCode);
+        Assert.Equal(("FormExpired", "/acme/things", false), await PageAsync(switched));
+        Assert.Null(cookie);
+        Assert.Empty(Sent());
+    }
+
+    [Fact]
+    public async Task A_form_that_no_longer_holds_is_refused_before_what_it_posts_is_bound()
+    {
+        var web = await WebAsync();
+        _accept = Browser;
+
+        // Neither the token nor the field the begin binds: the token is what's answered, and nothing of the begin ran.
+        var (expired, _) = await BeginAsync(web, form: "/acme/noted", token: false);
+        // The token, not the field: the binding's own 400, never the begin's refusal, and nothing sent.
+        var (unbound, _) = await BeginAsync(web, form: "/acme/noted");
+        var (noted, _) = await BeginAsync(web, form: "/acme/noted", fields: new() { ["note"] = "n" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
+        Assert.Equal(("FormExpired", "/acme/things", false), await PageAsync(expired));
+        Assert.Equal(HttpStatusCode.BadRequest, unbound.StatusCode);
+        Assert.DoesNotContain("id=\"refusal\"", await unbound.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, noted.StatusCode);
+        Assert.Equal(["things.connect"], Sent());
+        Assert.Contains("acme.n", _sent[0].Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_browser_from_another_site_takes_one_same_site_step_and_its_antiforgery_cookie_is_never_replaced()
+    {
+        var web = await WebAsync();
+        var (_, token, antiforgery) = await FormAsync(web);
+
+        // Without its Strict cookie (the vendor's return): a step that sets nothing of antiforgery's.
+        using var arrived = await GetAsync(web, "/acme/things", []);
+        // With it (the step's own navigation): the form, minted from the cookie the browser holds.
+        using var stepped = await GetAsync(web, $"/acme/things?{ConsentRoutes.StepMarker}=x", [antiforgery]);
+        // A step that didn't hold (a forged link, a browser keeping no cookie): a link to take it, never a cookie minted.
+        using var forged = await GetAsync(web, $"/acme/things?{ConsentRoutes.StepMarker}=x", []);
+        var (begun, _) = await BeginAsync(web);
+
+        Assert.Contains("http-equiv=\"refresh\"", await arrived.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(SetCookie(arrived, "Antiforgery"));
+        Assert.Contains("samesite=strict", SetCookie(arrived, "ConsentStep"), StringComparison.OrdinalIgnoreCase);
+        Assert.Matches(Connect(), await stepped.Content.ReadAsStringAsync(Ct));
+        Assert.Null(SetCookie(stepped, "Antiforgery"));
+        Assert.Contains("id=\"continue\"", await forged.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(SetCookie(forged, "Antiforgery"));
+        Assert.NotEmpty(token);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_apps_own_query_and_an_escaped_segment_go_through_the_form_the_begin_and_the_way_back()
+    {
+        var web = await WebAsync("/app");
+
+        var (action, _, _) = await FormAsync(web, "/a%23b/things?step=2");
+        var (begun, cookie) = await BeginAsync(web, returnUrl: null, form: "/a%23b/things?step=2");
+        using var finished = await CallbackAsync(web, cookie, "code=c-1&state=s-1");
+
+        Assert.Equal("/app/a%23b/things?step=2", action);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Contains("\"a#b.2\"", _sent[0].Body, StringComparison.Ordinal);
+        Assert.Equal("/app/a%23b/things?step=2", finished.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Two_forms_of_one_consent_finish_at_its_one_callback()
+    {
+        var web = await WebAsync();
+
+        var (thing, thingCookie) = await BeginAsync(web, returnUrl: null);
+        var (install, installCookie) = await BeginAsync(web, returnUrl: null, form: "/acme/install");
+        using var installed = await CallbackAsync(web, installCookie, "code=c-2&state=s-2");
+        using var connected = await CallbackAsync(web, thingCookie, "code=c-1&state=s-1");
+
+        Assert.Equal((HttpStatusCode.Redirect, HttpStatusCode.Redirect), (thing.StatusCode, install.StatusCode));
+        Assert.Equal("/acme/install", installed.Headers.Location!.OriginalString);
+        Assert.Equal("/acme/things", connected.Headers.Location!.OriginalString);
+        Assert.Equal(["things.connect", "things.connect", "things.consent", "things.consent"], Sent());
+    }
+
+    [Fact]
+    public async Task A_begin_answered_with_another_callback_than_its_mappings_sets_nothing_and_sends_the_browser_nowhere()
+    {
+        var web = await WebAsync();
+        _accept = Browser;
+
+        // The others' consent answers at /others/callback; the vendor's redirect URI names /things/callback.
+        var (begun, cookie) = await BeginAsync(web, returnUrl: null, form: "/acme/others");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, begun.StatusCode);
+        Assert.Equal(("NotBegun", "/acme/others", false), await PageAsync(begun));
+        Assert.Null(cookie);
+        Assert.Null(begun.Headers.Location);
+    }
+
+    [Fact]
+    public async Task A_convention_on_the_consent_holds_for_each_of_its_endpoints_its_later_forms_included()
+    {
+        var marker = new object();
+        await WebAsync(map: web =>
+        {
+            var consent = web.MapLeveeConsent<AppConsentForm>("/{tenant}/things", (string tenant) => new ConnectThing(tenant), Callback, callback => new ConsentThing(callback));
+            consent.WithMetadata(marker);
+            consent.Form<OtherConsentForm>("/{tenant}/install", (string tenant) => new ConnectThing(tenant));
+        });
+
+        var endpoints = _web!.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
+
+        Assert.Equal(5, endpoints.Count(e => e.Metadata.Contains(marker)));
+    }
+
+    [Fact]
+    public async Task A_begin_that_returns_no_consents_request_is_refused_as_it_maps()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(map: web =>
+            web.MapLeveeConsent<AppConsentForm>("/{tenant}/things", (string tenant) => new ConsentThing(null!), Callback, callback => new ConsentThing(callback))));
+
+        Assert.Contains("The consent's begin at /{tenant}/things returns ConsentThing", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: return the connect operation from what the route binds", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/{vendor}/callback", null, "isn't a literal path")]
+    [InlineData("/things/callback", "/things/callback", "Two consents map their callback at /things/callback")]
+    public async Task A_callback_that_isnt_one_literal_path_of_its_own_is_refused_as_the_web_starts(string callback, string? again, string says)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(map: web =>
+        {
+            web.MapLeveeConsent<AppConsentForm>("/{tenant}/things", (string tenant) => new ConnectThing(tenant), callback, c => new ConsentThing(c));
+            if (again is not null)
+            {
+                // Another group's: the same path in the same routing table, all the same.
+                web.MapGroup("").MapLeveeConsent<AppConsentForm>("/{tenant}/again", (string tenant) => new ConnectThing(tenant), again, c => new ConsentThing(c));
+            }
+        }));
+
+        Assert.Contains(says, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+    }
+
     private const string Browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
     /// <summary>The app's page, as its markup says it: why, the way back, whether the same address may finish yet, the trace.</summary>
@@ -394,19 +629,15 @@ public sealed partial class ConsentTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task In_a_whole_web_a_begin_left_its_own_token_check_answers_a_form_that_no_longer_holds_with_the_apps_page()
+    public async Task In_a_whole_web_a_form_that_no_longer_holds_is_the_apps_page_not_the_webs_own_check()
     {
         var web = await WebAsync(whole: true);
         _accept = Browser;
 
         var (expired, _) = await BeginAsync(web, token: false);
-        // Unmarked, the web's own check answers first: refused all the same, but not on the consent's page.
-        var (unmarked, _) = await BeginAsync(web, token: false, begin: "/acme/unmarked/connect");
 
         Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
         Assert.Equal(("FormExpired", "/acme/things", false), await PageAsync(expired));
-        Assert.Equal(HttpStatusCode.BadRequest, unmarked.StatusCode);
-        Assert.DoesNotContain("id=\"refusal\"", await unmarked.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Empty(Sent());
 
         var (begun, _) = await BeginAsync(web);
@@ -528,6 +759,27 @@ public sealed partial class ConsentTests : IAsyncDisposable
             builder.CloseComponent();
             builder.CloseElement();
             builder.AddMarkupContent(2, $"""<a href="{System.Net.WebUtility.HtmlEncode(State.Back)}">Back</a>""");
+        }
+    }
+
+    /// <summary>The browser's session: whoever <see cref="Header"/> names (<c>ada</c> where it names none), no one for <c>-</c>; challenged to <c>/test-sign-in</c>.</summary>
+    private sealed class Who(Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options, Microsoft.Extensions.Logging.ILoggerFactory logger,
+        System.Text.Encodings.Web.UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "Who";
+        public const string Header = "X-Who";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var who = Request.Headers[Header].FirstOrDefault() ?? "ada";
+            return Task.FromResult(who == "-" ? AuthenticateResult.NoResult()
+                : AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", who)], Scheme.Name, "sub", null)), Scheme.Name)));
+        }
+
+        protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+        {
+            Response.Redirect("/test-sign-in");
+            return Task.CompletedTask;
         }
     }
 }
