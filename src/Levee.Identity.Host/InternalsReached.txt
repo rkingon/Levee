@@ -165,10 +165,12 @@ Levee.OnceSent.Failed
 Levee.OnceSent.Failed.Error
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
-Levee.RequestCredentials
-Levee.RequestCredentials.Add(Levee.ValidatedCredential)
-Levee.RequestCredentials.Of(System.Collections.Generic.IReadOnlyCollection<string>)
-Levee.RequestCredentials.RequestCredentials()
+Levee.RequestCredentials<TRequest>
+Levee.RequestCredentials<TRequest>.Add(string, Levee.ValidatedCredential)
+Levee.RequestCredentials<TRequest>.End()
+Levee.RequestCredentials<TRequest>.Holds(TRequest)
+Levee.RequestCredentials<TRequest>.Of(TRequest, string, string)
+Levee.RequestCredentials<TRequest>.RequestCredentials(TRequest)
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)

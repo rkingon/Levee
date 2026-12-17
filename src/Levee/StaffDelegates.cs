@@ -96,41 +96,71 @@ internal sealed record ValidatedCredential(string Scheme, Caller Kind, string Su
     IReadOnlySet<string> Access, IRecheckedCredential? Recheck);
 
 /// <summary>
-/// The staff and staff delegates' credentials a request's authentication validated, by the scheme that validated each: a
-/// feature of that request alone, so nothing of one request's authentication is read by another's.
+/// Claims that name staff as 0.17's generated mapping made staff of them: the caller and the subject each named once and not
+/// blank, a session where one is named, and none of a scope, a parent, a client, words or a holder. A credential that names any
+/// of those, or names staff twice, is no staff's.
 /// </summary>
-internal sealed class RequestCredentials
+internal static class StaffClaims
+{
+    public static (string Subject, string? Session)? Of(ClaimsPrincipal user) =>
+        Single(user, LeveeClaims.Caller) == LeveeClaims.Of(Caller.Staff) && Single(user, LeveeClaims.Subject) is { } subject
+        && !user.HasClaim(c => c.Type is LeveeClaims.Scope or LeveeClaims.Parent or LeveeClaims.Client or LeveeClaims.Access or LeveeClaims.Holder)
+            ? (subject, Single(user, LeveeClaims.SessionId))
+            : null;
+
+    // As the generated mapping reads a claim: its type in any case, present once, not blank.
+    private static string? Single(ClaimsPrincipal user, string type) =>
+        user.FindAll(type).Take(2).ToList() is [{ Value: var value }] && !string.IsNullOrWhiteSpace(value) ? value : null;
+}
+
+/// <summary>
+/// The staff and staff delegates' credentials one request's authentication validated, each by the bearer token it validated:
+/// a result names its credential by carrying that very token (its properties keep it, and keep it through a transformation or
+/// a clone of the result), never by the scheme's name or by the principal object it holds now. Held to the request it was
+/// made for (<typeparamref name="TRequest"/>) and to that request's life: found in another, or after it ended, it holds nothing.
+/// </summary>
+internal sealed class RequestCredentials<TRequest>(TRequest owner) where TRequest : class
 {
     private readonly Lock _gate = new();
-    private readonly List<ValidatedCredential> _validated = [];
+    private readonly Dictionary<string, ValidatedCredential> _validated = new(StringComparer.Ordinal);
+    private volatile bool _ended;
 
-    public void Add(ValidatedCredential credential)
+    public void Add(string token, ValidatedCredential credential)
     {
         lock (_gate)
         {
-            _validated.RemoveAll(c => c.Scheme == credential.Scheme);
-            _validated.Add(credential);
+            _validated[token] = credential;
         }
     }
 
-    /// <summary>Those of the results of <paramref name="schemes"/>, the schemes whose results the mapped principal is.</summary>
-    public IReadOnlyList<ValidatedCredential> Of(IReadOnlyCollection<string> schemes)
+    /// <summary>What <paramref name="token"/> was validated as, by the scheme a result of it names, for <paramref name="request"/> alone.</summary>
+    public ValidatedCredential? Of(TRequest request, string? token, string scheme)
     {
+        if (_ended || !ReferenceEquals(request, owner) || token is null)
+        {
+            return null;
+        }
         lock (_gate)
         {
-            return [.. _validated.Where(c => schemes.Contains(c.Scheme))];
+            return _validated.TryGetValue(token, out var credential) && credential.Scheme == scheme ? credential : null;
         }
     }
+
+    /// <summary>Whether it's <paramref name="request"/>'s, still running.</summary>
+    public bool Holds(TRequest request) => !_ended && ReferenceEquals(request, owner);
+
+    /// <summary>Its request answered: a context the server reuses for the next one, or a copy kept since, finds nothing here.</summary>
+    public void End() => _ended = true;
 }
 
 /// <summary>
 /// The credentials of the authentication result Levee's entry point maps (a request's default, a policy's merge of several,
 /// a route's session read by its own scheme), and how many schemes' results succeeded into it: current only while that entry
-/// point runs the app's mapping, never as an ambient lookup of the request.
+/// point runs the app's mapping, never as an ambient lookup of the request, nor after it returns.
 /// </summary>
 internal sealed record CredentialMapping(IReadOnlyList<ValidatedCredential> Credentials, int Succeeded, ClaimsPrincipal? Result)
 {
-    private static readonly AsyncLocal<CredentialMapping?> Mapped = new();
+    private static readonly AsyncLocal<Running?> Mapped = new();
 
     public static CredentialMapping None { get; } = new([], 0, null);
 
@@ -141,21 +171,37 @@ internal sealed record CredentialMapping(IReadOnlyList<ValidatedCredential> Cred
     public bool Maps(ClaimsPrincipal user) =>
         Result is { } result && (ReferenceEquals(user, result) || user.Identities.Any() && user.Identities.All(i => result.Identities.Any(r => ReferenceEquals(r, i))));
 
-    /// <summary>The mapping a Levee entry point is running now; none outside one.</summary>
-    public static CredentialMapping? Current => Mapped.Value;
+    /// <summary>The mapping a Levee entry point is running now; none outside one, nor in work it started that outlives it.</summary>
+    public static CredentialMapping? Current => Mapped.Value?.Mapping;
 
-    /// <summary>Runs <paramref name="map"/>, the app's mapping of this result, with this current.</summary>
+    /// <summary>
+    /// Runs <paramref name="map"/>, the app's mapping of this result, with this current. A task <paramref name="map"/> starts
+    /// carries the same holder, which is emptied as the mapping returns: what it asks afterwards is no entry point's.
+    /// </summary>
     public async ValueTask<T> RunAsync<T>(Func<ValueTask<T>> map)
     {
         var before = Mapped.Value;
-        Mapped.Value = this;
+        var running = new Running(this);
+        Mapped.Value = running;
         try
         {
             return await map();
         }
         finally
         {
+            running.Mapping = null;
             Mapped.Value = before;
+        }
+    }
+
+    private sealed class Running(CredentialMapping mapping)
+    {
+        private volatile CredentialMapping? _mapping = mapping;
+
+        public CredentialMapping? Mapping
+        {
+            get => _mapping;
+            set => _mapping = value;
         }
     }
 }

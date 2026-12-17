@@ -130,9 +130,10 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         {
             http.Features.Set<IRecheckedCredential>(recheck);
         }
-        if (Credential(principal, held, recheck) is { } validated)
+        // Kept by the token itself, which the scheme's result carries (its properties), whatever becomes of its principal.
+        if (context.AccessToken is { Length: > 0 } token && Credential(principal, held, recheck) is { } validated)
         {
-            CredentialMappings.Of(http).Add(validated);
+            CredentialMappings.Add(http, token, validated);
         }
     }
 

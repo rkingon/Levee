@@ -355,7 +355,7 @@ public sealed partial class IdentityHostTests
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    // The Host copies the authenticated result whole (AuthenticateResult.Clone(), every identity anew) and makes it the request's user.
+    // The Host copies the authenticated result whole (AuthenticateResult.Clone(), every identity anew) and makes it the request's result.
     [InlineData(false, true)]
     public async Task A_staff_connections_token_makes_its_delegate_of_what_was_validated_whatever_the_Hosts_claims_transformation_makes_of_its_claims(bool ownAccessor, bool cloned)
     {
@@ -370,9 +370,9 @@ public sealed partial class IdentityHostTests
             }
         }, map: cloned ? a => a.Use(async (http, next) =>
         {
-            if (await http.AuthenticateAsync() is { Succeeded: true } authenticated)
+            if (http.Features.Get<IAuthenticateResultFeature>() is { AuthenticateResult: { Succeeded: true } authenticated } held)
             {
-                http.User = authenticated.Clone().Principal!;
+                held.AuthenticateResult = authenticated.Clone();
             }
             await next(http);
         }) : null);
@@ -469,6 +469,109 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// A staff connection's credential is the result its own token was validated into, on its own request: a user the Host sets
+    /// since (a session it read) is that user's own claims' caller; a policy naming Levee.Identity's scheme, which forwards the
+    /// token to OpenIddict's, maps the delegate; a policy merging it with a session that succeeded is no one, whatever the Host's
+    /// transformation made of the bearer's claims; and the request's credentials, kept and set on another request, hold nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_staff_connections_credential_is_its_own_requests_result_alone_however_the_Host_replaces_merges_or_keeps_it()
+    {
+        var db = await DatabaseAsync();
+        var rewrite = new StaffRewrite();
+        static string Said(Principal? made) => made is null ? "no one" : $"{made.GetType().Name}:{made.Subject}";
+        (RequestCredentials<Microsoft.AspNetCore.Http.HttpContext>? Credentials, AuthenticateResult? Result) kept = default;
+        static async Task Default(Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
+            Said(await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(http.User)))));
+        await using var app = await StaffConnectorsHostAsync(db, map: a =>
+        {
+            a.Use(async (http, next) =>
+            {
+                // The Host makes the session it read the request's user, in place of the bearer's.
+                if (http.Request.Path.StartsWithSegments("/both/replaced") && await http.AuthenticateAsync(LeveeIdentitySession.Scheme) is { Succeeded: true, Principal: { } session })
+                {
+                    http.User = session;
+                }
+                // The Host keeps one request's credentials and result, and sets them on a later request's.
+                if (http.Request.Path.StartsWithSegments("/both/keep"))
+                {
+                    kept = (http.Features.Get<RequestCredentials<Microsoft.AspNetCore.Http.HttpContext>>(),
+                        http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                }
+                if (http.Request.Path.StartsWithSegments("/copied") && kept is ({ } credentials, { } result))
+                {
+                    http.Features.Set(credentials);
+                    var copied = new CopiedResult(result);
+                    http.Features.Set<IAuthenticateResultFeature>(copied);
+                    http.Features.Set<Microsoft.AspNetCore.Http.Features.Authentication.IHttpAuthenticationFeature>(copied);
+                }
+                await next(http);
+            });
+            var both = a.MapGroup("/both");
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
+            both.MapGet("", Default);
+            both.MapGet("/replaced", Default);
+            both.MapGet("/keep", Default);
+            // Off the resource, which would answer a request presenting no token 401 before it got here.
+            a.MapGet("/copied", Default);
+            both.MapGet("/forwarded", Default).RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(
+                LeveeIdentityServiceCollectionExtensions.Scheme).RequireAuthenticatedUser().Build());
+            both.MapGet("/forwarded-merged", Default).RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(
+                LeveeIdentityServiceCollectionExtensions.Scheme, LeveeIdentitySession.Scheme).RequireAuthenticatedUser().Build());
+        }, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-75");
+        var token = (await StaffConnectToAsync(Both, http, "kim.ops@example.test", "Correct-horse-75", "ops.read", "ops.read")).GetProperty("access_token").GetString();
+        var lee = await UserAsync(app, "lee.person@example.test", "Correct-horse-76");
+        await ConfirmedAsync(app, lee, "lee.person@example.test");
+        using var browser = Connector(app);
+        await PasswordAsync(browser, "lee.person@example.test", "Correct-horse-76");
+        Assert.True(Jars.TryGetValue(browser, out var jar));
+        using var raw = app.GetTestServer().CreateClient();
+        async Task<string> AskAsync(string path, bool bearer = true, bool cookie = true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(Origin), path));
+            if (bearer)
+            {
+                request.Headers.Authorization = new("Bearer", token);
+            }
+            if (cookie)
+            {
+                request.Headers.Add("Cookie", jar.Header(new Uri(Origin)));
+            }
+            using var answered = await raw.SendAsync(request, Ct);
+            return $"{(int)answered.StatusCode} {await answered.Content.ReadAsStringAsync(Ct)}";
+        }
+
+        Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both"));
+        // The session the Host made the request's user: its own person, never the bearer's delegate.
+        Assert.Equal($"200 Person:{lee}", await AskAsync("both/replaced"));
+        // A policy naming Levee.Identity's scheme, which forwards the token to OpenIddict's: the delegate.
+        Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both/forwarded", cookie: false));
+        // The bearer's claims made a person's by the Host's transformation, merged with a session left with no identity: no one,
+        // never the person its claims now say.
+        rewrite.Change = StaffRewrite.Changing.PersonAndEmptySession;
+        Assert.Equal("200 no one", await AskAsync("both/forwarded-merged"));
+        rewrite.Change = StaffRewrite.Changing.None;
+        // One request's credentials and result, set on a request that presented nothing: nothing of the delegate.
+        Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both/keep", cookie: false));
+        Assert.Equal("200 no one", await AskAsync("copied", bearer: false, cookie: false));
+    }
+
+    /// <summary>A result a Host keeps and sets on another request, as ASP.NET Core's own features carry one.</summary>
+    private sealed class CopiedResult(AuthenticateResult result) : IAuthenticateResultFeature,
+        Microsoft.AspNetCore.Http.Features.Authentication.IHttpAuthenticationFeature
+    {
+        public AuthenticateResult? AuthenticateResult { get; set; } = result;
+
+        public ClaimsPrincipal? User
+        {
+            get => AuthenticateResult?.Principal;
+            set { }
+        }
+    }
+
+    /// <summary>
     /// What a staff connection's token makes is read of the request's own authentication, whatever authentication service the
     /// Host runs: one of its own in ASP.NET Core's place changes nothing; and the 403 an MCP client is answered for a tool its
     /// connection wasn't granted is of the words validated, whatever the Host's transformation added to its claims.
@@ -496,6 +599,44 @@ public sealed partial class IdentityHostTests
         Assert.Contains("error=\"insufficient_scope\", scope=\"ops.write\"", change.Challenge, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// An MCP call through a connection the gate can't read whole for its tool (a body over 1 MiB, stated or found as it's read)
+    /// is answered 413, never sent on unread: the 403 naming a word it wasn't granted is never skipped for its size.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_mcp_call_through_a_connection_larger_than_its_gate_reads_is_413_whether_its_length_is_stated_or_not(bool stated)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-77");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-77", "ops.read", "ops.read")).GetProperty("access_token").GetString();
+        var body = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call", @params = Call("identity_ops_change", new { note = new string('n', (1 << 20) + 1) }),
+        }));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "mcp")
+        {
+            Content = stated ? new ByteArrayContent(body) : new StreamContent(new Unstated(body)),
+        };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        request.Headers.Authorization = new("Bearer", token);
+
+        using var answered = await http.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, answered.StatusCode);
+    }
+
+    /// <summary>A body whose length the client doesn't state: read to its end, its length known to no one ahead.</summary>
+    private sealed class Unstated(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+    }
+
     /// <summary>What a stream's credential the Host put in its request's place always says.</summary>
     private sealed class AlwaysHolds : IRecheckedCredential
     {
@@ -505,7 +646,7 @@ public sealed partial class IdentityHostTests
     /// <summary>A Host's claims transformation that turns a staff delegate's token's claims into staff's own: no words, a session of its own.</summary>
     private sealed class StaffRewrite : IClaimsTransformation
     {
-        public enum Changing { None, InPlace, Copy, Fresh, AddWrite, EmptySession, Cache }
+        public enum Changing { None, InPlace, Copy, Fresh, AddWrite, EmptySession, Cache, PersonAndEmptySession }
 
         public volatile Changing Change;
 
@@ -519,9 +660,24 @@ public sealed partial class IdentityHostTests
                 return Task.FromResult(principal.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate) ? _kept ??= principal
                     : principal.Identity?.AuthenticationType == LeveeIdentitySession.Scheme && _kept is { } kept ? kept : principal);
             }
-            if (Change == Changing.EmptySession && principal.Identity?.AuthenticationType == LeveeIdentitySession.Scheme)
+            if (Change is Changing.EmptySession or Changing.PersonAndEmptySession && principal.Identity?.AuthenticationType == LeveeIdentitySession.Scheme)
             {
                 return Task.FromResult(new ClaimsPrincipal());
+            }
+            // A staff connection's token's claims, made a person's: no client, no words.
+            if (Change == Changing.PersonAndEmptySession && principal.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate))
+            {
+                var person = (ClaimsIdentity)principal.Identity!;
+                foreach (var claim in person.Claims.Where(c => c.Type is LeveeClaims.Caller or LeveeClaims.Client or LeveeClaims.Access).ToList())
+                {
+                    person.RemoveClaim(claim);
+                }
+                person.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Person)));
+                if (!person.HasClaim(c => c.Type == LeveeClaims.SessionId))
+                {
+                    person.AddClaim(new Claim(LeveeClaims.SessionId, "rewritten"));
+                }
+                return Task.FromResult(principal);
             }
             if (Change == Changing.AddWrite && principal.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate))
             {
@@ -755,6 +911,20 @@ public sealed partial class IdentityHostTests
         // A result of two schemes, or two credentials: no one.
         Assert.Null(await Map(new([delegated], 2, staffs), staffs));
         Assert.Null(await Map(new([delegated, staff], 1, staffs), staffs));
+        // Work the app's mapping starts and leaves running: what it maps once the mapping has returned is no entry point's.
+        var mapped = new TaskCompletionSource();
+        Task<Principal?>? later = null;
+        Assert.Null(await new CredentialMapping([delegated], 1, staffs).RunAsync(() =>
+        {
+            later = Task.Run(async () =>
+            {
+                await mapped.Task;
+                return LeveeSignIn.Principal(staffs);
+            });
+            return ValueTask.FromResult<Principal?>(null);
+        }));
+        mapped.SetResult();
+        Assert.Null(await later!);
     }
 
     [Fact]

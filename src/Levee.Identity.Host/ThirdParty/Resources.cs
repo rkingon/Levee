@@ -169,10 +169,15 @@ internal static class ResourceGate
                 System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal),
             _ => null,
         };
-        if (words is not null && await NeededAsync(http, words) is { } needed)
+        switch (words is null ? default : await NeededAsync(http, words))
         {
-            Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
-            return;
+            case { Larger: true }:
+                // Read whole or not at all: a call the gate can't read for its tool is never sent on unread to MCP.
+                http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                return;
+            case { Word: { } needed }:
+                Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
+                return;
         }
         await next(http);
     }
@@ -190,14 +195,20 @@ internal static class ResourceGate
         http.Response.Headers.WWWAuthenticate = "Bearer " + string.Join(", ", parts);
     }
 
-    // The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
-    // consented to it; null for anything else, which goes on to MCP as it came.
-    private static async Task<string?> NeededAsync(HttpContext http, IReadOnlySet<string> words)
+    /// <summary>
+    /// The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
+    /// consented to it; or that the request is larger than the gate reads (<see cref="Largest"/>), said or found as it's read.
+    /// Anything else goes on to MCP as it came.
+    /// </summary>
+    private static async Task<(string? Word, bool Larger)> NeededAsync(HttpContext http, IReadOnlySet<string> words)
     {
-        if (!HttpMethods.IsPost(http.Request.Method) || http.Request.ContentLength > Largest
-            || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
+        if (!HttpMethods.IsPost(http.Request.Method) || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
         {
-            return null;
+            return default;
+        }
+        if (http.Request.ContentLength > Largest)
+        {
+            return (null, true);
         }
         http.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: Largest);
         string? tool = null;
@@ -215,12 +226,20 @@ internal static class ResourceGate
         catch (JsonException)
         {
         }
+        // A body of no stated length past the buffer's limit: the buffer refuses it as it's read.
+        catch (IOException) when (!http.RequestAborted.IsCancellationRequested)
+        {
+            return (null, true);
+        }
         finally
         {
-            http.Request.Body.Position = 0;
+            if (http.Request.Body.CanSeek)
+            {
+                http.Request.Body.Position = 0;
+            }
         }
         var operation = tool is null ? null : projections.Select(p => p.Find(tool)).FirstOrDefault(o => o is not null);
-        return operation is not null && !words.Contains(operation.Access) ? operation.Access : null;
+        return (operation is not null && !words.Contains(operation.Access) ? operation.Access : null, false);
     }
 }
 
