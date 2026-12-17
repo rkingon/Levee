@@ -61,10 +61,8 @@ internal sealed class ConsentMapping : IEndpointConventionBuilder
         {
             throw new InvalidOperationException(side.Checks.NoAntiforgery(callback));
         }
-        (_endpoints, _side) = (endpoints, side);
-        _finish = finish;
-        var mapped = endpoints.MapGet(callback, (RequestDelegate)CallbackAsync)
-            .ExcludeFromDescription();
+        (_endpoints, _side, _finish) = (endpoints, side, finish);
+        var mapped = endpoints.MapGet(callback, (RequestDelegate)CallbackAsync).ExcludeFromDescription();
         ((IEndpointConventionBuilder)mapped).Finally(built => _callback = Held(built));
         Keep(mapped);
     }

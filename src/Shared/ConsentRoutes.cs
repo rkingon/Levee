@@ -16,8 +16,9 @@ namespace Levee;
 /// <summary>
 /// A user's consent at a vendor, as the browser takes it there and back, for a web (over <c>LeveeClient</c>) and a Host part
 /// (over the dispatcher) alike: the form's page, its token for the session; the begin's POST, that token checked, sent on to
-/// the vendor with a cookie of the attempt's own that binds this browser to it; the callback, its state compared with that cookie's in constant time before
-/// anything is sent, on the path the attempt named, and the browser sent back to a local address beneath the mount alone.
+/// the vendor with a cookie of the attempt's own that binds this browser to it; the callback, its state compared with that
+/// cookie's in constant time before anything is sent, on the path the attempt named, and the browser sent back to a local
+/// address beneath the mount alone.
 /// A refusal a browser reads is the app's page (<see cref="ConsentRefusedState"/>), where it named one.
 /// </summary>
 internal static partial class ConsentRoutes
