@@ -6,9 +6,10 @@ namespace Levee.Identity;
 /// A person's approval of a destructive call, as Levee.Identity keeps it: the call recorded for the staff member whose caller
 /// asked for it (they, through a session of theirs, or a client they connected), approved by them on the provider's Approvals
 /// page, and spent once by the very call (its operation, scope and whole input, and the client and connection that asked) in
-/// that call's own transaction. Anyone but staff is kept none, and answered no receipt: no one approves it.
+/// that call's own transaction. Anyone the Approvals page doesn't serve as staff (<see cref="StaffServed"/>) is kept none, and
+/// answered no receipt: no one approves it.
 /// </summary>
-internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUnit unit, TimeProvider time) : IApprovals
+internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUnit unit, StaffServed served, TimeProvider time) : IApprovals
 {
     public async Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
     {
@@ -28,6 +29,7 @@ internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUni
 
     public async Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct) =>
         Call(asked, Guid.CreateVersion7(time.GetUtcNow())) is { } call && services.GetService<IStaffApprovals>() is not null
+        && await served.ServesAsync(call.Subject, ct)
             ? (await unit.AskAsync(call, ct)).ToString("N")
             : null;
 

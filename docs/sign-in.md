@@ -2495,15 +2495,17 @@ asked for, a client they connected or a session of their own, on the provider's 
 (`/Identity/Account/Approvals`, moved by `o.Paths.Pages.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
 
 - **Refused, then kept for them.** The first call is refused `approval.required`, nothing done, its message carrying the
-  receipt (a caller who isn't staff, where the app opened the operation beyond staff, is refused with no receipt, nothing
-  kept: no one approves it); the call is kept in the app's database for the staff member who asked (their subject, and the client and
+  receipt (a caller the page couldn't serve, one who isn't staff where the app opened the operation beyond staff, or staff
+  the app recognizes itself whom no live grant of the platform's holds, is refused with no receipt, nothing kept: no one
+  approves it); the call is kept in the app's database for the staff member who asked (their subject, and the client and
   connection where one of theirs asked), its operation, where it runs and its whole input. The same call again answers the
   same receipt while it waits.
 - **Shown and approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by
   its operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from
   the client; it shows nothing to anyone else, and shows or approves anything only for someone signed in on the provider's
   pages within the last minutes, their account still able to sign in, who is staff under a live grant (otherwise it asks
-  them to sign in again), as the Credentials page holds its person.
+  them to sign in again), as the Credentials page holds its person. The grant is matched as any sign-in matches it, by the
+  addresses the Host verifies for them, so a staff member who never connected a client lands there from a password.
 - **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
   staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
   where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the

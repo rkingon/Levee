@@ -30,6 +30,9 @@ Levee.ClientBinding
 Levee.ClientBinding.AtScope
 Levee.ClientBinding.AtScope.AtScope(string)
 Levee.ClientBinding.Match<T>(System.Func<string, T>, System.Func<string, T>)
+Levee.ClientIds
+Levee.ClientIds.Longest
+Levee.ClientIds.Readable(string)
 Levee.ClientText
 Levee.ClientText.AdoptedLead
 Levee.ClientText.CopyProperty
@@ -187,6 +190,7 @@ Levee.StaffApproval.Input
 Levee.StaffApproval.Operation
 Levee.StaffApproval.Scope
 Levee.StaffApproval.StaffApproval(System.Guid, string, string, string, System.Guid?, string, string, string, string, System.DateTimeOffset)
+Levee.StaffApproval.Subject
 Levee.StaffCallers
 Levee.StaffCallers.Are(Levee.Principal)
 Levee.StaffConsent

@@ -1466,7 +1466,7 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### No approver
 
 ```text wrap
-… is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member, or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
+… is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member of the platform's staff the app keeps (AddLevee(o => o.Staff()), a live grant matching them), or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
 ```
 
 ### No verified addresses

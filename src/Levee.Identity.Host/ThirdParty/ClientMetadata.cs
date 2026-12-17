@@ -27,7 +27,6 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
     IOpenIddictApplicationManager applications, TimeProvider time)
 {
     private const int Largest = 5 * 1024;
-    private const int LongestId = 100;
     private static readonly TimeSpan Shortest = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Longest = TimeSpan.FromHours(24);
     private static readonly SemaphoreSlim InFlight = new(4);
@@ -125,9 +124,13 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
     /// <summary>Why <paramref name="id"/>, as it was sent, isn't a metadata document's URL; null when it is.</summary>
     public static string? Syntax(string id)
     {
-        if (id.Length > LongestId)
+        if (id.Length > ClientIds.Longest)
         {
-            return $"it's longer than {LongestId} characters";
+            return $"it's longer than {ClientIds.Longest} characters";
+        }
+        if (!ClientIds.Readable(id))
+        {
+            return "it holds a control, format, space or unassigned character";
         }
         if (!id.StartsWith("https://", StringComparison.Ordinal) || !Uri.TryCreate(id, UriKind.Absolute, out var uri))
         {
