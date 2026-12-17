@@ -1103,6 +1103,10 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 … references …, the Host side of Levee's module …, and doesn't activate it: what it maps would run without the services it serves with. Fix: …
 ```
 
+```text wrap
+… calls … itself, which its generated activation calls for the Host side of Levee's module …: the side would be activated or mapped twice, each time with other choices. Fix: …
+```
+
 ## LEVEE197: A grant or start check its registration can name
 
 ```text wrap

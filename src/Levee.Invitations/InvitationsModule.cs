@@ -37,6 +37,12 @@ public sealed class InvitationsModule : LeveeModule, ISchemaModule
         {
             services.AddSingleton(new CodeBearingOperation(delivery.Operation));
         }
+        // The sender runs its deliveries alone, granted them by type, the app's policy still deciding; none, with none configured.
+        options.ModuleSenders.Add(InvitationSender.Subject);
+        foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())
+        {
+            options.ModuleSends.Add(new ModuleSend(InvitationSender.Subject, delivery.Operation));
+        }
         // A parent's invitation is enqueued from the write at its level that invites, as the platform's sender alone.
         if (invitations.ParentDelivery is { } parents)
         {

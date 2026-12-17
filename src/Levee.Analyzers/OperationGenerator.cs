@@ -306,6 +306,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             CatalogContracts(context, compilation, operations, words);
         }
         CatalogWeb(context, compilation, role);
+        HostActivation(context, compilation, role);
     }
 
     /// <summary>The codes this assembly's access policies and admissions declare they refuse with, each checked for shape.</summary>

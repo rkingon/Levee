@@ -1046,6 +1046,12 @@ internal static class Descriptors
         "{0} references {1}, the Host side of Levee's module {2}, and doesn't activate it: what it maps would run without the services it serves with. Fix: {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor ModuleHostByHand = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} calls {1} itself, which its generated activation calls for the Host side of Levee's module {2}: the side would be activated or mapped twice, each time with other choices. "
+        + "Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor ModuleHostUncomposed = Rule(
         "LEVEE198", "A Host part's module is composed",
         "{0} references {1}, the Host side of Levee's module {2}, and {3}, where it composes, doesn't compose {2}: what the Host side serves would find none of its module. "

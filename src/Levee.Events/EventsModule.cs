@@ -32,6 +32,9 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
 
     ModuleSchema ISchemaModule.Schema { get; } = new EventsSchema();
 
+    internal override IEnumerable<string> DrainLogins(LeveeOptions options) =>
+        options.Module<EventsOptions>().Drains.Select(d => d.Options.Login).Where(l => !string.IsNullOrWhiteSpace(l)).OfType<string>();
+
     /// <summary>
     /// Each drain the app declared, and what every process composing it needs of one: its data source, its observed side (a
     /// buffer, and its delivery) and that source's health. Its committed side is the queue's (<see cref="IJobsModule.Jobs"/>).
@@ -123,11 +126,12 @@ public sealed class EventsOptions : LeveeModuleOptions
         ArgumentNullException.ThrowIfNull(configure);
         var options = new DrainOptions();
         configure(options);
-        if (string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is null)
+        var connections = (string.IsNullOrWhiteSpace(options.Login) ? 0 : 1) + (string.IsNullOrWhiteSpace(options.ConnectionString) ? 0 : 1) + (options.DataSource is null ? 0 : 1);
+        if (connections == 0)
         {
             throw new ArgumentException(DrainChecks.NoConnection.Format(drain), nameof(configure));
         }
-        if (!string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is not null)
+        if (connections > 1)
         {
             throw new ArgumentException(DrainChecks.TwoConnections.Format(drain), nameof(configure));
         }
@@ -152,6 +156,14 @@ public sealed class EventsOptions : LeveeModuleOptions
 /// <summary>How one drain reads the audit and its share of what's observed.</summary>
 public sealed class DrainOptions
 {
+    /// <summary>
+    /// The drain role's login, its key under <c>Postgres:Logins</c> (<c>drain</c>): the conventional shape, its data source made as
+    /// every login's is (<c>LeveeDataSource.Create</c>), and what the Tool grants as the drain's role, read from the same
+    /// declaration (<c>LeveeOwnerPlan</c>). Set this, <see cref="DataSource"/> or <see cref="ConnectionString"/>, one alone; with
+    /// either of the others, the owner grants the role by hand.
+    /// </summary>
+    public string? Login { get; set; }
+
     /// <summary>
     /// The drain role's connection string, verified TLS outside Development as every data source is; <see cref="DataSource"/>
     /// is the shape, from the app's settings. A role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every

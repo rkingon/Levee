@@ -161,7 +161,7 @@ internal static class ArchModelReader
             .OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
         // The Host side's: the module alone (Levee.Identity) is in every build that composes the app's context, a worker's too.
         var signIn = graph.Any(p => Path.GetFileNameWithoutExtension(p) == "Levee.Identity.Host")
-            ? Evidence.Unknown<IReadOnlyList<string>>("configured at run time by AddLeveeIdentity's options; the build doesn't record which configuration runs")
+            ? Evidence.Unknown<IReadOnlyList<string>>("configured at run time by the Host's AddLeveeHost(o => o.Identity(...)) options; the build doesn't record which configuration runs")
             : Evidence.Of<IReadOnlyList<string>>([], "Levee.Identity.Host isn't in the Host's build");
 
         return new ArchModel(

@@ -208,7 +208,7 @@ first it accepts; the connection's keys never leave the Host. A vendor that sign
 of its own, says so: replay a delivery the vendor signed, with `--header` for each header it signed. `--host` names the
 Host where dev runs more than one that listens. The collector reaches only a Host dev listed, on this machine, after it
 proves it holds the credential dev handed it, and the route takes a replay only from it; the webhook must be mapped on the app
-(`app.MapLeveeWebhook<...>`), not only in a route group.
+(`o.Webhook<TSource>(pattern)` in its `AddLeveeHost`), not only in a route group.
 
 ## Diagram
 
@@ -258,10 +258,10 @@ answer never comes may have been taken, and isn't sent again.
 
 ## Sign in
 
-Under `dotnet levee dev`, a Host that signs people in (`AddLeveeIdentity`, its external logins declared) stands Levee's
+Under `dotnet levee dev`, a Host that signs people in (`o.Identity(...)` in its `AddLeveeHost`, its external logins declared) stands Levee's
 dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
 `.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
-Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentity`'s `o.Paths.DevSignIn` moves it (mapped
+Google" goes to a page of the Host's own, `/dev/sign-in` unless the Identity options' `Paths.DevSignIn` moves it (mapped
 under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
@@ -430,7 +430,7 @@ origin, in the browser the challenge began in. A scheme it can't stand in for (n
 refuses the start, rather than being guessed at. A scheme is stood in by a post-configuration of its options, so
 whatever options factory the app registers builds them as it would; one whose options a scheme's handler is handed
 don't reach the dev provider alone (a factory or monitor that skips the post-configuration, or a post-configuration of
-the app's after `AddLeveeIdentity` that points them back) refuses the start.
+the app's after `AddLeveeHost` that points them back) refuses the start.
 
 ## Your choice
 

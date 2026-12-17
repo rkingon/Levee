@@ -45,7 +45,7 @@ internal static class EventDrains
         // the company's own operators left out as their principal declares them.
         events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(configuration["Events:Directory"] ?? "events"), d =>
         {
-            d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+            d.Login = "drain"; // its role the Tool grants, read from this same declaration
             d.Filter.WithoutSubjects(SubjectKind.Operator);
         });
         // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
@@ -54,7 +54,7 @@ internal static class EventDrains
         {
             events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
-                d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+                d.Login = "drain";
                 d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
             services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -360,7 +360,7 @@ if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
 {
     events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
     {
-        d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+        d.Login = "drain";
         d.Filter.Committed().On<CreateNote>().On<NotesImported>();
     });
     services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start

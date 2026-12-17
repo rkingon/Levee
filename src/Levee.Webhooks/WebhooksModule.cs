@@ -32,6 +32,12 @@ public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
         var webhooks = options.Module<WebhookOptions>();
         webhooks.Hold();
         services.AddSingleton(webhooks);
+        // The sender runs its delivery alone, granted it by type, the app's policy still deciding; none, with none configured.
+        options.ModuleSenders.Add(WebhookSender.Subject);
+        if (webhooks.Delivery is { } delivery)
+        {
+            options.ModuleSends.Add(new ModuleSend(WebhookSender.Subject, delivery.Operation));
+        }
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IWebhooks, PostgresWebhooks>());
         services.TryAddScoped<WebhooksAdmin>();

@@ -337,6 +337,15 @@ public sealed partial class Dispatcher
             observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
             return (denied, false);
         }
+        // A module's sender runs what its module declared, and nothing else, whatever word it shares or the policy grants by kind.
+        var sender = ModuleSenders.Of(principal, options);
+        if (sender is not null && !ModuleSenders.Runs(sender, descriptor, options))
+        {
+            denied = ModuleSenders.Refusal(sender, descriptor);
+            LogDenied(log, descriptor.Name, denied.Code);
+            observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
+            return (denied, false);
+        }
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
         // Staff are granted a module's staff operations by the module, as its grants would, and no one else is: whom the app
@@ -344,6 +353,11 @@ public sealed partial class Dispatcher
         if (descriptor.StaffOnly)
         {
             request = request with { ModuleGranted = StaffCallers.Are(principal) };
+        }
+        // Granted by the module that declared it, as its grants would: the app's policy still decides it.
+        else if (sender is not null)
+        {
+            request = request with { ModuleGranted = true };
         }
         else if (Grants.Of(descriptor.Access) is { } grant)
         {

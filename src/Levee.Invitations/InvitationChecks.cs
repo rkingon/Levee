@@ -14,8 +14,8 @@ internal static class InvitationChecks
 
     public static readonly StartupCheck DeliveryMisdeclared = new(Area,
         "{0}, named by LeveeOptions.Invitations' {1}, isn't declared as an invitation's delivery is sent. "
-        + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
-        + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
+        + "Fix: declare it Internal = true, Unscoped = true; the module grants it to its sender alone, which the access policy accepts with its "
+        + "_ when request.ModuleGranted => null arm.");
 
     public static readonly StartupCheck DeliveryUnqueued = new(Area,
         "{0}, named by LeveeOptions.Invitations' {1}, is enqueued as a job with each invitation, and Levee's jobs refuse it: {2} "

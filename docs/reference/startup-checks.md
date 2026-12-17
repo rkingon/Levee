@@ -671,6 +671,12 @@ AddLeveeOperations ran twice on one Host's services, so Levee's modules would be
 Levee's modules … each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.
 ```
 
+### No plan
+
+```text wrap
+The services hold no composition of the app's, so there's no owner's plan to read: the drains its Hosts declare are unknown. Fix: call the app's registration first, as a Host does, new ServiceCollection().Add<YourApp>(configuration, environment), then LeveeOwnerPlan.Of(services).
+```
+
 ### Options uncomposed
 
 ```text wrap
@@ -1126,7 +1132,7 @@ The drain … connects as …, and a restrictive policy applies to it on the aud
 ### No connection
 
 ```text wrap
-The drain … has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain"), the drain role's (Postgres:Logins:drain), a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+The drain … has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = "drain" (Postgres:Logins:drain), a role of its own the Tool grants as the drain's, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins.
 ```
 
 ### Not its own
@@ -1144,7 +1150,7 @@ The drain …'s data source can't be made, so it couldn't place its cursor or re
 ### Two connections
 
 ```text wrap
-The drain … is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) and remove o.ConnectionString.
+The drain … is given more than one of d.Login, d.ConnectionString and d.DataSource, so which it reads the audit on is unclear. Fix: keep d.Login = "drain" and remove the others.
 ```
 
 ### Ungranted
@@ -1206,7 +1212,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Invitations' …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Invitations' …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true; the module grants it to its sender alone, which the access policy accepts with its _ when request.ModuleGranted => null arm.
 ```
 
 ### Delivery unknown
@@ -1865,7 +1871,7 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 ### Webhook delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope; the module grants it to its sender alone, which the access policy accepts with its _ when request.ModuleGranted => null arm.
 ```
 
 ### Webhook delivery undeclared

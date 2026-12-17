@@ -10,6 +10,8 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
+using Levee.Generated;
+
 namespace Examples.Host;
 
 // begin-snippet: supplied-scheme-retiring-discovery
@@ -42,7 +44,7 @@ internal sealed class DiscoveryOf(string issuer) : IConfigurationRetriever<OpenI
 
 internal static class Identity
 {
-    // An app whose people sign in with an external provider validates its tokens instead of AddLeveeIdentity.
+    // An app whose people sign in with an external provider validates its tokens instead of Levee.Identity's.
     public static void AddExternalProvider(this WebApplicationBuilder builder)
     {
         // begin-snippet: host-sign-in
@@ -71,11 +73,11 @@ internal static class Identity
     {
         // begin-snippet: identity-pages
         // The pages the app renders itself, each its own component; the rest are Levee's plain ones.
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        builder.AddLeveeHost(host => host.Identity(o =>
         {
             o.SignIn.EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}")).Passkeys();
             o.Pages.Login<Components.SignIn>();
-        });
+        }));
         // end-snippet
     }
 
@@ -85,14 +87,14 @@ internal static class Identity
         // begin-snippet: vouched-email
         // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
         // matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
                 .ExternalLogins()
                 .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
                     && google.FindFirstValue(ClaimTypes.Email) is { } email
                     && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
                         || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
-                    ? email : null))
-            .AddGoogle(google =>
+                    ? email : null),
+            auth => auth.AddGoogle(google =>
             {
                 google.ClientId = builder.Configuration["Google:ClientId"]!;
                 google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
@@ -100,7 +102,7 @@ internal static class Identity
                 google.ClaimActions.MapCustomJson("email_verified",
                     user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
                 google.ClaimActions.MapJsonKey("hd", "hd");
-            });
+            })));
         // end-snippet
     }
 
@@ -111,7 +113,7 @@ internal static class Identity
         // Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
         // restart; listed on no page, so a person reaches theirs by an address at a domain their tenant verified, or by its
         // name. Its provider sends them back to /signin-external/<name>, the redirect URI the tenant registers there.
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -119,7 +121,7 @@ internal static class Identity
                     Confidential = provider.Confidential,
                 })
             .ReachesLocalhost(builder.Environment.IsDevelopment())
-            .RoutesAddresses(address => new RouteSignInAddress(address)));
+            .RoutesAddresses(address => new RouteSignInAddress(address))));
         // end-snippet
     }
 
@@ -132,13 +134,13 @@ internal static class Identity
         // gave), called back outside /signin-external/ as its provider has it registered. Its people sign in as before while
         // each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
         var issuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
                 .ExternalLogins(name => new ReadSignOnProvider(name),
                     (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
                     {
                         Confidential = provider.Confidential,
-                    }))
-            .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+                    }),
+            auth => auth.AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
             {
                 oidc.Authority = issuer;
                 // Its logins bind no issuer, so a token is held to this one byte for byte: ValidIssuer alone also takes
@@ -150,7 +152,7 @@ internal static class Identity
                 oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
                 oidc.CallbackPath = "/signin-acme-sso";
                 oidc.ResponseType = "code";
-            });
+            })));
         // Its discovery document held to that issuer too, before any endpoint or key it names is used: the token endpoint the
         // code and the client secret are sent to among them. After ASP.NET's own, which makes the backchannel it's read by.
         builder.Services.PostConfigure<OpenIdConnectOptions>("acme-sso", oidc => oidc.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
@@ -169,7 +171,7 @@ internal static class Identity
         // One trust for every tenant's provider: the address its answer says is verified (the flag and the email of one
         // identity), at a domain its own tenant has verified, judged each time an invitation or a staff grant is matched.
         // It never finds or confirms an account.
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -177,7 +179,7 @@ internal static class Identity
                     Confidential = provider.Confidential,
                 })
             .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
-                (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
+                (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))));
         // end-snippet
     }
 
@@ -188,7 +190,7 @@ internal static class Identity
         // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
         // asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, once
         // the tenant vouches for the address its provider answered (at a domain it verified).
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -197,7 +199,7 @@ internal static class Identity
                 }.ProvisionedIn(provider.Organization, newWithoutAsking: true))
             .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
                 (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
-            .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+            .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject))));
         // end-snippet
     }
 }

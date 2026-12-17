@@ -41,8 +41,8 @@ internal static class WebhookChecks
 
     public static readonly StartupCheck WebhookDeliveryMisdeclared = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, "
-        + "an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, "
-        + "(\"<your-access>\", {{ Subject: WebhookSender.Subject, Kind: SubjectKind.System }}) => null.");
+        + "an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope; the module grants it to its sender alone, which the access policy "
+        + "accepts with its _ when request.ModuleGranted => null arm.");
 
     public static readonly StartupCheck WebhookDeliveryUnmade = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: make it from the delivery alone, w.Deliver(d => new {0}(d.Delivery, d.Scope)), naming no holder.");

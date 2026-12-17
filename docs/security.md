@@ -84,8 +84,6 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
-            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
-            ("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
             // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
@@ -93,7 +91,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
-            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
+            _ when request.ModuleGranted => null, // what a module grants: its own words, its sender's deliveries; an arm above refuses what it grants
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 
@@ -1042,9 +1040,10 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   can't run, `Idempotency.None` or a stream, refuses the start, from either option)
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
-  (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
-  `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null`, which matches it both as it's
-  enqueued and as its job runs. A sender the policy refuses refuses the invitation. Its link is the app's invitations page, plain: no token, since the
+  (`invite.InvitedBy` names them). The module grants that sender its delivery operations alone, by their types, as it's
+  enqueued and as its job runs, and refuses it anything else whatever the policy grants by kind; the policy accepts the grant
+  with its `_ when request.ModuleGranted => null` arm, and refuses it in an arm above. A sender the policy refuses refuses
+  the invitation. Its link is the app's invitations page, plain: no token, since the
   address is what's proved. Without it, invitations still work, and the invitee finds theirs once signed in.
 - **Kept a while.** An invitation that has ended or expired is removed 30 days on, in batches, as invitations are made or
   the jobs' sweep runs; the delivery job's input keeps the address as long as Oxbow keeps the job.
@@ -1088,7 +1087,7 @@ invitation carries, the email operation and its send id, and the policy's arm fo
 ### Verified addresses
 
 What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
-registers its own (`AddLeveeIdentity`): each person's confirmed email and phone, and an email a provider the app trusts
+registers its own (Levee.Identity's Host side): each person's confirmed email and phone, and an email a provider the app trusts
 vouches for ([Sign-in](sign-in.md#an-invitations-first-sign-in)). An app whose people sign in with another provider reads
 them from the caller its Host makes from that provider's token, never the request: the record carries the email only
 where the token says the provider verified it (`email_verified`), and Levee reads it from the caller as it holds it, so a
@@ -1196,7 +1195,7 @@ finds the account a code signs into; null where none does, where it's only vouch
 account holds an email spelled otherwise that Identity normalizes alike (`ς` and `σ`), which no code to this one signs
 into. The lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
 sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client (`[SignedIn(Caller.Platform)]`); any
-other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
+other caller, or an operation declared otherwise, throws. It's Levee.Identity's (its Host side registers it): an app
 on another provider asks that provider's directory instead.
 
 **Held:** a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)); it

@@ -25,11 +25,15 @@ Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeModuleOptions.LeveeModuleOptions(string)
 Levee.LeveeOptions.Module<T>()
+Levee.LeveeOptions.ModuleSenders
+Levee.LeveeOptions.ModuleSends
 Levee.LeveeOptions.ParentWriteJobs
 Levee.LeveeOptions.Roles
 Levee.MembershipRoles.Declares(string)
 Levee.MembershipRoles.GrantsOf(string)
 Levee.MembershipRoles.Names
+Levee.ModuleSend
+Levee.ModuleSend.ModuleSend(string, System.Type)
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.HoldsParentTurn
 Levee.OperationContext.ReadsBeyondEveryPartition()

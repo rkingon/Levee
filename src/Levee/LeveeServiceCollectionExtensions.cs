@@ -48,6 +48,8 @@ public static class LeveeServiceCollectionExtensions
         }
         // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
         services.AddSingleton(new ComposedRegistrations(services));
+        // What the owner grants for it, for a Tool that calls the same registration to read.
+        services.AddSingleton(LeveeOwnerPlan.Of(composed, options));
         ModuleRendezvous.Composed(services, composed);
         return services;
     }

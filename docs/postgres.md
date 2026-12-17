@@ -248,7 +248,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drains]), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -267,7 +267,7 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
         {LeveeSchema.Modules(LeveeComposition.Modules)}
         {LeveeSchema.Grants(app)}
         {LeveeJobsSchema.Grants(app, jobs)}
-        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        {LeveeSchema.Drains(drains)}
         """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
@@ -501,8 +501,12 @@ then what it reads, handed to the owner's work:
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
-// The drains' role only where the Hosts drain: their composition declares no drain without its login.
-var drain = builder.Configuration["Postgres:Logins:drain:Username"];
+// The drains' roles the app's registration declares, read by calling it as a Host does: a login merely in the settings grants
+// nothing, and one it names is granted as the role its settings give it.
+var registered = new ServiceCollection();
+registered.AddExamples(builder.Configuration, builder.Environment);
+string[] drains = [.. LeveeOwnerPlan.Of(registered).DrainLogins.Select(login => builder.Configuration[$"Postgres:Logins:{login}:Username"]
+    ?? throw new InvalidOperationException($"The app declares a drain with the login {login}, which the settings don't name (Postgres:Logins:{login}:Username). Fix: give it its role's name there, as the Hosts are given it."))];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
@@ -512,7 +516,7 @@ var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: 
     ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
     : null;
 // A release task runs to its end, or fails the rollout with its exception.
-await OwnerWork.RunAsync(owner, app, jobs, identity, drain, web, platform, args, CancellationToken.None);
+await OwnerWork.RunAsync(owner, app, jobs, identity, drains, web, platform, args, CancellationToken.None);
 ```
 <!-- end-snippet -->
 
@@ -542,13 +546,13 @@ public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-a
 /// <param name="app">The app's runtime role.</param>
 /// <param name="jobs">The role that works the queue.</param>
 /// <param name="identity">Sign-in's store's role.</param>
-/// <param name="drain">The drains' role, which reads every scope's audit; null where the Hosts declare no drain's login.</param>
+/// <param name="drains">The drains' roles, each reading every scope's audit: the logins the Hosts' options declare for them, none where they declare no drain.</param>
 /// <param name="web">
 /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
 /// null where none is set.
 /// </param>
 /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
-public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, string? drain, WebClient? web,
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, IReadOnlyList<string> drains, WebClient? web,
     PlatformClient? platform, string[] args, CancellationToken ct)
 {
     // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
@@ -579,7 +583,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
 
     // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
     // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drains]), connection))
     {
         await roles.ExecuteNonQueryAsync(ct);
     }
@@ -594,7 +598,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
             {LeveeSchema.Modules(LeveeComposition.Modules)}
             {LeveeSchema.Grants(app)}
             {LeveeJobsSchema.Grants(app, jobs)}
-            {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+            {LeveeSchema.Drains(drains)}
             """, connection, grant);
         await grants.ExecuteNonQueryAsync(ct);
         await grant.CommitAsync(ct);

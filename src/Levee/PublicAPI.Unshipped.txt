@@ -143,3 +143,6 @@ static Levee.ResumePoint.operator ==(Levee.ResumePoint left, Levee.ResumePoint r
 ~override Levee.Resumable<TItem>.ToString() -> string
 ~override Levee.ResumePoint.Equals(object obj) -> bool
 ~override Levee.ResumePoint.ToString() -> string
+Levee.LeveeOwnerPlan
+Levee.LeveeOwnerPlan.DrainLogins.get -> System.Collections.Generic.IReadOnlyList<string!>!
+static Levee.LeveeOwnerPlan.Of(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.LeveeOwnerPlan!

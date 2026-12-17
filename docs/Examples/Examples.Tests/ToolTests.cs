@@ -92,7 +92,7 @@ public sealed class ToolTests
         InvalidOperationException refused;
         await using (var source = Owner(owner))
         {
-            refused = await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct));
+            refused = await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct));
         }
         var afterRefusal = await HistoriesAsync(owner);
         var unmigrated = await ScalarAsync(owner, "select to_regclass('identity.levee_guest_moves') is null");
@@ -101,12 +101,12 @@ public sealed class ToolTests
             "update identity.levee_guests set promoted_at = now(), deleted_at = now() where subject = 'g1' and member = 'ada' and promoted_at is null and deleted_at is null");
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct);
         }
         var upgraded = await HistoriesAsync(owner);
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct);
         }
         await ExecuteAsync(identity, """
             insert into identity.levee_guest_moves (id, guest, guest_session, member, client, state, created_at, expires_at)
@@ -189,7 +189,7 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct);
         }
 
         await using var version = new NpgsqlCommand("select max(version) from oxbow_migration", connection);
@@ -211,8 +211,8 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "acme", "ada"], Ct);
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "acme", "ada"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
             await using (var connection = await source.OpenConnectionAsync(Ct))
             await using (var member = await connection.BeginTransactionAsync(Ct))
             {
@@ -220,17 +220,17 @@ public sealed class ToolTests
                 await member.CommitAsync(Ct);
             }
             // Already a member there, so the verb makes no owner of them.
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "globex", "bo"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "globex", "bo"], Ct);
             // A tenant with a member gets no second owner from the Tool, and a verb short of its subject runs nothing.
-            await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "acme", "cy"], Ct));
-            await Assert.ThrowsAsync<ArgumentException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "initech"], Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "cy"], Ct));
+            await Assert.ThrowsAsync<ArgumentException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "initech"], Ct));
             // Nor does a partition whose members are its parent's.
             await using (var connection = await source.OpenConnectionAsync(Ct))
             await using (var parent = new NpgsqlCommand("insert into levee_scope_parent (partition, parent) values ('hooli', 'org-1')", connection))
             {
                 await parent.ExecuteNonQueryAsync(Ct);
             }
-            await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-member", "hooli", "dee"], Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "hooli", "dee"], Ct));
         }
 
         await using var check = new NpgsqlConnection(owner);
@@ -254,9 +254,9 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-operator", "ops-1"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-operator", "ops-1"], Ct);
             // A second first operator is no first: the table isn't empty, so nothing is added outside the platform.
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, ["first-operator", "ops-2"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-operator", "ops-2"], Ct);
         }
 
         await using var check = new NpgsqlConnection(owner);
@@ -310,8 +310,8 @@ public sealed class ToolTests
         async Task DeployTwiceAsync()
         {
             await using var source = Owner(owner);
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, [], Ct);
         }
 
         await DeployTwiceAsync();
