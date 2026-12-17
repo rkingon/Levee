@@ -167,8 +167,11 @@ public sealed class ProviderKey
     public override string ToString() => $"{Record.Name}'s key, in {Where}";
 }
 
-/// <summary>A provider's registration that reads a key record: its key's placement, or (null) its client-credentials client.</summary>
-internal sealed record KeyRegistration(ProviderRegistration Provider, Type Record, ProviderKey? Key);
+/// <summary>
+/// A provider's registration that reads a key record: its key's placement, or (null) its client-credentials client, whose
+/// <paramref name="Client"/> members (its id and secret) each exchange sends.
+/// </summary>
+internal sealed record KeyRegistration(ProviderRegistration Provider, Type Record, ProviderKey? Key, IReadOnlyList<string>? Client = null);
 
 /// <summary>
 /// The providers' keys: which this process may send, so the start asks for those alone (<see cref="IProviderKeys"/>), and each
@@ -192,6 +195,10 @@ internal sealed class ProviderKeys(IServiceProvider services) : IProviderKeys
 
     /// <summary>Whether <paramref name="provider"/>'s sends may reach its vendor here: anywhere but where Development answers each itself.</summary>
     public bool Reaches(ProviderRegistration provider) => _dev.Value?.InProcess(provider) != true;
+
+    /// <summary>Whether <paramref name="endpoint"/> is a token endpoint whose client is read from its provider's key record.</summary>
+    public bool ReadsClient(ProviderRegistration endpoint) =>
+        endpoint.Owner is { } owner && _registrations.Value.Any(r => r.Key is null && r.Provider.Name == owner);
 
     /// <summary>The key a send of <paramref name="provider"/> carries, or null where its registration reads none.</summary>
     public ProviderKey? Of(ProviderRegistration provider) => _registrations.Value.FirstOrDefault(r => r.Provider == provider)?.Key;
@@ -280,7 +287,7 @@ internal sealed class ProviderKeysAtStart : ILeveeStartCheck
     {
         var keys = services.GetRequiredService<ProviderKeys>();
         var problems = new List<string>();
-        foreach (var registration in services.GetServices<KeyRegistration>().Where(r => r.Key is not null && keys.Reaches(r.Provider)))
+        foreach (var registration in services.GetServices<KeyRegistration>().Where(r => keys.Reaches(r.Provider)))
         {
             // An unset or unconverted setting is the settings' own check's to name.
             if (services.GetServices<BoundSettings>().FirstOrDefault(b => b.Record.Type == registration.Record) is not { Problems.Count: 0 })
@@ -289,7 +296,16 @@ internal sealed class ProviderKeysAtStart : ILeveeStartCheck
             }
             try
             {
-                _ = registration.Key!.Made(keys.Values(registration.Record));
+                var values = keys.Values(registration.Record);
+                if (registration.Key is { } key)
+                {
+                    _ = key.Made(values);
+                }
+                // A client member the record may leave out (nullable) would be sent to the token endpoint empty.
+                else if (registration.Client?.FirstOrDefault(m => values.GetValueOrDefault(m) is not string { } text || string.IsNullOrWhiteSpace(text)) is { } empty)
+                {
+                    problems.Add(ProviderKeyChecks.Unmade.Format(registration.Record.Name, empty, "it's unset"));
+                }
             }
             catch (InvalidOperationException e)
             {

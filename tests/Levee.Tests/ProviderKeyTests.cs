@@ -264,6 +264,45 @@ public sealed class ProviderKeyTests : IDisposable
         Assert.StartsWith("keyed_tokens's token endpoint takes a handler of the app's, ApiKey", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_keyed_client_its_record_may_leave_empty_is_refused_as_the_Host_starts()
+    {
+        var optional = new SettingsRecord(typeof(KeyedTokensClient), "KeyedTokens",
+            [new Setting("ClientId", typeof(string), false, false), new Setting("Secret", typeof(string), true, true)],
+            v => new KeyedTokensClient((string)v[0]!, (string)v[1]!)) { KeyOf = typeof(KeyedTokens) };
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartedAsync("Production",
+            new() { ["KeyedTokens:TokenUrl"] = "https://auth.test/oauth/token", ["KeyedTokens:Secret"] = "secret-1" },
+            s => s.AddLeveeProvider<KeyedTokens>(http => http.BaseAddress = new Uri("https://notes.test/"))
+                .AddLeveeClientCredentials<KeyedTokensSettings, KeyedTokensClient>(settings => settings.TokenUrl!, client => client.ClientId, client => client.Secret),
+            TokensSettings, optional));
+
+        Assert.Contains("KeyedTokensClient's ClientId can't be sent as the provider's key: it's unset", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_keyed_clients_token_endpoint_takes_no_wrapper_of_its_transport()
+    {
+        await using var host = await StartedAsync("Production", new()
+        {
+            ["KeyedTokens:TokenUrl"] = "https://auth.test/oauth/token",
+            ["KeyedTokens:ClientId"] = "client-1",
+            ["KeyedTokens:Secret"] = "secret-1",
+        }, s =>
+        {
+            s.AddLeveeProvider<KeyedTokens>(http => http.BaseAddress = new Uri("https://notes.test/"), o => o.RetryDelay = TimeSpan.Zero)
+                .AddLeveeClientCredentials<KeyedTokensSettings, KeyedTokensClient>(settings => settings.TokenUrl!, client => client.ClientId, client => client.Secret)
+                .ConfigurePrimaryHttpMessageHandler(() => _transport);
+            s.AddHttpClient("Levee.Http:Levee.Tests.KeyedTokens:client_credentials").ConfigurePrimaryHttpMessageHandler(() => new ApiKey { InnerHandler = _transport });
+            s.AddLeveeDelivery<KeyedTokens, KeyedMessage>(nameof(KeyedTokens.SendAsync), m => new DevDelivery([m.To]));
+        }, TokensSettings, TokensClient);
+
+        var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Charging(() => host.Services.GetRequiredService<KeyedTokens>().SendAsync(Welcome, "note-1", Ct)));
+
+        Assert.StartsWith("keyed_tokens's token endpoint takes a handler of the app's, ApiKey", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
     [Theory]
     [InlineData("Production", null)]
     [InlineData("Development", "keyed_mail=real")]

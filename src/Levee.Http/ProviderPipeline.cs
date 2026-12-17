@@ -242,6 +242,11 @@ internal sealed class ProviderWire(ProviderDev? dev = null, ProviderKeys? keys =
             {
                 throw new InvalidOperationException(AuthorizationCodeChecks.TransportUnheld.Format(call.Provider.Name, transport.GetType().Name));
             }
+            // A client read from a key record is in the exchange's form or header, which a wrapper of the transport would see.
+            if (!ReferenceEquals(edge, this) && keys?.ReadsClient(call.Provider) == true)
+            {
+                throw new InvalidOperationException(ProviderKeyChecks.TokenHandled.Format(call.Provider.Owner, edge.GetType().Name));
+            }
             if (call.Provider.Endpoint)
             {
                 // Nothing of anyone's between the last handler and Levee's own transport: no wrapper of its primary handler sees a send.

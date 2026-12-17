@@ -200,7 +200,9 @@ public static class LeveeProviderServiceCollectionExtensions
         var (id, key) = (ProviderKey.Member(clientId, secret: false), ProviderKey.Member(secret, secret: true));
         var (endpoint, options) = ClientCredentialsEndpointOf(builder, provider, configure);
         Uri Endpoint(IServiceProvider services) => tokenEndpoint(services.GetRequiredService<TSettings>());
-        builder.Services.AddSingleton(new KeyRegistration(provider, typeof(TKey), null));
+        builder.Services.AddSingleton(new KeyRegistration(provider, typeof(TKey), null, [id, key]));
+        StartChecks.Add(builder.Services, ProviderKeysAtStart.Instance);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ProviderStartChecks>());
         builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Endpoint(s), null, s)
         {
             Keyed = () =>
