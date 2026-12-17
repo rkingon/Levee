@@ -1,3 +1,5 @@
 #nullable enable
 Levee.Testing.LeveePostgresOptions.Plan.get -> Levee.LeveeOwnerPlan?
 Levee.Testing.LeveePostgresOptions.Plan.init -> void
+Levee.Testing.LeveeHostPlan
+static Levee.Testing.LeveeHostPlan.Of<TEntry>(System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!, Microsoft.Extensions.Configuration.IConfiguration!, Microsoft.Extensions.Hosting.IHostEnvironment!>! register) -> Levee.LeveeOwnerPlan!

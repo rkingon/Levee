@@ -1,7 +1,9 @@
 using Levee.Events;
 using Levee.Generated;
+using Levee.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Levee.IntegrationTests;
 
@@ -50,6 +52,34 @@ public sealed class OwnerPlanTests
 
         Assert.Equal(["drain"], LeveeOwnerPlan.Of(composedFirst).DrainLogins);
         Assert.Equal(["drain"], LeveeOwnerPlan.Of(composedAfter).DrainLogins);
+    }
+
+    [Fact]
+    public void A_pipeline_tests_plan_declares_the_drain_its_Hosts_own_settings_select()
+    {
+        // A setting only a web Host reads, as a deployment's environment gives it: ASPNETCORE_-prefixed.
+        var key = $"HostPlan{Guid.NewGuid():N}";
+        Environment.SetEnvironmentVariable($"ASPNETCORE_{key}__Login", "warehouse");
+        try
+        {
+            var plan = LeveeHostPlan.Of<OwnerPlanTests>((services, configuration, environment) =>
+            {
+                Assert.True(environment.IsDevelopment());
+                services.AddLeveeOperations(configuration, o => o.Events(e =>
+                {
+                    if (configuration[$"{key}:Login"] is { } login)
+                    {
+                        Drain(e, "warehouse", d => d.Login = login);
+                    }
+                }));
+            });
+
+            Assert.Equal(["warehouse"], plan.DrainLogins);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable($"ASPNETCORE_{key}__Login", null);
+        }
     }
 
     [Fact]

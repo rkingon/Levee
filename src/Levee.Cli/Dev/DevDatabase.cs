@@ -1463,6 +1463,10 @@ internal static partial class DevDatabase
         // Which drains the app declares is read by running its registration, the Tool's to do: dev grants none and takes none back,
         // and says what the Tool left, as the database records it.
         var drained = await owner.StateAsync(ct);
+        if (DrainedElsewhere(drained, roles) is { } reading)
+        {
+            throw new CliException(reading);
+        }
         if (drained.Drains?.Count > 0)
         {
             did.Add(drained.DrainsDeclared is { } declared && drained.Drains.All(declared.Contains)
@@ -1504,22 +1508,39 @@ internal static partial class DevDatabase
     }
 
     /// <summary>
-    /// Why a kept database can't be given <paramref name="roles"/>, or null: its grants name others. A drain's role the owner's
-    /// <c>LeveeSchema.Drains</c> recorded as the app declares it is the Tool's, which that takes back once no drain names it; any
-    /// other one reading the audit is held to the one the Hosts name.
+    /// Why a kept database can't be given <paramref name="roles"/>, or null: its app's or jobs role is another. Read before the
+    /// Tool runs, since dev grants those roles itself where the Tool doesn't; a drain's role is the Tool's to reconcile, read
+    /// once it has run (<see cref="DrainedElsewhere"/>).
     /// </summary>
     internal static string? GrantedElsewhere(OwnerState state, Roles roles)
     {
         var others = new[] { (Role: state.Runtime, Named: roles.App, Login: AppLogin), (Role: state.Worker, Named: roles.Jobs, Login: JobsLogin) }
-            .Concat((state.DrainReaders ?? new HashSet<string>()).Where(d => state.DrainsDeclared?.Contains(d) != true)
-                .Select(d => (Role: (string?)d, Named: roles.Drain, Login: DrainLogin)))
             .Where(o => o.Role is not null && o.Named is not null && o.Role != o.Named).ToList();
         return others.Count == 0 ? null
-            : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {o.Login switch { JobsLogin => "jobs role", DrainLogin => "drains' role", _ => "app's role" }}"))}, "
+            : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {(o.Login == JobsLogin ? "jobs role" : "app's role")}"))}, "
                 + $"while the Hosts name {string.Join(" and ", others.Select(o => $"{o.Named} (Postgres:Logins:{o.Login}:Username)"))}: granting "
                 + $"{(others.Count == 1 ? "that" : "those")} too would leave {string.Join(" and ", others.Select(o => o.Role))} reaching it. "
                 + "Fix: dotnet levee dev --reset-database, which starts it empty and makes the roles the Hosts name; or name "
                 + $"{string.Join(" and ", others.Select(o => o.Role))} again in the Hosts' settings.";
+    }
+
+    /// <summary>
+    /// Why a database, once its owner setup ran, still has another role reading every scope's audit as a drain's, or null. Read
+    /// after the Tool, whose <c>LeveeSchema.Drains</c> takes back a role no drain names any longer (on its first run, every role
+    /// an earlier release's drain policies name): a role it recorded is its own, and any other is held to the one the Hosts name.
+    /// </summary>
+    internal static string? DrainedElsewhere(OwnerState state, Roles roles)
+    {
+        if (roles.Drain is not { } named)
+        {
+            return null;
+        }
+        var others = (state.DrainReaders ?? new HashSet<string>()).Where(d => d != named && state.DrainsDeclared?.Contains(d) != true).ToList();
+        return others.Count == 0 ? null
+            : $"Once the owner's setup ran, the database dev keeps still lets {Listed(others)} read every scope's audit as a drain's role, while the Hosts name {named} "
+                + $"(Postgres:Logins:{DrainLogin}:Username): {Listed(others)} would go on reading it. Fix: grant the drains the app declares in the Tool, "
+                + "LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, which takes back a role no drain names; "
+                + $"or name {Listed(others)} again in the Hosts' settings; or dotnet levee dev --reset-database, which starts it empty.";
     }
 
     /// <summary>

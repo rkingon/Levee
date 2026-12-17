@@ -659,7 +659,7 @@ internal static partial class NewApp
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
                 using Microsoft.EntityFrameworkCore;
-                using Microsoft.Extensions.DependencyInjection;{{(shape.Composition ? "\nusing Microsoft.Extensions.Hosting;" : "")}}
+                using Microsoft.Extensions.DependencyInjection;
                 using Microsoft.Extensions.Logging;
                 using Npgsql;
                 using {{name}}.Adapters;{{(shape.Composition ? $"\nusing {name}.Composition;" : "")}}
@@ -706,7 +706,7 @@ internal static partial class NewApp
                     }
 
                     public async ValueTask InitializeAsync()
-                    {{{(shape.Composition ? "\n        // The Host's settings as the test's Host reads them (Development, its appsettings and user secrets, the environment), so\n        // the drains its registration declares here are the ones it declares there.\n        var settings = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings\n        {\n            EnvironmentName = Environments.Development,\n            ApplicationName = typeof(Entry).Assembly.GetName().Name,\n            ContentRootPath = AppContext.BaseDirectory,\n        });" : "")}}
+                    {
                         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
                         {
                             // The app's first migration makes Levee's schema (AddLeveeSchema), as it does for production's owner.
@@ -717,7 +717,7 @@ internal static partial class NewApp
                                 await db.Database.MigrateAsync(ct);
                             },
                             // The modules of Levee's own the app composes, as the owner's deploy step installs them.
-                            Modules = LeveeComposition.Modules,{{(shape.Composition ? $"\n            // The drains the app declares, read from its registration as its Tool reads them: each made a role and granted, its\n            // login in the settings the Host is given. None until the app declares one.\n            Plan = LeveeOwnerPlan.Of(new ServiceCollection().{Register(name)}(settings.Configuration, settings.Environment))," : "")}}{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            Modules = LeveeComposition.Modules,{{(shape.Composition ? $"\n            // The drains the app declares, read from its registration over the settings the test's Host reads (its\n            // appsettings, user secrets and environment, in Development): each made a role and granted, its login in the settings\n            // the Host is given. None until the app declares one.\n            Plan = LeveeHostPlan.Of<Entry>((services, configuration, environment) => services.{Register(name)}(configuration, environment))," : "")}}{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

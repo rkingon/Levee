@@ -3633,6 +3633,10 @@ there to write it with.
 - `static Delivery(string! path, byte[]! privateKey, string! body, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `privateKey` over `{timestamp}{separator}{body}`, as `InboundSignatures.Ed25519` verifies it with the same headers, encoding and separator, the timestamp in seconds as sent at `at` (now when null).
 - `static PublicKey(byte[]! privateKey) -> byte[]!`: The public key (32 bytes) of `privateKey`, a 32-byte seed: what the connection is given, as the vendor publishes its own.
 
+**`Levee.Testing.LeveeHostPlan`**: What the app's owner grants (`LeveeOwnerPlan`), read from its registration over the settings the Host a pipeline test runs reads: a `WebApplicationFactory<TEntry>`'s, which is the Host's own `WebApplication.CreateBuilder` in Development (its appsettings, its user secrets, the environment's variables, `ASPNETCORE_`-prefixed ones among them). So a drain the Host's settings select is the one the fixture's database grants: `LeveePostgresOptions.Plan`.
+
+- `static Of<TEntry>(System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!, Microsoft.Extensions.Configuration.IConfiguration!, Microsoft.Extensions.Hosting.IHostEnvironment!>! register) -> Levee.LeveeOwnerPlan!`
+
 **`Levee.Testing.LeveePostgres`**: Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 
 - `App { get; } -> string!`: The app's connection string, as the role it runs as.
