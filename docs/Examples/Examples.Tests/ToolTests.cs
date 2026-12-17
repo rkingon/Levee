@@ -331,7 +331,7 @@ public sealed class ToolTests
                        where c.relname not like 'levee\_%' and pg_get_expr(p.polqual, p.polrelid) like '%( SELECT levee_%' loop
                 v_using := replace(replace(replace(r.qual, '( SELECT levee_platform() AS levee_platform)', 'levee_platform()'),
                   '( SELECT levee_holders_any() AS levee_holders_any)', 'levee_holders_any()'),
-                  '( SELECT NULLIF(levee_parent(), ''::text) AS "nullif")', 'NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)');
+                  '( SELECT NULLIF(levee_parent(), ''''::text) AS "nullif")', 'NULLIF(( SELECT levee_parent() AS levee_parent), ''''::text)');
                 v_using := regexp_replace(v_using, '\( SELECT (NULLIF\([^"]*\)) AS "nullif"\)', '\1', 'g');
                 execute format('alter policy %I on %s using (%s)', r.polname, r.relation, v_using) || case when r.checked then format(' with check (%s)', v_using) else '' end;
               end loop;
