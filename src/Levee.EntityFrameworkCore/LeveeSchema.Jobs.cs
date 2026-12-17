@@ -141,8 +141,10 @@ public static partial class LeveeSchema
                   return;
                 end if;
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
+                -- Under a share of the job's row, held until the end commits: staff's retry, which locks it to run the job again,
+                -- either waits for this end and finds it decided, or goes first and leaves this one a job no longer ended.
                 execute format('select state::text in (''cancelled'', ''discarded'') and public.levee_oxbow_runs_as(kind, '
-                  || 'public.levee_oxbow_caller(kind, args, metadata), false) from %s where id = $1', p_jobs) into v_final using p_job;
+                  || 'public.levee_oxbow_caller(kind, args, metadata), false) from %s where id = $1 for share', p_jobs) into v_final using p_job;
                 if not coalesce(v_final, false) then
                   raise exception 'Job % isn''t one of this caller''s Oxbow ended: its end is its run''s', p_job using errcode = 'LVJ01';
                 end if;
@@ -240,6 +242,7 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_held boolean;
+                v_state text;
               begin
                 perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 if not {{schema}}.levee_platform() then
@@ -252,10 +255,17 @@ public static partial class LeveeSchema
                   if v_held is null then
                     raise exception 'Job %''s attempt from % is no longer the one running', p_job, p_attempted using errcode = 'LVJ01';
                   end if;
+                elsif exists (select 1 from {{schema}}.levee_process_job_table t where t.job_table = p_jobs) then
+                  -- An end Oxbow decided, under a share of the job's row as levee_job_end_held takes it: staff's retry either
+                  -- waits for this end, or has run the job again, which its run decides.
+                  execute format('select state::text from %s where id = $1 for share', p_jobs) into v_state using p_job;
                 end if;
                 update {{schema}}.{{JobEndTable}} e set state = 'discard_refused', refused = p_refused, settled_at = clock_timestamp()
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard';
                 if not found then
+                  if v_state is not null and v_state not in ('cancelled', 'discarded') then
+                    return;
+                  end if;
                   insert into {{schema}}.{{JobEndTable}} (job_table, job_id, state, scope, platform, subject, system, caller_scope, credential, ended,
                     error_code, error_kind, attempts, refused, settled_at)
                     values (p_jobs, p_job, 'discard_refused', p_scope, p_platform, p_subject, p_system, p_caller_scope, p_credential, p_ended, p_code,

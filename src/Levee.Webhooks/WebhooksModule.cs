@@ -32,6 +32,7 @@ public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
         services.AddSingleton(webhooks);
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IWebhooks, PostgresWebhooks>());
+        services.TryAddScoped<WebhooksAdmin>();
         services.TryAddSingleton<WebhookEvents>();
         services.TryAddSingleton<WebhookOutcomes>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, WebhooksCheck>());

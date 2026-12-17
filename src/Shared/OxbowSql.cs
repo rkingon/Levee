@@ -39,6 +39,23 @@ internal static class OxbowSql
     /// <summary>Beside <see cref="TargetHolder"/>, <c>"any"</c> where the job was authorized reaching every holder's rows (Holders.Any).</summary>
     public const string TargetHolders = "levee:holders";
 
+    /// <summary>
+    /// The operation or process a job runs, by its catalog name, in its metadata (0.18.0): what staff are shown of a sealed job,
+    /// whose envelope Postgres can't read. Never trusted for anything else.
+    /// </summary>
+    public const string JobName = "levee:operation";
+
+    /// <summary>The attempts a job's discard is decided after (0.18.0), in its metadata: where a retry by staff would only be discarded.</summary>
+    public const string EndingAttempts = "levee:attempts";
+
+    /// <summary>
+    /// What marks a transaction as running one of Levee's staff operations over the runtime, set by its port alone around its
+    /// call (LEVEE004 refuses it to an app's SQL): the admin functions refuse any other.
+    /// </summary>
+    public const string AdminSetting = "levee.admin";
+
+    public const string AdminMark = "levee";
+
     /// <summary>What Oxbow's own cancel leaves on a job's row: its completer turns a run that didn't finish into a cancelled one.</summary>
     public const string CancelRequested = "cancel_attempted_at";
 
@@ -336,6 +353,7 @@ internal static class OxbowSql
           end $$;
         revoke all on function public.levee_{prefix}cancel_job(bigint) from public;
         grant execute on function public.levee_{prefix}cancel_job(bigint) to {app};
+        {Admin(app, schema, prefix)}
         create policy levee_oxbow_enqueue on public.{prefix}job for insert to {app}
           with check (public.levee_{prefix}admits(levee_enqueued_in, state::text, batch_id, sequence_key, sequence_continue_on, partition_key,
             kind, args, metadata));
@@ -349,6 +367,153 @@ internal static class OxbowSql
         drop policy if exists levee_oxbow_worker on public.{prefix}job;
         create policy levee_oxbow_worker on public.{prefix}job to {jobs} using (true) with check (true);
         """);
+
+    /// <summary>The kinds an operation's or a process's job of Levee's is queued as: what staff retry and cancel, and nothing else.</summary>
+    internal const string LeveeKinds = "'levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed'";
+
+    /// <summary>
+    /// Staff's reach into the queue, through Levee's admin operations alone: each function refuses a transaction that isn't the
+    /// platform's marked by <see cref="AdminSetting"/>, answers what a person may see of a job (never its envelope, nor an
+    /// error's text), and changes a job only where the execution staff saw is still the one there. A retried job keeps its row
+    /// whole, so it runs as whoever enqueued it, authorized again as it runs.
+    /// </summary>
+    internal static string Admin(string app, string schema, string prefix) => $$"""
+        create or replace function public.levee_{{prefix}}admin_guard() returns void
+          language plpgsql stable set search_path = pg_catalog, public as $$
+          begin
+            if coalesce(current_setting('{{AdminSetting}}', true), '') <> '{{AdminMark}}' or not coalesce({{schema}}.levee_platform(), false) then
+              raise exception 'Oxbow''s queue is administered by Levee''s staff operations alone' using errcode = '42501';
+            end if;
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_guard() from public;
+
+        -- What staff see of a job: who and where, never its arguments; each attempt's error as Oxbow kept it, for Levee to read
+        -- down to its own end, code and trace before anything leaves.
+        create or replace function public.levee_{{prefix}}admin_view(j public.{{prefix}}job, p_errors boolean) returns jsonb
+          language plpgsql stable set search_path = pg_catalog, public as $$
+          declare
+            caller jsonb := public.levee_oxbow_caller(j.kind, j.args, j.metadata);
+            ended text;
+          begin
+            execute format('select state from %I.levee_job_end where job_table = $1 and job_id = $2', '{{schema}}')
+              into ended using 'public.{{prefix}}job'::regclass, j.id;
+            return jsonb_build_object('id', j.id, 'kind', j.kind, 'queue', j.queue, 'state', j.state::text, 'attempt', j.attempt,
+              'max_attempts', j.max_attempts, 'created_at', j.created_at, 'scheduled_at', j.scheduled_at, 'attempted_at', j.attempted_at,
+              'finalized_at', j.finalized_at,
+              'name', coalesce(j.metadata ->> '{{JobName}}', case
+                when j.kind = 'levee_operation' then public.levee_oxbow_field(j.args, 'operation') #>> '{}'
+                when j.kind = 'levee_process' then public.levee_oxbow_field(j.args, 'process') #>> '{}' end),
+              'targeted', j.metadata ? '{{Target}}', 'target', j.metadata -> '{{Target}}',
+              'by_subject', caller ->> 0, 'by_system', caller -> 1,
+              'cancel_requested', j.metadata ? '{{CancelRequested}}', 'ended', ended,
+              'errors', case when p_errors then coalesce((select jsonb_agg(e order by n) from unnest(j.errors) with ordinality u(e, n)), '[]')
+                else coalesce(to_jsonb(j.errors[array_upper(j.errors, 1)]), 'null') end);
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_view(public.{{prefix}}job, boolean) from public;
+
+        -- Newest first, a page at a time below p_before.
+        create or replace function public.levee_{{prefix}}admin_jobs(p_states text[], p_queue text, p_target text, p_before bigint, p_take integer)
+          returns setof jsonb
+          language plpgsql stable security definer set search_path = pg_catalog, public as $$
+          begin
+            perform public.levee_{{prefix}}admin_guard();
+            return query select public.levee_{{prefix}}admin_view(j, false) from public.{{prefix}}job j
+              where (p_states is null or j.state::text = any (p_states)) and (p_queue is null or j.queue = p_queue)
+                and (p_target is null or j.metadata ->> '{{Target}}' = p_target) and (p_before is null or j.id < p_before)
+              order by j.id desc
+              limit least(greatest(p_take, 0), 100);
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_jobs(text[], text, text, bigint, integer) from public;
+
+        create or replace function public.levee_{{prefix}}admin_job(p_job bigint) returns jsonb
+          language plpgsql stable security definer set search_path = pg_catalog, public as $$
+          begin
+            perform public.levee_{{prefix}}admin_guard();
+            return (select public.levee_{{prefix}}admin_view(j, true) from public.{{prefix}}job j where j.id = p_job);
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_job(bigint) from public;
+
+        -- Run again what didn't finish, as Oxbow's own retry writes it, its row otherwise whole: who enqueued it, where it was
+        -- authorized, its attempts and their errors. Only the execution staff saw (its attempted_at, none for a job never
+        -- fetched), under the row's lock a fetch skips and the abandonment's end decision waits on. Never one that ran to its end,
+        -- one whose end Levee decided (a success committed before Oxbow knew, a discard), nor one whose discard a run would only
+        -- decide again.
+        create or replace function public.levee_{{prefix}}admin_retry(p_job bigint, p_attempted timestamptz) returns text
+          language plpgsql security definer set search_path = pg_catalog, public as $$
+          declare
+            j public.{{prefix}}job;
+            ended text;
+            attempts integer;
+          begin
+            perform public.levee_{{prefix}}admin_guard();
+            select * into j from public.{{prefix}}job where id = p_job and kind in ({{LeveeKinds}}) for update;
+            if not found then
+              return 'not_found';
+            end if;
+            if j.attempted_at is distinct from p_attempted then
+              return 'moved';
+            end if;
+            if j.state = 'running' then
+              return 'running';
+            end if;
+            if j.state = 'completed' then
+              return 'completed';
+            end if;
+            if j.state in ('available', 'scheduled', 'pending') then
+              return 'waiting';
+            end if;
+            execute format('select state from %I.levee_job_end where job_table = $1 and job_id = $2', '{{schema}}')
+              into ended using 'public.{{prefix}}job'::regclass, j.id;
+            if ended is not null then
+              return 'ended';
+            end if;
+            attempts := coalesce((j.metadata ->> '{{EndingAttempts}}')::integer,
+              (public.levee_oxbow_field(public.levee_oxbow_field(j.args, 'ending'), 'attempts') #>> '{}')::integer);
+            -- Oxbow keeps its counters in a smallint: at its ceiling, no attempt is left to give.
+            if (attempts is not null and j.attempt >= attempts) or j.attempt >= 32767 then
+              return 'spent';
+            end if;
+            begin
+              update public.{{prefix}}job set state = 'available', scheduled_at = now(), finalized_at = null,
+                max_attempts = greatest(max_attempts, attempt + 1), metadata = metadata - '{{CancelRequested}}'
+                where id = p_job;
+            exception when unique_violation then
+              return 'duplicate';
+            end;
+            return 'retried';
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_retry(bigint, timestamptz) from public;
+
+        -- Levee's cancel, at any scope and holder: the execution staff saw alone, its notification and mark landing only if
+        -- the staff's write commits.
+        create or replace function public.levee_{{prefix}}admin_cancel(p_job bigint, p_attempted timestamptz) returns text
+          language plpgsql security definer set search_path = pg_catalog, public as $$
+          declare
+            j public.{{prefix}}job;
+          begin
+            perform public.levee_{{prefix}}admin_guard();
+            select * into j from public.{{prefix}}job where id = p_job and kind in ({{LeveeKinds}}) for no key update;
+            if not found then
+              return 'not_found';
+            end if;
+            if j.attempted_at is distinct from p_attempted then
+              return 'moved';
+            end if;
+            if j.state in ('cancelled', 'completed', 'discarded') or j.finalized_at is not null then
+              return 'finished';
+            end if;
+            perform pg_notify('public.{{prefix}}control', json_build_object('action', 'cancel', 'job_id', p_job, 'queue', j.queue)::text);
+            update public.{{prefix}}job set
+              state = case when state = 'running' then state else 'cancelled' end,
+              finalized_at = case when state = 'running' then finalized_at else now() end,
+              metadata = jsonb_set(metadata, '{{{CancelRequested}}}', to_jsonb(now()), true)
+              where id = p_job;
+            return case when j.state = 'running' then 'running' else 'waiting' end;
+          end $$;
+        revoke all on function public.levee_{{prefix}}admin_cancel(bigint, timestamptz) from public;
+        grant execute on function public.levee_{{prefix}}admin_jobs(text[], text, text, bigint, integer), public.levee_{{prefix}}admin_job(bigint),
+          public.levee_{{prefix}}admin_retry(bigint, timestamptz), public.levee_{{prefix}}admin_cancel(bigint, timestamptz) to {{app}};
+        """;
 
     /// <summary>Oxbow's tables, the guard, and the job table named for processes' keys, safe to rerun: <c>LeveeJobsSchema.Create</c>, and <c>db schema --jobs</c>.</summary>
     public static string Create(string schema)

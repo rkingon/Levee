@@ -35,6 +35,7 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<InboundRootProofs>();
         // In place of core's stand-in, whichever is registered first.
         services.Replace(ServiceDescriptor.Scoped<IInboundDeliveries, PostgresInboundDeliveries>());
+        services.TryAddScoped<InboundAdmin>();
         services.TryAddSingleton<InboundAcceptor>();
         services.TryAddSingleton<IWebhookAcceptor>(sp => sp.GetRequiredService<InboundAcceptor>());
         services.TryAddSingleton<InboundPoller>();

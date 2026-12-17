@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.ComponentModel;
 using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
@@ -34,6 +35,7 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
     /// </summary>
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
+        services.TryAddScoped<EventsAdmin>();
         var drains = options.Module<EventsOptions>().Drains;
         if (drains.Count == 0)
         {

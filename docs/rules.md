@@ -165,6 +165,9 @@ Only `IWebhooks` and Levee's webhooks job reach a tenant's webhooks (`levee_webh
 open or settle a tenant's delivery.
 Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a client (`levee_api_key_*`,
 `levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
+Only Levee's admin operations reach staff's administration of what runs (`levee.admin`, and the functions that read it,
+`levee_*admin_*`, at any table prefix): a platform operation's SQL could otherwise retry or cancel any tenant's job, or
+replay any tenant's delivery, and the database refuses it too.
 SQL that does (text that begins as a statement does, `select`, `with`, a write (`insert`, `update`, `delete`, `merge`), a `DO` block or a `VALUES`, wherever it's written) is
 refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a

@@ -6,7 +6,7 @@ public static partial class LeveeSchema
     internal const string EventReplayTable = "levee_event_replay";
 
     /// <summary>The events module's schema version this release installs (Levee.Events declares it): what the replay's own DDL here matches.</summary>
-    internal const int EventsVersion = 1;
+    internal const int EventsVersion = 2;
 
     /// <summary>
     /// The events <paramref name="drain"/> rejected for good, asked for again: every one, or those of <paramref name="eventIds"/>.

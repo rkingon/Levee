@@ -5,6 +5,10 @@ internal static class DrainChecks
 {
     private const string Area = "Product events";
 
+    public static readonly RunTimeCheck AdminUninstalled = new(Area,
+        "{0} administers the drains, and the installed events module is from before 0.18.0, which has no staff functions. Fix: as the owner, run "
+        + "LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.");
+
     public static readonly StartupCheck FilterIgnored = new(Area,
         "The drain {0} takes On<{1}>(), but {2} is no product event: it's [ProductEvent(Ignore = true)], or an internal read that isn't marked "
         + "[ProductEvent]. Fix: take it out of the drain's filter, or mark {1} [ProductEvent] without Ignore.");
