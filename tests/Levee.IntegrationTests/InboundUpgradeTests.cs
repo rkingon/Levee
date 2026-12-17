@@ -451,7 +451,7 @@ public sealed class InboundUpgradeTests
 
             await installed.OwnerAsync(Deployed());
 
-            Assert.Equal("2", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+            Assert.Equal($"{InboundSchema.Version}", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
             Assert.Equal("1|0", await installed.OwnerAsync(
                 "select count(*)::text || '|' || count(bound_holder)::text from levee_inbound where event_key = 'evt_waiting'"));
             foreach (var accept in new[] { "integer", "integer, text" })
