@@ -202,8 +202,8 @@ Nothing was refused.
   the listener direct ([behind a pooler](deploying.md#behind-a-pooler)).
 - **Tenants:** the number of tenants costs nothing measurable; the rows one statement reads under the policy do. A point
   read costs what the owner's does. A count over a tenant's 1,000 rows cost 0.12 ms more than the owner's, over 100,000
-  rows 11 ms more: about 0.1 µs a row, the policy read for each row the index finds
-  ([the scope's policy read once a statement](decisions/the-scope-policy-read-once-a-statement.md), open). Index the
+  rows 11 ms more: about 0.1 µs a row, the policy read for each row the index finds, which 0.18 reads once a statement
+  instead ([the scope's policy read once a statement](decisions/the-scope-policy-read-once-a-statement.md)). Index the
   scope's column, so a read of one tenant's rows finds them without reading the others'.
 - **Hot rows:** a hot aggregate serializes its writers. Of two changes to one team at once the second is `store.stale`,
   and the caller reads it again ([aggregates](aggregates.md)); the hot tenant's own refusals rose and its lock waits stayed

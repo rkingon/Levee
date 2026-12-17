@@ -36,3 +36,7 @@ other way than Levee.Identity names it as well.
 - A link to try the callback again: it would carry the code onto the page; `Retryable` says a reload may finish it.
 - The begin's route marked by Levee: `LeveeConsent.Begin` is the app's endpoint's result, which sees no mapping; leaving
   `.DisableAntiforgery()` out lets nothing through (the web's check still refuses), it only loses the page.
+
+Built since: the form's page, the begin and the callback are mapped by one call, the begin marked and its token checked for the
+session by Levee, and the callback a literal path the begin holds the redirect URI to; `LeveeConsent.Begin` is gone
+([a consent mapped by one call](a-consent-mapped-by-one-call.md)).

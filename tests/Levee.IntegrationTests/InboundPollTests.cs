@@ -69,7 +69,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         return new(owner, app, new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
     }
 
-    /// <summary>An installation <paramref name="release"/> made, as its own CLI printed it, granted as it granted.</summary>
+    /// <summary>An installation <paramref name="release"/> made, as its own CLI printed it, its tables isolated as it isolated them, granted as it granted.</summary>
     private async Task<Database> InstalledAsync(string release)
     {
         var name = $"inbound_poll_{Guid.CreateVersion7():N}";
@@ -77,8 +77,8 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         // A release before 0.12.0 makes no partition's read-only table: its kept lines are a partition's own.
-        var roots = InboundRootsDb.Sql.Replace(LeveeSchema.PartitionReadOnly("kept_lines", "tenant"), LeveeSchema.PartitionIsolation("kept_lines", "tenant"),
-            StringComparison.Ordinal);
+        var roots = Bare.Of(InboundRootsDb.Sql.Replace(LeveeSchema.PartitionReadOnly("kept_lines", "tenant"), LeveeSchema.PartitionIsolation("kept_lines", "tenant"),
+            StringComparison.Ordinal));
         await OwnerAsync(owner, $"""
             {await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct)}
             {roots}

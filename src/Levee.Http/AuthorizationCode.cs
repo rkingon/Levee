@@ -133,8 +133,8 @@ public sealed class AuthorizationCodeOptions
 /// <c>AddLeveeAuthorizationCode</c>; the sends themselves carry <c>ProviderCredential.Granted(connection.Grant)</c>.
 /// </summary>
 [Brief("A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)",
-    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; a form POSTs to a route returning LeveeConsent.Begin(new <YourConnect>(...), returnUrl); MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), its handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never an authorization URL, PKCE verifier or token exchange of the app's own.",
-    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`LeveeConsent.Begin`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`",
+    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; the browser's side one call, MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)) (a Host's adds LeveeIdentitySession.Scheme, LeveeSignIn.Principal), the page a LeveePage<ConsentFormState>, the finish's handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never an authorization URL, PKCE verifier or token exchange of the app's own.",
+    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`",
     Doc = "docs/connections.md#A user's consent")]
 public sealed class AuthorizationCode<TClient>
     where TClient : class
@@ -162,7 +162,7 @@ public sealed class AuthorizationCode<TClient>
     /// redirect URI, scope, the vendor's own parameters, a <c>state</c> and PKCE's challenge), and the attempt it starts kept in
     /// Levee's store with its verifier, in place of any begun before, which can no longer finish. From the handler of an
     /// <see cref="Effects.Write"/> operation that loaded the connection, as the one whose consent it is: the attempt commits, or
-    /// rolls back, with it. A web sends the browser on with <c>LeveeConsent.Begin</c>.
+    /// rolls back, with it. The begin <c>MapLeveeConsent</c> maps sends the browser on.
     /// </summary>
     public Task<Result<OAuthConsentRequest>> BeginAsync(OAuthGrant grant, CancellationToken ct)
     {

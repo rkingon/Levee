@@ -152,7 +152,16 @@ public static class LeveeLive
             }
             // A push is sent with the session's token as the stream opened, which nothing refreshes while it's open.
             var due = await LeveeSignIn.PushDueAsync(httpContext) ?? DateTimeOffset.MaxValue;
-            var opened = await client.SubscribeAsync(subscription, ended.Token);
+            Result<LeveeSubscription<TItem>> opened;
+            try
+            {
+                opened = await client.SubscribeAsync(subscription, ended.Token);
+            }
+            // Answered as the platform answers a stream opening as it stops, rather than thrown into the server's log.
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested && !httpContext.RequestAborted.IsCancellationRequested)
+            {
+                opened = Error.Unavailable(LeveeErrors.Cancelled, "The web is stopping: open the stream again.");
+            }
             if (!opened.IsSuccess)
             {
                 await LeveeResults.Failure(opened.Error!).ExecuteAsync(httpContext);

@@ -88,7 +88,7 @@ internal static class RouteClashes
     }
 
     /// <summary>The one path <paramref name="pattern"/> matches, each parameter one <paramref name="values"/> names; null where it matches others.</summary>
-    private static string? Literal(RoutePattern pattern, IReadOnlyDictionary<string, string>? values)
+    internal static string? Literal(RoutePattern pattern, IReadOnlyDictionary<string, string>? values)
     {
         var segments = new List<string>();
         foreach (var segment in pattern.PathSegments)

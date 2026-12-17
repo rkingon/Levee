@@ -193,7 +193,7 @@ internal static partial class JobsRoleChecks
                  else has_table_privilege(g.object, g.privilege) end),
               (select string_agg(c.oid::regclass::text, ', ' order by c.oid::regclass::text) from pg_class c
                join pg_namespace s on s.oid = c.relnamespace
-               where c.relkind in ('r', 'p', 'v', 'm', 'f') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+               where c.relkind in ('r', 'p', 'v', 'm', 'f') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                  and not (s.nspname || '.' || c.relname = any (@tables))
                  and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                  and (has_table_privilege(c.oid, 'select') or has_table_privilege(c.oid, 'insert') or has_table_privilege(c.oid, 'update')

@@ -2566,7 +2566,10 @@ So the build holds a record to what its registration can bind:
 - **Where a composition binds it:** Application (what a handler takes), the Adapter or Infrastructure project whose code
   takes it, or Composition (never a Projection, whose records a Host might reference past its Composition); a Host or a Tool only when it composes itself, since a Composition's registration doesn't
   reach a Host's records, and not in one that composes no application, where no `AddLeveeOperations` is written.
-- **One record per section**, across everything the root composes.
+- **One record per section**, across everything the root composes, but for a provider's key
+  (`KeyOf = typeof(<YourProviderApi>)`, which names a class marked `[Provider]`): it shares its section with the provider's
+  other settings, so its key stays where a deployment sets it (`Acme:Key`), as long as no key is both records'
+  ([LEVEE270](#levee270-a-providers-key-is-read-by-its-registration-alone)).
 - **`Adapter`, when it's given, names an adapter of its own Adapter project:** the record is then bound and checked only
   where that adapter's port's setting chose it, so a deployment without the vendor sets none of its keys. While the port's
   setting is unset none is chosen, and its own refusal names the setting first.
@@ -2584,10 +2587,15 @@ Right: partial, its adapter named.
 
 <!-- snippet: provider-settings -->
 ```csharp
-// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+// Acme's address, and its key: each checked as the Host starts, and asked for only where Providers:ShippingRates chooses
+// Acme. The key is Acme's alone (KeyOf), under the same section (Acme:Key), read by Levee for the sends that reach Acme, so
+// Development, which answers Acme with its stand-in, never asks for it. A secret, it prints as one and no committed file may
+// set it (LEVEE037).
 [Settings("Acme", Adapter = typeof(AcmeShippingRates))]
-internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+internal sealed record AcmeSettings(Uri Url);
+
+[Settings("Acme", KeyOf = typeof(AcmeApi), Adapter = typeof(AcmeShippingRates))]
+internal sealed partial record AcmeKey([property: Secret] string Key);
 ```
 <!-- end-snippet -->
 
@@ -4247,6 +4255,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
+
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
@@ -4287,6 +4299,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 }
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
 
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
@@ -4503,18 +4519,13 @@ Right: the connect operation begins the consent, and the web sends the browser o
 
 <!-- snippet: consent-web -->
 ```csharp
-// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-    // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
-    // itself, so a form that expired is the app's page.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
-        .DisableAntiforgery();
-
-    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
-    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
     return app;
 }
 ```
@@ -4577,18 +4588,50 @@ Right: the callback mapped, its operation carrying what the mapping checked.
 
 <!-- snippet: consent-web -->
 ```csharp
-// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back.
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
 public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
 {
-    // The form's POST: the connect operation sent, the browser on to Acme, and back to the page as the browser reads it,
-    // under the web's mount, the tenant escaped as the one segment it came in as. The begin checks the form's token
-    // itself, so a form that expired is the app's page.
-    app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
-        LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
-        .DisableAntiforgery();
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
 
-    // Acme's way back, the redirect URI's path: checked against this browser's attempt, then finished.
-    app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+## LEVEE253: A consent's form, begin and callback are mapped by one call
+
+A user's consent at a vendor has three steps in the browser: the page whose form begins it, the begin that form posts to,
+and the vendor's callback. Before 0.18 an app wrote the first two itself and mapped the callback alone, and every app wrote
+the same traps: a begin route left to the host's own antiforgery (an expired form never reached the app's page, and a
+begin binding its form was checked against the bearer scheme's no one), a form page that didn't require the session the
+begin acts for (its token then held for no one), and a return address built by hand from the path base. One call now
+maps all three: `MapLeveeConsent<TPage>(path, begin, callback, finish)` in a web, the session's scheme and mapper after it
+in a Host. `LeveeConsent.Begin` and the callback-only `MapLeveeConsent` are gone, so a call to either no longer binds;
+the compiler says only that (CS0103, CS1501), and this rule names the shape it moved to.
+
+Wrong: 0.17's three pieces.
+
+```csharp
+// The form's page, its begin and the callback mapped apart (LEVEE253 on the begin and on the callback).
+app.MapPost("/{tenant}/drive/{connection:guid}/connect", (string tenant, Guid connection, HttpContext http) =>
+    LeveeConsent.Begin(new ConnectDrive(connection, tenant), $"{http.Request.PathBase}/{Uri.EscapeDataString(tenant)}/drive/{connection}"))
+    .DisableAntiforgery();
+app.MapLeveeConsent("/connections/drive/callback", callback => new ConsentDrive(callback));
+```
+
+Right: one call, at the form's path, its page the app's component.
+
+<!-- snippet: consent-web -->
+```csharp
+// Levee makes the authorization request and keeps the attempt; this web binds the member's browser to it and back. The
+// form's page is the web's own, at the member's connection; its POST there sends the connect operation, from the route's
+// values, and the browser comes back to that page. Acme's way back is the redirect URI's path.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
+        "/connections/drive/callback", callback => new ConsentDrive(callback));
     return app;
 }
 ```
@@ -4643,3 +4686,50 @@ Right: the app's own area and words.
 [Operation("notes.create", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
 public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation { ... }
 ```
+
+## LEVEE270: A provider's key is read by its registration alone
+
+A provider's own key is a record of its own, marked whose it is: `[Settings("Acme", KeyOf = typeof(AcmeApi))]`. Levee
+reads it for that provider's registration alone (`.AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key))`, or
+`AddLeveeClientCredentials<TSettings, TKey>` for a client it exchanges), from the values the record was bound with, as a
+send that reaches the vendor is handed to the wire, and puts it on that send alone. That's what lets Development start
+without it: a provider whose every send Development answers itself (a delivery captured, a stand-in, `Off`, `Drop`)
+never has a send that reaches the vendor, so the record is neither bound nor asked for
+([In development](providers.md#in-development)). A key the app's code could take would be a key Levee can't say where
+it goes, so the container refuses the record to anything else, and the build refuses a constructor's parameter or a
+service lookup of it. What else the provider needs (its address, a limit) is its settings record, taken as ever.
+
+Wrong: an authentication handler that takes the provider's key.
+
+<!-- snippet: levee270-wrong -->
+```csharp
+// An authentication handler that takes the provider's key: it would run, and hold the key, for a send Development captures.
+public sealed class AcmeMailAuth(AcmeMailKey key) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", key.Key);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+```
+<!-- end-snippet -->
+
+Right: the key sent by the registration, from its own record.
+
+<!-- snippet: provider-setup -->
+```csharp
+// Called by the project's generated registration wherever the app composes (LEVEE118).
+[AdapterSetup]
+internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
+{
+    services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
+        // Every attempt that reaches Acme carries its key, read by Levee from the record as the attempt leaves: no handler.
+        .AddLeveeKey(ProviderKey.Bearer<AcmeKey>(key => key.Key));
+}
+```
+<!-- end-snippet -->
+
+A vendor that reads a signature of its own making (a request signed by a scheme Levee doesn't know) still takes a
+handler, from its settings record: Levee can't then say where its key goes, and Development asks for it.
+

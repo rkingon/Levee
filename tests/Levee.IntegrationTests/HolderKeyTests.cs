@@ -314,14 +314,18 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
         }
 
         // A row the caller reads is refused by the writer; one its scope's policy hides, by the writer or by the policy, as
-        // Postgres's minor checks the one or the other first.
+        // Postgres's minor checks the one or the other first: the policy's refusal told as row-level security's by its routine,
+        // whatever language the server speaks.
         string[] Refusals(string key) => key.EndsWith("hidden", StringComparison.Ordinal)
             ? [PostgresErrorCodes.RaiseException, PostgresErrorCodes.InsufficientPrivilege]
             : [PostgresErrorCodes.RaiseException];
+        static void Told(PostgresException refused) => Assert.Equal(refused.SqlState == PostgresErrorCodes.InsufficientPrivilege,
+            PostgresUnitOfWorkFactory<Sample.Adapters.SampleDbContext>.RowSecurityRefused(refused));
         foreach (var key in new[] { "live", "gone", "subject", "hidden" })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "acme", holder, Claim, values: ("key", key)));
             Assert.Contains(refused.SqlState, Refusals(key));
+            Told(refused);
         }
         await AppAsync(app, "acme", holder, "select levee_idempotency_complete('ada', 'notes.create', 'live', 'mine', interval '1 minute'), "
             + "levee_idempotency_complete('ada', 'notes.create', 'gone', 'mine'), levee_idempotency_complete('ada', 'notes.create', 'hidden', 'mine')");
@@ -329,6 +333,7 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AppAsync(app, "acme", holder, OnceClaim, values: [("scope", "acme"), ("key", key)]));
             Assert.Contains(refused.SqlState, Refusals(key));
+            Told(refused);
         }
 
         await using var read = new NpgsqlConnection(owner);
