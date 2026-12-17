@@ -1194,6 +1194,22 @@ internal static class Descriptors
         "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
         + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
 
+    public static readonly DiagnosticDescriptor ToolNameClash = Rule(
+        "LEVEE103", "Operation names are unique",
+        "{0} and {1} would both be the MCP tool {2}, each dot an underscore: {3} and {4}. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand; a name is the wire contract, so keep the one clients already call");
+
+    public static readonly DiagnosticDescriptor DestructiveUnfit = Rule(
+        "LEVEE260", "A destructive operation is a write a person approves",
+        "{0} declares Destructive and {1}. Fix: {2}");
+
+    public static readonly DiagnosticDescriptor ReservedName = Rule(
+        "LEVEE261", "Levee's own operations are named for Levee",
+        "{0} is {1}, and an operation or access word beginning levee. (or an operation's beginning levee_, its MCP tool name) is a module of Levee's own's, so it would share a name or a consent with one. Fix: name it for the app's own area, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")]");
+
+    public static readonly DiagnosticDescriptor ModuleOperationUnnamed = Rule(
+        "LEVEE261", "Levee's own operations are named for Levee",
+        "{0} is an operation of Levee's module {1}, {2}. Fix: name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write, its MCP tool name (each dot an underscore) at most 64 characters");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1225,5 +1241,6 @@ internal static class Descriptors
         "LEVEE235",
         "LEVEE240",
         "LEVEE250", "LEVEE251", "LEVEE252",
+        "LEVEE260", "LEVEE261",
     ];
 }

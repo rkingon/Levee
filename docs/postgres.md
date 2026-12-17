@@ -135,6 +135,11 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   nothing. The column is a key's type, text or varchar, a uuid, or a smallint, integer or bigint, whose text is one
   spelling of each value; the installer refuses another (a timestamp, a numeric, citext), and takes no type: the third
   argument is `schema`, named, which LEVEE189 holds. Founding a partition judges its rows by the same key.
+- **Read once a statement.** Each of Levee's calls in an isolation's policy (the platform's, the scope's key, the parent's,
+  the holder's) is in a scalar subquery Postgres evaluates once a statement, not again for each row the policy filters, so
+  a statement over many of one tenant's rows costs what its index finds. An installation from before 0.18 is moved by
+  `UpgradeLeveeSchema`: each policy exactly as one of Levee's installers wrote it, a policy of the app's own under Levee's
+  name left as it is ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
 - **A schema of Levee's own.** `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other
   than `public` (Oxbow's tables stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is.
   For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass

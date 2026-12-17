@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The tally's contracts, as a contracts package of Levee's own is built: the generator run under the Contracts role, so its
+    operations carry their catalog and shapes, and Levee's internals reached by InternalsVisibleTo for the mark that makes each
+    the module's. A client or a web references it alone, never the module's package.
+  -->
+  <PropertyGroup>
+    <LeveeRole>Contracts</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+  </ItemGroup>
+</Project>

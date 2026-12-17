@@ -262,11 +262,31 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public bool SignsIn { get; set; }
 
     /// <summary>
+    /// What it does can't be taken back (a deletion, a revocation, a replay): every call of it from outside (a person's, a
+    /// client's, an agent's, over any surface) runs only once a person has approved that very call, its whole input and its
+    /// caller, through the approval the app composes; refused <see cref="LeveeErrors.ApprovalRequired"/> otherwise. A write's
+    /// alone, never a read's or a subscription's.
+    /// </summary>
+    public bool Destructive { get; set; }
+
+    /// <summary>
     /// The codes its handler fails with, lowercase and dotted (<c>notes.too_long</c>): its contract, shown to every client.
     /// Levee's own (<see cref="LeveeErrors"/>) needn't be. A literal code the handler doesn't declare fails the build (LEVEE110).
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "Attribute arguments are arrays.")]
     public string[] Errors { get; set; } = [];
+}
+
+/// <summary>
+/// An operation a module of Levee's own contributes, by the module's name: in the catalog of a composition that composes that
+/// module (its handler the module's), never of one that doesn't, and the platform's staff's alone unless the app opens it
+/// (<c>o.BeyondStaff&lt;TOperation&gt;()</c>). Written on a contract in a contracts package of Levee's own, which sees it by
+/// <c>InternalsVisibleTo</c>: an app can't claim one of its own operations a module's.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+internal sealed class LeveeModuleOperationAttribute(string module) : Attribute
+{
+    public string Module { get; } = module;
 }
 
 /// <summary>

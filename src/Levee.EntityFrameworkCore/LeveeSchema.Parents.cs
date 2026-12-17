@@ -536,12 +536,12 @@ public static partial class LeveeSchema
         var write = members
             ? $$"""
                 create policy levee_parent_member_write on {{relation}} for all
-                  using ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent_writer())")}})
-                  with check ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent_writer())")}});
+                  using ({{Platform(schema)}} or {{Keyed(quoted, $"{schema}.levee_parent_writer()")}})
+                  with check ({{Platform(schema)}} or {{Keyed(quoted, $"{schema}.levee_parent_writer()")}});
                 """
             : $$"""
                 create policy levee_parent_write on {{relation}} for all
-                  using ({{schema}}.levee_platform()) with check ({{schema}}.levee_platform());
+                  using ({{Platform(schema)}}) with check ({{Platform(schema)}});
                 """;
         // On the table naming each partition's parent, the policy's column is that one, or a member of the parent a row's other
         // column spells would write it.
@@ -586,7 +586,7 @@ public static partial class LeveeSchema
             alter table {{relation}} enable row level security;
             alter table {{relation}} force row level security;
             create policy levee_parent_read on {{relation}} for select
-              using ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent())")}});
+              using ({{Platform(schema)}} or {{Keyed(quoted, $"{schema}.levee_parent()")}});
             {{write}}
             {{Admit(relation, schema, "select, insert, update, delete")}}
             {{ReadsMoveOn(schema)}}

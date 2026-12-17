@@ -402,7 +402,7 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Contains("its policy levee_parent_write admits a write to more than the platform", await Problems(), StringComparison.Ordinal);
         await OwnerAsync(db.Owner, "alter policy levee_parent_write on projects using (levee_platform()) with check (levee_platform())");
         Assert.Equal("", await Problems());
-        // Read once a statement, as a later Tool may write it, and read as the Host's start does, as the runtime role, by a
+        // Read once a statement, as Levee's installers write it, and read as the Host's start does, as the runtime role, by a
         // session that quotes every identifier too.
         async Task<string> AppProblems(string session = "") => (string)(await AppScalarAsync(db.App, "",
             $"{session}select coalesce(string_agg(p, '; '), '') from levee_scope_parents_problems() p"))!;

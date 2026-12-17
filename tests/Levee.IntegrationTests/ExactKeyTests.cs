@@ -86,15 +86,15 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
     [Theory]
     [MemberData(nameof(Spellings))]
     public Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows(string isolation, string type, string own, string alias) =>
-        SpelledAsync(isolation, type, own, alias, readOnce: false);
+        SpelledAsync(isolation, type, own, alias, asBefore: false);
 
-    /// <summary>The same policies with each call read once a statement, as a later Tool may write them: a key compared as exactly.</summary>
+    /// <summary>The same policies as 0.17.2 wrote them, each call evaluated once a row: a key compared as exactly.</summary>
     [Theory]
     [MemberData(nameof(Spellings))]
-    public Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows_read_once_a_statement(string isolation, string type, string own, string alias) =>
-        SpelledAsync(isolation, type, own, alias, readOnce: true);
+    public Task A_key_spelled_another_way_reads_and_writes_none_of_the_owners_rows_as_0_17_2_wrote_it(string isolation, string type, string own, string alias) =>
+        SpelledAsync(isolation, type, own, alias, asBefore: true);
 
-    private async Task SpelledAsync(string isolation, string type, string own, string alias, bool readOnce)
+    private async Task SpelledAsync(string isolation, string type, string own, string alias, bool asBefore)
     {
         var db = await DatabaseAsync();
         var install = isolation switch
@@ -103,14 +103,14 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
             "partition" => LeveeSchema.PartitionIsolation("owned", "owner"),
             _ => LeveeSchema.PartitionReadOnly("owned", "owner"),
         };
-        if (readOnce)
+        if (asBefore)
         {
             install += "\n" + (isolation switch
             {
-                "scope" => ReadOnce.Alter("levee_scope", "owned", ReadOnce.Owns("owner", ReadOnce.Scope)),
-                "partition" => ReadOnce.Alter("levee_scope", "owned", ReadOnce.Owns("owner", ReadOnce.Partition)),
-                _ => ReadOnce.Alter("levee_partition_read", "owned", ReadOnce.Owns("owner", ReadOnce.Partition), check: false)
-                    + ReadOnce.Alter("levee_partition_write", "owned", ReadOnce.Platform),
+                "scope" => Bare.Alter("levee_scope", "owned", Bare.Owns("owner", Bare.Scope)),
+                "partition" => Bare.Alter("levee_scope", "owned", Bare.Owns("owner", Bare.Partition)),
+                _ => Bare.Alter("levee_partition_read", "owned", Bare.Owns("owner", Bare.Partition), check: false)
+                    + Bare.Alter("levee_partition_write", "owned", Bare.Platform),
             });
         }
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""

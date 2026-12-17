@@ -76,7 +76,7 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, and a quota's count by a member's keyed value, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and in 0.17.0 where Levee's modules are recorded, the holder inside a scope, and that holder kept with each idempotency key, once marker, audit record, billed send and job end, and in 0.17.1 the idempotency keys and once markers keyed by that holder's SHA-256 once it's long, so a holder of any length fits. API keys (0.8.0), registered clients (0.10.0) and credential leads (0.15.0) are API access's, and the platform's grants of staff (0.12.0) sign-in's (Levee.Identity), each a module of Levee's own from 0.17.0: an installation from before keeps them, and the module's install takes them over; so are a vendor's deliveries (0.0.1-alpha.6.7 to 0.12.0), the inbound module's. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, and a quota's count by a member's keyed value, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and in 0.17.0 where Levee's modules are recorded, the holder inside a scope, and that holder kept with each idempotency key, once marker, audit record, billed send and job end, and in 0.17.1 the idempotency keys and once markers keyed by that holder's SHA-256 once it's long, so a holder of any length fits, and in 0.18.0 each of Levee's calls in the policies its installers wrote read once a statement. API keys (0.8.0), registered clients (0.10.0) and credential leads (0.15.0) are API access's, and the platform's grants of staff (0.12.0) sign-in's (Levee.Identity), each a module of Levee's own from 0.17.0: an installation from before keeps them, and the module's install takes them over; so are a vendor's deliveries (0.0.1-alpha.6.7 to 0.12.0), the inbound module's. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -87,7 +87,7 @@ public static partial class LeveeSchema
         // transaction's parent or holder (idempotency keys, generations, the audit); the once markers before what a job's end reads of them. The leads'
         // lock before all of it, as every owner's step takes it first (then the modules' lock, then DDL): a migration that goes on
         // to write the leads, or install a module, never holds this DDL's locks while it waits for another schema's owner.
-        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ModuleRegistry(schema);
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ReadOncePolicies(schema) + "\n" + ModuleRegistry(schema);
     }
 
     /// <summary>
@@ -194,14 +194,14 @@ public static partial class LeveeSchema
             drop policy if exists levee_scope on {schema}.{BilledSendTable};
             drop policy if exists levee_billed_send_read on {schema}.{BilledSendTable};
             create policy levee_billed_send_read on {schema}.{BilledSendTable} for select
-              using ({schema}.levee_platform() or (scope = {schema}.levee_scope() and not {schema}.levee_parent_level()));
+              using ({Platform(schema)} or (scope = (select {schema}.levee_scope()) and not (select {schema}.levee_parent_level())));
             drop policy if exists levee_billed_send_insert on {schema}.{BilledSendTable};
             create policy levee_billed_send_insert on {schema}.{BilledSendTable} for insert
-              with check (scope is not distinct from {schema}.levee_billed_send_scope());
+              with check (scope is not distinct from (select {schema}.levee_billed_send_scope()));
             drop policy if exists levee_billed_send_update on {schema}.{BilledSendTable};
             create policy levee_billed_send_update on {schema}.{BilledSendTable} for update
-              using (scope is not distinct from {schema}.levee_billed_send_scope())
-              with check (scope is not distinct from {schema}.levee_billed_send_scope());
+              using (scope is not distinct from (select {schema}.levee_billed_send_scope()))
+              with check (scope is not distinct from (select {schema}.levee_billed_send_scope()));
             {Admit($"{schema}.{BilledSendTable}", schema, "select")}
             -- Each writer holds itself to the transaction's scope, whoever owns it: an owner above row-level security (a
             -- superuser, one that bypasses it) would otherwise write and close any scope's send.
@@ -337,7 +337,13 @@ public static partial class LeveeSchema
     /// as <see cref="TableIsolation"/> reads it back.
     /// </summary>
     internal static string Keyed(string column, string key) =>
-        $"({column})::text operator(pg_catalog.=) nullif({key}, '') collate pg_catalog.\"C\"";
+        $"({column})::text operator(pg_catalog.=) (select nullif({key}, '')) collate pg_catalog.\"C\"";
+
+    /// <summary>
+    /// The platform's admission as every policy of Levee's reads it: in a scalar subquery, evaluated once a statement rather
+    /// than again for each row the policy filters.
+    /// </summary>
+    internal static string Platform(string schema) => $"(select {schema}.levee_platform())";
 
     /// <summary>The scope's partition, as every partition's policy reads it.</summary>
     private static string PartitionOf(string schema) => $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)";
@@ -353,8 +359,8 @@ public static partial class LeveeSchema
             alter table {relation} enable row level security;
             alter table {relation} force row level security;
             create policy levee_scope on {relation}
-              using ({schema}.levee_platform() or {owns})
-              with check ({schema}.levee_platform() or {owns});
+              using ({Platform(schema)} or {owns})
+              with check ({Platform(schema)} or {owns});
             {Admit(relation, schema, "select, insert, update, delete")}
             {ReadsMoveOn(schema)}
             """;
@@ -493,7 +499,7 @@ public static partial class LeveeSchema
             alter table {table} force row level security;
             create policy levee_shared_read on {table} for select using (true);
             create policy levee_shared_write on {table} for all
-              using ({schema}.levee_platform()) with check ({schema}.levee_platform());
+              using ({Platform(schema)}) with check ({Platform(schema)});
             {Admit(table, schema, "select, insert, update, delete")}
             """;
     }
@@ -524,7 +530,7 @@ public static partial class LeveeSchema
             alter table {table} enable row level security;
             alter table {table} force row level security;
             create policy levee_platform_only on {table}
-              using ({schema}.levee_platform()) with check ({schema}.levee_platform());
+              using ({Platform(schema)}) with check ({Platform(schema)});
             {Admit(table, schema, "select, insert, update, delete")}
             {ReadsMoveOn(schema)}
             """;
@@ -568,9 +574,9 @@ public static partial class LeveeSchema
             alter table {relation} enable row level security;
             alter table {relation} force row level security;
             create policy levee_partition_read on {relation} for select
-              using ({schema}.levee_platform() or {Keyed(quoted, PartitionOf(schema))});
+              using ({Platform(schema)} or {Keyed(quoted, PartitionOf(schema))});
             create policy levee_partition_write on {relation} for all
-              using ({schema}.levee_platform()) with check ({schema}.levee_platform());
+              using ({Platform(schema)}) with check ({Platform(schema)});
             {Admit(relation, schema, "select, insert, update, delete")}
             {ReadsMoveOn(schema)}
             """;
