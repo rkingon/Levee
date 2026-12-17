@@ -75,6 +75,10 @@ public sealed partial class IdentityHostTests
         return tokens;
     }
 
+    /// <summary>What the running Host takes of staff's connections, as the app changes it between one deploy and the next.</summary>
+    private static LeveeStaffConnections Connections(WebApplication app) =>
+        app.Services.GetRequiredService<LeveeIdentityOptions>().ThirdParty!.StaffConnections!;
+
     private static string Tool(JsonElement called) =>
         called.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
 
@@ -262,20 +266,18 @@ public sealed partial class IdentityHostTests
     public async Task Refresh_the_app_turns_off_ends_the_connections_it_was_on_for_and_off_by_default_offline_access_gets_none()
     {
         var db = await DatabaseAsync();
-        JsonElement connected;
-        await using (var refreshing = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1))))
-        {
-            using var http = Connector(refreshing);
-            await StaffAsync(refreshing, "kim.ops@example.test", "Correct-horse-66");
-            connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
-        }
-        await using var app = await StaffConnectorsHostAsync(db);
-        using var browser = Connector(app);
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1)));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-66");
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
 
-        var refused = await RenewAsync(browser, connected);
-        var asked = await StaffConnectAsync(browser, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
+        Connections(app).Lasting = null;
+        var refused = await RenewAsync(http, connected);
+        var asked = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
 
-        Assert.Equal("invalid_grant", Error(refused));
+        Assert.True(connected.TryGetProperty("refresh_token", out _));
+        Assert.Equal(("invalid_grant", "The connection this token carries no longer holds; sign in again to connect."),
+            (Error(refused), refused.GetProperty("error_description").GetString()));
         Assert.False(asked.TryGetProperty("refresh_token", out _));
     }
 
@@ -390,16 +392,15 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
         var key = Guid.NewGuid().ToString("N");
         using var http = ExternalClient(app, key, "Ada");
-        using var asked = await ExternalAsync(http);
-        // Its account made, so the login signs in from now on.
-        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
         using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Test"), ("ReturnUrl", "/Identity/Account/Consents"));
-        using var provider = await http.GetAsync(challenged.Headers.Location!.ToString().TrimStart('/'), Ct);
-        var callback = provider.Headers.Location!.ToString().Replace(Uri.EscapeDataString("/Identity/Account/Consents"), Uri.EscapeDataString("/Identity/Account/Logins"), StringComparison.Ordinal);
-        using var back = await http.GetAsync(callback.TrimStart('/'), Ct);
+        // The provider answers at once, back to the callback, its address rewritten to name another destination than its challenge's.
+        var sent = new Uri(new Uri("https://localhost/"), challenged.Headers.Location!);
+        var query = System.Web.HttpUtility.ParseQueryString(sent.Query);
+        query["returnUrl"] = "/Identity/Account/Logins";
+        using var asked = await http.GetAsync(sent.AbsolutePath.TrimStart('/') + "?" + query, Ct);
+        using var back = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
 
-        Assert.Contains(Uri.EscapeDataString("/Identity/Account/Logins"), callback, StringComparison.Ordinal);
         Assert.Equal("/Identity/Account/Consents", back.Headers.Location?.ToString());
     }
 
@@ -408,22 +409,18 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        JsonElement connected;
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Duration = TimeSpan.FromHours(4), services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-69");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-69", "ops.read", "ops.read")).GetProperty("access_token").GetString();
         StaffConsent standing;
-        string kim;
-        await using (var long_ = await StaffConnectorsHostAsync(db, s => s.Duration = TimeSpan.FromHours(4), services: s => s.AddSingleton<TimeProvider>(clock)))
+        using (var scope = app.Services.CreateScope())
         {
-            using var http = Connector(long_);
-            (kim, var grant) = await StaffAsync(long_, "kim.ops@example.test", "Correct-horse-69");
-            connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-69", "ops.read", "ops.read");
-            using var scope = long_.Services.CreateScope();
             standing = new(Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
         }
-        await using var app = await StaffConnectorsHostAsync(db, s => s.Duration = TimeSpan.FromHours(1), services: s => s.AddSingleton<TimeProvider>(clock));
-        using var browser = Connector(app);
-        var token = connected.GetProperty("access_token").GetString();
 
-        var before = await McpAsync(browser, "tools/call", Call("identity_ops_look", new { }), token);
+        Connections(app).Duration = TimeSpan.FromHours(1);
+        var before = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
         bool heldBefore, heldAfter, elsewhere;
         using (var scope = app.Services.CreateScope())
         {
@@ -431,7 +428,7 @@ public sealed partial class IdentityHostTests
             elsewhere = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, standing with { Resource = "https://app.test/other" }, Ct);
         }
         clock.Advance(TimeSpan.FromMinutes(61));
-        var after = await McpAsync(browser, "tools/call", Call("identity_ops_look", new { }), token);
+        var after = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
         using (var scope = app.Services.CreateScope())
         {
             heldAfter = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, standing, Ct);
@@ -446,19 +443,15 @@ public sealed partial class IdentityHostTests
     public async Task A_code_for_a_connection_that_didnt_refresh_gets_no_refresh_token_once_the_app_turns_refresh_on()
     {
         var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
         var flow = Start(scope: "ops.read offline_access");
-        string code;
-        await using (var first = await StaffConnectorsHostAsync(db))
-        {
-            using var http = Connector(first);
-            await StaffAsync(first, "kim.ops@example.test", "Correct-horse-70");
-            var (_, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-70"));
-            code = Returned(await SelectedAsync(http, form, "ops.read"))["code"]!;
-        }
-        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1)));
-        using var browser = Connector(app);
+        var (_, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-70"));
+        var code = Returned(await SelectedAsync(http, form, "ops.read"))["code"]!;
 
-        var tokens = await ExchangeAsync(browser, flow, code);
+        Connections(app).Refreshes(TimeSpan.FromDays(1));
+        var tokens = await ExchangeAsync(http, flow, code);
 
         Assert.True(tokens.TryGetProperty("access_token", out _), tokens.ToString());
         Assert.False(tokens.TryGetProperty("refresh_token", out _));

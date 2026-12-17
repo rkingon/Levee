@@ -103,7 +103,7 @@ public sealed class LeveeStaffConnections
     } = TimeSpan.FromHours(1);
 
     /// <summary>How long a refreshing connection lasts from its fresh sign-in; null when it doesn't refresh, the default.</summary>
-    internal TimeSpan? Lasting { get; private set; }
+    internal TimeSpan? Lasting { get; set; }
 
     /// <summary>
     /// Issues the connection refresh tokens, keeping it going for <paramref name="lasting"/> from its fresh sign-in (a deadline
