@@ -4,6 +4,7 @@ using Examples.Kernel;
 using Levee;
 using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Examples.Tests.Declared;
 
@@ -34,6 +35,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var address = $"ada.{Guid.NewGuid():N}@example.com";
         Assert.True(EmailAddress.TryParse(address, out var lower));
         Assert.True(EmailAddress.TryParse(address.ToUpperInvariant(), out var upper));
+        await InOneQuotaWindowAsync(TimeSpan.FromDays(1));
 
         for (var i = 0; i < 3; i++)
         {
@@ -42,6 +44,22 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var fourth = await Dispatcher.SendAsync(new JoinWaitlist(upper), new AnonymousPrincipal(), Ct);
 
         Assert.Equal(LeveeErrors.QuotaExceeded, fourth.Error?.Code);
+    }
+
+    /// <summary>
+    /// Returns once the database's clock has at least a minute left in a quota window <paramref name="window"/> long: windows
+    /// are cut from the epoch, so calls straddling one's end (a day's, midnight UTC) are counted in two.
+    /// </summary>
+    private async Task InOneQuotaWindowAsync(TimeSpan window)
+    {
+        await using var source = NpgsqlDataSource.Create(pipeline.App);
+        await using var read = source.CreateCommand("select floor(extract(epoch from clock_timestamp()) * 1000)::int8 % $1");
+        read.Parameters.AddWithValue((long)window.TotalMilliseconds);
+        TimeSpan left;
+        while ((left = window - TimeSpan.FromMilliseconds((long)(await read.ExecuteScalarAsync(Ct))!)) < TimeSpan.FromMinutes(1))
+        {
+            await Task.Delay(left + TimeSpan.FromMilliseconds(100), Ct);
+        }
     }
 
     [Fact]
