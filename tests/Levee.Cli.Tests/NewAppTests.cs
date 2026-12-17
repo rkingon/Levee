@@ -327,7 +327,7 @@ public sealed class NewAppTests : IDisposable
         Assert.Equal((NewApp.InitialMigration, true), (migration.Id, migration.AddsLeveeSchema));
         Assert.True(app.DotnetEf);
         // No drain's grants: the scaffold composes no Levee.Events, and a role it granted them would read every tenant's audit.
-        Assert.Equal((tool && jobs, tool, false), (app.ToolInstallsJobs, app.ToolGrants, app.ToolGrantsDrains));
+        Assert.Equal((tool && jobs, tool, DevDatabase.ToolDrains.None), (app.ToolInstallsJobs, app.ToolGrants, app.ToolDrains));
         if (!tool)
         {
             return;
