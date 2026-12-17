@@ -26,3 +26,21 @@ internal sealed class DirectoryOutsideHandler(IMemberships memberships) : IOpera
     public Task<Result<string>> HandleAsync(DirectoryOutside operation, OperationContext context, CancellationToken ct) =>
         Misuse.RefusalAsync(() => memberships.ParentsAsync(null, 10, ct));
 }
+
+/// <summary>The directory as a Host composing no invitations lists it: Levee's memberships alone, through the same port.</summary>
+[Operation("org_admin.directory_uninvited", "org.platform", Platform = true)]
+public sealed record PlatformDirectoryUninvited : IOperation<IReadOnlyList<string>>;
+
+internal sealed class PlatformDirectoryUninvitedHandler(OrgDb db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog, ComposedModules composed)
+    : IOperationHandler<PlatformDirectoryUninvited, IReadOnlyList<string>>
+{
+    public async Task<Result<IReadOnlyList<string>>> HandleAsync(PlatformDirectoryUninvited operation, OperationContext context, CancellationToken ct)
+    {
+        var bare = new Levee.EntityFrameworkCore.PostgresMemberships<OrgDb>(db, current, options, catalog,
+            new ComposedModules(composed.All.Where(m => m is not Levee.Invitations.InvitationsModule)));
+        var page = await bare.ParentsAsync(null, 100, ct);
+        return Result<IReadOnlyList<string>>.Success([
+            .. page.Parents.Select(p => $"{p.Parent}:{p.Members}:{string.Join('|', p.Owners)}:{p.Partitions}:{p.PendingInvitations?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"}"),
+            $"next:{page.Next}"]);
+    }
+}

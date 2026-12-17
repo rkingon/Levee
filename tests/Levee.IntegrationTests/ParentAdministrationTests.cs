@@ -76,7 +76,7 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
 
     private static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db, bool invitations = true, Action<IServiceCollection>? services = null)
+    private static IHost Build(Database db, Action<IServiceCollection>? services = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
@@ -90,12 +90,6 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         builder.Services.AddSingleton<IAccessPolicy, OrgAdminAccess>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
         services?.Invoke(builder.Services);
-        if (!invitations)
-        {
-            var composed = builder.Services.Single(d => d.ServiceType == typeof(ComposedModules));
-            builder.Services.Remove(composed);
-            builder.Services.AddSingleton(new ComposedModules(((ComposedModules)composed.ImplementationInstance!).All.Where(m => m is not Levee.Invitations.InvitationsModule)));
-        }
         return builder.Build();
     }
 
@@ -504,10 +498,9 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         await dispatcher.SendAsync(new PlatformInvite(Globex, "gia@example.test", "owner"), new OrgStaff("sam"), Ct);
-        using var bare = Build(db, invitations: false);
 
         var outside = await dispatcher.SendAsync(new DirectoryOutside(Rocket), new Person("ada"), Ct);
-        var uninvited = await bare.Services.GetRequiredService<Dispatcher>().SendAsync(new PlatformDirectory(null, 100), new OrgStaff("sam"), Ct);
+        var uninvited = await dispatcher.SendAsync(new PlatformDirectoryUninvited(), new OrgStaff("sam"), Ct);
 
         Assert.Equal(MembershipChecks.DirectoryOutsidePlatform.Format("org_admin.directory_outside"), outside.Value);
         Assert.Equal(["acme:2:ada:1:-", "next:"], uninvited.Value);

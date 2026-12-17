@@ -1382,7 +1382,11 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   system carry no such limit, and are held by the policy alone.
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
-  founding of one whose owner has a subject already.
+  founding of one whose owner has a subject already, held to the same ceiling as a grant of the top role
+  (`access.beyond_issuer`, failing its operation).
+- **The directory.** `IMemberships.ParentsAsync(after, limit)`, from a platform operation, lists every organization with a
+  member, a project under it or a pending invitation, a page at a time by key. Levee ships these as staff-only operations of
+  its own too ([The platform's administration](admin.md)).
 - **The platform's alone.** Naming an organization from any other operation, or changing one from an operation declaring no write, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
