@@ -5,6 +5,7 @@ namespace Levee.Cli.Tests;
 /// for its packages): the base is built in a checkout of its own, compared with the working tree's uncommitted change, and
 /// that checkout is gone after, whatever happened, while every other checkout of the repository and the change are kept.
 /// </summary>
+[Collection(nameof(LeveeProjectsBuilt))]
 public sealed class DiagramDiffGitTests : IDisposable
 {
     // Its real path: MSBuild resolves the app's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.
@@ -16,6 +17,9 @@ public sealed class DiagramDiffGitTests : IDisposable
 
     // Two builds of the Host, Levee's projects included, and a checkout.
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(12);
+
+    // Its builds write Levee's projects' outputs, which the scaffold tests' pack reads.
+    private static readonly TimeSpan PackLimit = TimeSpan.FromMinutes(4);
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
@@ -40,6 +44,7 @@ public sealed class DiagramDiffGitTests : IDisposable
     /// <summary>A port and its one adapter, a Host composing them, committed.</summary>
     private async Task AppAsync()
     {
+        await LeveePackages.PackedAsync(PackLimit, TestContext.Current.CancellationToken);
         var levee = RepoRoot();
         Directory.CreateDirectory(Repo);
         File.Copy(Path.Combine(levee, "global.json"), Path.Combine(Repo, "global.json"));
