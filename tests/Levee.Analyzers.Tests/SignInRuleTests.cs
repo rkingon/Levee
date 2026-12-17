@@ -354,7 +354,7 @@ public sealed class GuestRecordTests
         var output = await Compile("Host", "", "App.Host", await CompositionAsync(Person));
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE178");
-        Assert.Equal("AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: "
+        Assert.Equal("The Host's sign-in declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: "
             + "every call a guest makes is answered 401. Fix: mark the guest's record in App.Composition, beside the app's other [SignedIn] records, "
             + "[SignedIn(Caller.Guest)] internal sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal; (dotnet levee explain LEVEE178)",
             error.GetMessage(CultureInfo.InvariantCulture));
@@ -429,7 +429,7 @@ public sealed class GuestRecordTests
         var output = await Compile("Host", Maps, "App.Host", await CompositionAsync(Person + "\n" + Unmarked));
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE178");
-        Assert.Equal("AddLeveeIdentity declares guests (o.SignIn.Guests), and Visitor, the app's IGuestPrincipal in App.Composition, isn't marked [SignedIn(Caller.Guest)], "
+        Assert.Equal("The Host's sign-in declares guests (o.SignIn.Guests), and Visitor, the app's IGuestPrincipal in App.Composition, isn't marked [SignedIn(Caller.Guest)], "
             + "so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
             + "Fix: mark it where it is, as the app's other [SignedIn] records are, [SignedIn(Caller.Guest)] on Visitor (dotnet levee explain LEVEE178)",
             error.GetMessage(CultureInfo.InvariantCulture));

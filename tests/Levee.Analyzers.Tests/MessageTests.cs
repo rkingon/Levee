@@ -1347,6 +1347,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void An_external_scheme_without_external_logins_is_told_where_sign_in_composes_them()
+    {
+        var fix = Fix("LEVEE280");
+
+        Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{0}(<YourOptions>)))", fix, StringComparison.Ordinal);
+        Assert.Contains("or take the scheme out", fix, StringComparison.Ordinal);
+        Assert.Contains("users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))", Fix("LEVEE043"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_providers_key_taken_from_the_container_is_told_the_registration_that_sends_it()
     {
         var fix = Fix("LEVEE270");

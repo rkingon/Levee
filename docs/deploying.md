@@ -252,7 +252,7 @@ start until the database holds it at its package's version, naming the fix. In o
    - **A Host activates the Host sides it references through its generated `AddLeveeHost` and `MapLeveeHost`**
      (LEVEE196, [A module of Levee's own](modules.md#a-module-of-levees-own)).
      `builder.Services.AddLeveeIdentity(configuration, environment, o => …)` becomes
-     `builder.AddLeveeHost(o => o.Identity(i => …, auth => auth.AddGoogle(…)))`; `.AddLeveeApiKeys()` becomes
+     `builder.AddLeveeHost(host => host.Identity(o => …, auth => auth.AddGoogle(…)))`; `.AddLeveeApiKeys()` becomes
      `o.ApiKeys()` (`o.ApiKeys(asDefault: true)` where Levee.Identity isn't served and keys are the default scheme); each
      `app.MapLeveeWebhook<TSource>(pattern[, root])` becomes `o.Webhook<TSource>(pattern[, root])`; and
      `app.MapLeveeIdentity()` becomes `app.MapLeveeHost()`, after `UseAuthentication()` and `UseAuthorization()`. A
@@ -295,8 +295,9 @@ start until the database holds it at its package's version, naming the fix. In o
      `.Form<YourOtherFormPage>(path, begin)`. A Host that passed a delegate (`Func<HttpContext, Principal?>`) names its
      cookie's scheme and maps its `ClaimsPrincipal`. A callback that isn't one literal path of its own (a template, under
      a group whose prefix has a parameter, or mapped by two consents) refuses the start.
-   - **A Host that adds an external sign-in scheme declares external logins**
-     (`o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.AddGoogle(…))`), or takes the scheme out: an `.AddGoogle(...)` beside none no longer starts
+   - **A Host that adds an external sign-in scheme declares external logins** (LEVEE280, where the build sees the scheme
+     added; the start refuses one added out of its sight): `builder.AddLeveeHost(host => host.Identity(o =>
+     o.SignIn.ExternalLogins(), auth => auth.AddGoogle(…)))`, or the scheme taken out
      ([External logins the app supplies](sign-in.md#external-logins-the-app-supplies)).
    - **`IMemberships`, `IApiKeys` and `IRegisteredClients` gained members** (`ParentsAsync`; `IssueAsync`, `RevokeAsync`
      and `ListAsync` at a `CredentialTarget`), each defaulting to a throw with its Fix, so an app's own implementation
@@ -584,8 +585,8 @@ its deliveries are captured where its provider is answered by its stand-in or dr
   A load balancer or ingress in front sets its own header limit the same way.
 - **One public address, with Levee.Identity.** A token names the address it was issued at as its issuer, its mount
   included, and a Host takes only its own issuer's: replicas behind one address share it, and two reached at different
-  addresses (two development ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` on
-  `AddLeveeIdentity`).
+  addresses (two development ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` in
+  `host.Identity(o => …)`).
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
@@ -840,7 +841,7 @@ or its fix throws as it's made, and every problem refuses the start in one refus
   naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
   Behind a pooler in transaction mode, a session held on it (a signal listener, Oxbow's LISTEN, a drain's or sign-in's
   lock) refuses to start too ([behind a pooler](#behind-a-pooler)).
-- The Host's composition: a path Levee maps (`o.Paths` on `AddLeveeOperations` and `AddLeveeIdentity`) that isn't one of
+- The Host's composition: a path Levee maps (`o.Paths` on `AddLeveeOperations` and in `host.Identity(o => …)`) that isn't one of
   the Host's own, or that would answer another's requests, is refused, naming the override
   ([startup checks](reference/startup-checks.md)).
 - The Tool's own exit code, which the release's task reads.

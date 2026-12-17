@@ -546,7 +546,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE043: Sign-in is the Host's
 
 ```text wrap
-… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))
 ```
 
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
@@ -998,15 +998,15 @@ The access word '…' is described in …, and no operation of … declares it: 
 ## LEVEE178: Guests sign in as a record the app marks
 
 ```text wrap
-AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: mark the guest's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] … sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+The Host's sign-in declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: mark the guest's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] … sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 
 ```text wrap
-AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: …
+The Host's sign-in declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: …
 ```
 
 ```text wrap
-AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+The Host's sign-in declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
 ## LEVEE179: A rendered region is its fragment alone
@@ -1018,27 +1018,27 @@ AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPri
 ## LEVEE180: Third-party clients act as a record the app marks
 
 ```text wrap
-AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] … sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+The Host's sign-in takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] … sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 ```
 
 ```text wrap
-AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: …
+The Host's sign-in takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: …
 ```
 
 ```text wrap
-AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+The Host's sign-in takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
 ```text wrap
-AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] … sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
+The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] … sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
 ```
 
 ```text wrap
-AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: …
+The Host's sign-in takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: …
 ```
 
 ```text wrap
-AddLeveeIdentity takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+The Host's sign-in takes clients staff connect (t.Staff()), and …, the app's IStaffDelegatePrincipal in …, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
 
 ## LEVEE185: A module's model is its Adapters' to declare
@@ -1259,4 +1259,10 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … takes …, …'s key (KeyOf = typeof(…)), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, so Development, which answers … itself, never asks for it; the container refuses it to anything else. Fix: send it with the provider, services.AddLeveeProvider<…>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<…>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record
+```
+
+## LEVEE280: A Host that adds an external sign-in scheme declares external logins
+
+```text wrap
+… adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for would fail on its options (a client id never set): the Host refuses to start. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.…(<YourOptions>))), or take the scheme out
 ```

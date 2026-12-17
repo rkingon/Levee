@@ -244,29 +244,29 @@ internal static class SignInChecks
     private const string Area = "Security";
 
     public static readonly StartupCheck SecondFactorWithoutCode = new(Area,
-        "AddLeveeIdentity declares a password's second factor and no code to send for it. "
+        "The Host's sign-in declares a password's second factor and no code to send for it. "
         + "Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).");
 
     public static readonly StartupCheck GuestsUnverifiable = new(Area,
-        "AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. "
+        "The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. "
         + "Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new(Area,
-        "AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is {0}: a tenant's provider "
+        "Sign-in's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is {0}: a tenant's provider "
         + "reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).");
 
     public static readonly StartupCheck SchemeUndeclared = new(Area,
-        "The Host adds the external sign-in scheme {0} and AddLeveeIdentity declares no external logins, so no page offers it, and a request it's asked for fails on "
-        + "its options (a client id never set). Fix: declare them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.SignIn.ExternalLogins()), "
+        "The Host adds the external sign-in scheme {0} and the Host's sign-in declares no external logins, so no page offers it, and a request it's asked for fails on "
+        + "its options (a client id never set). Fix: declare them where the Host composes sign-in, " + HostComposition.SignInWith("o.SignIn.ExternalLogins()", "auth.Add<YourScheme>(<YourOptions>)") + ", "
         + "or take the scheme out.");
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
-        "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
-        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
+        "The Host's sign-in declares external logins and the Host adds none, so the sign-in page would offer nothing. "
+        + "Fix: add each where the Host composes sign-in, " + HostComposition.SignInWith("o.SignIn.ExternalLogins()", "auth.AddGoogle(<YourGoogleOptions>)") + "; "
         + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
 
     public static readonly StartupCheck ProvisionsUnsupplied = new(Area,
-        "AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. "
+        "The Host's sign-in declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. "
         + "Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => "
         + "new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); "
         + "or take Provisions out.");
@@ -276,16 +276,17 @@ internal static class SignInChecks
         + "Fix: take out the registration of {0}; Identity's UpperInvariantLookupNormalizer is the one sign-in compares by.");
 
     public static readonly StartupCheck VouchUnoffered = new(Area,
-        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
-        + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
-        + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+        "Sign-in's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
+        + "Fix: declare external logins and add the scheme it names, "
+        + HostComposition.SignInWith("o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>)", "auth.AddGoogle(\"{0}\", <YourGoogleOptions>)")
+        + " or its provider's own; or take EmailVouchedBy out.");
 
     public static readonly StartupCheck RouteWithoutWay = new(Area,
-        "AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
+        "Sign-in's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
         + "Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new {0}(address)); or take RoutesAddresses out.");
 
     public static readonly StartupCheck VouchUnsupplied = new(Area,
-        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. "
+        "Sign-in's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. "
         + "Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); "
         + "or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy(\"<YourScheme>\", <YourVouchedEmail>).");
 

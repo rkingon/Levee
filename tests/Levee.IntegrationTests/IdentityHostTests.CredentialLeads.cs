@@ -115,7 +115,7 @@ public sealed partial class IdentityHostTests
         // A database with none, and a Host reading keys that declares none: each refused, with the declaration it lacks.
         await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads()));
         var undeclared = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, levee: o => o.CredentialLeads(new CredentialLeads())));
-        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("reads API keys (AddLeveeApiKeys)", "api_key", "ApiKeys"), undeclared.Message, StringComparison.Ordinal);
+        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("reads API keys (o.ApiKeys() in AddLeveeHost)", "api_key", "ApiKeys"), undeclared.Message, StringComparison.Ordinal);
 
         await OwnerAsync(db, "revoke execute on function levee_credential_leads() from app");
         var unread = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));

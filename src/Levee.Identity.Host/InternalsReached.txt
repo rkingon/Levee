@@ -91,6 +91,10 @@ Levee.DnsEndpointResolver
 Levee.EndpointGuard
 Levee.GuardedTransport
 Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
+Levee.HostComposition
+Levee.HostComposition.Mapped
+Levee.HostComposition.SignIn
+Levee.HostComposition.SignInWith(string, string)
 Levee.HostStarted
 Levee.HostStarted.At
 Levee.HostStarted.Past(System.TimeSpan, System.DateTimeOffset)

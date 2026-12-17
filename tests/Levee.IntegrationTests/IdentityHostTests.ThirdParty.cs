@@ -694,7 +694,7 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var unset = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.ThirdPartyClients()));
-        Assert.StartsWith("AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query", unset.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The Host's sign-in takes third-party clients and its issuer isn't an https address with no query", unset.Message, StringComparison.Ordinal);
         var unknown = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
             map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "nothing.declares")));
         Assert.StartsWith("The resource Elsewhere is marked for 'nothing.declares'", unknown.Message, StringComparison.Ordinal);
@@ -705,7 +705,7 @@ public sealed partial class IdentityHostTests
             + "word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord(\"signed-in\", "
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
-        Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and the Host's sign-in takes no third-party clients", untaken.Message, StringComparison.Ordinal);
     }
 
     [Fact]

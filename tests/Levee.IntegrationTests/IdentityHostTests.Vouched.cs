@@ -432,9 +432,9 @@ public sealed partial class IdentityHostTests
         var refused = await Record.ExceptionAsync(() => HostAsync(db, m => Codes(m), services: TestProviderAdded));
         await using var declared = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
 
-        Assert.StartsWith("The Host adds the external sign-in scheme Test and AddLeveeIdentity declares no external logins",
+        Assert.StartsWith("The Host adds the external sign-in scheme Test and the Host's sign-in declares no external logins",
             Assert.IsType<InvalidOperationException>(refused).Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: declare them where sign-in composes", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.Add<YourScheme>(<YourOptions>)))", refused.Message, StringComparison.Ordinal);
     }
 
     private static SignInMethods SignInMethodsOf(Action<SignInMethods> declare)

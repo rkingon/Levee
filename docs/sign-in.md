@@ -132,7 +132,7 @@ internal sealed record OrganizationClient(string Subject, string ParentKey, IRea
 
 Where each goes in the scaffold's shape (`dotnet levee new --composition`): the `[SignedIn]` records, `internal`, in
 Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
-there; `AddLeveeHost(o => o.Identity(...))`, `UseAuthentication`, `UseAuthorization`, `MapLeveeHost` and
+there; `AddLeveeHost(host => host.Identity(...))`, `UseAuthentication`, `UseAuthorization`, `MapLeveeHost` and
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
 (`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
@@ -269,7 +269,7 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
-  its authentication in `o.Identity(i => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
+  its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
   credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
@@ -308,7 +308,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
-- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page; with a read of the app's,
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page (a scheme added without it fails the
+  build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
   `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
@@ -2788,7 +2789,7 @@ steps, in this order, each building and its tests passing:
 4. **The tests' store:** the fixture makes the identity role, migrates sign-in's store and grants it, as the Tool will,
    and gives the Host the role's login (`Postgres:Logins:identity:Username` and `Password`)
    ([Testing](testing.md#you-write)). Nothing reads them yet; the next step's Host does, from its first test.
-5. **The Host:** `AddLeveeHost(o => o.Identity(...))` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
+5. **The Host:** `AddLeveeHost(host => host.Identity(...))` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
    `UseAuthorization`, `MapLeveeHost` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`,
    `LeveeSignIn` the generated one (`using Levee.Generated;`, [You write](#you-write)). Its MCP takes
    `request.User is { } user ? LeveeSignIn.Principal(user) : null` where it took `Authentication.Principal(request.User)`,

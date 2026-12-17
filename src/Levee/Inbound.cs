@@ -15,7 +15,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TRecord">The vendor's payload, read tolerantly: a member the vendor adds still reaches the hook.</typeparam>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...)) where the app composes, mapped in the Host by MapLeveeWebhook<TSource>. Never a signature checked in the operation, or operations sent from the request.",
+    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>(...)) where the app composes, mapped in the Host by builder.AddLeveeHost(o => o.Webhook<TSource>(\"/webhooks/<your-vendor>/{connection}\")). Never a signature checked in the operation, or operations sent from the request.",
     Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`",
     Doc = "docs/inbound.md#You write")]
 public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
@@ -234,7 +234,7 @@ public sealed class InboundOptions
     /// <summary>
     /// One of several roots the source connects from, named <paramref name="root"/>, as the unnamed <c>ConnectFrom</c> connects
     /// from one: the name is what a poll (<see cref="InboundPoll.Root"/>), a hook (<see cref="InboundDelivery.Root"/>) and
-    /// its webhook's route (<c>MapLeveeWebhook&lt;TSource&gt;(pattern, root)</c>) say it by, each root's apart.
+    /// its webhook's route (<c>o.Webhook&lt;TSource&gt;(pattern, root)</c> in <c>AddLeveeHost</c>) say it by, each root's apart.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by a leading string, the root's name, which the unnamed overload's array of keys can't be but for a null, refused by both.")]
     public void ConnectFrom<TRoot, TKey>(string root, Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
@@ -701,7 +701,7 @@ public static class LeveeInboundServiceCollectionExtensions
     /// <summary>
     /// A vendor's source, <paramref name="name"/>, kept and processed by Levee's inbound module (<c>Levee.Inbound</c>, referenced
     /// from the project that declares the app's context) on Levee's jobs, whose args protector (<c>AddArgsEncryption</c>, over a key
-    /// ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> (<c>Levee.Inbound.Host</c>) accepts its deliveries.
+    /// ring every node shares) seals what a delivery keeps: <c>o.Webhook&lt;TSource&gt;</c> in <c>AddLeveeHost</c> (<c>Levee.Inbound.Host</c>) accepts its deliveries.
     /// </summary>
     public static IServiceCollection AddLeveeInbound<TSource, TRecord>(this IServiceCollection services, string name, Action<InboundOptions> configure)
         where TSource : class, IInboundHook<TRecord>

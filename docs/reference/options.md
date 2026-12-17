@@ -113,7 +113,7 @@ How Levee's webhooks are sent, configured where the app composes its operations 
 
 ### LeveeIdentityOptions
 
-What of sign-in is the app's to choose; the rest is composed the same way in every app (`AddLeveeIdentity`).
+What of sign-in is the app's to choose; the rest is composed the same way in every app (`builder.AddLeveeHost(host => host.Identity(o => ...))`).
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|

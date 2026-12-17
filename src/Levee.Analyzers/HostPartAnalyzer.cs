@@ -178,7 +178,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
     /// <summary>Where a side's own call goes in the generated activation's choices.</summary>
     private static string ByHandFix(string call) => call switch
     {
-        "AddLeveeIdentity" => "move its options into builder.AddLeveeHost(o => o.Identity(i => <YourOptions>)), what it added on the authentication into o.Identity(i => <YourOptions>, auth => auth.<YourScheme>()), and its mapping to app.MapLeveeHost()",
+        "AddLeveeIdentity" => "move its options into builder.AddLeveeHost(host => host.Identity(o => <YourOptions>)), what it added on the authentication into host.Identity(o => <YourOptions>, auth => auth.<YourScheme>()), and its mapping to app.MapLeveeHost()",
         "AddLeveeApiKeys" => "take the call out: builder.AddLeveeHost(o => o.ApiKeys()) reads API keys, o.ApiKeys(asDefault: true) as the default scheme where Levee.Identity isn't served",
         "MapLeveeWebhook" => "map each source in builder.AddLeveeHost(o => o.Webhook<<YourSource>>(\"<your-path>/{connection}\")) and call app.MapLeveeHost()",
         _ => "take the call out: app.MapLeveeHost() maps it",
