@@ -464,8 +464,8 @@ internal static class OxbowSql
         -- Run again what didn't finish, as Oxbow's own retry writes it, its row otherwise whole: who enqueued it, where it was
         -- authorized, its attempts and their errors. Only the execution staff saw (its attempted_at, none for a job never
         -- fetched), under the row's lock a fetch skips, then the job's end lock the abandonment's end decision waits on. Never one that ran to its end,
-        -- one whose end Levee decided (a success committed before Oxbow knew, a discard), nor one whose discard a run would only
-        -- decide again.
+        -- one whose end Levee decided (a success committed before Oxbow knew, a discard) or decides (one declaring a discard Oxbow
+        -- ended), nor one whose discard a run would only decide again.
         create or replace function public.levee_{{prefix}}admin_retry(p_job bigint, p_attempted timestamptz) returns text
           language plpgsql security definer set search_path = pg_catalog, public as $$
           declare
@@ -499,6 +499,11 @@ internal static class OxbowSql
             end if;
             attempts := coalesce((j.metadata ->> '{{EndingAttempts}}')::integer,
               (public.levee_oxbow_field(public.levee_oxbow_field(j.args, 'ending'), 'attempts') #>> '{}')::integer);
+            -- A job whose discard Levee decides, once Oxbow ended it: that end is its hook's to record, whenever it's told, and a run
+            -- again would leave that word to end a later execution.
+            if attempts is not null and j.state in ('cancelled', 'discarded') then
+              return 'ended';
+            end if;
             -- Oxbow keeps its counters in a smallint: at its ceiling, no attempt is left to give.
             if (attempts is not null and j.attempt >= attempts) or j.attempt >= 32767 then
               return 'spent';

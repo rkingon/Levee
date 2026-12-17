@@ -240,14 +240,15 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
             insert into levee_job_end (job_table, job_id, state, scope, platform, subject, system, settled_at)
               values ('public.oxbow_job'::regclass, {ended}, 'succeeded', '{ada.Tenant}', false, '{ada.Subject}', false, now())
             """);
-        await postgres.ExecuteAsync($"update oxbow_job set metadata = metadata || '{{\"levee:attempts\": 1}}' where id = {spent}");
+        // Waiting to be tried again, its discard decided after the one attempt it has had: a retry would only decide it.
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'retryable', finalized_at = null, metadata = metadata || '{{\"levee:attempts\": 1}}' where id = {spent}");
         await postgres.ExecuteAsync($"update oxbow_job set attempt = 32767, max_attempts = 32767 where id = {ceiling}");
 
         Assert.Equal("Waiting", await RetriedAsync(node, waiting, null));
         Assert.Equal("Ended", await RetriedAsync(node, ended, endedAt));
         Assert.Equal("Spent", await RetriedAsync(node, spent, spentAt));
         Assert.Equal("Spent", await RetriedAsync(node, ceiling, ceilingAt));
-        Assert.Equal(["scheduled", "cancelled", "cancelled", "cancelled"], [await StateAsync(waiting), await StateAsync(ended), await StateAsync(spent), await StateAsync(ceiling)]);
+        Assert.Equal(["scheduled", "cancelled", "retryable", "cancelled"], [await StateAsync(waiting), await StateAsync(ended), await StateAsync(spent), await StateAsync(ceiling)]);
     }
 
     [Fact]
@@ -265,7 +266,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         // Sealed, Postgres reads neither envelope: their stamps alone say which a retry would only discard.
         await postgres.ExecuteAsync($"update oxbow_job set kind = kind || '_sealed', args = '{{}}' where id in ({message}, {reminder})");
         var (messageAt, reminderAt) = (await EndedAsync(message), await EndedAsync(reminder));
-        await postgres.ExecuteAsync($"update oxbow_job set attempt = 2 where id in ({message}, {reminder})");
+        await postgres.ExecuteAsync($"update oxbow_job set attempt = 2, state = 'retryable', finalized_at = null where id in ({message}, {reminder})");
 
         Assert.Equal("Spent", await RetriedAsync(node, message, messageAt));
         Assert.Equal("Retried", await RetriedAsync(node, reminder, reminderAt));
@@ -337,7 +338,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
-    public async Task Oxbows_late_word_of_an_execution_staff_ran_again_ends_nothing_and_the_new_runs_word_ends_it()
+    public async Task A_discarding_job_oxbow_ended_is_never_staffs_to_retry_and_a_late_word_for_an_earlier_execution_ends_nothing()
     {
         using var host = Build(works: false);
         var ada = NewMember();
@@ -345,7 +346,8 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var job = await SendAsync(host, new EnqueueMessage(id, ada.Tenant, EndWork.Refused, 2, null), ada);
         await postgres.ExecuteAsync($"update oxbow_job set state = 'discarded', attempt = 1, attempted_at = '2026-12-01T10:00:00Z', finalized_at = now() where id = {job}");
         var first = await OxbowRowAsync(job);
-        Assert.Equal("Retried", await RetriedAsync(host, job, first.AttemptedAt));
+        // Staff don't run it again: its end is its hook's to record. Run again some other way, its late word still ends nothing.
+        Assert.Equal("Ended", await RetriedAsync(host, job, first.AttemptedAt));
         await postgres.ExecuteAsync($"update oxbow_job set state = 'discarded', attempt = 2, attempted_at = '2026-12-01T10:05:00Z', finalized_at = now() where id = {job}");
         var second = await OxbowRowAsync(job);
         var endings = host.Services.GetRequiredService<JobEndings>();
