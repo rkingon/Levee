@@ -383,8 +383,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         builder.Services.AddLeveeInbound<StrictNoteSource, StrictNote>("strict-notes", o => o.Connect = Connected);
         if (capturedMail)
         {
-            Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<InboundMailApi>(builder.Services, http => http.BaseAddress = new Uri("https://mail.inbound.test/"))
-                .AddLeveeKey(Levee.Http.ProviderKey.Bearer<InboundMailKey>(key => key.Key));
+            Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeKey(
+                Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<InboundMailApi>(builder.Services, http => http.BaseAddress = new Uri("https://mail.inbound.test/")),
+                Levee.Http.ProviderKey.Bearer<InboundMailKey>(key => key.Key));
             Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<InboundMailApi, InboundNote>(builder.Services, nameof(InboundMailApi.SendAsync),
                 note => new Levee.Http.DevDelivery([note.Tenant]) { Text = note.Text });
         }
