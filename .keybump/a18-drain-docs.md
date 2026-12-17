@@ -10,10 +10,16 @@ bump: major
   Tool calls it), and one whose drain reads on `d.ConnectionString = postgres.Drain` sets `DrainRole = "drain"`. A Host
   given neither doesn't start, its drain's check naming `LeveePostgresOptions.Plan`.
 
+## Levee
+- **An app composing no module of Levee's holds an owner's plan of no drain:** `LeveeOwnerPlan.Of` refused its
+  registration as holding no composition, so the scaffold's Tool, with a Composition and no module, stopped at its
+  first deploy; it now reads no drain and grants none.
+
 ## Levee.Testing
 - **`LeveePostgres` makes and grants only the drains the app declares:** `Plan`'s drain logins, or the role `DrainRole`
   names by hand; a module a drain reads, composed alone, makes no role and grants nothing, as the Tool and
-  `dotnet levee dev` grant.
+  `dotnet levee dev` grant. The scaffold's pipeline fixture, with a Composition, reads its `Plan` from the Composition's
+  registration as its Tool does.
 
 ## Levee.Events
 - **A drain's start checks name the Tool's 0.18 grant:** a drain's role lacking its grants, or shared with another of

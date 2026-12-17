@@ -305,6 +305,8 @@ public sealed class LeveeOwnerPlan
 {
     private LeveeOwnerPlan(IReadOnlyList<string> drainLogins) => DrainLogins = drainLogins;
 
+    internal static LeveeOwnerPlan None { get; } = new([]);
+
     /// <summary>Each login a composed module's options name for a drain's role, once, in order.</summary>
     public IReadOnlyList<string> DrainLogins { get; }
 
