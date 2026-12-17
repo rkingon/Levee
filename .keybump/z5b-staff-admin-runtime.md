@@ -12,7 +12,7 @@ bump: minor
   reaches staff's admin functions, each refusing any transaction but the platform's marked by Levee's admin operations.
 - **A job enqueued from 0.18 keeps what it runs (`levee:operation`) and, where it declares a discard, the attempts its
   discard waits for (`levee:attempts`) in its metadata:** staff see a sealed job by name, and a retry that would only
-  discard it is refused. A job queued earlier is shown and judged by what its envelope says, a sealed one's by nothing.
+  discard it is refused. A job queued earlier is shown and judged by what its envelope says; a sealed one's says nothing, so once Oxbow ended it staff don't run it again.
 - **To give staff the jobs and audit operations, reference `Levee.Admin` from the project that declares the app's
   context;** the inbound, webhooks and drains operations come with those modules wherever they're composed. Each is the
   platform's staff's alone (an app's policy keeps its veto in an arm above `_ when request.ModuleGranted => null`), and each

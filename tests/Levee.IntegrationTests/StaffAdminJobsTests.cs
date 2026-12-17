@@ -274,6 +274,22 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_sealed_job_queued_before_its_stamps_is_retried_only_while_oxbow_hasnt_ended_it()
+    {
+        using var node = Build(works: false);
+        var ada = NewMember();
+        var (ended, _) = await QueuedAsync(node, ada);
+        var (waiting, _) = await QueuedAsync(node, ada);
+        // As a sealed job's row was kept before 0.18.0: its envelope unreadable, nothing beside it saying what it runs.
+        await postgres.ExecuteAsync($"update oxbow_job set kind = kind || '_sealed', args = '{{}}', metadata = metadata - 'levee:operation' - 'levee:attempts' where id in ({ended}, {waiting})");
+        var (endedAt, waitingAt) = (await EndedAsync(ended), await EndedAsync(waiting));
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'retryable', finalized_at = null where id = {waiting}");
+
+        Assert.Equal("Ended", await RetriedAsync(node, ended, endedAt));
+        Assert.Equal("Retried", await RetriedAsync(node, waiting, waitingAt));
+    }
+
+    [Fact]
     public async Task A_running_job_is_retried_only_once_the_rescuer_has_given_the_execution_staff_saw_back()
     {
         using var node = Build(works: false);

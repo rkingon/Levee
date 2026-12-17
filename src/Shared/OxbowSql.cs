@@ -501,7 +501,9 @@ internal static class OxbowSql
               (public.levee_oxbow_field(public.levee_oxbow_field(j.args, 'ending'), 'attempts') #>> '{}')::integer);
             -- A job whose discard Levee decides, once Oxbow ended it: that end is its hook's to record, whenever it's told, and a run
             -- again would leave that word to end a later execution.
-            if attempts is not null and j.state in ('cancelled', 'discarded') then
+            -- So is a sealed one queued before 0.18.0, whose envelope can't say whether it declares one.
+            if j.state in ('cancelled', 'discarded')
+               and (attempts is not null or (right(j.kind, 7) = '_sealed' and not j.metadata ? '{{JobName}}')) then
               return 'ended';
             end if;
             -- Oxbow keeps its counters in a smallint: at its ceiling, no attempt is left to give.
