@@ -380,6 +380,35 @@ public sealed class HolderKeyTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     /// <summary>
+    /// A session with <c>standard_conforming_strings</c> off, a database's or a role's default an old Host doesn't set: its
+    /// claims answer as any session's, under the same ledger key, since no function reads a backslash in a literal.
+    /// </summary>
+    [Fact]
+    public async Task A_session_reading_backslashes_as_escapes_claims_and_lands_under_the_same_ledger_key()
+    {
+        var (tenant, holder) = (NewTenant(), Long());
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var off = new NpgsqlCommand("set local standard_conforming_strings = off; set local escape_string_warning = off", connection, tx))
+        {
+            await off.ExecuteNonQueryAsync(Ct);
+        }
+        Assert.Equal("""{"state": "claimed"}""", await AsAsync(connection, tx, tenant, holder, false, false,
+            "select levee_idempotency_claim('ada', 'notes.create', @key, decode('01', 'hex'), true)::text", ("key", "escaped")));
+        Assert.Equal(true, await AsAsync(connection, tx, tenant, holder, false, false, OnceLand, [("scope", tenant), ("key", "escaped")]));
+        await tx.CommitAsync(Ct);
+        Assert.Equal(2L, await postgres.CountAsync("""
+            select (select count(*) from levee_idempotency i where i.scope = $1 and i.ledger_key = levee_ledger_key(i.scope, i.subject, i.operation, i.key, i.holder))
+              + (select count(*) from levee_once o where o.scope = $1 and o.ledger_key = levee_ledger_key(o.scope, o.holder, o.every_holder::text, o.effect, o.key))
+            """, tenant));
+
+        Assert.Equal("""{"state": "replayed"}""", await AppAsync(postgres.App, tenant, holder, Claim, values: ("key", "escaped")));
+        Assert.Equal("landed", await AppAsync(postgres.App, tenant, holder, $"select c ->> 'found' from ({OnceClaim}) x(c)",
+            values: [("scope", tenant), ("key", "escaped")]));
+    }
+
+    /// <summary>
     /// A marker swept while a claim of its key waits on it (the platform's sweep holding it, then removing it): the claim, finding
     /// it gone, makes and claims its own, and lands it by what it was answered.
     /// </summary>

@@ -406,6 +406,8 @@ public sealed partial class IdentityHostTests
     [InlineData("web", "http://localhost:5001/signin-oidc", "form-action 'self';")]
     [InlineData("web", Web, "form-action 'self';")]
     [InlineData("", "http://localhost:5001/signin-oidc", "form-action 'self';")]
+    [InlineData("registered", "http://localhost:6103/signin-oidc", "form-action 'self';")]
+    [InlineData("registered", "http://localhost:6104/signin-oidc", "form-action 'self';")]
     public async Task The_page_whose_sign_in_returns_to_a_web_lets_its_form_reach_that_webs_registered_callback_on_this_machine(string client, string callback, string formAction)
     {
         var db = await DatabaseAsync();
@@ -415,6 +417,20 @@ public sealed partial class IdentityHostTests
                 new Uri("http://localhost:5001/signout-callback-oidc"), Ct);
         }
         await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        // A third party that registered itself with a callback on this machine, as written: no web, so no origin the form reaches.
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var registered = new OpenIddict.Abstractions.OpenIddictApplicationDescriptor
+            {
+                ClientId = "registered", ClientType = OpenIddict.Abstractions.OpenIddictConstants.ClientTypes.Public,
+                ConsentType = OpenIddict.Abstractions.OpenIddictConstants.ConsentTypes.Explicit,
+            };
+            registered.RedirectUris.Add(new Uri("http://localhost:6103/signin-oidc"));
+            registered.Permissions.UnionWith([OpenIddict.Abstractions.OpenIddictConstants.Permissions.Endpoints.Authorization,
+                OpenIddict.Abstractions.OpenIddictConstants.Permissions.ResponseTypes.Code]);
+            registered.Properties[ThirdParty.Property] = JsonSerializer.SerializeToElement(ThirdParty.Registered);
+            await scope.ServiceProvider.GetRequiredService<OpenIddict.Abstractions.IOpenIddictApplicationManager>().CreateAsync(registered, Ct);
+        }
         using var http = Client(app);
         var authorize = $"/connect/authorize?client_id={client}&response_type=code&redirect_uri={Uri.EscapeDataString(callback)}";
 

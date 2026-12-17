@@ -894,17 +894,7 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
             var client = WebClient(properties?.RedirectUri, identity.Paths.Authorize);
             // The authorize request exactly where it's mounted, so no page whose path ends as it does stands in for it.
             var mounted = (context.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? context.Request.PathBase).Add(identity.Paths.Authorize);
-            var authorize = Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted));
-            var origin = WebOrigin(authorize);
-            // Only a callback the client is registered with, as written: a third party's loopback callback is answered on any
-            // port, which isn't one the page's form may reach.
-            if (origin is not null && (One(authorize, "client_id") is not { Length: > 0 } web
-                || context.RequestServices.GetService<IOpenIddictApplicationManager>() is not { } applications
-                || await applications.FindByClientIdAsync(web, context.RequestAborted) is not { } application
-                || !(await applications.GetRedirectUrisAsync(application, context.RequestAborted)).Contains(One(authorize, "redirect_uri")!, StringComparer.Ordinal)))
-            {
-                origin = null;
-            }
+            var origin = await RegisteredWebOriginAsync(context, Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted)));
             context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, origin);
         }
         await inner.ChallengeAsync(context, scheme, properties);
@@ -926,6 +916,25 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
     /// sign-in's redirects leave the Host. Null for any other, and for an IPv6 address, which a policy's source can't name.
     /// </summary>
     internal static string? WebOrigin(string? redirect, PathString authorize) => WebOrigin(Authorize(redirect, path => SignInPages.Is(path, authorize)));
+
+    /// <summary>
+    /// The authorize request's callback origin where its client is a web, a confidential client as <see cref="WebClients"/>
+    /// holds one, registered with that callback as written. A third party is a public client, and its loopback callback is
+    /// answered on any port, so neither leads the page's form anywhere but the Host.
+    /// </summary>
+    private static async Task<string?> RegisteredWebOriginAsync(HttpContext context, Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize)
+    {
+        if (WebOrigin(authorize) is not { } origin || One(authorize, "client_id") is not { Length: > 0 } web
+            || context.RequestServices.GetService<IOpenIddictApplicationManager>() is not { } applications
+            || await applications.FindByClientIdAsync(web, context.RequestAborted) is not { } application)
+        {
+            return null;
+        }
+        return await applications.HasClientTypeAsync(application, OpenIddictConstants.ClientTypes.Confidential, context.RequestAborted)
+            && (await applications.GetRedirectUrisAsync(application, context.RequestAborted)).Contains(One(authorize, "redirect_uri")!, StringComparer.Ordinal)
+                ? origin
+                : null;
+    }
 
     private static string? WebOrigin(Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize) =>
         One(authorize, "redirect_uri") is { } back && Uri.TryCreate(back, UriKind.Absolute, out var uri)

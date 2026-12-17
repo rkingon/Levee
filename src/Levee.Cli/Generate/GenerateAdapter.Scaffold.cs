@@ -355,8 +355,8 @@ internal static partial class GenerateAdapter
                 """;
         }
 
-        /// <param name="placeholder">Whether the one Host's appsettings.json holds <see cref="Placeholder"/> as the vendor's address.</param>
-        public IEnumerable<string> Left(string file, bool tested, bool placeholder)
+        /// <param name="placeholder">Where <see cref="Placeholder"/> stands as the vendor's address in the one Host's appsettings.json.</param>
+        public IEnumerable<string> Left(string file, bool tested, AddressPlaceholder placeholder)
         {
             yield return $"{Api} ({file}): each action's request (its method, path and query) and its answer's members, as {name} documents them, "
                 + "and Naming if they aren't camelCase; an answer it documents beyond 2xx (a 404, a refusal) is read with SendAsync's reply overload.";
@@ -391,7 +391,13 @@ internal static partial class GenerateAdapter
             }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
             yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the address "
-                + $"{name}'s documentation gives{(placeholder ? $", for the placeholder written in the Host's appsettings.json ({Placeholder}, which resolves nowhere)" : "")}; the key in the environment "
+                + $"{name}'s documentation gives{placeholder switch
+                {
+                    AddressPlaceholder.Planned => $", for the placeholder --write writes in the Host's appsettings.json ({Placeholder}, which resolves nowhere)",
+                    AddressPlaceholder.Written => $", for the placeholder written in the Host's appsettings.json ({Placeholder}, which resolves nowhere)",
+                    AddressPlaceholder.There => $", for the placeholder the Host's appsettings.json holds ({Placeholder}, which resolves nowhere)",
+                    _ => "",
+                }}; the key in the environment "
                 + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
                 + $"{name}:Calls tunes its timeouts and retries.";
             if (!billed)

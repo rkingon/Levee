@@ -10,7 +10,7 @@ bump: patch
 - **The dev sign-in page's form reaches the web's callback:** under `dotnet levee dev`, where the web runs on another port
   than the Host, Chromium and WebKit blocked the sign-in's last redirect, to the web's callback, by the page's
   `form-action 'self'`, leaving the browser on the page; the page now names that callback's origin too, where the web's
-  client is registered with it on this machine ([decision](docs/decisions/the-dev-sign-in-page-reaches-the-webs-callback.md)).
+  confidential client is registered with it on this machine (never a third party's) ([decision](docs/decisions/the-dev-sign-in-page-reaches-the-webs-callback.md)).
 
 ## Levee.Web
 - **Two checkouts of one app on localhost keep their own sessions:** in Development every cookie Levee.Web names carries

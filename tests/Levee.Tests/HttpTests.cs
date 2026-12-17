@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -367,18 +368,8 @@ public sealed class HttpTests : IAsyncDisposable
     [Fact]
     public async Task An_open_stream_ends_as_the_host_stops_so_it_stops_at_once()
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Configuration["Probe:Greeter"] = "en";
-        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(10));
-        builder.Services.AddSingleton(new Store())
-            .AddSingleton<IAccessPolicy, TestAccess>()
-            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
-            .AddLeveeOperations(builder.Configuration);
-        await using var app = builder.Build();
-        app.MapLeveeOperations(_ => new Member("ada", "acme"));
-        await app.StartAsync(TestContext.Current.CancellationToken);
-        using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()) };
+        await using var app = await StartedAsync(new TestAccess());
+        using var http = Client(app);
         using var response = await http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -388,6 +379,131 @@ public sealed class HttpTests : IAsyncDisposable
         await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("completed", await reader.ReadToEndAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stream_whose_recheck_is_under_way_ends_as_the_host_stops()
+    {
+        var access = new WaitingAccess(allowed: 1);
+        await using var app = await StartedAsync(access);
+        using var http = Client(app);
+        using var response = await http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await access.Waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        var rest = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("completed", rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("error", rest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stream_still_opening_as_the_host_stops_is_answered_unavailable()
+    {
+        var access = new WaitingAccess(allowed: 0);
+        await using var app = await StartedAsync(access);
+        using var http = Client(app);
+        var response = http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        await access.Waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        using var answered = await response;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answered.StatusCode);
+        Assert.Contains(LeveeErrors.Cancelled, await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Host's lookup of who the stream is for, waiting on the request's own token as a lookup reading a slow store does:
+    /// as the stream opens, it's answered unavailable; at a recheck, the stream ends with no last event.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task A_streams_lookup_of_its_caller_under_way_ends_as_the_host_stops(int allowed)
+    {
+        var principal = new WaitingPrincipal(allowed);
+        await using var app = await StartedAsync(new TestAccess(), principal.LookUpAsync);
+        using var http = Client(app);
+        var response = http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        await principal.Waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        using var answered = await response;
+        var body = await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        if (allowed == 0)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, answered.StatusCode);
+            Assert.Contains(LeveeErrors.Cancelled, body, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+            Assert.DoesNotContain("completed", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("error", body, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Answers its first <c>allowed</c> lookups, then waits on each until the request's token is cancelled.</summary>
+    private sealed class WaitingPrincipal(int allowed)
+    {
+        private int _asked;
+        private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Waiting => _waiting.Task;
+
+        public async ValueTask<Principal?> LookUpAsync(HttpContext http)
+        {
+            if (Interlocked.Increment(ref _asked) > allowed)
+            {
+                _waiting.TrySetResult();
+                await Task.Delay(Timeout.Infinite, http.RequestAborted);
+            }
+            return new Member("ada", "acme");
+        }
+    }
+
+    /// <summary>A grace period far past the tests' own wait, so only a request that ended lets the Host stop in time.</summary>
+    private static async Task<WebApplication> StartedAsync(IAccessPolicy access, Func<HttpContext, ValueTask<Principal?>>? principal = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(10));
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton(access)
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration, o => o.SubscriptionRecheck = TimeSpan.FromMilliseconds(100));
+        var app = builder.Build();
+        app.MapLeveeOperations(principal ?? (_ => ValueTask.FromResult<Principal?>(new Member("ada", "acme"))));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        return app;
+    }
+
+    private static HttpClient Client(WebApplication app) =>
+        new() { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()) };
+
+    /// <summary>Allows its first <c>allowed</c> asks, then waits on each until it's cancelled, as a policy reading a slow store does.</summary>
+    private sealed class WaitingAccess(int allowed) : IAccessPolicy
+    {
+        private int _asked;
+        private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Waiting => _waiting.Task;
+
+        public async ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _asked) <= allowed)
+            {
+                return null;
+            }
+            _waiting.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return null;
+        }
     }
 
     [Fact]

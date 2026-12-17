@@ -12,7 +12,9 @@ bump: patch
   read through the key as the root's, beside the printed text the start renamed: a child whose key column is named `text`
   (renamed with the cast) or a keyword such as `nullif` (paired with no key) is held as its root is, rather than refusing
   the Host's start, and a policy of the app's reading another table's column no longer asks the key for the child's
-  column of that number. Every pair 0.17.1 held is held still.
+  column of that number. Every child 0.17.1 held is held still, proven wholly as it proved it, and one keyed to its root
+  by a column twice no longer fails the start's check; a child 0.17.1 found no key for is held only by what its policies
+  do.
 
 ## Docs
 - **[Roadmap](docs/roadmap.md):** the scope's policy read once a statement is written by 0.18's Tool, once 0.17.2 Hosts

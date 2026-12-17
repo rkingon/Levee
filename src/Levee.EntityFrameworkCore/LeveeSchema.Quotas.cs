@@ -101,8 +101,8 @@ public static partial class LeveeSchema
                 end loop;
                 -- Text never holds a zero byte, so each part ends where its zero does.
                 return {schema}.levee_quota_count(p_name, 'v:' || encode(sha256(v_outer || sha256(v_inner
-                  || convert_to(p_name, 'UTF8') || '\x00'::bytea || convert_to(p_where, 'UTF8') || '\x00'::bytea
-                  || convert_to(v_scope, 'UTF8') || '\x00'::bytea || p_value)), 'hex'), p_limit, p_window);
+                  || convert_to(p_name, 'UTF8') || decode('00', 'hex') || convert_to(p_where, 'UTF8') || decode('00', 'hex')
+                  || convert_to(v_scope, 'UTF8') || decode('00', 'hex') || p_value)), 'hex'), p_limit, p_window);
               end $$;
             revoke all on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) from public;
             revoke all on function {schema}.levee_quota_take(text, text, text, integer, integer) from public;

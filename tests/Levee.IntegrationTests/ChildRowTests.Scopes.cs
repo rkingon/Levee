@@ -444,6 +444,75 @@ public sealed partial class ChildRowTests
     }
 
     /// <summary>
+    /// A policy of the app's that asks its scope's type whether it's an integer, true on the abacus and false on its beads (a
+    /// bigint): the same in print, held as 0.17.1 held it where it found the key, and refused where it didn't (a key column
+    /// named as a keyword), since what the two do differs.
+    /// </summary>
+    [Theory]
+    [InlineData("abacus_id", true)]
+    [InlineData("nullif", false)]
+    public async Task A_childs_policy_the_same_only_in_print_is_held_only_where_0_17_1_held_it(string key, bool held)
+    {
+        var (abacuses, beads) = key == "nullif" ? ("nullif_abacuses", "nullif_abacus_beads") : ("abacuses", "abacus_beads");
+        const string Typed = "create policy app_typed on {0} as restrictive for select using (pg_typeof(tenant)::text = 'integer');";
+        await postgres.ExecuteAsync($"""
+            drop table if exists {beads}, {abacuses};
+            create table {abacuses} (id uuid primary key, tenant integer not null);
+            {LeveeSchema.Isolation(abacuses, "tenant")}
+            create table {beads} (id uuid primary key, "{key}" uuid not null, tenant bigint not null);
+            {LeveeSchema.Isolation(beads, "tenant")}
+            {LeveeSchema.ChildOf(beads, key, abacuses, "id", "tenant")}
+            {string.Format(CultureInfo.InvariantCulture, Typed, abacuses)}
+            {string.Format(CultureInfo.InvariantCulture, Typed, beads)}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        _ = key == "nullif"
+            ? builder.Services.AddDbContext<NullifAbacusesDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<NullifAbacusesDb>()
+            : builder.Services.AddDbContext<AbacusesDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<AbacusesDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (held)
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            Assert.Contains($"{beads}, where Abacus's Beads are kept, isn't held by the policies {abacuses} is", failure?.Message ?? "", StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A child keyed to its root by one column twice, to the root's id, its scope, and to a copy of it: held, as 0.17.1 held
+    /// it, its column read as the first it's keyed to.
+    /// </summary>
+    [Fact]
+    public async Task A_child_keyed_by_one_column_twice_is_held_by_its_roots_policies()
+    {
+        await postgres.ExecuteAsync($"""
+            drop table if exists mirror_firm_staff, mirror_firms;
+            create table mirror_firms (id uuid primary key, mirror uuid generated always as (id) stored, name text not null, unique (id, mirror));
+            {LeveeSchema.Isolation("mirror_firms", "id")}
+            create table mirror_firm_staff (id uuid primary key, firm_id uuid not null, email text not null,
+              foreign key (firm_id, firm_id) references mirror_firms (id, mirror) on delete cascade);
+            {LeveeSchema.Isolation("mirror_firm_staff", "firm_id")}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<MirrorFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<MirrorFirmsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
     /// A root and its child both shared across scopes, with no key between them: their policies the same, held, a policy of
     /// the app's on each that reads a system column among them, the same in print, as 0.17.1 held it; one that reads another
     /// of the child's columns, refused.
@@ -578,7 +647,7 @@ public sealed class Bead
 }
 
 /// <summary>Its abacuses scoped by an integer, their beads' copy of it a bigint.</summary>
-internal sealed class AbacusesDb(DbContextOptions<AbacusesDb> options) : DbContext(options)
+internal abstract class AbacusesBase(DbContextOptions options, string abacuses, string beads, string abacusColumn) : DbContext(options)
 {
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
@@ -587,20 +656,28 @@ internal sealed class AbacusesDb(DbContextOptions<AbacusesDb> options) : DbConte
         modelBuilder.AddLeveeAudit();
         modelBuilder.Entity<Abacus>(e =>
         {
-            e.ToTable("abacuses");
+            e.ToTable(abacuses);
             e.Property(l => l.Id).HasColumnName("id");
             e.Property(l => l.Tenant).HasColumnName("tenant");
             e.HasMany(l => l.Beads).WithOne().HasForeignKey(l => l.AbacusId).IsRequired();
         });
         modelBuilder.Entity<Bead>(e =>
         {
-            e.ToTable("abacus_beads");
+            e.ToTable(beads);
             e.Property(l => l.Id).HasColumnName("id");
-            e.Property(l => l.AbacusId).HasColumnName("abacus_id");
+            e.Property(l => l.AbacusId).HasColumnName(abacusColumn);
             e.Property(l => l.Tenant).HasColumnName("tenant");
         });
     }
 }
+
+internal sealed class AbacusesDb(DbContextOptions<AbacusesDb> options) : AbacusesBase(options, "abacuses", "abacus_beads", "abacus_id");
+
+/// <summary>Its beads keyed to their abacus by a column named as a keyword Postgres quotes, which 0.17.1 found no key over.</summary>
+internal sealed class NullifAbacusesDb(DbContextOptions<NullifAbacusesDb> options) : AbacusesBase(options, "nullif_abacuses", "nullif_abacus_beads", "nullif");
+
+/// <summary>Its staff keyed to the firm by their one column twice, to the firm's id and to its copy of it.</summary>
+internal sealed class MirrorFirmsDb(DbContextOptions<MirrorFirmsDb> options) : FirmsBase(options, "mirror_firms", "mirror_firm_staff");
 
 public sealed class Firm : IAggregateRoot
 {

@@ -73,21 +73,18 @@ public static partial class LeveeSchema
                   if found then
                     return jsonb_build_object('state', 'claimed');
                   end if;
-                  -- One read of the row: its result only when it may be replayed.
-                  select i.scope, i.holder, i.subject, i.operation, i.key, i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
+                  -- One read of the row: its result only when it may be replayed. Another key's row under this one's ledger_key
+                  -- (two keys of one SHA-256) isn't read, so the insert below refuses it.
+                  select i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
                     and i.every_holder = {schema}.levee_holders_any() then i.result end as result
                     into r from {schema}.{IdempotencyTable} i
-                    where i.ledger_key = v_ledger_key;
+                    where i.ledger_key = v_ledger_key and i.scope = v_scope and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
                   if found then
-                    -- Another key's row under this one's ledger_key (two keys of one SHA-256): neither claimed nor read.
-                    if (r.scope, r.holder, r.subject, r.operation, r.key) is distinct from (v_scope, v_holder, p_subject, p_operation, p_key) then
-                      raise exception 'Idempotency key % is held under another key with the same ledger key', p_key;
-                    end if;
                     return case when r.input_hash <> p_hash then jsonb_build_object('state', 'mismatch')
                                 when r.result is null then jsonb_build_object('state', 'replayed')
                                 else jsonb_build_object('state', 'kept', 'result', r.result) end;
                   end if;
-                  -- Neither inserted nor read: gone since (swept, or rolled back), so claimed again, or another scope's, refused.
+                  -- Neither inserted nor read: gone since (swept, or rolled back), so claimed again, or another key's, refused.
                   insert into {schema}.{IdempotencyTable} as i (scope, holder, subject, operation, key, input_hash, expires_at, parent, every_holder)
                     values (v_scope, v_holder, p_subject, p_operation, p_key, p_hash, 'infinity', {schema}.levee_parent(), {schema}.levee_holders_any())
                     on conflict (ledger_key) do update set ledger_key = excluded.ledger_key
@@ -178,7 +175,7 @@ public static partial class LeveeSchema
     /// </summary>
     private static string LedgerKeys(string schema) => $"""
             create or replace function {schema}.levee_ledger_key(p_1 text, p_2 text, p_3 text, p_4 text, p_5 text) returns bytea language sql stable
-              as $$ select sha256(string_agg(case when p is null then '\x00'::bytea else '\x01'::bytea || sha256(convert_to(p, pg_catalog.getdatabaseencoding())) end, ''::bytea order by n))
+              as $$ select sha256(string_agg(case when p is null then decode('00', 'hex') else decode('01', 'hex') || sha256(convert_to(p, pg_catalog.getdatabaseencoding())) end, ''::bytea order by n))
                     from (values (1, p_1), (2, p_2), (3, p_3), (4, p_4), (5, p_5)) u(n, p) $$;
             create or replace function {schema}.levee_ledger_taken(p_other boolean, p_message text) returns boolean language plpgsql
               as $$ begin if p_other then raise exception '%', p_message; end if; return false; end $$;
