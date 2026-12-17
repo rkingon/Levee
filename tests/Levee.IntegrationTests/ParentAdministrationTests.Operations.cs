@@ -34,7 +34,7 @@ public sealed partial class ParentAdministrationTests
         {
             if (owner == "refused")
             {
-                return Error.Validation("orgs.refused", "No.");
+                return Error.Validation("acme.no_row", "No.");
             }
             var (connection, transaction) = ambient.Current!.Value;
             await using var command = connection.CreateCommand();
@@ -49,7 +49,7 @@ public sealed partial class ParentAdministrationTests
 
     private static string Shown(OrganizationListed o) => $"{o.Organization}:{o.Members}:{string.Join('|', o.Owners)}:{o.Projects}:{o.PendingInvitations}";
 
-    private static IHost Admin(Database db) => Build(db, services: s =>
+    private static IHost Admin(Database db) => Build(db, strict: true, services: s =>
     {
         s.AddScoped<IApprovals, ApprovedCalls>();
         s.AddScoped<IParentFounding, OrgRows>();
@@ -92,7 +92,7 @@ public sealed partial class ParentAdministrationTests
         var refused = await dispatcher.SendAsync(new Levee.Admin.FoundOrganization(Initech, "refused"), sam, Ct);
 
         Assert.Equal(LeveeErrors.Taken, taken.Error?.Code);
-        Assert.Equal("orgs.refused", refused.Error?.Code);
+        Assert.Equal((AdminErrors.FoundingRefused, "No."), (refused.Error?.Code, refused.Error?.Message));
         Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from org_rows"));
         Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
         Assert.Equal("", await OrgMembersAsync(db, Initech));

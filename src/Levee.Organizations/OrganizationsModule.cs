@@ -47,7 +47,7 @@ public interface IParentFounding
 {
     /// <summary>
     /// Makes the app's row for <paramref name="parent"/>, its first owner <paramref name="owner"/>, in the founding's transaction,
-    /// before Levee makes the owner its member.
+    /// before Levee makes the owner its member. A refusal answers the founding <c>orgs.refused</c>, of its kind and with its message.
     /// </summary>
     Task<Result<Unit>> FoundAsync(string parent, string owner, OperationContext context, CancellationToken ct);
 }
@@ -72,9 +72,10 @@ internal sealed class FoundOrganizationHandler(IMemberships memberships, IServic
         if (services.GetService<IParentFounding>() is { } founding)
         {
             var made = await founding.FoundAsync(operation.Organization, operation.Owner, context, ct);
+            // The operation's contract is Levee's, so the app's refusal answers under its one declared code, the app's reason kept.
             if (!made.IsSuccess)
             {
-                return made.Error;
+                return Error.Of(made.Error.Kind, AdminErrors.FoundingRefused, made.Error.Message) with { Fields = made.Error.Fields };
             }
         }
         await memberships.FoundParentAsync(operation.Organization, operation.Owner, ct);

@@ -27,8 +27,15 @@ public sealed record OrganizationListed(string Organization, int Members, IReadO
 /// </summary>
 [LeveeModuleOperation("organizations")]
 [Operation("levee.orgs.found", "levee.directory.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts,
-    Summary = "Founds an organization with its first owner.")]
+    Summary = "Founds an organization with its first owner.", Errors = [AdminErrors.FoundingRefused])]
 public sealed record FoundOrganization(string Organization, string Owner) : IOperation<Unit>;
+
+/// <summary>The codes Levee's administration's operations fail with beside Levee's own.</summary>
+public static class AdminErrors
+{
+    /// <summary>The app's founding hook refused the organization (its message says why): nothing was founded.</summary>
+    public const string FoundingRefused = "orgs.refused";
+}
 
 [LeveeModuleOperation("organizations")]
 [Operation("levee.members.list", "levee.directory.read", Platform = true, Summary = "An organization's members, each with their role.")]

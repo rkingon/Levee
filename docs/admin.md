@@ -70,7 +70,7 @@ an owner (`scope.last_owner`), and a role named only if the app declares it.
 
 `levee.orgs.found` makes its owner the organization's first member, as its top role; one with a member already is refused
 `scope.taken`. Where the app keeps a row of its own for an organization, its founding hook makes it in the same transaction,
-so a founding refused leaves no row, and a row the app refuses founds nothing:
+so a founding refused leaves no row, and a row the app refuses founds nothing, answered `orgs.refused` with the app's message:
 
 <!-- snippet: admin-parent-founding -->
 ```csharp

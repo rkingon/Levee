@@ -76,15 +76,19 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
 
     private static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db, Action<IServiceCollection>? services = null)
+    private static IHost Build(Database db, Action<IServiceCollection>? services = null, bool strict = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
-            .Role("owner", "org.read", "org.admin", "project.read", "project.write", "member.read")
-            .Role("reader", "org.read", "project.read")));
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            o.Membership(m => m
+                .Role("owner", "org.read", "org.admin", "project.read", "project.write", "member.read")
+                .Role("reader", "org.read", "project.read"));
+            o.RefuseUndeclaredErrors = strict;
+        });
         builder.Services.AddDbContext<OrgDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<OrgDb>();
         builder.Services.AddSingleton<IAccessPolicy, OrgAdminAccess>();

@@ -97,7 +97,8 @@ internal interface ICredentialReceipts
     /// <summary>
     /// Makes the credential <paramref name="receipt"/> names and answers its secret once: by the staff person who asked, in their
     /// own session, before it lapses, the delegate's consent still standing. Any other answers
-    /// <see cref="LeveeErrors.ReceiptUnavailable"/>, alike.
+    /// <see cref="LeveeErrors.ReceiptUnavailable"/>, alike; a word no operation declares any more, or now Levee's own, is refused
+    /// as an issuance of it is.
     /// </summary>
     Task<Result<RedeemedCredential>> RedeemAsync(Guid receipt, CancellationToken ct);
 

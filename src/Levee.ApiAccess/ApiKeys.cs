@@ -79,7 +79,7 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(access);
         var context = NamedCredential.Open(current, nameof(IApiKeys), "issue an API key", target, write: true);
-        if (NamedCredential.Unfit(ReceiptKind.ApiKey, target, null, context.Now) is { } unfit)
+        if (NamedCredential.Unfit(ReceiptKind.ApiKey, target, expiresAt, context.Now) is { } unfit)
         {
             return unfit;
         }

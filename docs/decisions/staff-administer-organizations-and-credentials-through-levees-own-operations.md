@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: the owner
+from: the maintainer
 ---
 
 # Staff administer organizations, their members and credentials through Levee's own operations, from any client they connect

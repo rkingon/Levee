@@ -200,7 +200,24 @@ public static partial class LeveeSchema
                 return query select r.id, r.kind, r.scope_key, r.holder, r.parent, r.access, r.expires_at, r.client, r.redeem_by
                   from {{schema}}.{{CredentialReceiptTable}} r
                   where r.issued_by = v_subject and r.ended is null and r.redeem_by > clock_timestamp()
+                    and (r.expires_at is null or r.expires_at > clock_timestamp())
                   order by r.issued_at, r.id;
+              end $$;
+            -- p_subject's receipt p_id, locked until this commits, then judged as the lock left it: nothing (a null id) where it has
+            -- ended, lapsed, or would make a key already expired. Judged after the lock, never in the locking statement, so a wait
+            -- on another's redemption or cancellation sees what it committed, and the time as it is once the wait ends.
+            create or replace function {{schema}}.levee_credential_receipt_open(p_id uuid, p_subject text) returns {{schema}}.{{CredentialReceiptTable}}
+              language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_receipt {{schema}}.{{CredentialReceiptTable}};
+              begin
+                select * into v_receipt from {{schema}}.{{CredentialReceiptTable}} r where r.id = p_id and r.issued_by = p_subject for update;
+                if not found or v_receipt.ended is not null or v_receipt.redeem_by <= clock_timestamp()
+                    or (v_receipt.expires_at is not null and v_receipt.expires_at <= clock_timestamp()) then
+                  return null;
+                end if;
+                return v_receipt;
               end $$;
             -- The caller's open receipt p_id, locked until this commits: nothing where it isn't one, read after the lock, so a
             -- redemption or a cancellation that committed while this waited ended it.
@@ -210,12 +227,13 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_subject text := {{schema}}.levee_credential_named(true);
+              declare v_receipt {{schema}}.{{CredentialReceiptTable}};
               begin
-                return query select r.kind, r.scope_key, r.holder, r.parent, r.access, r.expires_at, r.client, r.consent, r.consent_grant, r.consent_resource
-                  from {{schema}}.{{CredentialReceiptTable}} r
-                  where r.id = p_id and r.issued_by = v_subject and r.ended is null and r.redeem_by > clock_timestamp()
-                    and (r.expires_at is null or r.expires_at > clock_timestamp())
-                  for update;
+                v_receipt := {{schema}}.levee_credential_receipt_open(p_id, v_subject);
+                if v_receipt.id is not null then
+                  return query select v_receipt.kind, v_receipt.scope_key, v_receipt.holder, v_receipt.parent, v_receipt.access, v_receipt.expires_at,
+                    v_receipt.client, v_receipt.consent, v_receipt.consent_grant, v_receipt.consent_resource;
+                end if;
               end $$;
             -- The credential the caller's taken receipt p_id names, made as p_credential under p_lead and p_public with p_hash, and
             -- the receipt ended: false where it's no longer open.
@@ -226,11 +244,8 @@ public static partial class LeveeSchema
               declare v_subject text := {{schema}}.levee_credential_named(true);
               declare v_receipt {{schema}}.{{CredentialReceiptTable}};
               begin
-                select * into v_receipt from {{schema}}.{{CredentialReceiptTable}} r
-                  where r.id = p_id and r.issued_by = v_subject and r.ended is null and r.redeem_by > clock_timestamp()
-                    and (r.expires_at is null or r.expires_at > clock_timestamp())
-                  for update;
-                if not found then
+                v_receipt := {{schema}}.levee_credential_receipt_open(p_id, v_subject);
+                if v_receipt.id is null then
                   return false;
                 end if;
                 if v_receipt.kind = 'key' then
@@ -254,6 +269,7 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_credential_named(boolean) from public;
             revoke all on function {{schema}}.levee_api_key_put(text, text, uuid, text, text, bytea, text[], timestamptz, text) from public;
             revoke all on function {{schema}}.levee_registered_client_put(text, text, uuid, text, bytea, text[], text) from public;
+            revoke all on function {{schema}}.levee_credential_receipt_open(uuid, text) from public;
             {{string.Join("\n", NamedCredentialFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
