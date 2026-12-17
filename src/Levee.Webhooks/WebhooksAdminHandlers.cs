@@ -11,6 +11,10 @@ internal sealed class ListWebhookDeliveriesHandler(WebhooksAdmin admin) : IOpera
         {
             return take.Error;
         }
+        if (operation.State == WebhookDeliveryState.Unknown)
+        {
+            return Error.Validation(LeveeErrors.InvalidInput, "State is a state a delivery is in; Unknown is only what a state this release doesn't know reads as.");
+        }
         var below = StaffAdmin.Below(operation.Before);
         if (!below.IsSuccess || (below.Value is { } b && !Guid.TryParse(b.Id, out _)))
         {

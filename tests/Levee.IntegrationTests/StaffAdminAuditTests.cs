@@ -129,8 +129,9 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
         var long_ = await dispatcher.SendAsync(new QueryAudit(At, At.AddDays(32), Scope: "t1"), Staff, Ct);
         var backwards = await dispatcher.SendAsync(new QueryAudit(At, At, Scope: "t1"), Staff, Ct);
         var forged = await dispatcher.SendAsync(new QueryAudit(At, At.AddDays(1), Scope: "t1", Before: "not-a-cursor"), Staff, Ct);
+        var overflowing = await dispatcher.SendAsync(new ListRejectedEvents(Before: "1.2147483647:x"), Staff, Ct);
 
-        Assert.All(new[] { both.Error, long_.Error, backwards.Error, forged.Error }, e => Assert.Equal(LeveeErrors.InvalidInput, e?.Code));
+        Assert.All(new[] { both.Error, long_.Error, backwards.Error, forged.Error, overflowing.Error }, e => Assert.Equal(LeveeErrors.InvalidInput, e?.Code));
     }
 
     [Fact]

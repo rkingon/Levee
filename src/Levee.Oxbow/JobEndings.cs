@@ -436,7 +436,16 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             }
             return;
         }
-        var decided = await DecideAsync(link, attempted: null, facts, job.Input, job.Discard, principal, job.Caller, job.Ending.Scope, ct);
+        JobEndRow? decided;
+        try
+        {
+            decided = await DecideAsync(link, attempted: null, facts, job.Input, job.Discard, principal, job.Caller, job.Ending.Scope, ct);
+        }
+        catch (AttemptSuperseded)
+        {
+            // Staff ran the job again since Oxbow ended it: no end of this execution's, the new run's is its own to decide.
+            return;
+        }
         if (decided is { State: JobEndRow.Pending })
         {
             await DeliverAsync(run.ServiceProvider, decided, principal, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, linked, ct);

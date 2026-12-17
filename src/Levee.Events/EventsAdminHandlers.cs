@@ -33,7 +33,7 @@ internal sealed class ListRejectedEventsHandler(EventsAdmin admin) : IOperationH
     {
         var colon = text.IndexOf(':', StringComparison.Ordinal);
         return colon > 0 && int.TryParse(text[..colon], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var length)
-            && text.Length > colon + 1 + length
+            && length > 0 && length < text.Length - colon - 1
             ? (text.Substring(colon + 1, length), text[(colon + 1 + length)..])
             : null;
     }

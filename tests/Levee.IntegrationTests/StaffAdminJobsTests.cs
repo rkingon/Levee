@@ -129,8 +129,21 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
             Assert.DoesNotContain(id.ToString(), answer, StringComparison.OrdinalIgnoreCase);
         }
         Assert.Single(JsonDocument.Parse(inspected).RootElement.GetProperty("Errors").EnumerateArray());
-        // Nor does the app's role read it through staff's functions: what's said is cut where the owner's function reads it.
-        Assert.DoesNotContain("sk_live_LEAKED", await AdminCallAsync($"select public.levee_oxbow_admin_job({job})::text", commit: false), StringComparison.Ordinal);
+        // Nor does the app's role read it through staff's functions: what's said is cut where the owner's function reads it, a
+        // code no end of Levee's has, and a timeout's own words, included.
+        await postgres.ExecuteAsync($"""
+            update oxbow_job set errors = errors
+              || jsonb_build_object('attempt', 2, 'at', now(), 'error', 'JobRetryException: sk_live_code')
+              || jsonb_build_object('attempt', 3, 'at', now(), 'error', 'TimeoutException: Job timed out after sk_live_words')
+            where id = {job}
+            """);
+        var raw = await AdminCallAsync($"select public.levee_oxbow_admin_job({job})::text", commit: false);
+        Assert.DoesNotContain("sk_live_", raw, StringComparison.Ordinal);
+        Assert.Contains("TimeoutException: Job timed out after ", raw, StringComparison.Ordinal);
+        // A job that never failed has no last error, and no history.
+        var (fresh, _) = await QueuedAsync(node, ada);
+        var never = JsonDocument.Parse(await InspectedAsync(node, fresh)).RootElement;
+        Assert.Equal((JsonValueKind.Null, 0), (Find(await ListedAsync(node, ada.Tenant), fresh).GetProperty("LastError").ValueKind, never.GetProperty("Errors").GetArrayLength()));
     }
 
     [Fact]
@@ -324,6 +337,55 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task Oxbows_late_word_of_an_execution_staff_ran_again_ends_nothing_and_the_new_runs_word_ends_it()
+    {
+        using var host = Build(works: false);
+        var ada = NewMember();
+        var id = Guid.CreateVersion7();
+        var job = await SendAsync(host, new EnqueueMessage(id, ada.Tenant, EndWork.Refused, 2, null), ada);
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'discarded', attempt = 1, attempted_at = '2026-12-01T10:00:00Z', finalized_at = now() where id = {job}");
+        var first = await OxbowRowAsync(job);
+        Assert.Equal("Retried", await RetriedAsync(host, job, first.AttemptedAt));
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'discarded', attempt = 2, attempted_at = '2026-12-01T10:05:00Z', finalized_at = now() where id = {job}");
+        var second = await OxbowRowAsync(job);
+        var endings = host.Services.GetRequiredService<JobEndings>();
+
+        await endings.AbandonedAsync(new JobDiscardContext(first, JobState.Discarded, JobDiscardReason.AttemptsExhausted, null), Ct);
+        var late = await postgres.CountAsync("select count(*) from levee_job_end where job_id = $1", job);
+        await endings.AbandonedAsync(new JobDiscardContext(second, JobState.Discarded, JobDiscardReason.AttemptsExhausted, null), Ct);
+
+        Assert.Equal(0, late);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_job_end where job_id = $1 and attempts = 2", job));
+    }
+
+    /// <summary>The job's row as Oxbow's own client reads it, the jobs role's: what its discard hook is handed.</summary>
+    private async Task<JobRow> OxbowRowAsync(long job)
+    {
+        var reader = Host.CreateApplicationBuilder();
+        reader.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
+        reader.Services.AddOxbow();
+        using var built = reader.Build();
+        return (await built.Services.GetRequiredService<IOxbowClient>().GetAsync(job, Ct))!;
+    }
+
+    [Fact]
+    public void Each_port_answers_its_own_operation_alone_not_another_admin_write()
+    {
+        using var host = Build(works: false);
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var current = new CurrentOperation();
+        var context = new OperationContext(Staff, catalog.Find(typeof(RetryJob))!, new WorkScope(null, ReadOnly: false), DateTimeOffset.UtcNow);
+        current.Context = context;
+
+        using (AmbientOperation.Enter(context))
+        {
+            Assert.Same(context, StaffAdmin.Running(current, "the queue", "levee.jobs.retry", write: true));
+            var refused = Assert.Throws<InvalidOperationException>(() => StaffAdmin.Running(current, "the queue", "levee.jobs.cancel", write: true));
+            Assert.Contains("it isn't levee.jobs.cancel", refused.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task A_retry_as_an_end_is_decided_waits_for_it_and_finds_it_decided()
     {
         using var node = Build(works: false);
@@ -331,7 +393,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         var (job, _) = await QueuedAsync(node, ada);
         var attempted = await EndedAsync(job);
 
-        await using var deciding = new NpgsqlConnection(postgres.Owner);
+        await using var deciding = new NpgsqlConnection(postgres.App);
         await deciding.OpenAsync(Ct);
         await using var transaction = await deciding.BeginTransactionAsync(Ct);
         await RefuseAsync(deciding, job, ada);
@@ -375,7 +437,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
 
     private async Task RefuseAsync(long job, Member member, DateTimeOffset? ended = null)
     {
-        await using var connection = new NpgsqlConnection(postgres.Owner);
+        await using var connection = new NpgsqlConnection(postgres.App);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await RefuseAsync(connection, job, member, ended);
@@ -389,7 +451,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     private static async Task RefuseAsync(NpgsqlConnection connection, long job, Member member, DateTimeOffset? ended = null)
     {
         await using var command = new NpgsqlCommand($"""
-            select set_config('levee.job_end', 'levee', true), set_config('levee.platform', 'on', true), set_config('levee.membered', 'off', true),
+            select set_config('levee.job_end', '{LeveeSchema.OwnJobEnds}', true), set_config('levee.platform', 'on', true), set_config('levee.membered', 'off', true),
               set_config('levee.job_end_ended', '{ended?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)}', true);
             select levee_job_end_refuse('public.oxbow_job'::regclass, {job}, null, 'probe', '{member.Tenant}', false, '{member.Subject}', false, null, null,
               'abandoned', 'cancelled', 'Unavailable', 1);
