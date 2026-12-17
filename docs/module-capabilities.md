@@ -15,7 +15,7 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 |---|---|---|---|---|---|
 | `Levee.ApiAccess` | `api_access` | 3 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
 | `Levee.Events` | `events` | 1 | · | ✓ | · |
-| `Levee.Identity` | `identity` | 1 | `Levee.Identity.Host` | · | `IStaff` |
+| `Levee.Identity` | `identity` | 2 | `Levee.Identity.Host` | · | `IStaff` |
 | `Levee.Inbound` | `inbound` | 2 | `Levee.Inbound.Host` | ✓ | `IInboundDeliveries` |
 | `Levee.Invitations` | `invitations` | 3 | · | · | `IInvitations` |
 | `Levee.Organizations` | `organizations` | none | · | · | · |

@@ -127,6 +127,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
+        // Staff approve the destructive calls their callers ask for here, where they sign in.
+        services.AddScoped<IApprovals, StaffApprovals>();
+        services.TryAddSingleton<StaffApprovalUnit>();
         services.AddScoped<IGuestWrites, GuestWrites>();
         services.AddScoped<SessionEnds>();
         services.AddScoped<Provisionings>();

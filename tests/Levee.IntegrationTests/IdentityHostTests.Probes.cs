@@ -529,6 +529,29 @@ internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
     public Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>What staff undo for good: each call approved by a person before it runs; one that fails leaves its approval for its retry.</summary>
+[Operation("identity.ops_forget", "ops.write", Summary = "Forgets a probe's line for good.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Destructive = true, Errors = ["probe.failed"])]
+public sealed record OpsForget(string Note, double Weight = 0) : IOperation<Unit>;
+
+internal sealed class OpsForgetHandler : IOperationHandler<OpsForget, Unit>
+{
+    /// <summary>Notes whose next call fails once, after its approval was spent.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Ran = new();
+
+    public Task<Result<Unit>> HandleAsync(OpsForget operation, OperationContext context, CancellationToken ct)
+    {
+        if (FailingOnce.TryRemove(operation.Note, out _))
+        {
+            return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.failed", "It failed this once."));
+        }
+        Ran.Enqueue(operation.Note);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
 /// <summary>A tenant's write, audited as whoever sent it.</summary>
 [Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record Touch(string Scope) : IOperation<Unit>, IScopedOperation

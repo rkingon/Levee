@@ -36,6 +36,11 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   as the platform (an invitation's email) runs as the platform, whatever becomes of the connection; an admin retry or
   replay keeps the work's original enqueuer.
 
+- **A destructive call (`Destructive = true`) approved by a person:** Levee.Identity's approval keeps the refused call for
+  the staff member who asked (through which client and connection), shows it on the provider's Approvals page to them
+  alone, freshly signed in under a live grant, and spends it once by that very call in the call's own transaction
+  ([a destructive call staff approve](../sign-in.md#a-destructive-call-staff-approve)).
+
 **Why:** staff reach the platform's own operations, so a client acting for them is the most a prompt injection could
 steer: hence a fresh sign-in the server enforces, words a person selects with writes never defaulted, a short default life
 with refresh the app's choice, and the grant and connection read on every use. Any client is eligible because staff, like
