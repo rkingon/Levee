@@ -737,7 +737,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor IdentityHeld = Rule(
         "LEVEE043", "Sign-in is the Host's",
         "{0} holds {1}, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. "
-        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
+        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(o => o.Identity(i => <YourSignIn>))");
 
     public static readonly DiagnosticDescriptor SignedInShape = Rule(
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
@@ -1256,6 +1256,13 @@ internal static class Descriptors
         "LEVEE261", "Levee's own operations are named for Levee",
         "{0} is an operation of Levee's module {1}, {2}. Fix: name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write, its MCP tool name (each dot an underscore) at most 64 characters");
 
+    public static readonly DiagnosticDescriptor ExternalSchemeUndeclared = Rule(
+        "LEVEE280", "A Host that adds an external sign-in scheme declares external logins",
+        "{0} adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for "
+        + "would fail on its options (a client id never set): the Host refuses to start. "
+        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.{0}(<YourOptions>))), "
+        + "or take the scheme out");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1289,5 +1296,6 @@ internal static class Descriptors
         "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
         "LEVEE260", "LEVEE261",
         "LEVEE270",
+        "LEVEE280",
     ];
 }

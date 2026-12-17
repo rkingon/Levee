@@ -541,7 +541,7 @@ internal static class SignInRunTime
     public static readonly RunTimeCheck SchemeAddedAsItRuns = new("Security",
         "The sign-in scheme {0} was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: "
         + "a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. "
-        + "Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.");
+        + "Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.Add<YourScheme>(<YourOptions>))).");
 
     public static readonly RunTimeCheck VouchedInParentWrite = new("Security",
         "{0}, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and {1}, "

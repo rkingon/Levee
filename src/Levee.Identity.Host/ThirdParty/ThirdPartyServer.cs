@@ -289,7 +289,7 @@ internal static class ThirdPartyChecks
     public static readonly StartupCheck IssuerUnset = new("Security",
         "AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
         + "resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does "
-        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or o.Issuer where AddLeveeIdentity composes.");
+        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.Issuer = \"https://<your-host>/<your-mount>/\")).");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new("Security",
         "AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "
@@ -319,5 +319,5 @@ internal static class ThirdPartyChecks
 
     public static readonly StartupCheck Untaken = new("Security",
         "The resource {0} is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. "
-        + "Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.");
+        + "Fix: take them where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.ThirdPartyClients())), or take the mark off.");
 }

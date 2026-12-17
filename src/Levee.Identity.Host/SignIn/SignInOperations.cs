@@ -257,12 +257,12 @@ internal static class SignInChecks
 
     public static readonly StartupCheck SchemeUndeclared = new(Area,
         "The Host adds the external sign-in scheme {0} and AddLeveeIdentity declares no external logins, so no page offers it, and a request it's asked for fails on "
-        + "its options (a client id never set). Fix: declare them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.SignIn.ExternalLogins()), "
+        + "its options (a client id never set). Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.<YourScheme>(<YourOptions>))), "
         + "or take the scheme out.");
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
-        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
+        + "Fix: add each where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.AddGoogle(<YourGoogleOptions>))); "
         + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
 
     public static readonly StartupCheck ProvisionsUnsupplied = new(Area,
@@ -277,8 +277,8 @@ internal static class SignInChecks
 
     public static readonly StartupCheck VouchUnoffered = new(Area,
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
-        + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
-        + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+        + "Fix: declare external logins and add the scheme it names, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>), "
+        + "auth => auth.AddGoogle(\"{0}\", <YourGoogleOptions>))) or its provider's own; or take EmailVouchedBy out.");
 
     public static readonly StartupCheck RouteWithoutWay = new(Area,
         "AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
