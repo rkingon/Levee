@@ -96,15 +96,15 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         Assert.Contains("public static class LeveeSignIn", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Integration(Subject: subject, ScopeKey: scope, Access: access),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Integration(Subject: subject, ScopeKey: scope, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
         // A guest's scope is its own subject, or the token is no one's; a guest is no credential's, so it carries no access words.
-        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
         // A delegate: its member, the partition and the words they consented to, and the client acting, each once.
         Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
         // An organization's client: its parent once, no scope key, and its words.
-        Assert.Contains("\"parent_client\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Single(user, \"levee_parent\") is { } parent && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.OrgIntegration(Subject: subject, ParentKey: parent, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"parent_client\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Single(user, \"levee_parent\") is { } parent && !user.HasClaim(c => c.Type == \"levee_client\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.OrgIntegration(Subject: subject, ParentKey: parent, Access: access),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
     }
 
@@ -124,9 +124,9 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         // A record that takes the session id is made only from a token that carries one.
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
         // Beside staff, a delegate is mapped as before: no session id, its session the member's consent.
         Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
     }
@@ -141,6 +141,8 @@ public sealed class SignInRuleTests
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "LEVEE044" or "LEVEE020");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
+        // Its kind as its token was validated: claims validated as a staff delegate's, named another kind since, are no one's.
+        Assert.Contains("return global::Levee.LeveeDelegation.Caller(user, Single(user, \"levee_caller\")) switch", mapping, StringComparison.Ordinal);
         // No scope, no parent, no holder; the client and the words once each; bound to the connection its token carries.
         Assert.Contains("\"staff_delegate\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => global::Levee.LeveeDelegation.Bound(new global::App.StaffConnection(Subject: subject, Client: client, Access: access), user),", mapping, StringComparison.Ordinal);
     }
@@ -149,10 +151,15 @@ public sealed class SignInRuleTests
     public async Task A_staff_delegate_bound_by_hand_is_refused()
     {
         var output = await Compile("Host", """
-            public static class Mapping { public static Principal Of(Principal p, System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Bound(p, user); }
+            public static class Mapping
+            {
+                public static Principal Of(Principal p, System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Bound(p, user);
+                public static string? Kind(System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Caller(user, "staff");
+            }
             """);
 
         Assert.Contains(output.Errors, e => e.Id == "LEVEE020" && e.GetMessage(CultureInfo.InvariantCulture).StartsWith("LeveeDelegation.Bound builds part of the catalog", StringComparison.Ordinal));
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE020" && e.GetMessage(CultureInfo.InvariantCulture).StartsWith("LeveeDelegation.Caller builds part of the catalog", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -166,10 +173,10 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         // An issuer's key names no holder, and is the same record holding none; a held key, that holder; several, or a blank one, no one.
-        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Access(user) is { } access && Holder(user) is { } holder => new global::App.Agent(Subject: subject, ScopeKey: scope, Access: access, Holder: holder),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && Access(user) is { } access && Holder(user) is { } holder => new global::App.Agent(Subject: subject, ScopeKey: scope, Access: access, Holder: holder),", mapping, StringComparison.Ordinal);
         Assert.Contains("user.HasClaim(c => c.Type == \"levee_holder\") ? Single(user, \"levee_holder\") : \"\";", mapping, StringComparison.Ordinal);
         // A person's token never names one.
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
     }
 
     [Theory]

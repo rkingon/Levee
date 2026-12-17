@@ -19,8 +19,8 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 }
 
 /// <summary>
-/// Binds the app's staff-delegate record to what its token was validated as carrying. Called by the generated mapping
-/// (<c>LeveeSignIn.Principal</c>) alone; a call written by hand is refused at build (LEVEE020).
+/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what a staff delegate's token was validated as carrying,
+/// binding the app's record to it. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LeveeDelegation
@@ -39,6 +39,16 @@ public static class LeveeDelegation
             StaffDelegation.Keep(principal, taken.Connection);
         }
         return principal;
+    }
+
+    /// <summary>
+    /// <paramref name="named"/>, the kind <paramref name="user"/>'s claims name; null where the Host validated them as a staff
+    /// delegate's token and they name another kind since, which makes no one.
+    /// </summary>
+    public static string? Caller(ClaimsPrincipal user, string? named)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return StaffDelegation.Validated(user) is null || named == LeveeClaims.Of(Levee.Caller.StaffDelegate) ? named : null;
     }
 }
 

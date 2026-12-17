@@ -158,7 +158,7 @@ internal static class ThirdParty
     /// <summary>The words a staff member selected on the consent page, one field each: what their answer grants.</summary>
     public const string WordField = "levee_word";
 
-    /// <summary>An authorization's properties for a staff connection: the grant, the deadline (unix seconds) and whether it refreshes.</summary>
+    /// <summary>An authorization's properties for a staff connection: the grant, the deadline (unix seconds), each token's duration and whether it refreshes.</summary>
     public const string GrantProperty = "levee_staff";
 
     public const string DeadlineProperty = "levee_deadline";
@@ -166,6 +166,9 @@ internal static class ThirdParty
     public const string SignedInProperty = "levee_signed_in";
 
     public const string RefreshProperty = "levee_refresh";
+
+    /// <summary>How long each of the connection's access tokens lasts (seconds), bound as it's granted.</summary>
+    public const string DurationProperty = "levee_duration";
 
     /// <summary>Fields the provider adds to a request it keeps, never a client's: a request naming one is refused.</summary>
     public static readonly string[] ServerAdded = [WordsField, StaffField];

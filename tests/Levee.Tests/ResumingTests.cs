@@ -162,6 +162,34 @@ public sealed partial class ResumingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_position_a_staff_connected_client_was_handed_is_a_reset_for_another_client_of_the_same_staff()
+    {
+        _log.Append("one");
+        _caller = new StaffConnected("kim", "https://one.example/client.json", Words);
+        var http = await HostAsync(access: new Everyone());
+        var (opened, _) = await ReadAsync(http, Positions(1));
+
+        var same = await ReadAsync(http, Positions(1), after: LastId(opened));
+        _caller = new StaffConnected("kim", "https://two.example/client.json", Words);
+        var other = await ReadAsync(http, Positions(1), after: LastId(opened));
+
+        Assert.Equal("event: resumed", same.Said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
+        Assert.Equal("event: reset", other.Said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
+    }
+
+    private static readonly IReadOnlySet<string> Words = new HashSet<string>(["member"], StringComparer.Ordinal);
+
+    private sealed record StaffConnected(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+    {
+        public override SubjectKind Kind => SubjectKind.Operator;
+    }
+
+    private sealed class Everyone : IAccessPolicy
+    {
+        public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>(null);
+    }
+
+    [Fact]
     public async Task A_position_its_source_no_longer_keeps_is_a_reset_up_front_or_as_the_replay_finds_the_gap()
     {
         _log.Append("one");
