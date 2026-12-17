@@ -20,7 +20,7 @@ bump: minor
 ## Levee
 - **Staff administer organizations, their members and credentials through Levee's own operations**
   ([admin](docs/admin.md), [decision](docs/decisions/staff-administer-organizations-and-credentials-through-levees-own-operations.md)):
-  `levee.orgs.*` and `levee.members.*` (Levee.Directory), `levee.invitations.*` (Levee.Invitations), `levee.keys.*` and
+  `levee.orgs.*` and `levee.members.*` (Levee.Organizations), `levee.invitations.*` (Levee.Invitations), `levee.keys.*` and
   `levee.clients.*` (Levee.ApiAccess), the staff's alone, from the Host or an AI's client they connect, a read's word
   (`levee.<set>.read`) apart from a write's; grants and revocations approved call by call.
 - **The membership directory:** `IMemberships.ParentsAsync(after, limit)` lists every organization with a member, a project
@@ -33,7 +33,7 @@ bump: minor
   answer no secret; the staff person who asked takes the credential on the Host's own page within 15 minutes, and only then is
   it made. A repeat of the same request answers the same receipt; reused for anything else, `idempotency.mismatch`.
 
-## Levee.Directory
+## Levee.Organizations
 - **New package:** the platform's directory, composed by one reference; `IParentFounding` makes the app's own organization row in
   the founding's transaction.
 

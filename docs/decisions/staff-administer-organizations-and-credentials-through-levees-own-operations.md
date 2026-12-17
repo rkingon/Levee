@@ -9,7 +9,7 @@ from: the owner
 Built: Levee ships the core of a platform's administration as operations of its own, the staff's alone, each composed by the
 module that holds what it reaches, so an AI's MCP client a staff person connects runs the admin as a person at the Host does:
 
-- **The directory** (`Levee.Directory`, composed by its one reference): `levee.orgs.list` lists every organization Levee holds
+- **The directory** (`Levee.Organizations`, composed by its one reference): `levee.orgs.list` lists every organization Levee holds
   a member, a project or a pending invitation for, a page at a time by key (`IMemberships.ParentsAsync`); `levee.orgs.found`
   founds one with its first owner, the app's own row made in the same transaction by its `IParentFounding` where it keeps one;
   `levee.members.list`, `.grant`, `.revoke`.

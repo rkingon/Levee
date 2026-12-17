@@ -1,1 +1,428 @@
 #nullable enable
+Levee.Admin.CancelCredential
+Levee.Admin.CancelCredential.<Clone>$() -> Levee.Admin.CancelCredential!
+Levee.Admin.CancelCredential.CancelCredential(System.Guid Receipt) -> void
+Levee.Admin.CancelCredential.Deconstruct(out System.Guid Receipt) -> void
+Levee.Admin.CancelCredential.Equals(Levee.Admin.CancelCredential? other) -> bool
+Levee.Admin.CancelCredential.Receipt.get -> System.Guid
+Levee.Admin.CancelCredential.Receipt.init -> void
+Levee.Admin.ClientListed
+Levee.Admin.ClientListed.<Clone>$() -> Levee.Admin.ClientListed!
+Levee.Admin.ClientListed.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.ClientListed.Access.init -> void
+Levee.Admin.ClientListed.ClientId.get -> string!
+Levee.Admin.ClientListed.ClientId.init -> void
+Levee.Admin.ClientListed.ClientListed(System.Guid Id, string! ClientId, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, string! State) -> void
+Levee.Admin.ClientListed.Deconstruct(out System.Guid Id, out string! ClientId, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string! IssuedBy, out System.DateTimeOffset IssuedAt, out string! State) -> void
+Levee.Admin.ClientListed.Equals(Levee.Admin.ClientListed? other) -> bool
+Levee.Admin.ClientListed.Id.get -> System.Guid
+Levee.Admin.ClientListed.Id.init -> void
+Levee.Admin.ClientListed.IssuedAt.get -> System.DateTimeOffset
+Levee.Admin.ClientListed.IssuedAt.init -> void
+Levee.Admin.ClientListed.IssuedBy.get -> string!
+Levee.Admin.ClientListed.IssuedBy.init -> void
+Levee.Admin.ClientListed.State.get -> string!
+Levee.Admin.ClientListed.State.init -> void
+Levee.Admin.Contracts.LeveeCatalog
+Levee.Admin.CredentialAsked
+Levee.Admin.CredentialAsked.<Clone>$() -> Levee.Admin.CredentialAsked!
+Levee.Admin.CredentialAsked.CredentialAsked(System.Guid Receipt, System.DateTimeOffset RedeemBy) -> void
+Levee.Admin.CredentialAsked.Deconstruct(out System.Guid Receipt, out System.DateTimeOffset RedeemBy) -> void
+Levee.Admin.CredentialAsked.Equals(Levee.Admin.CredentialAsked? other) -> bool
+Levee.Admin.CredentialAsked.Receipt.get -> System.Guid
+Levee.Admin.CredentialAsked.Receipt.init -> void
+Levee.Admin.CredentialAsked.RedeemBy.get -> System.DateTimeOffset
+Levee.Admin.CredentialAsked.RedeemBy.init -> void
+Levee.Admin.CredentialPending
+Levee.Admin.CredentialPending.<Clone>$() -> Levee.Admin.CredentialPending!
+Levee.Admin.CredentialPending.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.CredentialPending.Access.init -> void
+Levee.Admin.CredentialPending.Client.get -> string?
+Levee.Admin.CredentialPending.Client.init -> void
+Levee.Admin.CredentialPending.CredentialPending(System.Guid Receipt, string! Kind, string! Target, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset? ExpiresAt, string? Client, System.DateTimeOffset RedeemBy) -> void
+Levee.Admin.CredentialPending.Deconstruct(out System.Guid Receipt, out string! Kind, out string! Target, out System.Collections.Generic.IReadOnlyList<string!>! Access, out System.DateTimeOffset? ExpiresAt, out string? Client, out System.DateTimeOffset RedeemBy) -> void
+Levee.Admin.CredentialPending.Equals(Levee.Admin.CredentialPending? other) -> bool
+Levee.Admin.CredentialPending.ExpiresAt.get -> System.DateTimeOffset?
+Levee.Admin.CredentialPending.ExpiresAt.init -> void
+Levee.Admin.CredentialPending.Kind.get -> string!
+Levee.Admin.CredentialPending.Kind.init -> void
+Levee.Admin.CredentialPending.Receipt.get -> System.Guid
+Levee.Admin.CredentialPending.Receipt.init -> void
+Levee.Admin.CredentialPending.RedeemBy.get -> System.DateTimeOffset
+Levee.Admin.CredentialPending.RedeemBy.init -> void
+Levee.Admin.CredentialPending.Target.get -> string!
+Levee.Admin.CredentialPending.Target.init -> void
+Levee.Admin.CredentialTaken
+Levee.Admin.CredentialTaken.<Clone>$() -> Levee.Admin.CredentialTaken!
+Levee.Admin.CredentialTaken.CredentialTaken(string! Kind, System.Guid Id, string! PublicId, string! Secret) -> void
+Levee.Admin.CredentialTaken.Deconstruct(out string! Kind, out System.Guid Id, out string! PublicId, out string! Secret) -> void
+Levee.Admin.CredentialTaken.Equals(Levee.Admin.CredentialTaken? other) -> bool
+Levee.Admin.CredentialTaken.Id.get -> System.Guid
+Levee.Admin.CredentialTaken.Id.init -> void
+Levee.Admin.CredentialTaken.Kind.get -> string!
+Levee.Admin.CredentialTaken.Kind.init -> void
+Levee.Admin.CredentialTaken.PublicId.get -> string!
+Levee.Admin.CredentialTaken.PublicId.init -> void
+Levee.Admin.CredentialTaken.Secret.get -> string!
+Levee.Admin.CredentialTaken.Secret.init -> void
+Levee.Admin.FoundOrganization
+Levee.Admin.FoundOrganization.<Clone>$() -> Levee.Admin.FoundOrganization!
+Levee.Admin.FoundOrganization.Deconstruct(out string! Organization, out string! Owner) -> void
+Levee.Admin.FoundOrganization.Equals(Levee.Admin.FoundOrganization? other) -> bool
+Levee.Admin.FoundOrganization.FoundOrganization(string! Organization, string! Owner) -> void
+Levee.Admin.FoundOrganization.Organization.get -> string!
+Levee.Admin.FoundOrganization.Organization.init -> void
+Levee.Admin.FoundOrganization.Owner.get -> string!
+Levee.Admin.FoundOrganization.Owner.init -> void
+Levee.Admin.GrantMember
+Levee.Admin.GrantMember.<Clone>$() -> Levee.Admin.GrantMember!
+Levee.Admin.GrantMember.Deconstruct(out string! Organization, out string! Subject, out string! Role) -> void
+Levee.Admin.GrantMember.Equals(Levee.Admin.GrantMember? other) -> bool
+Levee.Admin.GrantMember.GrantMember(string! Organization, string! Subject, string! Role) -> void
+Levee.Admin.GrantMember.Organization.get -> string!
+Levee.Admin.GrantMember.Organization.init -> void
+Levee.Admin.GrantMember.Role.get -> string!
+Levee.Admin.GrantMember.Role.init -> void
+Levee.Admin.GrantMember.Subject.get -> string!
+Levee.Admin.GrantMember.Subject.init -> void
+Levee.Admin.InvitationListed
+Levee.Admin.InvitationListed.<Clone>$() -> Levee.Admin.InvitationListed!
+Levee.Admin.InvitationListed.Address.get -> string!
+Levee.Admin.InvitationListed.Address.init -> void
+Levee.Admin.InvitationListed.Deconstruct(out System.Guid Id, out string! Address, out string! Role, out string! InvitedBy, out System.DateTimeOffset InvitedAt, out System.DateTimeOffset ExpiresAt, out string! State, out System.DateTimeOffset? EndedAt) -> void
+Levee.Admin.InvitationListed.EndedAt.get -> System.DateTimeOffset?
+Levee.Admin.InvitationListed.EndedAt.init -> void
+Levee.Admin.InvitationListed.Equals(Levee.Admin.InvitationListed? other) -> bool
+Levee.Admin.InvitationListed.ExpiresAt.get -> System.DateTimeOffset
+Levee.Admin.InvitationListed.ExpiresAt.init -> void
+Levee.Admin.InvitationListed.Id.get -> System.Guid
+Levee.Admin.InvitationListed.Id.init -> void
+Levee.Admin.InvitationListed.InvitationListed(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, string! State, System.DateTimeOffset? EndedAt) -> void
+Levee.Admin.InvitationListed.InvitedAt.get -> System.DateTimeOffset
+Levee.Admin.InvitationListed.InvitedAt.init -> void
+Levee.Admin.InvitationListed.InvitedBy.get -> string!
+Levee.Admin.InvitationListed.InvitedBy.init -> void
+Levee.Admin.InvitationListed.Role.get -> string!
+Levee.Admin.InvitationListed.Role.init -> void
+Levee.Admin.InvitationListed.State.get -> string!
+Levee.Admin.InvitationListed.State.init -> void
+Levee.Admin.InviteMember
+Levee.Admin.InviteMember.<Clone>$() -> Levee.Admin.InviteMember!
+Levee.Admin.InviteMember.Address.get -> string!
+Levee.Admin.InviteMember.Address.init -> void
+Levee.Admin.InviteMember.Days.get -> int
+Levee.Admin.InviteMember.Days.init -> void
+Levee.Admin.InviteMember.Deconstruct(out string! Organization, out string! Address, out string! Role, out int Days) -> void
+Levee.Admin.InviteMember.Equals(Levee.Admin.InviteMember? other) -> bool
+Levee.Admin.InviteMember.InviteMember(string! Organization, string! Address, string! Role, int Days = 7) -> void
+Levee.Admin.InviteMember.Organization.get -> string!
+Levee.Admin.InviteMember.Organization.init -> void
+Levee.Admin.InviteMember.Role.get -> string!
+Levee.Admin.InviteMember.Role.init -> void
+Levee.Admin.IssueClient
+Levee.Admin.IssueClient.<Clone>$() -> Levee.Admin.IssueClient!
+Levee.Admin.IssueClient.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.IssueClient.Access.init -> void
+Levee.Admin.IssueClient.Deconstruct(out System.Guid Request, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string? ScopeKey, out string? Organization) -> void
+Levee.Admin.IssueClient.Equals(Levee.Admin.IssueClient? other) -> bool
+Levee.Admin.IssueClient.IssueClient(System.Guid Request, System.Collections.Generic.IReadOnlyList<string!>! Access, string? ScopeKey = null, string? Organization = null) -> void
+Levee.Admin.IssueClient.Organization.get -> string?
+Levee.Admin.IssueClient.Organization.init -> void
+Levee.Admin.IssueClient.Request.get -> System.Guid
+Levee.Admin.IssueClient.Request.init -> void
+Levee.Admin.IssueClient.ScopeKey.get -> string?
+Levee.Admin.IssueClient.ScopeKey.init -> void
+Levee.Admin.IssueKey
+Levee.Admin.IssueKey.<Clone>$() -> Levee.Admin.IssueKey!
+Levee.Admin.IssueKey.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.IssueKey.Access.init -> void
+Levee.Admin.IssueKey.Deconstruct(out System.Guid Request, out string! ScopeKey, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string? Holder, out System.DateTimeOffset? ExpiresAt) -> void
+Levee.Admin.IssueKey.Equals(Levee.Admin.IssueKey? other) -> bool
+Levee.Admin.IssueKey.ExpiresAt.get -> System.DateTimeOffset?
+Levee.Admin.IssueKey.ExpiresAt.init -> void
+Levee.Admin.IssueKey.Holder.get -> string?
+Levee.Admin.IssueKey.Holder.init -> void
+Levee.Admin.IssueKey.IssueKey(System.Guid Request, string! ScopeKey, System.Collections.Generic.IReadOnlyList<string!>! Access, string? Holder = null, System.DateTimeOffset? ExpiresAt = null) -> void
+Levee.Admin.IssueKey.Request.get -> System.Guid
+Levee.Admin.IssueKey.Request.init -> void
+Levee.Admin.IssueKey.ScopeKey.get -> string!
+Levee.Admin.IssueKey.ScopeKey.init -> void
+Levee.Admin.KeyListed
+Levee.Admin.KeyListed.<Clone>$() -> Levee.Admin.KeyListed!
+Levee.Admin.KeyListed.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.KeyListed.Access.init -> void
+Levee.Admin.KeyListed.Deconstruct(out System.Guid Id, out string! Prefix, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string! IssuedBy, out System.DateTimeOffset IssuedAt, out System.DateTimeOffset? ExpiresAt, out System.DateTimeOffset? RevokedAt, out System.DateTimeOffset? LastUsedAt, out string? Holder) -> void
+Levee.Admin.KeyListed.Equals(Levee.Admin.KeyListed? other) -> bool
+Levee.Admin.KeyListed.ExpiresAt.get -> System.DateTimeOffset?
+Levee.Admin.KeyListed.ExpiresAt.init -> void
+Levee.Admin.KeyListed.Holder.get -> string?
+Levee.Admin.KeyListed.Holder.init -> void
+Levee.Admin.KeyListed.Id.get -> System.Guid
+Levee.Admin.KeyListed.Id.init -> void
+Levee.Admin.KeyListed.IssuedAt.get -> System.DateTimeOffset
+Levee.Admin.KeyListed.IssuedAt.init -> void
+Levee.Admin.KeyListed.IssuedBy.get -> string!
+Levee.Admin.KeyListed.IssuedBy.init -> void
+Levee.Admin.KeyListed.KeyListed(System.Guid Id, string! Prefix, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset? RevokedAt, System.DateTimeOffset? LastUsedAt, string? Holder) -> void
+Levee.Admin.KeyListed.LastUsedAt.get -> System.DateTimeOffset?
+Levee.Admin.KeyListed.LastUsedAt.init -> void
+Levee.Admin.KeyListed.Prefix.get -> string!
+Levee.Admin.KeyListed.Prefix.init -> void
+Levee.Admin.KeyListed.RevokedAt.get -> System.DateTimeOffset?
+Levee.Admin.KeyListed.RevokedAt.init -> void
+Levee.Admin.ListClients
+Levee.Admin.ListClients.<Clone>$() -> Levee.Admin.ListClients!
+Levee.Admin.ListClients.Deconstruct(out string? ScopeKey, out string? Organization) -> void
+Levee.Admin.ListClients.Equals(Levee.Admin.ListClients? other) -> bool
+Levee.Admin.ListClients.ListClients(string? ScopeKey = null, string? Organization = null) -> void
+Levee.Admin.ListClients.Organization.get -> string?
+Levee.Admin.ListClients.Organization.init -> void
+Levee.Admin.ListClients.ScopeKey.get -> string?
+Levee.Admin.ListClients.ScopeKey.init -> void
+Levee.Admin.ListInvitations
+Levee.Admin.ListInvitations.<Clone>$() -> Levee.Admin.ListInvitations!
+Levee.Admin.ListInvitations.Deconstruct(out string! Organization) -> void
+Levee.Admin.ListInvitations.Equals(Levee.Admin.ListInvitations? other) -> bool
+Levee.Admin.ListInvitations.ListInvitations(string! Organization) -> void
+Levee.Admin.ListInvitations.Organization.get -> string!
+Levee.Admin.ListInvitations.Organization.init -> void
+Levee.Admin.ListKeys
+Levee.Admin.ListKeys.<Clone>$() -> Levee.Admin.ListKeys!
+Levee.Admin.ListKeys.Deconstruct(out string! ScopeKey, out string? Holder) -> void
+Levee.Admin.ListKeys.Equals(Levee.Admin.ListKeys? other) -> bool
+Levee.Admin.ListKeys.Holder.get -> string?
+Levee.Admin.ListKeys.Holder.init -> void
+Levee.Admin.ListKeys.ListKeys(string! ScopeKey, string? Holder = null) -> void
+Levee.Admin.ListKeys.ScopeKey.get -> string!
+Levee.Admin.ListKeys.ScopeKey.init -> void
+Levee.Admin.ListMembers
+Levee.Admin.ListMembers.<Clone>$() -> Levee.Admin.ListMembers!
+Levee.Admin.ListMembers.Deconstruct(out string! Organization) -> void
+Levee.Admin.ListMembers.Equals(Levee.Admin.ListMembers? other) -> bool
+Levee.Admin.ListMembers.ListMembers(string! Organization) -> void
+Levee.Admin.ListMembers.Organization.get -> string!
+Levee.Admin.ListMembers.Organization.init -> void
+Levee.Admin.ListOrganizations
+Levee.Admin.ListOrganizations.<Clone>$() -> Levee.Admin.ListOrganizations!
+Levee.Admin.ListOrganizations.After.get -> string?
+Levee.Admin.ListOrganizations.After.init -> void
+Levee.Admin.ListOrganizations.Deconstruct(out string? After, out int Limit) -> void
+Levee.Admin.ListOrganizations.Equals(Levee.Admin.ListOrganizations? other) -> bool
+Levee.Admin.ListOrganizations.Limit.get -> int
+Levee.Admin.ListOrganizations.Limit.init -> void
+Levee.Admin.ListOrganizations.ListOrganizations(string? After = null, int Limit = 50) -> void
+Levee.Admin.MemberListed
+Levee.Admin.MemberListed.<Clone>$() -> Levee.Admin.MemberListed!
+Levee.Admin.MemberListed.Deconstruct(out string! Subject, out string! Role) -> void
+Levee.Admin.MemberListed.Equals(Levee.Admin.MemberListed? other) -> bool
+Levee.Admin.MemberListed.MemberListed(string! Subject, string! Role) -> void
+Levee.Admin.MemberListed.Role.get -> string!
+Levee.Admin.MemberListed.Role.init -> void
+Levee.Admin.MemberListed.Subject.get -> string!
+Levee.Admin.MemberListed.Subject.init -> void
+Levee.Admin.OrganizationListed
+Levee.Admin.OrganizationListed.<Clone>$() -> Levee.Admin.OrganizationListed!
+Levee.Admin.OrganizationListed.Deconstruct(out string! Organization, out int Members, out System.Collections.Generic.IReadOnlyList<string!>! Owners, out int Projects, out int? PendingInvitations) -> void
+Levee.Admin.OrganizationListed.Equals(Levee.Admin.OrganizationListed? other) -> bool
+Levee.Admin.OrganizationListed.Members.get -> int
+Levee.Admin.OrganizationListed.Members.init -> void
+Levee.Admin.OrganizationListed.Organization.get -> string!
+Levee.Admin.OrganizationListed.Organization.init -> void
+Levee.Admin.OrganizationListed.OrganizationListed(string! Organization, int Members, System.Collections.Generic.IReadOnlyList<string!>! Owners, int Projects, int? PendingInvitations) -> void
+Levee.Admin.OrganizationListed.Owners.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.OrganizationListed.Owners.init -> void
+Levee.Admin.OrganizationListed.PendingInvitations.get -> int?
+Levee.Admin.OrganizationListed.PendingInvitations.init -> void
+Levee.Admin.OrganizationListed.Projects.get -> int
+Levee.Admin.OrganizationListed.Projects.init -> void
+Levee.Admin.OrganizationsPage
+Levee.Admin.OrganizationsPage.<Clone>$() -> Levee.Admin.OrganizationsPage!
+Levee.Admin.OrganizationsPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationListed!>! Organizations, out string? Next) -> void
+Levee.Admin.OrganizationsPage.Equals(Levee.Admin.OrganizationsPage? other) -> bool
+Levee.Admin.OrganizationsPage.Next.get -> string?
+Levee.Admin.OrganizationsPage.Next.init -> void
+Levee.Admin.OrganizationsPage.Organizations.get -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationListed!>!
+Levee.Admin.OrganizationsPage.Organizations.init -> void
+Levee.Admin.OrganizationsPage.OrganizationsPage(System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationListed!>! Organizations, string? Next) -> void
+Levee.Admin.PendingCredentials
+Levee.Admin.PendingCredentials.<Clone>$() -> Levee.Admin.PendingCredentials!
+Levee.Admin.PendingCredentials.Equals(Levee.Admin.PendingCredentials? other) -> bool
+Levee.Admin.PendingCredentials.PendingCredentials() -> void
+Levee.Admin.RedeemCredential
+Levee.Admin.RedeemCredential.<Clone>$() -> Levee.Admin.RedeemCredential!
+Levee.Admin.RedeemCredential.Deconstruct(out System.Guid Receipt) -> void
+Levee.Admin.RedeemCredential.Equals(Levee.Admin.RedeemCredential? other) -> bool
+Levee.Admin.RedeemCredential.Receipt.get -> System.Guid
+Levee.Admin.RedeemCredential.Receipt.init -> void
+Levee.Admin.RedeemCredential.RedeemCredential(System.Guid Receipt) -> void
+Levee.Admin.RevokeClient
+Levee.Admin.RevokeClient.<Clone>$() -> Levee.Admin.RevokeClient!
+Levee.Admin.RevokeClient.Deconstruct(out System.Guid Id, out string? ScopeKey, out string? Organization) -> void
+Levee.Admin.RevokeClient.Equals(Levee.Admin.RevokeClient? other) -> bool
+Levee.Admin.RevokeClient.Id.get -> System.Guid
+Levee.Admin.RevokeClient.Id.init -> void
+Levee.Admin.RevokeClient.Organization.get -> string?
+Levee.Admin.RevokeClient.Organization.init -> void
+Levee.Admin.RevokeClient.RevokeClient(System.Guid Id, string? ScopeKey = null, string? Organization = null) -> void
+Levee.Admin.RevokeClient.ScopeKey.get -> string?
+Levee.Admin.RevokeClient.ScopeKey.init -> void
+Levee.Admin.RevokeInvitation
+Levee.Admin.RevokeInvitation.<Clone>$() -> Levee.Admin.RevokeInvitation!
+Levee.Admin.RevokeInvitation.Deconstruct(out string! Organization, out System.Guid Invitation) -> void
+Levee.Admin.RevokeInvitation.Equals(Levee.Admin.RevokeInvitation? other) -> bool
+Levee.Admin.RevokeInvitation.Invitation.get -> System.Guid
+Levee.Admin.RevokeInvitation.Invitation.init -> void
+Levee.Admin.RevokeInvitation.Organization.get -> string!
+Levee.Admin.RevokeInvitation.Organization.init -> void
+Levee.Admin.RevokeInvitation.RevokeInvitation(string! Organization, System.Guid Invitation) -> void
+Levee.Admin.RevokeKey
+Levee.Admin.RevokeKey.<Clone>$() -> Levee.Admin.RevokeKey!
+Levee.Admin.RevokeKey.Deconstruct(out System.Guid Id, out string! ScopeKey, out string? Holder) -> void
+Levee.Admin.RevokeKey.Equals(Levee.Admin.RevokeKey? other) -> bool
+Levee.Admin.RevokeKey.Holder.get -> string?
+Levee.Admin.RevokeKey.Holder.init -> void
+Levee.Admin.RevokeKey.Id.get -> System.Guid
+Levee.Admin.RevokeKey.Id.init -> void
+Levee.Admin.RevokeKey.RevokeKey(System.Guid Id, string! ScopeKey, string? Holder = null) -> void
+Levee.Admin.RevokeKey.ScopeKey.get -> string!
+Levee.Admin.RevokeKey.ScopeKey.init -> void
+Levee.Admin.RevokeMember
+Levee.Admin.RevokeMember.<Clone>$() -> Levee.Admin.RevokeMember!
+Levee.Admin.RevokeMember.Deconstruct(out string! Organization, out string! Subject) -> void
+Levee.Admin.RevokeMember.Equals(Levee.Admin.RevokeMember? other) -> bool
+Levee.Admin.RevokeMember.Organization.get -> string!
+Levee.Admin.RevokeMember.Organization.init -> void
+Levee.Admin.RevokeMember.RevokeMember(string! Organization, string! Subject) -> void
+Levee.Admin.RevokeMember.Subject.get -> string!
+Levee.Admin.RevokeMember.Subject.init -> void
+override Levee.Admin.CancelCredential.Equals(object? obj) -> bool
+override Levee.Admin.CancelCredential.GetHashCode() -> int
+override Levee.Admin.CancelCredential.ToString() -> string!
+override Levee.Admin.ClientListed.Equals(object? obj) -> bool
+override Levee.Admin.ClientListed.GetHashCode() -> int
+override Levee.Admin.ClientListed.ToString() -> string!
+override Levee.Admin.CredentialAsked.Equals(object? obj) -> bool
+override Levee.Admin.CredentialAsked.GetHashCode() -> int
+override Levee.Admin.CredentialAsked.ToString() -> string!
+override Levee.Admin.CredentialPending.Equals(object? obj) -> bool
+override Levee.Admin.CredentialPending.GetHashCode() -> int
+override Levee.Admin.CredentialPending.ToString() -> string!
+override Levee.Admin.CredentialTaken.Equals(object? obj) -> bool
+override Levee.Admin.CredentialTaken.GetHashCode() -> int
+override Levee.Admin.CredentialTaken.ToString() -> string!
+override Levee.Admin.FoundOrganization.Equals(object? obj) -> bool
+override Levee.Admin.FoundOrganization.GetHashCode() -> int
+override Levee.Admin.FoundOrganization.ToString() -> string!
+override Levee.Admin.GrantMember.Equals(object? obj) -> bool
+override Levee.Admin.GrantMember.GetHashCode() -> int
+override Levee.Admin.GrantMember.ToString() -> string!
+override Levee.Admin.InvitationListed.Equals(object? obj) -> bool
+override Levee.Admin.InvitationListed.GetHashCode() -> int
+override Levee.Admin.InvitationListed.ToString() -> string!
+override Levee.Admin.InviteMember.Equals(object? obj) -> bool
+override Levee.Admin.InviteMember.GetHashCode() -> int
+override Levee.Admin.InviteMember.ToString() -> string!
+override Levee.Admin.IssueClient.Equals(object? obj) -> bool
+override Levee.Admin.IssueClient.GetHashCode() -> int
+override Levee.Admin.IssueClient.ToString() -> string!
+override Levee.Admin.IssueKey.Equals(object? obj) -> bool
+override Levee.Admin.IssueKey.GetHashCode() -> int
+override Levee.Admin.IssueKey.ToString() -> string!
+override Levee.Admin.KeyListed.Equals(object? obj) -> bool
+override Levee.Admin.KeyListed.GetHashCode() -> int
+override Levee.Admin.KeyListed.ToString() -> string!
+override Levee.Admin.ListClients.Equals(object? obj) -> bool
+override Levee.Admin.ListClients.GetHashCode() -> int
+override Levee.Admin.ListClients.ToString() -> string!
+override Levee.Admin.ListInvitations.Equals(object? obj) -> bool
+override Levee.Admin.ListInvitations.GetHashCode() -> int
+override Levee.Admin.ListInvitations.ToString() -> string!
+override Levee.Admin.ListKeys.Equals(object? obj) -> bool
+override Levee.Admin.ListKeys.GetHashCode() -> int
+override Levee.Admin.ListKeys.ToString() -> string!
+override Levee.Admin.ListMembers.Equals(object? obj) -> bool
+override Levee.Admin.ListMembers.GetHashCode() -> int
+override Levee.Admin.ListMembers.ToString() -> string!
+override Levee.Admin.ListOrganizations.Equals(object? obj) -> bool
+override Levee.Admin.ListOrganizations.GetHashCode() -> int
+override Levee.Admin.ListOrganizations.ToString() -> string!
+override Levee.Admin.MemberListed.Equals(object? obj) -> bool
+override Levee.Admin.MemberListed.GetHashCode() -> int
+override Levee.Admin.MemberListed.ToString() -> string!
+override Levee.Admin.OrganizationListed.Equals(object? obj) -> bool
+override Levee.Admin.OrganizationListed.GetHashCode() -> int
+override Levee.Admin.OrganizationListed.ToString() -> string!
+override Levee.Admin.OrganizationsPage.Equals(object? obj) -> bool
+override Levee.Admin.OrganizationsPage.GetHashCode() -> int
+override Levee.Admin.OrganizationsPage.ToString() -> string!
+override Levee.Admin.PendingCredentials.Equals(object? obj) -> bool
+override Levee.Admin.PendingCredentials.GetHashCode() -> int
+override Levee.Admin.PendingCredentials.ToString() -> string!
+override Levee.Admin.RedeemCredential.Equals(object? obj) -> bool
+override Levee.Admin.RedeemCredential.GetHashCode() -> int
+override Levee.Admin.RedeemCredential.ToString() -> string!
+override Levee.Admin.RevokeClient.Equals(object? obj) -> bool
+override Levee.Admin.RevokeClient.GetHashCode() -> int
+override Levee.Admin.RevokeClient.ToString() -> string!
+override Levee.Admin.RevokeInvitation.Equals(object? obj) -> bool
+override Levee.Admin.RevokeInvitation.GetHashCode() -> int
+override Levee.Admin.RevokeInvitation.ToString() -> string!
+override Levee.Admin.RevokeKey.Equals(object? obj) -> bool
+override Levee.Admin.RevokeKey.GetHashCode() -> int
+override Levee.Admin.RevokeKey.ToString() -> string!
+override Levee.Admin.RevokeMember.Equals(object? obj) -> bool
+override Levee.Admin.RevokeMember.GetHashCode() -> int
+override Levee.Admin.RevokeMember.ToString() -> string!
+static Levee.Admin.CancelCredential.operator !=(Levee.Admin.CancelCredential? left, Levee.Admin.CancelCredential? right) -> bool
+static Levee.Admin.CancelCredential.operator ==(Levee.Admin.CancelCredential? left, Levee.Admin.CancelCredential? right) -> bool
+static Levee.Admin.ClientListed.operator !=(Levee.Admin.ClientListed? left, Levee.Admin.ClientListed? right) -> bool
+static Levee.Admin.ClientListed.operator ==(Levee.Admin.ClientListed? left, Levee.Admin.ClientListed? right) -> bool
+static Levee.Admin.Contracts.LeveeCatalog.Catalog.get -> Levee.OperationCatalog!
+static Levee.Admin.CredentialAsked.operator !=(Levee.Admin.CredentialAsked? left, Levee.Admin.CredentialAsked? right) -> bool
+static Levee.Admin.CredentialAsked.operator ==(Levee.Admin.CredentialAsked? left, Levee.Admin.CredentialAsked? right) -> bool
+static Levee.Admin.CredentialPending.operator !=(Levee.Admin.CredentialPending? left, Levee.Admin.CredentialPending? right) -> bool
+static Levee.Admin.CredentialPending.operator ==(Levee.Admin.CredentialPending? left, Levee.Admin.CredentialPending? right) -> bool
+static Levee.Admin.CredentialTaken.operator !=(Levee.Admin.CredentialTaken? left, Levee.Admin.CredentialTaken? right) -> bool
+static Levee.Admin.CredentialTaken.operator ==(Levee.Admin.CredentialTaken? left, Levee.Admin.CredentialTaken? right) -> bool
+static Levee.Admin.FoundOrganization.operator !=(Levee.Admin.FoundOrganization? left, Levee.Admin.FoundOrganization? right) -> bool
+static Levee.Admin.FoundOrganization.operator ==(Levee.Admin.FoundOrganization? left, Levee.Admin.FoundOrganization? right) -> bool
+static Levee.Admin.GrantMember.operator !=(Levee.Admin.GrantMember? left, Levee.Admin.GrantMember? right) -> bool
+static Levee.Admin.GrantMember.operator ==(Levee.Admin.GrantMember? left, Levee.Admin.GrantMember? right) -> bool
+static Levee.Admin.InvitationListed.operator !=(Levee.Admin.InvitationListed? left, Levee.Admin.InvitationListed? right) -> bool
+static Levee.Admin.InvitationListed.operator ==(Levee.Admin.InvitationListed? left, Levee.Admin.InvitationListed? right) -> bool
+static Levee.Admin.InviteMember.operator !=(Levee.Admin.InviteMember? left, Levee.Admin.InviteMember? right) -> bool
+static Levee.Admin.InviteMember.operator ==(Levee.Admin.InviteMember? left, Levee.Admin.InviteMember? right) -> bool
+static Levee.Admin.IssueClient.operator !=(Levee.Admin.IssueClient? left, Levee.Admin.IssueClient? right) -> bool
+static Levee.Admin.IssueClient.operator ==(Levee.Admin.IssueClient? left, Levee.Admin.IssueClient? right) -> bool
+static Levee.Admin.IssueKey.operator !=(Levee.Admin.IssueKey? left, Levee.Admin.IssueKey? right) -> bool
+static Levee.Admin.IssueKey.operator ==(Levee.Admin.IssueKey? left, Levee.Admin.IssueKey? right) -> bool
+static Levee.Admin.KeyListed.operator !=(Levee.Admin.KeyListed? left, Levee.Admin.KeyListed? right) -> bool
+static Levee.Admin.KeyListed.operator ==(Levee.Admin.KeyListed? left, Levee.Admin.KeyListed? right) -> bool
+static Levee.Admin.ListClients.operator !=(Levee.Admin.ListClients? left, Levee.Admin.ListClients? right) -> bool
+static Levee.Admin.ListClients.operator ==(Levee.Admin.ListClients? left, Levee.Admin.ListClients? right) -> bool
+static Levee.Admin.ListInvitations.operator !=(Levee.Admin.ListInvitations? left, Levee.Admin.ListInvitations? right) -> bool
+static Levee.Admin.ListInvitations.operator ==(Levee.Admin.ListInvitations? left, Levee.Admin.ListInvitations? right) -> bool
+static Levee.Admin.ListKeys.operator !=(Levee.Admin.ListKeys? left, Levee.Admin.ListKeys? right) -> bool
+static Levee.Admin.ListKeys.operator ==(Levee.Admin.ListKeys? left, Levee.Admin.ListKeys? right) -> bool
+static Levee.Admin.ListMembers.operator !=(Levee.Admin.ListMembers? left, Levee.Admin.ListMembers? right) -> bool
+static Levee.Admin.ListMembers.operator ==(Levee.Admin.ListMembers? left, Levee.Admin.ListMembers? right) -> bool
+static Levee.Admin.ListOrganizations.operator !=(Levee.Admin.ListOrganizations? left, Levee.Admin.ListOrganizations? right) -> bool
+static Levee.Admin.ListOrganizations.operator ==(Levee.Admin.ListOrganizations? left, Levee.Admin.ListOrganizations? right) -> bool
+static Levee.Admin.MemberListed.operator !=(Levee.Admin.MemberListed? left, Levee.Admin.MemberListed? right) -> bool
+static Levee.Admin.MemberListed.operator ==(Levee.Admin.MemberListed? left, Levee.Admin.MemberListed? right) -> bool
+static Levee.Admin.OrganizationListed.operator !=(Levee.Admin.OrganizationListed? left, Levee.Admin.OrganizationListed? right) -> bool
+static Levee.Admin.OrganizationListed.operator ==(Levee.Admin.OrganizationListed? left, Levee.Admin.OrganizationListed? right) -> bool
+static Levee.Admin.OrganizationsPage.operator !=(Levee.Admin.OrganizationsPage? left, Levee.Admin.OrganizationsPage? right) -> bool
+static Levee.Admin.OrganizationsPage.operator ==(Levee.Admin.OrganizationsPage? left, Levee.Admin.OrganizationsPage? right) -> bool
+static Levee.Admin.PendingCredentials.operator !=(Levee.Admin.PendingCredentials? left, Levee.Admin.PendingCredentials? right) -> bool
+static Levee.Admin.PendingCredentials.operator ==(Levee.Admin.PendingCredentials? left, Levee.Admin.PendingCredentials? right) -> bool
+static Levee.Admin.RedeemCredential.operator !=(Levee.Admin.RedeemCredential? left, Levee.Admin.RedeemCredential? right) -> bool
+static Levee.Admin.RedeemCredential.operator ==(Levee.Admin.RedeemCredential? left, Levee.Admin.RedeemCredential? right) -> bool
+static Levee.Admin.RevokeClient.operator !=(Levee.Admin.RevokeClient? left, Levee.Admin.RevokeClient? right) -> bool
+static Levee.Admin.RevokeClient.operator ==(Levee.Admin.RevokeClient? left, Levee.Admin.RevokeClient? right) -> bool
+static Levee.Admin.RevokeInvitation.operator !=(Levee.Admin.RevokeInvitation? left, Levee.Admin.RevokeInvitation? right) -> bool
+static Levee.Admin.RevokeInvitation.operator ==(Levee.Admin.RevokeInvitation? left, Levee.Admin.RevokeInvitation? right) -> bool
+static Levee.Admin.RevokeKey.operator !=(Levee.Admin.RevokeKey? left, Levee.Admin.RevokeKey? right) -> bool
+static Levee.Admin.RevokeKey.operator ==(Levee.Admin.RevokeKey? left, Levee.Admin.RevokeKey? right) -> bool
+static Levee.Admin.RevokeMember.operator !=(Levee.Admin.RevokeMember? left, Levee.Admin.RevokeMember? right) -> bool
+static Levee.Admin.RevokeMember.operator ==(Levee.Admin.RevokeMember? left, Levee.Admin.RevokeMember? right) -> bool

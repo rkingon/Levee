@@ -1,0 +1,144 @@
+using Levee.Admin;
+using Levee.Organizations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// Levee's own directory and invitation operations, through the dispatcher as the Host sends them: the app's staff record's
+/// alone, a destructive one run only once its very call is approved, the founding hook in the founding's transaction.
+/// </summary>
+public sealed partial class ParentAdministrationTests
+{
+    /// <summary>Approves exactly the calls a test approved, each once, by their whole input.</summary>
+    private sealed class ApprovedCalls : IApprovals
+    {
+        public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Approved = new();
+
+        public Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult(Approved.TryRemove(asked.Hash, out _));
+
+        public Task<string> PendingAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult(asked.Hash);
+    }
+
+    /// <summary>The app's own organization row, made in the founding's transaction; refused for an owner named "refused".</summary>
+    private sealed class OrgRows(IAmbientTransaction ambient) : IParentFounding
+    {
+        public async Task<Result<Unit>> FoundAsync(string parent, string owner, OperationContext context, CancellationToken ct)
+        {
+            if (owner == "refused")
+            {
+                return Error.Validation("orgs.refused", "No.");
+            }
+            var (connection, transaction) = ambient.Current!.Value;
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "insert into org_rows (organization_id, owner) values (@id, @owner)";
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("id", parent));
+            command.Parameters.Add(new Npgsql.NpgsqlParameter("owner", owner));
+            await command.ExecuteNonQueryAsync(ct);
+            return Unit.Value;
+        }
+    }
+
+    private static string Shown(OrganizationListed o) => $"{o.Organization}:{o.Members}:{string.Join('|', o.Owners)}:{o.Projects}:{o.PendingInvitations}";
+
+    private static IHost Admin(Database db) => Build(db, services: s =>
+    {
+        s.AddScoped<IApprovals, ApprovedCalls>();
+        s.AddScoped<IParentFounding, OrgRows>();
+    });
+
+    [Fact]
+    public async Task Staff_list_found_and_administer_organizations_through_levees_own_operations_and_no_one_else_does()
+    {
+        var db = await DatabaseAsync();
+        using var host = Admin(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sam = new StaffMember("sam", "s1");
+
+        var listed = await dispatcher.SendAsync(new ListOrganizations(), sam, Ct);
+        var founded = await dispatcher.SendAsync(new FoundOrganization(Globex, "gus"), sam, Ct);
+        var members = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), sam, Ct);
+        var tooMany = await dispatcher.SendAsync(new ListOrganizations(Limit: 101), sam, Ct);
+        var notStaff = await dispatcher.SendAsync(new ListOrganizations(), new OrgStaff("sam"), Ct);
+        var member = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), new Person("ada"), Ct);
+
+        Assert.Equal(["acme:2:ada:1:0"], listed.Value.Organizations.Select(Shown));
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Assert.Equal("gus:owner", await OrgMembersAsync(db, Globex));
+        Assert.Equal("gus", await OwnerScalarAsync(db, $"select owner from org_rows where organization_id = '{Globex}'"));
+        Assert.Equal([new MemberListed("ada", "owner"), new MemberListed("bo", "reader")], members.Value);
+        Assert.Equal(LeveeErrors.InvalidInput, tooMany.Error?.Code);
+        Assert.Equal(LeveeErrors.StaffOnly, notStaff.Error?.Code);
+        Assert.Equal(LeveeErrors.StaffOnly, member.Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_founding_refused_on_either_side_leaves_neither_the_apps_row_nor_a_member()
+    {
+        var db = await DatabaseAsync();
+        using var host = Admin(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sam = new StaffMember("sam", "s1");
+
+        var taken = await dispatcher.SendAsync(new FoundOrganization(Acme, "gus"), sam, Ct);
+        var refused = await dispatcher.SendAsync(new FoundOrganization(Initech, "refused"), sam, Ct);
+
+        Assert.Equal(LeveeErrors.Taken, taken.Error?.Code);
+        Assert.Equal("orgs.refused", refused.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from org_rows"));
+        Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
+        Assert.Equal("", await OrgMembersAsync(db, Initech));
+    }
+
+    /// <summary>A grant and a revocation run once a person approves that very call: unapproved, or changed since, nothing is done.</summary>
+    [Fact]
+    public async Task A_grant_or_revocation_runs_only_once_its_very_call_is_approved()
+    {
+        var db = await DatabaseAsync();
+        using var host = Admin(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sam = new StaffMember("sam", "s1");
+
+        var unapproved = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var hash = unapproved.Error!.Message.Split("receipt is ", 2)[1].Split(';', 2)[0];
+        ApprovedCalls.Approved[hash] = true;
+        var changed = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "owner"), sam, Ct);
+        var approved = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var again = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var undeclared = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "admin"), sam, Ct);
+        var revoke = await dispatcher.SendAsync(new RevokeMember(Acme, "ada"), sam, Ct);
+
+        Assert.Equal(LeveeErrors.ApprovalRequired, unapproved.Error?.Code);
+        Assert.Equal(LeveeErrors.ApprovalRequired, changed.Error?.Code);
+        Assert.True(approved.IsSuccess, approved.Error?.Message);
+        Assert.Equal(LeveeErrors.ApprovalRequired, again.Error?.Code);
+        Assert.Equal(LeveeErrors.ApprovalRequired, undeclared.Error?.Code);
+        Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
+        Assert.Equal("ada:owner,bo:reader,cy:reader", await OrgMembersAsync(db, Acme));
+    }
+
+    [Fact]
+    public async Task Staff_invite_list_and_revoke_an_organizations_invitations_through_levees_own_operations()
+    {
+        var db = await DatabaseAsync();
+        using var host = Admin(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sam = new StaffMember("sam", "s1");
+
+        var invited = await dispatcher.SendAsync(new InviteMember(Globex, "Gia@Example.test", "owner"), sam, Ct);
+        var tooLong = await dispatcher.SendAsync(new InviteMember(Globex, "gia@example.test", "owner", Days: 31), sam, Ct);
+        var noRole = await dispatcher.SendAsync(new InviteMember(Globex, "gia@example.test", "admin"), sam, Ct);
+        var listed = await dispatcher.SendAsync(new Levee.Admin.ListInvitations(Globex), sam, Ct);
+        var directory = await dispatcher.SendAsync(new ListOrganizations(), sam, Ct);
+        var revoke = await dispatcher.SendAsync(new RevokeInvitation(Globex, invited.Value), sam, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(LeveeErrors.InvalidInput, tooLong.Error?.Code);
+        Assert.Equal(LeveeErrors.InvalidInput, noRole.Error?.Code);
+        Assert.Equal([(invited.Value, "gia@example.test", "owner", "sam", "pending")], listed.Value.Select(i => (i.Id, i.Address, i.Role, i.InvitedBy, i.State)));
+        Assert.Contains("globex:0::0:1", directory.Value.Organizations.Select(Shown));
+        Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
+    }
+}

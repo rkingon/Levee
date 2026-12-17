@@ -137,8 +137,7 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     }
 
     /// <summary>A receipt is the person's own, in their own session: no credential, and no work restored from one, takes or redeems it.</summary>
-    private static bool Human(Principal principal) =>
-        CredentialLimits.Of(principal) is null && principal is not IMemberPrincipal && principal.Kind == SubjectKind.Operator;
+    private static bool Human(Principal principal) => StaffCallers.Are(principal) && CredentialLimits.Of(principal) is null;
 
     /// <summary>The connection a staff person's delegate holds (its client, consent and grant): none where the person asked themselves.</summary>
     private static Connection? Delegation(Principal principal) => null;

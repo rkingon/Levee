@@ -31,7 +31,7 @@
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Levee's own modules reach what core keeps internal, shipping in lockstep with it. -->
     <InternalsVisibleTo Include="Levee.Invitations" />
-    <InternalsVisibleTo Include="Levee.Directory" />
+    <InternalsVisibleTo Include="Levee.Organizations" />
     <!-- The contracts of Levee's own administration carry the mark that makes each operation a module's. -->
     <InternalsVisibleTo Include="Levee.Admin.Contracts" />
     <InternalsVisibleTo Include="Levee.Webhooks" />

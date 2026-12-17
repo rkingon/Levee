@@ -3,7 +3,7 @@ using Levee.Admin;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-[assembly: Levee.LeveeModule(typeof(Levee.Directory.DirectoryModule), Levee.Directory.DirectoryModule.ModuleName, 0)]
+[assembly: Levee.LeveeModule(typeof(Levee.Organizations.OrganizationsModule), Levee.Organizations.OrganizationsModule.ModuleName, 0)]
 
 // The operations the directory contributes, handled here, as a module of Levee's own declares them.
 [assembly: Levee.LeveeHandles(typeof(ListOrganizations))]
@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 [assembly: Levee.LeveeHandles(typeof(GrantMember))]
 [assembly: Levee.LeveeHandles(typeof(RevokeMember))]
 
-namespace Levee.Directory;
+namespace Levee.Organizations;
 
 /// <summary>
 /// The platform's directory, a module of Levee's own: its staff list the organizations Levee holds (<see cref="IMemberships.ParentsAsync"/>),
@@ -20,9 +20,9 @@ namespace Levee.Directory;
 /// connect. Over core's memberships, so it installs nothing of its own.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class DirectoryModule : LeveeModule
+public sealed class OrganizationsModule : LeveeModule
 {
-    internal const string ModuleName = "directory";
+    internal const string ModuleName = "organizations";
 
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {

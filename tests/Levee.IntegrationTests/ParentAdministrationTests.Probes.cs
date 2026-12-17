@@ -17,6 +17,9 @@ internal sealed class OrgAdminAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("org.platform", OrgStaff or BackOffice or SystemPrincipal) => null,
+            // Levee's own administration, to the app's staff record alone: the gate refuses anyone else whatever this grants.
+            ("levee.directory.read" or "levee.directory.write", StaffMember) when request.Scope.Platform => null,
+            ("levee.directory.read" or "levee.directory.write", OrgStaff) => null,
             (_, Person) => null,
             ("org.create", SystemPrincipal) => null,
             ("member.read", SystemPrincipal) => null,

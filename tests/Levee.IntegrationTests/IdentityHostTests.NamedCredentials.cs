@@ -161,4 +161,36 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.AccessReserved, inScope.Error?.Code);
         Assert.StartsWith(Levee.EntityFrameworkCore.PostgresChecks.ClientAdoptedReserved.Format("crm-app", "levee.directory.write"), adopted.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Levee's own credential operations: asked for by staff, a receipt and never a secret; taken only in-process, the redemption
+    /// never reachable by name over HTTP; a revocation approved call by call; a back office refused, staff's alone.
+    /// </summary>
+    [Fact]
+    public async Task Levees_credential_operations_answer_a_receipt_the_staff_person_redeems_in_process_alone()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        var sam = new StaffMember("sam", "s1");
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        var asked = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration", "signed-in"]), sam, Ct);
+        var byBackOffice = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), Crm("integration"), Ct);
+        var pending = await dispatcher.SendAsync(new Levee.Admin.PendingCredentials(), sam, Ct);
+        var overHttp = await SendAsync(http, "levee.credentials.redeem", new { receipt = asked.Value.Receipt }, null);
+        var taken = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(asked.Value.Receipt), sam, Ct);
+        var who = await SendAsync(http, "identity.whoami", new { }, taken.Value.Secret);
+        var listed = await dispatcher.SendAsync(new Levee.Admin.ListKeys("acme:live"), sam, Ct);
+        var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeKey(taken.Value.Id, "acme:live"), sam, Ct);
+
+        Assert.True(asked.IsSuccess, asked.Error?.Message);
+        Assert.Equal(LeveeErrors.StaffOnly, byBackOffice.Error?.Code);
+        Assert.Equal([("api_key", "scope acme:live", "integration,signed-in")], pending.Value.Select(p => (p.Kind, p.Target, string.Join(',', p.Access))));
+        Assert.Equal(LeveeErrors.UnknownOperation, Code(overHttp.Body));
+        Assert.Equal("api_key", taken.Value.Kind);
+        Assert.Equal($"Integration:{taken.Value.PublicId}", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}");
+        Assert.Equal([taken.Value.Id], listed.Value.Select(k => k.Id));
+        Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
+    }
 }

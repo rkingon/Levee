@@ -11,10 +11,17 @@ call approved by a person, a credential's secret taken by the person and never b
 ## You write
 
 A reference per module, from the project that declares the app's context, as any module is composed
-([A module](modules.md)): `Levee.Directory` for organizations and their members; `Levee.Invitations`, `Levee.ApiAccess`,
+([A module](modules.md)): `Levee.Organizations` for organizations and their members; `Levee.Invitations`, `Levee.ApiAccess`,
 `Levee.Oxbow`, `Levee.Inbound`, `Levee.Webhooks` and `Levee.Events` bring their own operations with them.
 
-<!-- snippet: admin-composed -->
+```xml
+<!-- In the project that declares the app's context: -->
+<PackageReference Include="Levee.Organizations" />
+<PackageReference Include="Levee.ApiAccess" />
+```
+
+Staff take the credentials they ask for on the Host's own page, which Levee.Identity's Host side serves where the app takes
+staff connections ([Staff through any MCP client](sign-in.md)).
 
 Staff are the app's `[SignedIn(Caller.Staff)]` record, as the app's sign-in decision makes them ([Staff](sign-in.md)); the
 access policy grants the words to them:
@@ -31,7 +38,7 @@ selects them one by one, so a client may read and change nothing. Every operatio
 
 | Set | Read (`.read`) | Write (`.write`) | Composed by |
 |---|---|---|---|
-| directory | `levee.orgs.list`, `levee.members.list`, `levee.invitations.list` | `levee.orgs.found`, `levee.members.grant`\*, `levee.members.revoke`\*, `levee.invitations.invite`, `levee.invitations.revoke`\* | Levee.Directory, Levee.Invitations |
+| directory | `levee.orgs.list`, `levee.members.list`, `levee.invitations.list` | `levee.orgs.found`, `levee.members.grant`\*, `levee.members.revoke`\*, `levee.invitations.invite`, `levee.invitations.revoke`\* | Levee.Organizations, Levee.Invitations |
 | credentials | `levee.keys.list`, `levee.clients.list` | `levee.keys.issue`, `levee.keys.revoke`\*, `levee.clients.issue`, `levee.clients.revoke`\* | Levee.ApiAccess |
 | jobs | `levee.jobs.list`, `levee.jobs.inspect` | `levee.jobs.retry`\*, `levee.jobs.cancel`\* | Levee.Oxbow |
 | deliveries | `levee.inbound.list`, `levee.webhooks.list` | `levee.inbound.replay`\*, `levee.webhooks.replay`\* | Levee.Inbound, Levee.Webhooks |

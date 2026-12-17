@@ -13,7 +13,7 @@ namespace Levee.IntegrationTests;
 /// revoke and invite from a platform operation, a member never; and a Tool imports an organization's members. As the runtime
 /// role, never the owner. Each test in a database of its own, since a schema has one hierarchy.
 /// </summary>
-public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed partial class ParentAdministrationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,6 +35,8 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
             {LeveeSchema.ParentIsolation("projects", "organization_id")}
             {(mapped ? LeveeSchema.ScopeParents("projects", "id", "organization_id") : "")}
             create table org_notes (id uuid primary key, organization_id {keyType} not null, text text not null);
+            create table org_rows (organization_id {keyType} primary key, owner text not null);
+            {LeveeSchema.ParentIsolation("org_rows", "organization_id")}
             {LeveeSchema.ParentIsolation("org_notes", "organization_id")}
             create table project_notes (id uuid primary key, project text not null, text text not null);
             {LeveeSchema.PartitionIsolation("project_notes", "project")}
@@ -74,7 +76,7 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
 
     private static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db, bool invitations = true)
+    private static IHost Build(Database db, bool invitations = true, Action<IServiceCollection>? services = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
@@ -87,6 +89,7 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         builder.Services.AddLeveePostgres<OrgDb>();
         builder.Services.AddSingleton<IAccessPolicy, OrgAdminAccess>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        services?.Invoke(builder.Services);
         if (!invitations)
         {
             var composed = builder.Services.Single(d => d.ServiceType == typeof(ComposedModules));

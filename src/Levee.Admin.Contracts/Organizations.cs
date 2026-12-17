@@ -4,7 +4,7 @@ namespace Levee.Admin;
 /// The organizations Levee holds a member, a project or a pending invitation for, in the order of their keys, a page at a time:
 /// Levee's own record of them, never the app's (its names, its plans).
 /// </summary>
-[LeveeModuleOperation("directory")]
+[LeveeModuleOperation("organizations")]
 [Operation("levee.orgs.list", "levee.directory.read", Platform = true,
     Summary = "The organizations with a member, a project or a pending invitation, a page at a time by key.")]
 public sealed record ListOrganizations(string? After = null, int Limit = 50) : IOperation<OrganizationsPage>;
@@ -25,12 +25,12 @@ public sealed record OrganizationListed(string Organization, int Members, IReadO
 /// already (<c>scope.taken</c>). Where the app keeps a row of its own for an organization, its founding hook makes it in the same
 /// transaction.
 /// </summary>
-[LeveeModuleOperation("directory")]
+[LeveeModuleOperation("organizations")]
 [Operation("levee.orgs.found", "levee.directory.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Conflicts,
     Summary = "Founds an organization with its first owner.")]
 public sealed record FoundOrganization(string Organization, string Owner) : IOperation<Unit>;
 
-[LeveeModuleOperation("directory")]
+[LeveeModuleOperation("organizations")]
 [Operation("levee.members.list", "levee.directory.read", Platform = true, Summary = "An organization's members, each with their role.")]
 public sealed record ListMembers(string Organization) : IOperation<IReadOnlyList<MemberListed>>;
 
@@ -40,13 +40,13 @@ public sealed record MemberListed(string Subject, string Role);
 /// Makes <c>Subject</c> a member of the organization with <c>Role</c>, or changes their role: refused where it leaves the
 /// organization no owner (<c>scope.last_owner</c>), and for a role granting a word the caller's connection doesn't hold.
 /// </summary>
-[LeveeModuleOperation("directory")]
+[LeveeModuleOperation("organizations")]
 [Operation("levee.members.grant", "levee.directory.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true,
     Summary = "Grants a member of an organization a role, or changes theirs.")]
 public sealed record GrantMember(string Organization, string Subject, string Role) : IOperation<Unit>;
 
 /// <summary>Removes <c>Subject</c> from the organization: false where they weren't a member; refused for its last owner.</summary>
-[LeveeModuleOperation("directory")]
+[LeveeModuleOperation("organizations")]
 [Operation("levee.members.revoke", "levee.directory.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true,
     Summary = "Removes a member from an organization.")]
 public sealed record RevokeMember(string Organization, string Subject) : IOperation<bool>;
