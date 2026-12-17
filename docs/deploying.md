@@ -232,6 +232,171 @@ routed pages inside it:
 ```
 <!-- end-snippet -->
 
+### From 0.17.2 to 0.18.0
+
+0.18.0 moves every policy of Levee's to read each of its calls once a statement, and adds staff's administration as
+modules of Levee's own. It upgrades Levee's schema and six modules' schemas, and a 0.18 Host composing a module doesn't
+start until the database holds it at its package's version, naming the fix. In order:
+
+1. **Every reader of the database on 0.17.2 first.** Each Host, each queue worker and the image a rollback would deploy
+   runs 0.17.2 before 0.18's migration runs: the migration moves each table's policies to a form 0.17.2 reads and 0.17.0
+   doesn't, and a 0.17.0 Host refuses its own tables at its start, and binds no sealed row, OAuth grant or child to its
+   root, on a moved database ([the decision](decisions/the-scope-policy-read-once-a-statement.md#the-rollout)). No Tool
+   can see the fleet, so this is the deployment's to hold. From 0.17.0 or 0.17.1, every reader moves to 0.17.2 first
+   ([From 0.17.1 to 0.17.2](#from-0171-to-0172)). Its migration may run then, or be left to 0.18's, which fills the
+   ledgers' keys too and holds both ledgers, reads included, until it commits: a million idempotency keys and a million
+   once markers took about 17 minutes ([measured](decisions/the-scope-policy-read-once-a-statement.md#measured)), so a
+   large ledger is better upgraded in 0.17.2's deploy, apart from 0.18's.
+2. **The tool and the packages, to 0.18.0**, as for any release ([Upgrading](#upgrading)).
+3. **What the build and the start now ask of the app,** each named where it fails:
+   - **A Host activates the Host sides it references through its generated `AddLeveeHost` and `MapLeveeHost`**
+     (LEVEE196, [A module of Levee's own](modules.md#a-module-of-levees-own)).
+     `builder.Services.AddLeveeIdentity(configuration, environment, o => …)` becomes
+     `builder.AddLeveeHost(o => o.Identity(i => …, auth => auth.AddGoogle(…)))`; `.AddLeveeApiKeys()` becomes
+     `o.ApiKeys()` (`o.ApiKeys(asDefault: true)` where Levee.Identity isn't served and keys are the default scheme); each
+     `app.MapLeveeWebhook<TSource>(pattern[, root])` becomes `o.Webhook<TSource>(pattern[, root])`; and
+     `app.MapLeveeIdentity()` becomes `app.MapLeveeHost()`, after `UseAuthentication()` and `UseAuthorization()`. A
+     worker or a Tool that references no Host side, or a Tool that references Identity's for `LeveeIdentitySetup`, changes
+     nothing.
+   - **A drain names its login, and the Tool grants the drains the app declares.** `d.DataSource = _ =>
+     LeveeDataSource.Create(configuration, environment, "drain")` becomes `d.Login = "drain"`. The Tool calls the
+     Composition's registration on a collection of its own, as a Host does (`var registered = new ServiceCollection();
+     registered.Add<YourApp>(configuration, environment);`), and replaces `LeveeSchema.DrainGrants(drain)` with
+     `LeveeSchema.Drains(roles)`, the roles the settings give each login of `LeveeOwnerPlan.Of(registered).DrainLogins`,
+     in the grants' transaction after `LeveeSchema.Grants` and Oxbow's ([the Tool, whole](postgres.md#the-tool-whole)).
+     Its first run reads the drains an earlier release granted; a role no drain names any longer loses what a drain's
+     grants gave it, and a login merely in the settings grants nothing. An app with no Composition, or a drain kept on a
+     connection string or a data source of its own, keeps its drain's grants by hand.
+   - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
+     `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old
+     name's clients (`dotnet levee diff`). No key or client is issued a `levee.` word either (`access.reserved`, and
+     `LeveeOwner.AdoptClientAsync` throws).
+   - **Two operations sharing an MCP tool's name fail the build** (LEVEE103): `a.b_c` and `a_b.c` are one tool, refused
+     now in every composition root, Contracts project and web, not only where the app served MCP, and a catalog made at
+     run time is refused at start, naming each. Rename the newer one.
+   - **A module's operations are the platform's staff's** ([A module's operations](modules.md#a-modules-operations)):
+     refused `access.staff_only` to anyone but staff before the access policy is asked, then granted as a module grants
+     (`request.ModuleGranted`). Keep the scaffold's `_ when request.ModuleGranted => null` arm; refuse one of them in an
+     arm above it, and open one to other callers with `o.BeyondStaff<TOperation>()`, which the policy then decides.
+   - **A module's sender is granted its deliveries by its module:** the policy's arms granting
+     `{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }` and `WebhookSender`'s grant nothing more, so take
+     them out (refuse a delivery in an arm above `ModuleGranted`'s to veto it). A delivery's handler that sends another
+     of the app's operations as the sender (`context.Principal`) is refused it (`access.not_granted`): it sends it as the
+     platform, `new SystemPrincipal("<your-sender>")`.
+   - **A user's consent is mapped by one call** (LEVEE253,
+     [a user's consent](connections.md#a-users-consent)). `LeveeConsent.Begin` and the callback-only
+     `MapLeveeConsent(callback, finish[, caller])` are gone:
+     `app.MapLeveeConsent<YourFormPage>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new
+     ConnectDrive(connection, tenant), "/connections/drive/callback", callback => new ConsentDrive(callback))` in a web,
+     a Host's with `LeveeIdentitySession.Scheme, LeveeSignIn.Principal` after it. The begin's
+     `MapPost(...).DisableAntiforgery()` route and the form page's own `MapGet` are deleted; the form's page is a
+     `LeveePage<ConsentFormState>` rendering `<PostForm To="@State.Connect">` (or, where `State.Connect` is null, a link to
+     `State.Continue`), Levee's plain form where a Host names none. A second form on the same callback is
+     `.Form<YourOtherFormPage>(path, begin)`. A Host that passed a delegate (`Func<HttpContext, Principal?>`) names its
+     cookie's scheme and maps its `ClaimsPrincipal`. A callback that isn't one literal path of its own (a template, under
+     a group whose prefix has a parameter, or mapped by two consents) refuses the start.
+   - **A Host that adds an external sign-in scheme declares external logins**
+     (`o.Identity(i => i.SignIn.ExternalLogins(), auth => auth.AddGoogle(…))`), or takes the scheme out: an `.AddGoogle(...)` beside none no longer starts
+     ([External logins the app supplies](sign-in.md#external-logins-the-app-supplies)).
+   - **`IMemberships`, `IApiKeys` and `IRegisteredClients` gained members** (`ParentsAsync`; `IssueAsync`, `RevokeAsync`
+     and `ListAsync` at a `CredentialTarget`), each defaulting to a throw with its Fix, so an app's own implementation
+     compiles; implement them where they're called.
+   - **A founding is held to its caller's words:** `IMemberships.FoundParentAsync` fails `access.beyond_issuer` where the
+     caller's credential (a back office's client, an API key, a staff connection) doesn't hold every word the top role
+     grants, or is bound to a scope key. A back office that founds organizations is issued the top role's words, or founds
+     as staff signed in.
+
+   What an app takes up when it chooses, in this release or a later deploy:
+   - **A provider's key split out of its settings** (LEVEE270, [Vendor calls](providers.md#its-settings)), so Development
+     stops asking for a key it never sends. Before:
+     `[Settings("AcmeMail")] internal sealed partial record AcmeMailSettings(Uri Url, [property: Secret] string Key);`
+     with `.AddHttpMessageHandler<AcmeMailAuth>()`. After: `[Settings("AcmeMail")] internal sealed record
+     AcmeMailSettings(Uri Url);` beside `[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi))] internal sealed partial record
+     AcmeMailKey([property: Secret] string Key);`, registered
+     `services.AddLeveeProvider<AcmeMailApi, AcmeMailSettings>(s => s.Url).AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key
+     => key.Key))` (`Header`, `Headers`, `Basic` or `Query` where the vendor reads it there), the handler deleted. The key
+     keeps its configuration key (`AcmeMail:Key`): a deployment sets nothing new. A client-credentials client kept as a key
+     is `AddLeveeClientCredentials<AcmeSettings, AcmeClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret)`.
+   - **Staff's administration:** the organizations', members', invitations' and credentials' operations come with
+     Levee.Organizations, Levee.Invitations and Levee.ApiAccess, the inbound, webhooks and drains operations with their
+     modules, and the jobs' and the audit's with a reference to `Levee.Admin` from the project that declares the app's
+     context ([admin](admin.md)). Each change is approved call by call (`IApprovals`, Levee.Identity's for staff).
+   - **Staff through any MCP client:** `o.ThirdPartyClients(t => t.Staff())`, `.LeveeStaffAccess(words)` beside a
+     resource's mark, and a `[SignedIn(Caller.StaffDelegate)]` record (LEVEE180 and LEVEE044 name its shape), in a deploy
+     after every Host that validates or introspects Levee's tokens, and every queue worker, runs 0.18: an earlier Host
+     doesn't hold a staff delegate's token to its connection
+     ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
+   - **A subscription resumed where its reader was** (`IResumableSubscriptionHandler`,
+     [Resuming a stream](subscriptions.md#resuming-a-stream)): its positions are sealed under Data Protection, so the
+     Hosts share a key ring, or each logs a warning with its `Fix:` and reads those streams whole. Upgrade every web
+     replica before the Hosts serve a resumable subscription to it: a 0.17 web sends a feed's opening items again on a
+     reconnect.
+   - **An organization's members writing its own rows at its level**, in place of a write handed to the platform as them
+     (an `IPlatformRenames`-style port, `SystemPrincipal(member)`, a role read under a lock of the app's own): an
+     `IParentScopedOperation` input naming the organization, `[Operation("organizations.rename", "<your-access>", Level =
+     ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]`, its handler loading and changing
+     the row itself, the member's role there granting it and the database holding the membership (LEVEE124,
+     [An organization's own rows](security.md#an-organizations-own-rows)). Each table it writes is opened with
+     `migrationBuilder.EnableScopeParentWrites("<table>", "OrganizationId")` in place of `EnableScopeParentIsolation` (on
+     the projects' table, its organization column: a member renames a project there and never makes, moves or removes
+     one), and the platform twins (`*_for_member`) and the port are deleted. It ships in a deploy of its own, step 7.
+4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee018`):
+   `migrationBuilder.UpgradeLeveeSchema()`. It moves each policy one of Levee's installers wrote (0.15.0 to 0.17.2) to
+   the read-once form, adds the membership directory's functions, replaces the job-end functions so an end Oxbow decided
+   waits on a staff retry, and lets an organization's members read its audit at its level. The policies' move is the
+   catalog's, no row rewritten, but altering a policy holds its table `ACCESS EXCLUSIVE` until the migration commits:
+   each table with a policy of Levee's waits for the transactions reading it and holds back the ones after it, so run it
+   where a pause of the app's reads is fine, with a `lock_timeout` where a long reader could hold it. It's one transaction,
+   so a failure leaves every policy as it was; applied as a script, `psql -1 -v ON_ERROR_STOP=1`, never statement by
+   statement ([Postgres](postgres.md#setup-as-the-owner)). A policy of the app's own under Levee's name is left as it is.
+5. **The Tool, as the owner, before any 0.18 Host starts,** as every deploy runs it
+   ([the Tool, whole](postgres.md#the-tool-whole)): the migrations, Oxbow's schema, the roles, then
+   `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings up each module the app composes: Levee.Identity to 2 (a
+   destructive call's approvals), Levee.Invitations to 3 and Levee.ApiAccess to 3 (the directory's pending invitations,
+   credentials the platform names and their receipts), Levee.Inbound to 3, Levee.Webhooks to 3 and Levee.Events to 2
+   (staff's functions); then Levee's grants, Oxbow's (the queue's staff functions: until they're run, the queue's admin
+   operations are refused with the fix, `dotnet levee db grants <app-role> --jobs-role <jobs-role>` printing them for a
+   script) and the drains' (`LeveeSchema.Drains`); then sign-in's store. The runtime role now reaches staff's admin
+   functions, each refusing any transaction but the platform's that Levee's admin operations mark.
+6. **Then the Hosts,** as [the release](#the-release) rolls them, the queue's workers first. A 0.17.2 Host runs beside
+   them on the moved database, and the 0.17.2 image stays the rollback.
+7. **A table opened to an organization's members, a deploy of its own:** once every Host, worker and image the app could
+   roll back to runs 0.18, the migration that opens it (`EnableScopeParentWrites`) and the operation that writes there.
+   An earlier Host's write at an organization's level writes none of its rows, and an earlier Host proving that table (an
+   inbound connection, a sealed row) refuses it. Tables left under `EnableScopeParentIsolation` keep their policies, and
+   an earlier Host proves them as before.
+
+What changes at run time with nothing the app wrote:
+
+- **Each policy reads Levee's calls once a statement:** a statement over many of one tenant's rows takes about a third of
+  the time, one the policy alone narrows about a quarter. A row refused by row-level security is `scope.violation` whatever
+  language the server speaks (`lc_messages`).
+- **A child's policies are compared with its root's as Postgres stores them:** a policy of the app's that reads a column's
+  type (`tenant > 0`, `pg_typeof(tenant)`) over a child's scope column of another type than its root's (a `bigint` under an
+  `integer`) now refuses the start, naming the policy and the types. Fix: in a migration, drop the child's policies, move
+  its column to the root's type and make them again, or write the policy to read each column's text. A child replayed
+  from SQL a 0.17 CLI printed, under a root 0.18 installed, is refused at the start until a later `UpgradeLeveeSchema()`
+  moves it.
+- **An app's own policy admitting by `levee_parent()`** now admits a member's tracked save at an organization's level,
+  which Levee refused before it reached the database: check what it admits. Once the migration runs, an organization's
+  members read the audit of writes made at its level, those from before the upgrade included (its membership and
+  invitation changes, their inputs redacted as kept).
+- **A consent's form is at its page's own address:** its begin is a `POST` to the form's path, and a consent with no
+  `returnUrl` comes back to the form's page, no longer the mount's root. A begin whose vendor redirect URI isn't the
+  callback the call maps answers `NotBegun` 500 (logged `ConsentCallbackElsewhere`). The callback's path, its cookie and
+  attempts are unchanged, so a consent begun before the deploy finishes after it. The query name `levee-consent-step` is
+  Levee's on a consent's form page.
+- **`Identity:Issuer` is the issuer where `o.Issuer` isn't set:** a Host whose configuration sets it and whose code didn't
+  read it now issues its tokens under it; a web's provider address and every client's keep working where it's the Host's
+  own public address.
+- **A provider Development answers itself is never connected** (a stand-in, `Off`, `Drop`, a delivery captured): no
+  client-credentials exchange is made and its transport refuses every send. Where a send may reach the vendor (any
+  environment but Development, `--real`, `--record`, `Sandbox`, `Local`, `Real`, and a test faking the vendor's wire with
+  `AddLeveeVendorWire`, whose configuration now sets the key), a `KeyOf` key is asked for as the Host starts.
+- **A job enqueued from 0.18 keeps what it runs (`levee:operation`) and, with a discard, the attempts it waits for
+  (`levee:attempts`) in its metadata,** so staff see it by name; one queued earlier is shown by its envelope, and a sealed
+  one Oxbow ended isn't run again.
+
 ### From 0.17.1 to 0.17.2
 
 The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
