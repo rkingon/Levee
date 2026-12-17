@@ -11,3 +11,18 @@ Levee.Identity.ConsentState.Staff.get -> bool
 Levee.Identity.ConsentWord.Mutates.get -> bool
 Levee.Identity.ConsentWord.Selected.get -> bool
 const Levee.Identity.ConsentState.WordField = "levee_word" -> string!
+Levee.Identity.ApprovalForm
+Levee.Identity.ApprovalForm.Approve.get -> Levee.Web.PostTarget!
+Levee.Identity.ApprovalForm.AskedAt.get -> System.DateTimeOffset
+Levee.Identity.ApprovalForm.Client.get -> string!
+Levee.Identity.ApprovalForm.Input.get -> string!
+Levee.Identity.ApprovalForm.Operation.get -> string!
+Levee.Identity.ApprovalForm.Receipt.get -> string!
+Levee.Identity.ApprovalForm.Summary.get -> string!
+Levee.Identity.ApprovalForm.Where.get -> string!
+Levee.Identity.ApprovalsState
+Levee.Identity.ApprovalsState.Answered.get -> string?
+Levee.Identity.ApprovalsState.Approvals.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ApprovalForm!>!
+Levee.Identity.LeveeIdentityPageComponents.Approvals<TPage>() -> void
+Levee.Identity.LeveeIdentityPages.Approvals.get -> string?
+Levee.Identity.LeveeIdentityPages.Approvals.set -> void

@@ -125,6 +125,7 @@ public sealed partial class RuleTests
     [InlineData("""throw new InvalidOperationException("levee_api_key_issue() refused the key");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("insert into issued (id) select 1 from levee_api_key_issue(gen_random_uuid(), 'acmek_', 'abc', sha256('s'), array['admin'], null, null)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("update notes set text = 'x' where levee_registered_client_revoke(gen_random_uuid())");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select identity.levee_staff_approval_" + "spend('ada', null, null, null, 'ops.forget', 'platform', 'h', '{}')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("insert into notes (id, text) values (gen_random_uuid(), 'levee_api_key list')");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
