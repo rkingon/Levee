@@ -1,5 +1,4 @@
 using Levee.Admin;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -14,8 +13,8 @@ namespace Levee.Identity.Pages.Account;
 /// staff grant: a client never sees the secret.
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
-internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts, StaffUnit staff,
-    Dispatcher dispatcher, OpenIddict.Abstractions.IOpenIddictApplicationManager applications, StaffOptions? staffKept = null) : PageModel, IStatedPage
+internal sealed class CredentialsModel(StaffOnPages staff, Dispatcher dispatcher, OpenIddict.Abstractions.IOpenIddictApplicationManager applications)
+    : PageModel, IStatedPage
 {
     public IReadOnlyList<CredentialPending> Pending { get; private set; } = [];
 
@@ -34,7 +33,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInMa
     public async Task<IActionResult> OnGetAsync()
     {
         NoFraming();
-        if (await StaffAsync() is not { } person)
+        if (await staff.SignedInAsync(HttpContext) is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
         }
@@ -47,7 +46,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInMa
         NoFraming();
         // A secret shown once is kept by no cache on its way.
         Response.Headers.CacheControl = "no-store";
-        if (await StaffAsync() is not { } person)
+        if (await staff.SignedInAsync(HttpContext) is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
         }
@@ -66,7 +65,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInMa
     public async Task<IActionResult> OnPostDeclineAsync()
     {
         NoFraming();
-        if (await StaffAsync() is not { } person)
+        if (await staff.SignedInAsync(HttpContext) is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
         }
@@ -95,20 +94,6 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInMa
                     : client;
         }
         AskedBy = askedBy;
-    }
-
-    // The staff member as these pages send for them: signed in here a moment ago, their account as it is now still able to sign
-    // in, and staff under a live grant of the platform's staff the Host still keeps.
-    private async Task<StaffSignedIn?> StaffAsync()
-    {
-        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (staffKept is not { Declared: true } || !accounts.Fresh(cookie) || cookie.Principal is not { } principal
-            || await signIn.ValidateSecurityStampAsync(principal) is not { } user || !await signIn.CanSignInAsync(user)
-            || users.SupportsUserLockout && await users.IsLockedOutAsync(user))
-        {
-            return null;
-        }
-        return await staff.MatchAsync(user.Id, [], HttpContext.RequestAborted) is not null ? new StaffSignedIn(user.Id) : null;
     }
 
     // Never inside a frame, whatever the Host's own policy allows: a policy of its own beside the Host's, each enforced.
