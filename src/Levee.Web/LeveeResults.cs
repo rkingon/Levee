@@ -106,7 +106,7 @@ public static partial class LeveeResults
             }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
-                Reload(httpContext);
+                response.HxRefresh();
             }
             response.ContentType = "application/problem+json";
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
