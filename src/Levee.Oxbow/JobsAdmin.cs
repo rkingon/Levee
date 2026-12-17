@@ -87,20 +87,9 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
         }
         try
         {
-            return await StaffAdmin.MarkedAsync(connection, transaction, async () =>
-            {
-                await using var command = new NpgsqlCommand(sql, (NpgsqlConnection)connection, (NpgsqlTransaction)transaction);
-                parameters(command);
-                var rows = new List<string?>();
-                await using var reader = await command.ExecuteReaderAsync(ct);
-                while (await reader.ReadAsync(ct))
-                {
-                    rows.Add(reader.IsDBNull(0) ? null : reader.GetString(0));
-                }
-                return rows;
-            }, ct);
+            return await StaffAdmin.ReadAsync(connection, transaction, sql, c => parameters((NpgsqlCommand)c), ct);
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UndefinedFunction)
+        catch (System.Data.Common.DbException e) when (StaffAdmin.Uninstalled(e))
         {
             throw new InvalidOperationException(JobChecks.AdminUngranted.Format(operation), e);
         }

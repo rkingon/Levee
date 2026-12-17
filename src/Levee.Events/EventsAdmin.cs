@@ -65,24 +65,12 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
     private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
         StaffAdmin.Running(current, Area, operation, write);
-        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
-        var transaction = db.Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
         try
         {
-            return await StaffAdmin.MarkedAsync<List<string?>>(connection, transaction, async () =>
-            {
-                await using var command = new NpgsqlCommand(sql, connection, transaction);
-                parameters(command);
-                var rows = new List<string?>();
-                await using var reader = await command.ExecuteReaderAsync(ct);
-                while (await reader.ReadAsync(ct))
-                {
-                    rows.Add(reader.IsDBNull(0) ? null : reader.GetString(0));
-                }
-                return rows;
-            }, ct);
+            return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,
+                c => parameters((NpgsqlCommand)c), ct);
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UndefinedFunction)
+        catch (System.Data.Common.DbException e) when (StaffAdmin.Uninstalled(e))
         {
             throw new InvalidOperationException(DrainChecks.AdminUninstalled.Format(operation), e);
         }

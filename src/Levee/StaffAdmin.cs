@@ -62,6 +62,30 @@ internal static class StaffAdmin
         return answer;
     }
 
+    /// <summary>
+    /// <paramref name="sql"/>'s first column, each row's as text, read with the transaction marked: what each port asks of its
+    /// admin functions.
+    /// </summary>
+    public static Task<List<string?>> ReadAsync(DbConnection connection, DbTransaction? transaction, string sql, Action<DbCommand> parameters,
+        CancellationToken ct) =>
+        MarkedAsync(connection, transaction, async () =>
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            parameters(command);
+            var rows = new List<string?>();
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                rows.Add(reader.IsDBNull(0) ? null : reader.GetValue(0).ToString());
+            }
+            return rows;
+        }, ct);
+
+    /// <summary>An admin function the installation doesn't have: its module or grants are from before 0.18.0.</summary>
+    public static bool Uninstalled(DbException e) => e.SqlState == "42883";
+
     private static async Task<string?> SetAsync(DbConnection connection, DbTransaction? transaction, string value, CancellationToken ct)
     {
         await using var command = connection.CreateCommand();
