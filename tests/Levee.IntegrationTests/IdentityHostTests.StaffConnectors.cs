@@ -651,7 +651,12 @@ public sealed partial class IdentityHostTests
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         string[] words = ["integration", "levee.credentials.read", "levee.credentials.write"];
         await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: words,
-            services: s => s.AddSingleton<TimeProvider>(clock));
+            services: s => s.AddSingleton<TimeProvider>(clock),
+            front: a => a.Use((http, next) =>
+            {
+                http.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'self'";
+                return next(http);
+            }));
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-76");
         var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-76", string.Join(' ', words), words)).GetProperty("access_token").GetString();
@@ -689,7 +694,12 @@ public sealed partial class IdentityHostTests
         }
         using var lockedOut = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
             new Dictionary<string, string> { ["Receipt"] = third, ["__RequestVerificationToken"] = antiforgery }), Ct);
-        // Half an hour on, the page asks its staff member to sign in again before anything's taken.
+        using (var scope = app.Services.CreateScope())
+        {
+            var accounts = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            await accounts.SetLockoutEndDateAsync((await accounts.FindByIdAsync(kim))!, null);
+        }
+        // Able to sign in again, and half an hour on: the page asks its staff member to sign in again before anything's taken.
         clock.Advance(TimeSpan.FromMinutes(30));
         using var stale = await http.GetAsync("Identity/Account/Credentials", Ct);
 
@@ -699,13 +709,14 @@ public sealed partial class IdentityHostTests
         Assert.Contains("Example connector", page, StringComparison.Ordinal);
         Assert.Contains("Its secret is shown here this once", taken, StringComparison.Ordinal);
         Assert.Equal("no-store", takenAnswer.Headers.CacheControl?.ToString());
-        Assert.Contains("frame-ancestors 'none'", string.Join(';', takenAnswer.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+        // Beside the Host's own policy, which allows its own frames: each enforced, the page's the stricter.
+        Assert.Equal(["frame-ancestors 'self'", "frame-ancestors 'none'"], takenAnswer.Headers.GetValues("Content-Security-Policy"));
         var secret = System.Text.RegularExpressions.Regex.Match(taken, "<pre>([^<]+)</pre>").Groups[1].Value;
         Assert.NotEmpty(secret);
         Assert.DoesNotContain(secret, asked.Body.ToString(), StringComparison.Ordinal);
         Assert.Contains("isn&#x27;t one waiting for you to take", again, StringComparison.Ordinal);
         Assert.Contains("isn&#x27;t one waiting for you to take", afterRevoke, StringComparison.Ordinal);
-        Assert.NotEqual(HttpStatusCode.OK, lockedOut.StatusCode);
+        Assert.StartsWith("/Identity/Account/Login", lockedOut.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
         Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
     }
 

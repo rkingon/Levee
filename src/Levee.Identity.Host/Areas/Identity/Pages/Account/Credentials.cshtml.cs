@@ -111,15 +111,11 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInMa
         return await staff.MatchAsync(user.Id, [], HttpContext.RequestAborted) is not null ? new StaffSignedIn(user.Id) : null;
     }
 
-    // Never inside another site's frame, whatever else the Host's own policy says.
+    // Never inside a frame, whatever the Host's own policy allows: a policy of its own beside the Host's, each enforced.
     private void NoFraming()
     {
         Response.Headers.XFrameOptions = "DENY";
-        var policy = Response.Headers.ContentSecurityPolicy.ToString();
-        if (!policy.Contains("frame-ancestors", StringComparison.OrdinalIgnoreCase))
-        {
-            Response.Headers.ContentSecurityPolicy = policy.Length == 0 ? "frame-ancestors 'none'" : policy.TrimEnd(';', ' ') + "; frame-ancestors 'none'";
-        }
+        Response.Headers.ContentSecurityPolicy = Microsoft.Extensions.Primitives.StringValues.Concat(Response.Headers.ContentSecurityPolicy, "frame-ancestors 'none'");
     }
 
     public object State() => new CredentialsState(
