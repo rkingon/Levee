@@ -42,6 +42,7 @@ what's still missing as Levee's gap.
 - [A later query seeing pending writes, or answering what a save writes (a root's new Version)](#a-later-query-seeing-pending-writes-or-answering-what-a-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library with tables of its own (OpenIddict, an identity store)](#a-library-with-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
+- [A live screen a reader resumes where it was](#a-live-screen-a-reader-resumes-where-it-was) → an `IResumableSubscriptionHandler` yielding `Resumable<TItem>.At(position)` after what it read
 - [A module of the app's own whose records are tables in the app's database](#a-module-of-the-apps-own-whose-records-are-tables-in-the-apps-database) → `[ModuleModel]`, applied by `modelBuilder.MapModules()`
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
@@ -215,6 +216,10 @@ what's still missing as Levee's gap.
 - `IChangeSignals`: The write raises a signal (RaiseAsync), delivered only if it commits; the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data. ([Subscriptions: Following changes](../subscriptions.md#following-changes))
 - `ISubscription<TItem>`: An ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as server-sent events as they change; holding no transaction, it reads through operations. ([Subscriptions: The subscription](../subscriptions.md#the-subscription))
 - `LeveeLive`: Start from dotnet levee generate live &lt;Page> --from &lt;Subscription>. One stream per page: LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))); &lt;HxLive Stream="..."> around &lt;HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />, its first paint the list rendered with the page. ([Webs: Live pages](../web.md#live-pages))
+
+### A live screen a reader resumes where it was
+
+- `IResumableSubscriptionHandler<TSubscription, TItem>`: IResumableSubscriptionHandler&lt;TSubscription, TItem>: SubscribeAsync watches, reads what is and the position read with it in one read-only operation, yields each item then Resumable.At(position), then each change and its position; ResumeAsync watches, answers null when it no longer keeps the position, else the changes past it. Positions from a feed (FeedCursor), never "where id > last". ([Subscriptions: Resuming a stream](../subscriptions.md#resuming-a-stream))
 
 ### A module of the app's own whose records are tables in the app's database
 

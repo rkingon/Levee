@@ -481,7 +481,7 @@ public static class LeveeErrors
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
-        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
+        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded, FlagOff,
