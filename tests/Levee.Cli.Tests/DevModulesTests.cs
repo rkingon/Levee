@@ -45,6 +45,7 @@ public sealed class DevModulesTests : IDisposable
                 <Reference Include="Levee.Oxbow" HintPath="{Path.Combine(beside, "brief", "Levee.Oxbow.dll")}" />
                 <Reference Include="Oxbow" HintPath="{Path.Combine(beside, "Oxbow.dll")}" />
                 <Reference Include="Levee.Fixtures.Tally" HintPath="{Path.Combine(beside, "tally", "Levee.Fixtures.Tally.dll")}" />
+                <Reference Include="Levee.Fixtures.Tally.Contracts" HintPath="{Path.Combine(beside, "tally", "Levee.Fixtures.Tally.Contracts.dll")}" />
                 <Analyzer Include="{Path.Combine(beside, "generator", "Levee.Analyzers.dll")}" />
                 {references}
               </ItemGroup>
@@ -75,6 +76,10 @@ public sealed class DevModulesTests : IDisposable
         var modules = await DevModules.ReadAsync([host], TestContext.Current.CancellationToken);
 
         Assert.Equal([("tally", 2, "")], modules.Select(m => (m.Name, m.Schema, string.Join(",", m.Provides))));
+        // What it serves of the module's own, read from the same build: handled by the module's package, staff's alone, one destructive.
+        var served = CatalogCommand.Read(Path.Combine(Path.GetDirectoryName(host)!, "bin", "Debug", "net10.0", "Acme.Host.dll")).Operations;
+        Assert.Equal([("levee.tally.count_in", true, "tally", false), ("levee.tally.forget", true, "tally", true)],
+            served.Where(o => o.Name.StartsWith("levee.", StringComparison.Ordinal)).Select(o => (o.Name, o.Handled, o.Module, o.Destructive)));
     }
 
     [Fact]

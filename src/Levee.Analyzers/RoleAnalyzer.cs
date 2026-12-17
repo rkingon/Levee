@@ -178,8 +178,10 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private static void Reached(CompilationAnalysisContext context, string[] refused, DiagnosticDescriptor descriptor)
     {
         static bool Named(string name, string[] names) => names.Any(r => name == r || name.StartsWith(r + ".", StringComparison.Ordinal));
-        bool Refused(string name) => Named(name, refused);
         var referenced = context.Compilation.SourceModule.ReferencedAssemblySymbols;
+        // A package's contracts (Levee.ApiAccess.Contracts) are judged by their role, as the app's are: never by the name they share with their module.
+        var contracts = new HashSet<string>(referenced.Where(a => Roles.Of(a) == Role.Contracts).Select(a => a.Name), StringComparer.Ordinal);
+        bool Refused(string name) => !contracts.Contains(name) && Named(name, refused);
         var carriers = referenced.Where(a => Roles.Of(a) != Role.None)
             .Select(a => (Assembly: a, Carried: a.Modules.SelectMany(m => m.ReferencedAssemblies).Select(r => r.Name).Where(Refused).ToList()))
             .Where(c => c.Carried.Count > 0)
