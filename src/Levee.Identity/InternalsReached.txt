@@ -8,6 +8,13 @@ Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
+Levee.IAmbientTransaction
+Levee.IAmbientTransaction.Current
+Levee.IStaffApprovals
+Levee.IStaffApprovals.ApproveAsync(System.Guid, string, System.Threading.CancellationToken)
+Levee.IStaffApprovals.AskAsync(Levee.StaffApproval, System.Threading.CancellationToken)
+Levee.IStaffApprovals.PendingAsync(string, System.Threading.CancellationToken)
+Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.CancellationToken)
 Levee.IStaffStore
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
@@ -23,6 +30,16 @@ Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
 Levee.SealedPayload
 Levee.SealedPayload.Members(System.Type)
+Levee.StaffApproval
+Levee.StaffApproval.Client
+Levee.StaffApproval.Consent
+Levee.StaffApproval.Hash
+Levee.StaffApproval.Id
+Levee.StaffApproval.Input
+Levee.StaffApproval.Operation
+Levee.StaffApproval.Scope
+Levee.StaffApproval.StaffApproval(System.Guid, string, string, string, string, string, string, string, System.DateTimeOffset)
+Levee.StaffApproval.Subject
 Levee.StartupCheck
 Levee.StartupCheck.StartupCheck(string, string)
 

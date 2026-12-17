@@ -14,7 +14,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     public const string Name = "identity";
 
     /// <summary>The module's schema's version: raised whenever its install makes something an earlier one didn't.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>The platform's grants of staff standing (<see cref="IStaff"/>), each an address or a domain.</summary>
     internal const string StaffTable = "levee_staff";
@@ -22,9 +22,133 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The people a domain's grant matched, one row each.</summary>
     internal const string StaffLinkTable = "levee_staff_link";
 
-    public override string Install(string schema) => Staff(schema);
+    /// <summary>The destructive calls staff's callers asked for, each waiting for their approval, approved, then spent once (2).</summary>
+    internal const string ApprovalTable = "levee_staff_approval";
 
-    public override IReadOnlyList<ModuleFunction> Functions(string schema) => [.. StaffFunctions(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+    /// <summary>How long a call asked for waits for its approval, and an approval for the call it approves.</summary>
+    internal static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(15);
+
+    public override string Install(string schema) => Staff(schema) + Approvals(schema);
+
+    public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
+        [.. StaffFunctions(schema).Concat(ApprovalFunctions(schema)).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
+    /// <summary>The functions the runtime role asks for, approves and spends approvals through.</summary>
+    internal static string[] ApprovalFunctions(string schema) =>
+    [
+        $"{schema}.levee_staff_approval_ask(uuid, text, text, text, text, text, text, jsonb)", $"{schema}.levee_staff_approval_pending(text)",
+        $"{schema}.levee_staff_approval_approve(uuid, text)", $"{schema}.levee_staff_approval_spend(text, text, text, text, text, text)",
+    ];
+
+    /// <summary>
+    /// A destructive call's approval (0.18.0): asked for by Levee's staff unit as the call is refused, approved by the staff
+    /// member it was asked of (while staff) on the provider's page, and spent once, by the very call (its staff member, client
+    /// and consent, operation, scope and the hash of its whole input), in that call's own transaction as its caller: so a call
+    /// that fails leaves it for its retry, and of two at once, one spends it. Each lives a quarter of an hour from its asking.
+    /// </summary>
+    private static string Approvals(string schema) => $$"""
+            create table if not exists {{schema}}.{{ApprovalTable}} (
+              id uuid primary key,
+              subject text not null check (subject <> ''),
+              client text check (client <> ''),
+              consent text check (consent <> ''),
+              operation text not null check (operation <> ''),
+              scope text not null,
+              hash text not null check (hash <> ''),
+              input jsonb not null,
+              asked_at timestamptz not null default now(),
+              approved_at timestamptz,
+              spent_at timestamptz
+            );
+            create index if not exists {{ApprovalTable}}_subject on {{schema}}.{{ApprovalTable}} (subject, asked_at);
+            revoke all on table {{schema}}.{{ApprovalTable}} from public;
+            create or replace function {{schema}}.levee_staff_approval_ask(p_id uuid, p_subject text, p_client text, p_consent text, p_operation text,
+              p_scope text, p_hash text, p_input jsonb) returns uuid language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_id uuid;
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'Approvals are asked for by Levee''s staff unit' using errcode = '42501';
+                end if;
+                delete from {{schema}}.{{ApprovalTable}} a where a.asked_at < now() - interval '1 day';
+                select a.id into v_id from {{schema}}.{{ApprovalTable}} a
+                  where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
+                    and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash
+                    and a.spent_at is null and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                  order by a.asked_at desc limit 1;
+                if v_id is null then
+                  insert into {{schema}}.{{ApprovalTable}} (id, subject, client, consent, operation, scope, hash, input)
+                    values (p_id, p_subject, p_client, p_consent, p_operation, p_scope, p_hash, p_input);
+                  v_id := p_id;
+                end if;
+                return v_id;
+              end $$;
+            create or replace function {{schema}}.levee_staff_approval_pending(p_subject text)
+              returns table (id uuid, subject text, client text, consent text, operation text, scope text, hash text, input text, asked_at timestamptz)
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              #variable_conflict use_column
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'Approvals are read by Levee''s staff unit' using errcode = '42501';
+                end if;
+                return query select a.id, a.subject, a.client, a.consent, a.operation, a.scope, a.hash, a.input::text, a.asked_at
+                  from {{schema}}.{{ApprovalTable}} a
+                  where a.subject = p_subject and a.approved_at is null and a.spent_at is null
+                    and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                  order by a.asked_at desc;
+              end $$;
+            -- Approved by the staff member it was asked of, while a live grant still holds them.
+            create or replace function {{schema}}.levee_staff_approval_approve(p_id uuid, p_subject text) returns boolean
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'Approvals are given through Levee''s staff unit' using errcode = '42501';
+                end if;
+                update {{schema}}.{{ApprovalTable}} a set approved_at = now()
+                  where a.id = p_id and a.subject = p_subject and a.approved_at is null and a.spent_at is null
+                    and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                    and exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null
+                      and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)));
+                return found;
+              end $$;
+            -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of.
+            create or replace function {{schema}}.levee_staff_approval_spend(p_subject text, p_client text, p_consent text, p_operation text,
+              p_scope text, p_hash text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_id uuid;
+              begin
+                if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
+                  raise exception 'An approval is spent by the call it approves, as its caller' using errcode = '42501';
+                end if;
+                select a.id into v_id from {{schema}}.{{ApprovalTable}} a
+                  where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
+                    and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash
+                    and a.approved_at is not null and a.spent_at is null
+                    and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                  order by a.approved_at limit 1 for update skip locked;
+                if v_id is null then
+                  return false;
+                end if;
+                update {{schema}}.{{ApprovalTable}} a set spent_at = now() where a.id = v_id;
+                return true;
+              end $$;
+            revoke all on function {{schema}}.levee_staff_approval_ask(uuid, text, text, text, text, text, text, jsonb) from public;
+            revoke all on function {{schema}}.levee_staff_approval_pending(text) from public;
+            revoke all on function {{schema}}.levee_staff_approval_approve(uuid, text) from public;
+            revoke all on function {{schema}}.levee_staff_approval_spend(text, text, text, text, text, text) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+                execute format('grant execute on function {{string.Join(", ", ApprovalFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>The functions the runtime role reaches staff through.</summary>
     internal static string[] StaffFunctions(string schema) =>

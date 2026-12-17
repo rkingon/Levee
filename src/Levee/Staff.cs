@@ -63,6 +63,33 @@ internal interface IStaffStore
     Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct);
 }
 
+/// <summary>
+/// A destructive call a staff member's caller asked for, as it waits for their approval: who asked (their subject, and the
+/// client and consent where a client they connected asked), the operation, where it runs, its input as the wire wrote it and
+/// that input's hash.
+/// </summary>
+internal sealed record StaffApproval(Guid Id, string Subject, string? Client, string? Consent, string Operation, string Scope, string Hash, string Input,
+    DateTimeOffset AskedAt);
+
+/// <summary>
+/// Levee.Identity's approvals of destructive calls, in the app's database: one asked is kept for its staff member, approved by
+/// them on the provider's page, and spent once by the very call, in that call's own transaction.
+/// </summary>
+internal interface IStaffApprovals
+{
+    /// <summary>Keeps the call asked for, or answers the one already waiting for exactly it: its receipt.</summary>
+    Task<Guid> AskAsync(StaffApproval asked, CancellationToken ct);
+
+    /// <summary>The calls waiting for <paramref name="subject"/>'s approval, newest first.</summary>
+    Task<IReadOnlyList<StaffApproval>> PendingAsync(string subject, CancellationToken ct);
+
+    /// <summary>Approves <paramref name="subject"/>'s own waiting call <paramref name="id"/>, while they're staff: false otherwise.</summary>
+    Task<bool> ApproveAsync(Guid id, string subject, CancellationToken ct);
+
+    /// <summary>Spends an approval of exactly this call through the call's own transaction: false where none is waiting.</summary>
+    Task<bool> SpendAsync(StaffApproval call, CancellationToken ct);
+}
+
 /// <summary>Levee.Identity's staff where the app doesn't compose it: every call refused with the reference that composes it.</summary>
 internal sealed class UncomposedStaff(CurrentOperation current) : IStaff
 {

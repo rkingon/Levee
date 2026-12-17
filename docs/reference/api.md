@@ -2024,6 +2024,22 @@ there to write it with.
 - `Phone = 1 -> Levee.Identity.AccountName`: A phone number with its country code, confirmed by a code before the account is kept.
 - `Username = 2 -> Levee.Identity.AccountName`: A username, no address.
 
+**`Levee.Identity.ApprovalForm`**: One call waiting for approval, as it was kept when it was asked.
+
+- `Approve { get; } -> Levee.Web.PostTarget!`: Approves it, a button alone.
+- `AskedAt { get; } -> System.DateTimeOffset`: When it was asked.
+- `Client { get; } -> string!`: Who asked: a client by its name and id, or a session of the staff member's own.
+- `Input { get; } -> string!`: Its whole input, as the call carried it.
+- `Operation { get; } -> string!`: The operation's name.
+- `Receipt { get; } -> string!`: The receipt the refused call carried, which its caller was told.
+- `Summary { get; } -> string!`: What it does, its operation's summary; empty where it has none.
+- `Where { get; } -> string!`: Where it runs: a partition, an organization, no one's scope, or the platform.
+
+**`Levee.Identity.ApprovalsState`**: The destructive calls waiting for the signed-in staff member's approval, each approved once, then run when it's sent again.
+
+- `Answered { get; } -> string?`: What happened to the approval just given; null otherwise.
+- `Approvals { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ApprovalForm!>!`: The calls waiting, newest first.
+
 **`Levee.Identity.ClientAttempt`**: A scope's client asking for a token, as the app's admission (`SignInMethods.AdmitsClients`) is asked it: its `client_id`, the full scope key it's bound to (mode and all), and the access words it was issued.
 
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
@@ -2175,6 +2191,7 @@ there to write it with.
 **`Levee.Identity.LeveeIdentityPageComponents`**: The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say (`LeveePage.State`) and each form's action, its antiforgery token and the fields its handler reads back (`<PostForm To="@State.Password">`), and keeps every handler. Each is named where the Host composes sign-in (`AddLeveeIdentity(configuration, environment, o => o.Pages.Login<SignIn>())`); a page not named is Levee's plain one, restyled by the area's layout.
 
 - `AccessDenied<TPage>() -> void`
+- `Approvals<TPage>() -> void`
 - `Code<TPage>() -> void`
 - `Consent<TPage>() -> void`
 - `Consents<TPage>() -> void`
@@ -2193,6 +2210,7 @@ there to write it with.
 **`Levee.Identity.LeveeIdentityPages`**: Where a sign-in page is, when it isn't `{Account}/{name}`: `o.Paths.Pages.Login = "/sign-in"`. An app's own restyled page (`Areas/Identity/Pages/Account/Login.cshtml`) is moved with it.
 
 - `AccessDenied { get; set; } -> string?`
+- `Approvals { get; set; } -> string?`: Where staff approve a destructive call their caller asked for.
 - `Code { get; set; } -> string?`
 - `Consent { get; set; } -> string?`
 - `Consents { get; set; } -> string?`

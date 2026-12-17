@@ -511,6 +511,130 @@ public sealed partial class IdentityHostTests
         Assert.False(tokens.TryGetProperty("refresh_token", out _));
     }
 
+    /// <summary>The receipt an unapproved destructive call's refusal carries, as an MCP client reads it.</summary>
+    private static string Receipt(JsonElement called)
+    {
+        Assert.True(Failed(called), called.ToString());
+        var text = Tool(called);
+        Assert.Contains("approval.required", text, StringComparison.Ordinal);
+        return System.Text.RegularExpressions.Regex.Match(text, "receipt is ([0-9a-f]{32})").Groups[1].Value;
+    }
+
+    /// <summary>The staff member's Approvals page, and the approval of <paramref name="receipt"/> on it.</summary>
+    private static async Task<(string Page, HttpResponseMessage Approved)> ApproveAsync(HttpClient http, string receipt)
+    {
+        using var listed = await http.GetAsync("Identity/Account/Approvals", Ct);
+        var page = await listed.Content.ReadAsStringAsync(Ct);
+        // A page with nothing waiting has no form of its own: a form of the provider's another page shows carries this browser's token.
+        var token = Antiforgery().Match(page) is { Success: true } own ? own.Groups[1].Value
+            : Antiforgery().Match(await http.GetStringAsync("Identity/Account/Logout", Ct)).Groups[1].Value;
+        var approved = await http.PostAsync("Identity/Account/Approvals?handler=Approve", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Id"] = Guid.ParseExact(receipt, "N").ToString(), ["__RequestVerificationToken"] = token,
+        }), Ct);
+        return (page, approved);
+    }
+
+    [Fact]
+    public async Task A_destructive_call_through_a_staff_connection_runs_once_its_staff_member_approves_that_very_call()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-72");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-72", "ops.read ops.write", "ops.read", "ops.write"))
+            .GetProperty("access_token").GetString();
+        var note = Guid.NewGuid().ToString("N");
+        object Forget(string which) => Call("identity_ops_forget", new { note = which });
+
+        var first = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
+        var again = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
+        var (page, approved) = await ApproveAsync(http, first);
+        var changed = Receipt((await McpAsync(http, "tools/call", Forget(note + "-other"), token)).Body);
+        // Approved, and its first run fails after the approval was spent: the approval rolls back with it, for the retry.
+        OpsForgetHandler.FailingOnce[note] = true;
+        var failed = await McpAsync(http, "tools/call", Forget(note), token);
+        var ran = await McpAsync(http, "tools/call", Forget(note), token);
+        var spent = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
+
+        Assert.Equal(first, again);
+        Assert.Contains("identity.ops_forget", page, StringComparison.Ordinal);
+        Assert.Contains("Forgets a probe&#x27;s line for good.", page, StringComparison.Ordinal);
+        Assert.Contains("Example connector", page, StringComparison.Ordinal);
+        Assert.Contains(note, page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, approved.StatusCode);
+        Assert.Contains("answered=approved", approved.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.NotEqual(first, changed);
+        Assert.Contains("probe.failed", Tool(failed.Body), StringComparison.Ordinal);
+        Assert.False(Failed(ran.Body), ran.Body.ToString());
+        Assert.Single(OpsForgetHandler.Ran, n => n == note);
+        Assert.NotEqual(first, spent);
+    }
+
+    [Fact]
+    public async Task Of_two_approved_calls_at_once_one_runs_and_an_approval_is_given_only_by_its_staff_member_freshly_signed_in()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-73");
+        await StaffAsync(app, "lee.ops@example.test", "Correct-horse-74");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-73", "ops.read ops.write", "ops.read", "ops.write"))
+            .GetProperty("access_token").GetString();
+        var note = Guid.NewGuid().ToString("N");
+        var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
+
+        // Another staff member, signed in on this browser now, sees none of kim's and approves none of them.
+        using var lee = Connector(app);
+        await PasswordAsync(lee, "lee.ops@example.test", "Correct-horse-74");
+        var (leesPage, byLee) = await ApproveAsync(lee, receipt);
+        // Kim's sign-in, half an hour old, approves nothing until kim signs in again.
+        clock.Advance(TimeSpan.FromMinutes(30));
+        using var stale = await http.GetAsync("Identity/Account/Approvals", Ct);
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-73");
+        var (_, byKim) = await ApproveAsync(http, receipt);
+        var both = await Task.WhenAll(McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token),
+            McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token));
+
+        Assert.DoesNotContain(note, leesPage, StringComparison.Ordinal);
+        Assert.Contains("answered=unanswerable", byLee.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.Contains("answered=approved", byKim.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Single(both, b => !Failed(b.Body));
+        Assert.Single(OpsForgetHandler.Ran, n => n == note);
+    }
+
+    [Fact]
+    public async Task A_members_client_on_the_same_resource_lists_and_calls_no_staff_tool_and_a_revoked_staff_connection_lists_none()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        var ada = await UserAsync(app, "ada@example.test", "Correct-horse-1");
+        await MemberAsync(db, "acme", ada, "owner");
+        using var member = Connector(app);
+        var memberToken = (await ConnectAsync(member, "ada@example.test", "Correct-horse-1")).GetProperty("access_token").GetString();
+        using var staff = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-75");
+        var staffToken = (await StaffConnectAsync(staff, "kim.ops@example.test", "Correct-horse-75", "ops.read", "ops.read")).GetProperty("access_token").GetString();
+
+        var memberListed = await McpAsync(member, "tools/list", new { }, memberToken);
+        var memberCalled = await McpAsync(member, "tools/call", Call("identity_ops_look", new { }), memberToken);
+        using (var scope = app.Services.CreateScope())
+        {
+            var consents = scope.ServiceProvider.GetRequiredService<ConsentList>();
+            Assert.True(await consents.RevokeAsync(kim, Assert.Single(await consents.OfAsync(kim, Ct), c => c.Staff).Id, Ct));
+        }
+        var revokedListed = await McpAsync(staff, "tools/list", new { }, staffToken);
+        var revokedCalled = await McpAsync(staff, "tools/call", Call("identity_ops_look", new { }), staffToken);
+
+        Assert.DoesNotContain(memberListed.Body.GetProperty("result").GetProperty("tools").EnumerateArray(), t => t.GetProperty("name").GetString()!.StartsWith("identity_ops_", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Forbidden, memberCalled.Status);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.read\"", memberCalled.Challenge, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedListed.Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedCalled.Status);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(25 * 60)]
