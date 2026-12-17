@@ -112,6 +112,64 @@ internal sealed class PostgresStaffStore(DbContext db) : IStaffStore
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_live({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
 }
 
+/// <summary>
+/// Levee's staff unit's approvals of destructive calls: asked for, listed and approved in a platform unit of its own as the system
+/// subject that matches staff; spent through the approved call's own transaction, as its caller.
+/// </summary>
+internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction ambient) : IStaffApprovals
+{
+    private string Schema => db.LeveeSchemaName();
+
+    public Task<Guid> AskAsync(StaffApproval asked, CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_staff_approval_ask({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}::jsonb) as \"Value\"",
+            asked.Id, asked.Subject, (object?)asked.Client ?? DBNull.Value, (object?)asked.Consent ?? DBNull.Value, (object?)asked.Grant ?? DBNull.Value,
+            asked.Operation, asked.Scope, asked.Hash, asked.Input)).SingleAsync(ct);
+
+    public async Task<IReadOnlyList<StaffApproval>> PendingAsync(string subject, CancellationToken ct) =>
+        [.. (await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
+                $"select id as \"Id\", subject as \"Subject\", client as \"Client\", consent as \"Consent\", operation as \"Operation\", scope as \"Scope\", "
+                + $"hash as \"Hash\", input as \"Input\", asked_at as \"AskedAt\" from {Schema}.levee_staff_approval_pending({{0}})", subject)).ToListAsync(ct))
+            .Select(r => new StaffApproval(r.Id, r.Subject, r.Client, r.Consent, null, r.Operation, r.Scope, r.Hash, r.Input, r.AskedAt))];
+
+    public Task<bool> ApproveAsync(Guid id, string subject, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_approval_approve({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
+
+    public async Task<bool> SpendAsync(StaffApproval call, CancellationToken ct)
+    {
+        var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("An approval is spent inside the call it approves.");
+        await using var spend = connection.CreateCommand();
+        spend.Transaction = transaction;
+        spend.CommandText = $"select {Schema}.levee_staff_approval_spend($1, $2, $3, $4, $5, $6, $7, $8::jsonb)";
+        foreach (var (value, type) in new (object?, System.Data.DbType)[]
+        {
+            (call.Subject, System.Data.DbType.String), (call.Client, System.Data.DbType.String), (call.Consent, System.Data.DbType.String),
+            (call.Grant, System.Data.DbType.Guid), (call.Operation, System.Data.DbType.String), (call.Scope, System.Data.DbType.String),
+            (call.Hash, System.Data.DbType.String), (call.Input, System.Data.DbType.String),
+        })
+        {
+            var parameter = spend.CreateParameter();
+            parameter.Value = value ?? DBNull.Value;
+            parameter.DbType = type;
+            spend.Parameters.Add(parameter);
+        }
+        return await spend.ExecuteScalarAsync(ct) is true;
+    }
+
+    private sealed class PendingRow
+    {
+        public Guid Id { get; init; }
+        public string Subject { get; init; } = "";
+        public string? Client { get; init; }
+        public string? Consent { get; init; }
+        public string Operation { get; init; } = "";
+        public string Scope { get; init; } = "";
+        public string Hash { get; init; } = "";
+        public string Input { get; init; } = "";
+        public DateTimeOffset AskedAt { get; init; }
+    }
+}
+
 internal static class StaffText
 {
     /// <summary>The system subject whose platform unit alone matches staff and checks a staff token's grant.</summary>

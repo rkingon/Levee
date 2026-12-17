@@ -417,6 +417,49 @@ public sealed class ConsentPartition
     public string Name { get; }
 }
 
+/// <summary>The destructive calls waiting for the signed-in staff member's approval, each approved once, then run when it's sent again.</summary>
+public sealed class ApprovalsState
+{
+    internal ApprovalsState(IReadOnlyList<ApprovalForm> approvals, string? answered) => (Approvals, Answered) = (approvals, answered);
+
+    /// <summary>The calls waiting, newest first.</summary>
+    public IReadOnlyList<ApprovalForm> Approvals { get; }
+
+    /// <summary>What happened to the approval just given; null otherwise.</summary>
+    public string? Answered { get; }
+}
+
+/// <summary>One call waiting for approval, as it was kept when it was asked.</summary>
+public sealed class ApprovalForm
+{
+    internal ApprovalForm(string receipt, string operation, string summary, string client, string where, string input, DateTimeOffset askedAt, PostTarget approve) =>
+        (Receipt, Operation, Summary, Client, Where, Input, AskedAt, Approve) = (receipt, operation, summary, client, where, input, askedAt, approve);
+
+    /// <summary>The receipt the refused call carried, which its caller was told.</summary>
+    public string Receipt { get; }
+
+    /// <summary>The operation's name.</summary>
+    public string Operation { get; }
+
+    /// <summary>What it does, its operation's summary; empty where it has none.</summary>
+    public string Summary { get; }
+
+    /// <summary>Who asked: a client by its name and id, or a session of the staff member's own.</summary>
+    public string Client { get; }
+
+    /// <summary>Where it runs: a partition, an organization, no one's scope, or the platform.</summary>
+    public string Where { get; }
+
+    /// <summary>Its whole input, as the call carried it.</summary>
+    public string Input { get; }
+
+    /// <summary>When it was asked.</summary>
+    public DateTimeOffset AskedAt { get; }
+
+    /// <summary>Approves it, a button alone.</summary>
+    public PostTarget Approve { get; }
+}
+
 /// <summary>The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.</summary>
 public sealed class ConsentsState
 {
