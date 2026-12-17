@@ -98,7 +98,7 @@ builder.Services.AddExamples(builder.Configuration, builder.Environment); // Com
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
-app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeHost();                                         // what it serves of Levee's modules: Identity's pages, the token endpoints, the webhooks
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 ```
 <!-- end-snippet -->

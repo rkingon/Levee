@@ -410,7 +410,7 @@ The webhook … for … names no {connection}: a delivery is verified and kept a
 ### Not a webhook
 
 ```text wrap
-… is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. Fix: drop MapLeveeWebhook<…>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).
+… is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. Fix: drop o.Webhook<…>("<your-path>") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).
 ```
 
 ### Not registered
@@ -530,7 +530,7 @@ The inbound source … connects from several roots (…), and … isn't named: a
 ### Root unnamed
 
 ```text wrap
-The webhook … for … names no root, and its source takes webhooks for several (…): a connection's Guid may be a row of more than one. Fix: map one route per root, app.MapLeveeWebhook<…>("/webhooks/<vendor>/<your-root>/{connection}", "<your-root>"), keeping an existing route as it was for the root it served.
+The webhook … for … names no root, and its source takes webhooks for several (…): a connection's Guid may be a row of more than one. Fix: map one route per root, builder.AddLeveeHost(o => o.Webhook<…>("/webhooks/<vendor>/<your-root>/{connection}", "<your-root>")), keeping an existing route as it was for the root it served.
 ```
 
 ### Root unstored

@@ -1084,7 +1084,7 @@ invitation carries, the email operation and its send id, and the policy's arm fo
 ### Verified addresses
 
 What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
-registers its own (`AddLeveeIdentity`): each person's confirmed email and phone, and an email a provider the app trusts
+registers its own (Levee.Identity's Host side): each person's confirmed email and phone, and an email a provider the app trusts
 vouches for ([Sign-in](sign-in.md#an-invitations-first-sign-in)). An app whose people sign in with another provider reads
 them from the caller its Host makes from that provider's token, never the request: the record carries the email only
 where the token says the provider verified it (`email_verified`), and Levee reads it from the caller as it holds it, so a
@@ -1192,7 +1192,7 @@ finds the account a code signs into; null where none does, where it's only vouch
 account holds an email spelled otherwise that Identity normalizes alike (`ς` and `σ`), which no code to this one signs
 into. The lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
 sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client (`[SignedIn(Caller.Platform)]`); any
-other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
+other caller, or an operation declared otherwise, throws. It's Levee.Identity's (its Host side registers it): an app
 on another provider asks that provider's directory instead.
 
 **Held:** a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)); it

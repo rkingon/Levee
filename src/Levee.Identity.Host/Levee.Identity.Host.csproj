@@ -7,7 +7,7 @@
     <!-- Its sign-in pages are Razor Pages of its own: their handlers, and the plain pages an app that names none of its own shows. -->
     <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) Sign-in's Host side, beside the Levee.Identity module the app composes: ASP.NET Core Identity's users and OpenIddict's server composed into the Host the same way every time, their tables a context and a role of their own, activated by AddLeveeIdentity and mapped by MapLeveeIdentity; the Tool sets its store up with LeveeIdentitySetup.</Description>
+    <Description>$(LeveeTagline) Sign-in's Host side, beside the Levee.Identity module the app composes: ASP.NET Core Identity's users and OpenIddict's server composed into the Host the same way every time, their tables a context and a role of their own, activated by a Host's generated AddLeveeHost (o.Identity(...)) and mapped by its MapLeveeHost; the Tool sets its store up with LeveeIdentitySetup.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

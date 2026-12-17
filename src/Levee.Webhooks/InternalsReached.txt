@@ -19,8 +19,11 @@ Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeModuleOptions.LeveeModuleOptions(string)
 Levee.LeveeOptions.Module<T>()
+Levee.LeveeOptions.ModuleSends
 Levee.LeveeTakesAttribute.Port
 Levee.LeveeTakesAttribute.Type
+Levee.ModuleSend
+Levee.ModuleSend.ModuleSend(string, System.Type)
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.ReadsBeyondEveryPartition()
 Levee.OperationDescriptor.Cached

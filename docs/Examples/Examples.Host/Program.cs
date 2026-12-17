@@ -35,7 +35,7 @@ builder.Services.AddLeveeOpenApi("public");
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
 // decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeNamedConnectors(builder).SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.TakeNamedConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
@@ -45,7 +45,13 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         .SignsOut(ended => new SignedOut(ended.Subject, ended.Session))
         .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey))
         .AdmitsParentClients(attempt => new AdmitOrganizationClient(attempt.Parent)))
-    .AddLeveeApiKeys();
+    .ApiKeys()
+    // begin-snippet: inbound-map
+    .Webhook<TextsInbound>("/webhooks/texts/{connection}") // kept, answered, then processed as the connection
+    // end-snippet
+    .Webhook<AcmeEventsInbound>("/webhooks/acme/{connection}")
+    .Webhook<CmsInbound>("/webhooks/cms/{connection}")
+    .Webhook<SchedulerInbound>("/webhooks/scheduler/{connection}")); // each route names its account's id
 // end-snippet
 
 // begin-snippet: deploy-key-ring
@@ -71,7 +77,7 @@ builder.Services.AddExamples(builder.Configuration, builder.Environment); // Com
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
-app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeHost();                                         // what it serves of Levee's modules: Identity's pages, the token endpoints, the webhooks
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 // end-snippet
 // begin-snippet: host-health
@@ -95,10 +101,4 @@ app.MapOnboarding(http => LeveeSignIn.Principal(http.User)); // a module's Host 
 app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
 app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
 // end-snippet
-// begin-snippet: inbound-map
-app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
-// end-snippet
-app.MapLeveeWebhook<AcmeEventsInbound>("/webhooks/acme/{connection}");
-app.MapLeveeWebhook<CmsInbound>("/webhooks/cms/{connection}");
-app.MapLeveeWebhook<SchedulerInbound>("/webhooks/scheduler/{connection}"); // each route names its account's id
 app.Run();

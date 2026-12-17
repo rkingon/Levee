@@ -1699,7 +1699,7 @@ root.
 ## LEVEE043: Sign-in is the Host's
 
 ASP.NET Core Identity and OpenIddict keep the users, their passwords' hashes, their tokens and the provider's clients, and
-`AddLeveeIdentity` composes them into the Host ([Sign-in](sign-in.md)). A handler or an adapter that holds their managers
+the Host's `AddLeveeHost` (`o.Identity(...)`) composes them into the Host ([Sign-in](sign-in.md)). A handler or an adapter that holds their managers
 or stores (`UserManager`, `SignInManager`, `RoleManager`, an `IUserStore`, OpenIddict's application, authorization, token or
 scope manager) decides who someone is past the token the Host verified, and keeps a second answer to who belongs where: a
 tenant claim on the user, a role in Identity's tables, beside the scope's membership the database holds every partition's
@@ -3761,7 +3761,7 @@ internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOpera
 
 A guest's token names its caller a guest (`levee_caller` = `guest`), and the generated mapping (`LeveeSignIn.Principal`)
 makes it the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` the dispatcher holds to the guest's own
-partition. An app that declares guests (`o.SignIn.Guests(...)` on `AddLeveeIdentity`) and marks no guest's record still
+partition. An app that declares guests (`o.SignIn.Guests(...)` in its `o.Identity(...)`) and marks no guest's record still
 builds and starts, and its provider still issues guests their tokens; the mapping, having no record of that kind, makes
 each token no one, so every call a guest makes is answered 401. So in a Host, or a test that composes one, a `Guests(...)`
 call is refused where the app maps its tokens by its `[SignedIn]` records (its own, or its Composition's) and none is a
@@ -3787,9 +3787,9 @@ lapses, and the provider makes no more.
 
 ```csharp
 // Wrong: guests declared in the Host, and its Composition marks a person, never a guest
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
     .Passkeys()
-    .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)));
+    .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))));
 
 // Right: the guest's record, in Composition beside the others, marked
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
@@ -3832,7 +3832,7 @@ What each kind of region shows first is in [Fragments](web.md#fragments).
 A token a member consents to a third-party client names its caller a delegate (`levee_caller` = `delegate`), and the
 generated mapping (`LeveeSignIn.Principal`) makes it the app's `[SignedIn(Caller.Delegate)]` record, an
 `IDelegatePrincipal` held to the partition and the access words the member chose. Without this rule, an app that takes
-third-party clients (`o.ThirdPartyClients()` on `AddLeveeIdentity`) and marks no delegate's record builds and starts,
+third-party clients (`o.ThirdPartyClients()` in its `o.Identity(...)`) and marks no delegate's record builds and starts,
 and a client still gets its consent and its token; the mapping, having no record of that kind, makes each token no one, so the client
 is listed tools and refused every call, which looks like a broken consent rather than a missing line. So in a Host, or a
 test that composes one, `ThirdPartyClients(...)` is refused where the app maps its tokens by its `[SignedIn]` records
@@ -3846,7 +3846,7 @@ the mapping, so it would refuse a Host that makes its delegates itself.
 
 ```csharp
 // Wrong: third-party clients taken, and the Composition marks a person, never a delegate
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.ThirdPartyClients());
+builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients()));
 
 // Right: the delegate's record, in Composition beside the others, marked
 [SignedIn(Caller.Delegate)] // a client a member consented to: their partition, the words they chose
@@ -4091,7 +4091,7 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
 ```
 
-A mapping may be generic, called with the type it maps (`MapLeveeWebhook<TSource>`); the Fix names it with a placeholder
+A mapping may be generic, called with the type it maps (`MapTenantHooks<TSource>`); the Fix names it with a placeholder
 for that type.
 
 The Host side of a module of Levee's own (sign-in, API keys, a vendor's deliveries) is activated and mapped by what the
@@ -4375,7 +4375,8 @@ Adapter project that declares the app's context, whose generated code publishes 
 and a composition root composing one with tables that no project of the app's context publishes fails the build. A module
 with no tables may be referenced from the root alone. A module's Host side (`Levee.Identity.Host`, `Levee.ApiAccess.Host`,
 `Levee.Inbound.Host`) is what a Host or the Tool references in the module's place, where it calls what that declares
-(`AddLeveeIdentity`, `MapLeveeIdentity`, `LeveeIdentitySetup`, `AddLeveeApiKeys`, `MapLeveeWebhook<TSource>`).
+(`AddLeveeIdentity`, `MapLeveeIdentity`, `LeveeIdentitySetup`, `AddLeveeApiKeys`, `MapLeveeWebhook<TSource>`), and a side's choice in the Host's
+`AddLeveeHost` (`o.Identity(...)`, `o.ApiKeys()`, `o.Webhook<TSource>(...)`), whose slot is generated only where the side is referenced.
 
 ```xml
 <!-- Wrong: the Composition references the module's package, and the context's project doesn't (LEVEE210) -->

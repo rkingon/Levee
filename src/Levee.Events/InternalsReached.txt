@@ -24,6 +24,7 @@ Levee.HttpArrival.Answered(Levee.Error)
 Levee.ILeveeStartCheck
 Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
 Levee.JsonLinesEventDrain.Options
+Levee.LeveeModule.DrainLogins(Levee.LeveeOptions)
 Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeModuleOptions.LeveeModuleOptions(string)

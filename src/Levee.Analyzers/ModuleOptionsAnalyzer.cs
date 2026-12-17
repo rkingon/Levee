@@ -39,6 +39,12 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterSyntaxNodeAction(c => OnHostSide(c, members), SyntaxKind.SimpleMemberAccessExpression);
             }
+            // A side's choices in the Host's generated activation, whose slot is generated only where the side is referenced.
+            var choices = HostChoices.Where(c => !referenced.Contains(c.Value.Host)).ToDictionary(c => c.Key, c => c.Value, StringComparer.Ordinal);
+            if (choices.Count > 0)
+            {
+                start.RegisterSyntaxNodeAction(c => OnHostChoice(c, choices), SyntaxKind.SimpleMemberAccessExpression);
+            }
             if (start.Compilation.GetTypeByMetadataName(Options) is not { } options)
             {
                 return;
@@ -95,6 +101,31 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
         }
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostSideUnreferenced, name.GetLocation(), context.Compilation.AssemblyName, name.Identifier.ValueText,
             found.Side.Host, found.Side.Module));
+    }
+
+    /// <summary>Each side's choice in <c>AddLeveeHost</c>, by the option's name: the Host side declaring it and its module's package.</summary>
+    private static readonly Dictionary<string, LeveeModules.HostSide> HostChoices = new(StringComparer.Ordinal)
+    {
+        ["Identity"] = LeveeModules.HostSides.Single(h => h.Host == "Levee.Identity.Host"),
+        ["ApiKeys"] = LeveeModules.HostSides.Single(h => h.Host == "Levee.ApiAccess.Host"),
+        ["Webhook"] = LeveeModules.HostSides.Single(h => h.Host == "Levee.Inbound.Host"),
+    };
+
+    /// <summary>
+    /// A choice in <c>AddLeveeHost</c>'s options that didn't bind (<c>o.Identity(...)</c>): its slot is generated where the Host
+    /// references the side, so without it the compiler can't say which package declares it.
+    /// </summary>
+    private static void OnHostChoice(SyntaxNodeAnalysisContext context, Dictionary<string, LeveeModules.HostSide> choices)
+    {
+        var member = (MemberAccessExpressionSyntax)context.Node;
+        if (!choices.TryGetValue(member.Name.Identifier.ValueText, out var side) || member.Parent is not InvocationExpressionSyntax
+            || !Unbound(member, context.SemanticModel, context.CancellationToken)
+            || !member.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => i.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "AddLeveeHost" }))
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostSideUnreferenced, member.Name.GetLocation(), context.Compilation.AssemblyName,
+            member.Name.Identifier.ValueText, side.Host, side.Module));
     }
 
     private static bool Unbound(MemberAccessExpressionSyntax member, SemanticModel model, CancellationToken ct) =>

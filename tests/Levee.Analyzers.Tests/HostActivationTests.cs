@@ -174,4 +174,22 @@ public sealed class HostActivationTests
 
         Assert.DoesNotContain(worker.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Host.g.cs", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task A_sides_choice_in_AddLeveeHost_without_its_package_names_the_package()
+    {
+        var packages = await Packages.Value;
+        // The Host references API keys' side alone: o.Identity has no slot to bind to.
+        var host = await Compile("Host", "Acme.Host", """
+            using Levee.Generated;
+            using Microsoft.AspNetCore.Builder;
+            namespace Acme.Host;
+            internal static class Program
+            {
+                public static void Serve(WebApplicationBuilder builder) => builder.AddLeveeHost(o => o.ApiKeys().Identity(i => { }));
+            }
+            """, packages[0], packages[1], packages[2], packages[4]);
+
+        Assert.Contains(Messages(host, "LEVEE235"), m => m.Contains("calls Identity, which Levee.Identity.Host declares", StringComparison.Ordinal));
+    }
 }
