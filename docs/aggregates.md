@@ -239,7 +239,10 @@ migrationBuilder.HoldChildToRoot(TeamModel.MembersTable, "team_id", TeamModel.Te
 `ChildOf` adds a unique key over the team's id and scope, and a key from the member's team and scope to it, deleted with
 the team. So no member of one tenant sits under another tenant's team, for the app's role and the owner alike, and a
 team that loads loads every member it has. Before the first operation, a child table without that key (validated, over
-columns that can't be null), or held by other policies than its root's, is refused with its fix. A root and child table
+columns that can't be null), or held by other policies than its root's, is refused with its fix. The child's policies
+are compared with its root's as Postgres stores them, each column read as the root's it's keyed to, never as they print:
+a policy of the app's that reads a column's type (`tenant > 0`, `pg_typeof(tenant)`) over a child's bigint and its root's
+integer is two policies, however alike they print, and the refusal names the types to move. A root and child table
 both shared across scopes (`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
 The key compares the two scopes as their column does, so both are text or varchar under a deterministic collation, a
 uuid or an integer: under a case-insensitive collation it would hold a member spelled `ACME` under acme's team, which the

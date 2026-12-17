@@ -150,7 +150,7 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
         var (_, _, _, columnType) = Assert.Single(EntityFrameworkCore.DeclaredIsolation.Of(db.Model));
 
         Assert.Equal(stored, columnType);
-        Assert.Contains("(\"Tenant\")::text operator(pg_catalog.=) nullif(public.levee_scope(), '') collate pg_catalog.\"C\"", LeveeSchema.DeclaredIsolation(db.Model),
+        Assert.Contains("(\"Tenant\")::text operator(pg_catalog.=) (select nullif(public.levee_scope(), '')) collate pg_catalog.\"C\"", LeveeSchema.DeclaredIsolation(db.Model),
             StringComparison.Ordinal);
     }
 

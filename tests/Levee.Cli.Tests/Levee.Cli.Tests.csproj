@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" ReferenceOutputAssembly="false" />
     <None Include="../Fixtures/Levee.Fixtures.Tally/bin/$(Configuration)/net10.0/Levee.Fixtures.Tally.dll" Link="tally/Levee.Fixtures.Tally.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../Fixtures/Levee.Fixtures.Tally/bin/$(Configuration)/net10.0/Levee.Fixtures.Tally.Contracts.dll" Link="tally/Levee.Fixtures.Tally.Contracts.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- The dev records' wire, fixed: the Host's writer and the collector's reader are each held to it, not to each other. -->

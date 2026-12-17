@@ -16,9 +16,9 @@ public static partial class LeveeSchema
     /// </summary>
     private static string ExactKeys(string schema)
     {
-        var platform = $"{schema}.levee_platform() or ";
+        var platform = $"{Platform(schema)} or ";
         string Moved(string key) => (platform + Keyed("%3$I", key)).Replace("'", "''", StringComparison.Ordinal);
-        var (scope, partition, parent) = (Moved($"{schema}.levee_scope()"), Moved(PartitionOf(schema)), Moved($"(select {schema}.levee_parent())"));
+        var (scope, partition, parent) = (Moved($"{schema}.levee_scope()"), Moved(PartitionOf(schema)), Moved($"{schema}.levee_parent()"));
         var own = string.Join(", ", OwnPoliced(schema).Select(t => $"'{t}'"));
         return $$"""
             create or replace function {{schema}}.levee_keys_exact() returns integer language plpgsql volatile
@@ -36,12 +36,14 @@ public static partial class LeveeSchema
               declare v_membered text := current_setting('levee.membered', true);
               begin
                 for v in
-                  select p.polrelid::regclass::text as relation, p.polname::text as name, p.polcmd,
+                  select p.oid, p.polrelid, p.polrelid::regclass::text as relation, p.polname::text as name, p.polcmd,
                     pg_catalog.pg_get_expr(p.polqual, p.polrelid) as qual, pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as checked,
                     a.attname::text as column_name, pg_catalog.quote_ident(a.attname) as printed, pg_catalog.format_type(a.atttypid, a.atttypmod) as type,
                     a.atttypid in ('text'::regtype, 'character varying'::regtype) as spelled, a.atttypid = 'character varying'::regtype as varying,
                     a.atttypid = 'uuid'::regtype as guid, a.atttypid in ('smallint'::regtype, 'integer'::regtype, 'bigint'::regtype) as whole,
-                    a.atttypid in ({{KeyTypeList}}) as keyed
+                    a.atttypid in ({{KeyTypeList}}) as keyed,
+                    array(select distinct d.refobjid from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                      and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1) as functions
                   from pg_catalog.pg_policy p
                   join pg_catalog.pg_attribute a on a.attrelid = p.polrelid
                     and a.attnum = (select min(d.refobjsubid) from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass
@@ -57,11 +59,11 @@ public static partial class LeveeSchema
                           case when p.polname = 'levee_parent_read' then '{{schema}}.levee_parent()' else '{{schema}}.levee_scope()' end::regprocedure::oid]) f order by 1)
                 loop
                   v_key := case when v.name = 'levee_parent_read' then $k$NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)$k$
-                    when v.qual like '%split\_part(%' then $k$NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)$k$
+                    when v.qual like E'%split\\_part(%' then $k$NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)$k$
                     else $k$NULLIF(levee_scope(), ''::text)$k$ end;
                   -- A column of no key's type is no key in one spelling: left for the start to name the type it moves to.
                   continue when v.checked is distinct from case when v.polcmd = '*' then v.qual end
-                    or (v.name = 'levee_partition_read' and v_key not like '%split\_part(%') or not v.keyed;
+                    or (v.name = 'levee_partition_read' and v_key not like E'%split\\_part(%') or not v.keyed;
                   -- What an earlier installer printed for this column, at this level, and nothing else: a text column as it is, a
                   -- varchar's read as text, either equal to the key or to the key cast to varchar and read back as text; a uuid as
                   -- it is, equal to the key cast to uuid; an integer as it is, equal to the key cast to any of the integers, which
@@ -73,7 +75,7 @@ public static partial class LeveeSchema
                   if v.spelled then
                     v_cast := case when starts_with(v_rest, '((' || v_key || ')::') and right(v_rest, 7) = ')::text'
                       then left(substr(v_rest, length('((' || v_key || ')::') + 1), -7) end;
-                    continue when v_rest is null or (v_rest <> v_key and coalesce(v_cast, '') !~ '^character varying(\([0-9]+\))?$');
+                    continue when v_rest is null or (v_rest <> v_key and coalesce(v_cast, '') !~ E'^character varying(\\([0-9]+\\))?$');
                   elsif v.guid and v.name = 'levee_scope' and v.qual = '(levee_platform() OR ((' || v.printed || ')::text = ' || $k$NULLIF(levee_scope(), ''::text)$k$ || '))' then
                     null;
                   elsif v.whole then
@@ -81,14 +83,24 @@ public static partial class LeveeSchema
                   else
                     continue when v_rest is distinct from '(' || v_key || ')::' || v.type;
                   end if;
+                  -- Its table locked, as altering its policy locks it, and the policy read again: an owner's change committed since stays.
+                  execute format('lock table only %s in access exclusive mode', v.polrelid::regclass);
+                  continue when not exists (select 1 from pg_catalog.pg_policy p where p.oid = v.oid and p.polrelid = v.polrelid and p.polname = v.name
+                    and p.polcmd = v.polcmd and p.polpermissive and p.polroles = '{0}'::oid[]
+                    and pg_catalog.pg_get_expr(p.polqual, p.polrelid) is not distinct from v.qual
+                    and pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) is not distinct from v.checked
+                    and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                      and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid)))
+                    and array(select distinct d.refobjid from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                          and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1) = v.functions);
                   if v.name = 'levee_parent_read' then
-                    execute format('alter policy %1$I on %2$s using ({{parent}})', v.name, v.relation, v.column_name);
-                  elsif v_key like '%split\_part(%' and v.name = 'levee_partition_read' then
-                    execute format('alter policy %1$I on %2$s using ({{partition}})', v.name, v.relation, v.column_name);
-                  elsif v_key like '%split\_part(%' then
-                    execute format('alter policy %1$I on %2$s using ({{partition}}) with check ({{partition}})', v.name, v.relation, v.column_name);
+                    execute format('alter policy %1$I on %2$s using ({{parent}})', v.name, v.polrelid::regclass, v.column_name);
+                  elsif v_key like E'%split\\_part(%' and v.name = 'levee_partition_read' then
+                    execute format('alter policy %1$I on %2$s using ({{partition}})', v.name, v.polrelid::regclass, v.column_name);
+                  elsif v_key like E'%split\\_part(%' then
+                    execute format('alter policy %1$I on %2$s using ({{partition}}) with check ({{partition}})', v.name, v.polrelid::regclass, v.column_name);
                   else
-                    execute format('alter policy %1$I on %2$s using ({{scope}}) with check ({{scope}})', v.name, v.relation, v.column_name);
+                    execute format('alter policy %1$I on %2$s using ({{scope}}) with check ({{scope}})', v.name, v.polrelid::regclass, v.column_name);
                   end if;
                   v_moved := v_moved + 1;
                 end loop;

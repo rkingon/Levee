@@ -106,6 +106,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
         }
+        // A once-send is held by its claim, and a destructive call keeps none: each is a call a person approves.
+        if (descriptor.Destructive)
+        {
+            throw new InvalidOperationException(ApprovalChecks.SentOnce.Format(descriptor.Name));
+        }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         var claim = new SentOnce(once, partition, alone);
         observed.Once = claim;
@@ -851,6 +856,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             var result = await RunTurnAsync(descriptor, operation, input, principal, scope, wire, sent, key, step, enlist, observed, turn, ct, job, child);
+            if (turn.Unapproved is { } unapproved)
+            {
+                return await Approvals.PendingAsync(scopes, unapproved, ct);
+            }
             if (turn.Waits is not { } fill)
             {
                 return result;
@@ -1000,6 +1009,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 observed.ReadCache(hit: false);
             }
+            // In its unit, so the approval is spent with its write alone.
+            if (descriptor.Destructive && await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, ct) is { } unapproved)
+            {
+                turn.Unapproved = unapproved;
+                return Error.Forbidden(LeveeErrors.ApprovalRequired, $"{descriptor.Name} needs a person's approval of this very call.");
+            }
             var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
             if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
@@ -1008,7 +1023,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
-            var claimed = step is not null
+            // A destructive call keeps no answer under a key: each is approved as itself, and runs again harmlessly, as it declares.
+            var claimed = descriptor.Destructive ? null
+                : step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : child is not null ? child.Claim
                 : observed.Once is { } once && !scope.ReadOnly

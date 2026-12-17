@@ -438,7 +438,10 @@ one as unknown would protect nothing, and would make the listing a second policy
 - **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
   admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
-  leaves.
+  leaves, less a module of Levee's own's operations, the staff's, which it can't judge who's shown.
+- **The platform's staff's, to staff.** A module's operation ([A module's operations](modules.md#a-modules-operations)) is
+  shown only to staff, and to whom the app opened it, whatever the policy and admissions answer of listing: a catalog
+  holding one lists by caller, and a policy answering nothing of listing still hides it from everyone else.
 
 **Held:** every call, listed or hidden, is still `AuthorizeAsync`'s and its admissions'; a listing is the caller's own
 (`cacheScope: private`, `Cache-Control: private`), and a lookup, policy or admission that throws fails it rather than

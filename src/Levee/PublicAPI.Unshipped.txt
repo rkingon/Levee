@@ -7,3 +7,13 @@ static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.C
 const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
 Levee.Consent.Staff.get -> bool
 Levee.Consent.Staff.init -> void
+Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
+Levee.OperationAttribute.Destructive.get -> bool
+Levee.OperationAttribute.Destructive.set -> void
+Levee.OperationDescriptor.Destructive.get -> bool
+Levee.OperationDescriptor.DestructiveCall() -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.Module.get -> string?
+Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.StaffOnly.get -> bool
+const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
+const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
