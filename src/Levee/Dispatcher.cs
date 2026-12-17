@@ -106,6 +106,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
         }
+        // A once-send is held by its claim, and a destructive call keeps none: each is a call a person approves.
+        if (descriptor.Destructive)
+        {
+            throw new InvalidOperationException(ApprovalChecks.SentOnce.Format(descriptor.Name));
+        }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         var claim = new SentOnce(once, partition, alone);
         observed.Once = claim;

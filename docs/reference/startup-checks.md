@@ -328,7 +328,7 @@ Two operations are named …: … and …, and a name is one operation's on ever
 ### Tool name too long
 
 ```text wrap
-… (…) is the MCP tool …, longer than the 64 characters a tool's name may be. Fix: a shorter name, under 64 characters with each dot an underscore (LEVEE103).
+… (…) is the MCP tool …, longer than the 64 characters a tool's name may be. Fix: a shorter name, at most 64 characters with each dot an underscore (LEVEE103).
 ```
 
 ### Tool named twice

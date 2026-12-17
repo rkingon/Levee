@@ -216,9 +216,14 @@ public sealed class StaffOnlyTests
         public async Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
         {
             var (connection, transaction) = ambient.Current!.Value;
-            await using var spend = new NpgsqlCommand("delete from approvals.granted where hash = @hash and subject = @subject returning 1", (NpgsqlConnection)connection, (NpgsqlTransaction)transaction);
+            // Bound to the whole call: who sends it, which operation, where, and its input.
+            await using var spend = new NpgsqlCommand("""
+                delete from approvals.granted where hash = @hash and subject = @subject and operation = @operation and scope = @scope returning 1
+                """, (NpgsqlConnection)connection, (NpgsqlTransaction)transaction);
             spend.Parameters.AddWithValue("hash", asked.Hash);
             spend.Parameters.AddWithValue("subject", asked.Principal.Subject);
+            spend.Parameters.AddWithValue("operation", asked.Operation.Name);
+            spend.Parameters.AddWithValue("scope", asked.Scope.Key ?? "");
             return await spend.ExecuteScalarAsync(ct) is not null;
         }
 
@@ -237,7 +242,7 @@ public sealed class StaffOnlyTests
         var app = new NpgsqlConnectionStringBuilder(postgres.App).Username;
         await using var make = new NpgsqlCommand($"""
             create schema if not exists approvals;
-            create table if not exists approvals.granted (hash text not null, subject text not null);
+            create table if not exists approvals.granted (hash text not null, subject text not null, operation text not null, scope text not null);
             alter table approvals.granted enable row level security;
             alter table approvals.granted force row level security;
             create policy granted_to_whoever_asks on approvals.granted using (true);
@@ -248,14 +253,17 @@ public sealed class StaffOnlyTests
         return postgres;
     }
 
-    // What the person does with a receipt: approves that very call, once.
+    // What the person does with a receipt: approves the very call it names, as it was recorded for them, once.
     private static async Task ApproveAsync(LeveePostgres postgres, string receipt, string subject)
     {
+        var asked = TableApprovals.Pending.Last(a => a.Hash == receipt && a.Principal.Subject == subject);
         await using var owner = new NpgsqlConnection(postgres.Owner);
         await owner.OpenAsync(Ct);
-        await using var approve = new NpgsqlCommand("insert into approvals.granted (hash, subject) values (@hash, @subject)", owner);
-        approve.Parameters.AddWithValue("hash", receipt);
-        approve.Parameters.AddWithValue("subject", subject);
+        await using var approve = new NpgsqlCommand("insert into approvals.granted (hash, subject, operation, scope) values (@hash, @subject, @operation, @scope)", owner);
+        approve.Parameters.AddWithValue("hash", asked.Hash);
+        approve.Parameters.AddWithValue("subject", asked.Principal.Subject);
+        approve.Parameters.AddWithValue("operation", asked.Operation.Name);
+        approve.Parameters.AddWithValue("scope", asked.Scope.Key ?? "");
         await approve.ExecuteNonQueryAsync(Ct);
     }
 
@@ -364,9 +372,12 @@ public sealed class StaffOnlyTests
         var platform = await dispatcher.SendAsync(new ForgetTally(line, tenant), new SystemPrincipal("levee.test"), Ct);
         var enqueued = await dispatcher.SendAsync(new ForgetLater(line, tenant), member, Ct);
 
+        var once = await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.SendOnceAsync(new ForgetTally(line, tenant), member, tenant, "once", Ct));
+
         Assert.Equal(LeveeErrors.ApprovalRequired, nested.Error?.Code);
         Assert.Equal(LeveeErrors.ApprovalRequired, platform.Error?.Code);
         Assert.Equal(LeveeErrors.Internal, enqueued.Error?.Code);
+        Assert.Contains("sent once by a claim", once.Message, StringComparison.Ordinal);
         Assert.True(await KeptAsync(postgres, line));
     }
 

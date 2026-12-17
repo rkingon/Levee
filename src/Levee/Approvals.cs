@@ -69,6 +69,10 @@ internal static class ApprovalChecks
         "{0} is destructive, so a person approves each call of it, and the app composes no approval, so none can be: nothing was done. "
         + "Fix: compose the approval of Levee.Identity's Host side where staff sign in, so a person approves each call.");
 
+    public static readonly RunTimeCheck SentOnce = new(Area,
+        "{0} is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. "
+        + "Fix: send {0} as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.");
+
     public static readonly RunTimeCheck Enqueued = new(Area,
         "{0} is destructive, so a person approves each call of it, and it was enqueued as a job, which runs with no one to approve it. "
         + "Fix: send {0} as a call of its own once a person approves it (its receipt names it to them), never from a job.");

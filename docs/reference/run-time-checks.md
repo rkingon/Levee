@@ -1551,6 +1551,12 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
 ```
 
+### Sent once
+
+```text wrap
+… is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. Fix: send … as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.
+```
+
 ### Uncomposed
 
 ```text wrap
