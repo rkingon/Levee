@@ -50,6 +50,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("integration" or "signed-in" or "anywhere", OrgIntegration) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
             ("staff-admin", SystemPrincipal { Subject: "platform-admin" } or Backoffice) when request.Scope.Platform => null,
+            ("platform-credentials", StaffMember or Backoffice) when request.Scope.Platform => null,
+            ("levee.credentials.read" or "levee.credentials.write", StaffMember or Backoffice or StaffConnection) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             // A guest's notes, in its own partition alone, as the dispatcher holds it.

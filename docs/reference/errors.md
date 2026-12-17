@@ -10,11 +10,13 @@ jobs and `LeveeClient` try it again.
 |---|---|---|---|---|
 | `access.beyond_issuer` | Forbidden | 403 | no | A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued. |
 | `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. |
+| `access.reserved` | Forbidden | 403 | no | A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued. |
 | `access.staff_only` | Forbidden | 403 | no | A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read. |
 | `access.unknown` | Validation | 400 | no | A key would get an access word no operation declares, or none: nothing was issued. |
 | `approval.required` | Forbidden | 403 | no | The operation is destructive, and no person approved this very call (its operation, its whole input, its caller): nothing was done. The message carries the receipt a person approves it by, where the app composes an approval. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | A duplicate the store refused: what a repeated `Conflicts` write gets. |
+| `credential.receipt_unavailable` | NotFound | 404 | no | No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent withdrawn, alike. Nothing was made. |
 | `effect.in_flight` | Unavailable | 503 | yes | Another run holds the effect's key: try again. |
 | `effect.may_have_acted` | Conflict | 409 | no | May have acted, unseen: a discard or an operator settles it. |
 | `effects.undeclared` | Forbidden | 403 | no | A write in a read-only unit of work: the contract or the handler is wrong. |

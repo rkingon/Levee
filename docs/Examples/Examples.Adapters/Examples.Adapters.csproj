@@ -25,6 +25,8 @@
     <ProjectReference Include="../../../src/Levee.Identity/Levee.Identity.csproj" />
     <!-- A module of Levee's own with tables: a vendor's deliveries, composed where the app's context is (LEVEE210). -->
     <ProjectReference Include="../../../src/Levee.Inbound/Levee.Inbound.csproj" />
+    <!-- A module of Levee's own: the platform's directory, its staff's operations over organizations and their members. -->
+    <ProjectReference Include="../../../src/Levee.Organizations/Levee.Organizations.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <!-- dotnet ef's alone (migrations add), never the app's. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

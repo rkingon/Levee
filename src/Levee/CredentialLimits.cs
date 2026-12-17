@@ -67,8 +67,8 @@ internal static class CredentialLimits
 
     /// <summary>
     /// The access words a credential (a key, a client, <paramref name="what"/>) is issued, distinct and in one order: refused when
-    /// one is blank or no operation declares it (<see cref="LeveeErrors.AccessUnknown"/>), or its issuer doesn't hold it
-    /// (<see cref="LeveeErrors.AccessBeyondIssuer"/>).
+    /// one is blank or no operation declares it (<see cref="LeveeErrors.AccessUnknown"/>), it's Levee's own administration's
+    /// (<see cref="LeveeErrors.AccessReserved"/>), or its issuer doesn't hold it (<see cref="LeveeErrors.AccessBeyondIssuer"/>).
     /// </summary>
     public static Result<string[]> Issuable(IReadOnlyCollection<string> access, OperationContext context, OperationCatalog catalog, LeveeOptions options, string what)
     {
@@ -78,6 +78,11 @@ internal static class CredentialLimits
             return Error.Validation(LeveeErrors.AccessUnknown, "An access word is blank.");
         }
         var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        // Before whether an operation declares it: Levee's own are declared wherever its administration is composed, and refused alike where it isn't.
+        if (words.FirstOrDefault(ReservedAccess.Is) is { } reserved)
+        {
+            return Error.Forbidden(LeveeErrors.AccessReserved, $"'{reserved}' is the access of Levee's own administration, which no key or client is issued.");
+        }
         var declared = catalog.All.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
         var unknown = words.FirstOrDefault(w => !declared.Contains(w));
         if (words.Length == 0 || unknown is not null)

@@ -103,7 +103,9 @@ public sealed class InvitationsModuleTests
             }
             else
             {
-                services.AddLeveeComposition(LeveeComposition.Catalog, null, builder.Configuration, [new InvitationsModule()]);
+                // The module built by hand; the catalog's other modules as generated, since it holds their operations too.
+                services.AddLeveeComposition(LeveeComposition.Catalog, null, builder.Configuration,
+                    [new InvitationsModule(), .. LeveeComposition.Modules.Where(m => m is not InvitationsModule)]);
             }
         }
         if (coreFirst)

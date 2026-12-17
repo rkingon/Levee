@@ -263,6 +263,10 @@ public static class LeveeOwner
             throw new ArgumentException("A client is adopted for one access word or more, each without spaces: an operation's access.", nameof(access));
         }
         var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (words.FirstOrDefault(ReservedAccess.Is) is { } reserved)
+        {
+            throw new ArgumentException(PostgresChecks.ClientAdoptedReserved.Format(clientId, reserved), nameof(access));
+        }
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: adopt in an open one.");
         // Each check below must see what committed while this waited for the lock: a snapshot taken before it would not.
